@@ -3,8 +3,8 @@ import { JobController } from "../src/jobs"
 import { normalizeSettings } from "../src/config"
 import type { RunRecord } from "../src/types"
 
-const record = (id: string): RunRecord => ({ id, sourceId: "source", name: id, status: "draft", provider: "microsoft", model: "MAI-Transcribe-2", settings: normalizeSettings({ provider: "microsoft" }), artifactDir: "/tmp/unused", error: null, createdAt: "", updatedAt: "", completedAt: null })
-function harness() {
+const record = (id: string): RunRecord => ({ id, sourceId: "source", name: id, status: "draft", provider: "microsoft", model: "MAI-Transcribe-2", settings: normalizeSettings({ provider: "microsoft", language: "en" }), artifactDir: "/tmp/unused", error: null, createdAt: "", updatedAt: "", completedAt: null })
+function harness(concurrency = 3) {
   const tasks = new Map<string, { finish: (run: RunRecord) => void, fail: (error: Error) => void, paused: boolean }>()
   const controller = new JobController((notify) => {
     let current = ""
@@ -14,11 +14,25 @@ function harness() {
       return new Promise<RunRecord>((finish, fail) => tasks.set(id, { finish, fail, paused: false }))
     }
     return { run, restart: run, requestPause: () => { tasks.get(current)!.paused = true } }
-  })
+  },() => {},concurrency)
   return { controller, tasks }
 }
 
 describe("concurrent jobs", () => {
+  test("queued runs start in order; skipped work stays unbilled", async () => {
+    const { controller, tasks } = harness(1)
+    const a = controller.start(record("a")), b = controller.start(record("b")), c = controller.start(record("c"))
+    expect([...tasks.keys()]).toEqual(["a"])
+    expect(controller.entries.get("c")?.event.message).toBe("Queued")
+    controller.pause("b")
+    expect((await b).status).toBe("draft")
+    tasks.get("a")!.finish({ ...record("a"), status:"completed" })
+    await a
+    expect([...tasks.keys()]).toEqual(["a","c"])
+    tasks.get("c")!.finish({ ...record("c"), status:"completed" })
+    expect((await c).status).toBe("completed")
+  })
+
   test("starts every run immediately, isolates state, and completes out of order", async () => {
     const { controller, tasks } = harness()
     const input = record("a")

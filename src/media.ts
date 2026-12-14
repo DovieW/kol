@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { command } from "./process"
 import { expandUserPath } from "./paths"
 import type { Settings, SourceKind } from "./types"
 
-export interface InputInfo { kind: SourceKind, locator: string, title: string, fingerprint: string | null, playlistId?: string }
+export interface InputInfo { kind: SourceKind, locator: string, title: string, fingerprint: string | null, playlistId?: string, entries?: PlaylistEntry[] }
 export interface PlaylistEntry { position: number, locator: string, title: string, videoId: string }
 
 export function requireMediaFile(input: string): string {
@@ -22,28 +22,23 @@ export async function inspectInput(input: string): Promise<InputInfo> {
     const fingerprint = createHash("sha256").update(`${locator}\0${stat.size}\0${stat.mtimeMs}`).digest("hex")
     return { kind: "local", locator, title: basename(locator), fingerprint }
   }
-  const json = JSON.parse(await command(["yt-dlp", "--flat-playlist", "--dump-single-json", "--no-warnings", input], { quiet: true }))
-  const playlist = Array.isArray(json.entries) && json.entries.length > 0
-  return { kind: playlist ? "playlist" : "youtube", locator: input, title: String(json.title || json.fulltitle || json.id || input), fingerprint: json.id ? String(json.id) : null, playlistId: playlist ? String(json.id || "") : undefined }
-}
-
-export async function playlistEntries(input: string): Promise<{ title: string, id: string, entries: PlaylistEntry[] }> {
-  const json = JSON.parse(await command(["yt-dlp", "--flat-playlist", "--dump-single-json", "--no-warnings", input], { quiet: true }))
-  if (!Array.isArray(json.entries)) throw new Error("The URL is not a playlist.")
-  return {
-    title: String(json.title || json.id || "Playlist"),
-    id: String(json.id || createHash("sha256").update(input).digest("hex").slice(0, 12)),
-    entries: json.entries.filter((entry: any) => entry?.id).map((entry: any, position: number) => ({
+  const json = JSON.parse(await command(["yt-dlp", "--flat-playlist", "--dump-single-json", "--no-warnings", input], { timeoutMs: 60_000 }))
+  const title = String(json.title || json.fulltitle || json.id || input)
+  const fingerprint = json.id ? String(json.id) : null
+  if (!Array.isArray(json.entries)) return { kind:"youtube", locator:input, title, fingerprint }
+  const entries = json.entries.filter((entry: any) => entry?.id).map((entry: any, position: number) => ({
       position,
       videoId: String(entry.id),
       locator: /^https?:\/\//.test(String(entry.url || "")) ? String(entry.url) : `https://www.youtube.com/watch?v=${entry.id}`,
       title: String(entry.title || entry.id),
-    })),
-  }
+    }))
+  if (!entries.length) throw new Error("This playlist has no available videos.")
+  return { kind:"playlist", locator:input, title, fingerprint, entries,
+    playlistId: fingerprint || createHash("sha256").update(input).digest("hex").slice(0,12) }
 }
 
-export async function durationSeconds(path: string): Promise<number> {
-  const output = await command(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path], { quiet: true })
+export async function durationSeconds(path: string, signal?:AbortSignal): Promise<number> {
+  const output = await command(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path], { signal })
   const duration = Number(output.trim())
   if (!Number.isFinite(duration) || duration <= 0) throw new Error(`Could not determine media duration: ${path}`)
   return duration
@@ -51,64 +46,87 @@ export async function durationSeconds(path: string): Promise<number> {
 
 const preparations = new Map<string, Promise<string>>()
 
-export function prepareAudio(locator: string, kind: SourceKind, cacheDirectory: string): Promise<string> {
+export function prepareAudio(locator: string, kind: SourceKind, cacheDirectory: string, signal?: AbortSignal): Promise<string> {
   const key = resolve(cacheDirectory)
   const active = preparations.get(key)
   if (active) return active
-  const work = prepareAudioOnce(locator, kind, key).finally(() => preparations.delete(key))
+  const work = prepareAudioOnce(locator, kind, key, signal).finally(() => preparations.delete(key))
   preparations.set(key, work)
   return work
 }
 
-async function prepareAudioOnce(locator: string, kind: SourceKind, cacheDirectory: string): Promise<string> {
+async function prepareAudioOnce(locator: string, kind: SourceKind, cacheDirectory: string, signal?: AbortSignal): Promise<string> {
   if (kind === "local") requireMediaFile(locator)
   mkdirSync(cacheDirectory, { recursive: true, mode: 0o700 })
   const target = join(cacheDirectory, "source.mp3")
-  if (existsSync(target) && statSync(target).size > 0) return target
-  let source = locator
-  if (kind !== "local") {
-    const downloaded = join(cacheDirectory, "download.%(ext)s")
-    await command(["yt-dlp", "--no-playlist", "-f", "bestaudio/best", "-o", downloaded, locator])
-    const candidates = Array.from(new Bun.Glob("download.*").scanSync({ cwd: cacheDirectory, absolute: true }))
-    if (!candidates[0]) throw new Error("yt-dlp completed without producing an audio file.")
-    source = candidates[0]
-  }
-  const temporary = join(cacheDirectory, `source-${crypto.randomUUID()}.tmp.mp3`)
+  const existing = lstatSync(target, { throwIfNoEntry: false })
+  if (existing && (!existing.isFile() || existing.nlink !== 1)) throw new Error("Invalid prepared audio file. Restart this run from the original media.")
+  if (existing?.size) return target
+  const work = mkdtempSync(join(cacheDirectory, "prepare-"))
   try {
-    await command(["ffmpeg", "-v", "error", "-y", "-i", source, "-vn", "-map_metadata", "-1", "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "32k", temporary])
+    let source = locator
+    if (kind !== "local") {
+      if (!/^https?:\/\//i.test(locator)) throw new Error("Expected an HTTP or HTTPS media link.")
+      const downloaded = join(work, "download.%(ext)s")
+      await command(["yt-dlp", "--no-playlist", "-f", "bestaudio/best", "-o", downloaded, "--", locator], {signal})
+      const candidates = Array.from(new Bun.Glob("download.*").scanSync({cwd:work, absolute:true}))
+        .filter(path => !/\.(part|ytdl|temp)$/.test(path))
+      if (candidates.length !== 1) throw new Error("yt-dlp did not produce a complete audio file.")
+      source = candidates[0]!
+    }
+    const temporary = join(work,"source.mp3")
+    await command(["ffmpeg", "-v", "error", "-y", "-i", source, "-vn", "-map_metadata", "-1", "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "32k", temporary], {signal})
+    if (!statSync(temporary).size) throw new Error("The media did not contain readable audio.")
     renameSync(temporary, target)
-  } finally { rmSync(temporary, { force: true }) }
-  return target
+    return target
+  } finally { rmSync(work, {recursive:true,force:true}) }
 }
 
 export interface ChunkPlan { position: number, startSeconds: number, durationSeconds: number, path: string, status: "pending" }
 
-export async function createChunks(audio: string, directory: string, settings: Settings): Promise<ChunkPlan[]> {
+export function chunkPath(directory: string, position: number): string {
+  return join(directory, `chunk-${String(position + 1).padStart(5, "0")}.mp3`)
+}
+
+export async function createChunks(audio: string, directory: string, settings: Settings, signal?:AbortSignal): Promise<ChunkPlan[]> {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
-  const total = await durationSeconds(audio)
+  const total = await durationSeconds(audio,signal)
   const step = settings.chunkSeconds - settings.chunkOverlapSeconds
+  if (!Number.isSafeInteger(step) || step <= 0 || Math.ceil(total / step) > 10000)
+    throw new Error("Choose a longer chunk or shorter overlap. A file may have at most 10,000 chunks.")
   const chunks: ChunkPlan[] = []
   for (let start = 0, position = 0; start < total; start += step, position++) {
     const duration = Math.min(settings.chunkSeconds, total - start)
-    const path = join(directory, `chunk-${String(position + 1).padStart(5, "0")}.mp3`)
-    if (!existsSync(path)) await command(["ffmpeg", "-v", "error", "-y", "-ss", String(start), "-t", String(duration), "-i", audio, "-vn", "-map_metadata", "-1", "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "32k", path])
-    if (statSync(path).size > settings.maxUploadMb * 1024 * 1024) throw new Error(`Chunk ${position + 1} exceeds ${settings.maxUploadMb} MB; reduce chunk seconds.`)
+    const path = chunkPath(directory,position)
+    if (signal?.aborted) throw new Error("Media preparation paused.")
+    const temporary = join(directory, crypto.randomUUID() + ".part.mp3")
+    try {
+      await command(["ffmpeg", "-v", "error", "-y", "-ss", String(start), "-t", String(duration), "-i", audio, "-vn", "-map_metadata", "-1", "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "32k", temporary], {signal})
+      const size = statSync(temporary).size
+      if (!size) throw new Error(`Chunk ${position + 1} contained no audio.`)
+      if (size > settings.maxUploadMb * 1024 * 1024) throw new Error(`Chunk ${position + 1} exceeds ${settings.maxUploadMb} MB; reduce chunk seconds.`)
+      renameSync(temporary,path)
+    } finally { rmSync(temporary,{force:true}) }
     chunks.push({ position, startSeconds: start, durationSeconds: duration, path, status: "pending" })
   }
   return chunks
 }
 
-export async function downloadYoutubeSubtitles(url: string, directory: string): Promise<string> {
+export async function downloadYoutubeSubtitles(url: string, directory: string, signal?: AbortSignal): Promise<string> {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
-  const template = join(directory, "subtitle")
-  await command(["yt-dlp", "--no-playlist", "--skip-download", "--write-subs", "--write-auto-subs", "--sub-langs", "en.*,en", "--sub-format", "vtt", "-o", template, url])
-  const candidates = Array.from(new Bun.Glob("subtitle*.vtt").scanSync({ cwd: directory, absolute: true }))
-  if (!candidates[0]) throw new Error("No English YouTube subtitles were available.")
-  const content = await Bun.file(candidates[0]).text()
-  const text = content.split(/\r?\n/)
+  const scratch = mkdtempSync(join(directory,"attempt-"))
+  try {
+    const template = join(scratch, "subtitle")
+    await command(["yt-dlp", "--no-playlist", "--skip-download", "--write-subs", "--write-auto-subs", "--sub-langs", "en.*,en", "--sub-format", "vtt", "-o", template, "--", url], {signal})
+    const candidates = Array.from(new Bun.Glob("subtitle*.vtt").scanSync({ cwd: scratch, absolute: true })).sort()
+    if (!candidates[0]) throw new Error("No English YouTube subtitles were available.")
+    const content = await Bun.file(candidates[0]).text()
+    const text = content.split(/\r?\n/)
     .filter((line) => line && !line.startsWith("WEBVTT") && !line.includes("-->") && !/^\d+$/.test(line) && !line.startsWith("NOTE"))
     .map((line) => line.replace(/<[^>]+>/g, "").trim())
     .filter((line, index, lines) => line && line !== lines[index - 1])
     .join("\n")
-  return text.trim()
+    if (!text.trim()) throw new Error("No readable subtitles were available.")
+    return text.trim()
+  } finally { rmSync(scratch, { recursive:true, force:true }) }
 }

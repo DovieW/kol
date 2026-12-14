@@ -1,7 +1,7 @@
 import { basename } from "node:path"
 import { loadSettings, saveSettings } from "./config"
 import { JobRunner, type JobEvent } from "./job"
-import { inspectInput, playlistEntries } from "./media"
+import { inspectInput } from "./media"
 import { Library } from "./storage"
 import type { RunRecord, Settings } from "./types"
 
@@ -23,10 +23,10 @@ export async function createRuns(library: Library, input: string, name: string |
     if (uniqueName) suggested = nextAvailableRunName(suggested, library.listRunsForSource(source.id).map((run) => run.name))
     return [library.createRun(source, suggested, settings)]
   }
-  const playlist = await playlistEntries(input)
-  const playlistSource = library.sourceFor("playlist", input, playlist.title, playlist.id)
-  const sources = playlist.entries.map((entry) => library.sourceFor("youtube", entry.locator, entry.title, entry.videoId))
-  library.createPlaylist(playlistSource, playlist.title, sources)
+  if (!info.entries || !info.playlistId) throw new Error("The playlist was unavailable.")
+  const playlistSource = library.sourceFor("playlist", input, info.title, info.playlistId)
+  const sources = info.entries.map((entry) => library.sourceFor("youtube", entry.locator, entry.title, entry.videoId))
+  library.createPlaylist(playlistSource, info.title, sources)
   return sources.map((source, index) => {
     let desired = `${name ? `${name} — ` : ""}${String(index + 1).padStart(3, "0")} — ${source.title}`
     if (uniqueName) desired = nextAvailableRunName(desired, library.listRunsForSource(source.id).map((run) => run.name))
@@ -38,10 +38,14 @@ export async function createAndRun(library: Library, input: string, name: string
   const runs = await createRuns(library, input, name, settings)
   const runner = new JobRunner(library, notify)
   const results: RunRecord[] = []
-  for (const run of runs) results.push(await runner.run(run.id))
+  for (const run of runs) {
+    const result = await runner.run(run.id)
+    results.push(result)
+    if (result.status !== "completed") break
+  }
   return results
 }
 
 export function suggestedRunName(input: string, settings: Settings): string {
-  return `${basename(input).replace(/\.[^.]+$/, "")} — ${settings.diarize ? "gpt-4o-transcribe-diarize" : settings.model}`
+  return `${basename(input).replace(/\.[^.]+$/, "")} — ${settings.diarize && settings.provider === "openai" ? "gpt-4o-transcribe-diarize" : settings.model}`
 }

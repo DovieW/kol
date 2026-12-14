@@ -1,5 +1,7 @@
+import { homedir } from "node:os"
 import { mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync, existsSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
+import { providerAccess } from "./mods"
 import type { Settings } from "./types"
 import { modelsFor, validateSettings } from "./models"
 
@@ -7,7 +9,8 @@ export const DEFAULT_SETTINGS: Settings = {
   schemaVersion: 2,
   provider: "groq",
   model: "whisper-large-v3-turbo",
-  language: "en",
+  language: "auto",
+  access: "local",
   diarize: false,
   cleanup: false,
   prompt: "",
@@ -22,8 +25,8 @@ export const DEFAULT_SETTINGS: Settings = {
   keepChunks: false,
 }
 
-export function xdgConfigHome(): string { return process.env.XDG_CONFIG_HOME || join(process.env.HOME || ".", ".config") }
-export function xdgStateHome(): string { return process.env.XDG_STATE_HOME || join(process.env.HOME || ".", ".local", "state") }
+export function xdgConfigHome(): string { return process.env.XDG_CONFIG_HOME || join((process.env.HOME || homedir()), ".config") }
+export function xdgStateHome(): string { return process.env.XDG_STATE_HOME || join((process.env.HOME || homedir()), ".local", "state") }
 export function configPath(): string {
   return process.env.TRANSCRIBE_CONFIG_DIR
     ? join(resolve(process.env.TRANSCRIBE_CONFIG_DIR), "config.json")
@@ -54,6 +57,7 @@ export function normalizeSettings(raw: Record<string, unknown> = {}): Settings {
   if (!model) model = modelsFor(provider).find((candidate) => candidate.default)?.id || ""
   const settings: Settings = {
     schemaVersion: 2,
+    access: providerAccess(raw.access),
     provider,
     model,
     language: String(legacy("language", "language") ?? DEFAULT_SETTINGS.language),
@@ -70,7 +74,7 @@ export function normalizeSettings(raw: Record<string, unknown> = {}): Settings {
     keepAudio: asBoolean(legacy("keepAudio", "keep_audio"), false),
     keepChunks: asBoolean(legacy("keepChunks", "keep_chunks"), false),
   }
-  if (settings.diarize && settings.provider !== "microsoft") { settings.provider = "openai"; settings.model = "gpt-4o-transcribe-diarize" }
+  if (settings.diarize && settings.provider === "openai") settings.model = "gpt-4o-transcribe-diarize"
   return settings
 }
 
@@ -82,7 +86,7 @@ export function loadSettings(): Settings {
     const settings = normalizeSettings(JSON.parse(readFileSync(target, "utf8")))
     if (target !== preferred && !existsSync(preferred)) saveSettings(settings)
     return settings
-  } catch { return { ...DEFAULT_SETTINGS } }
+  } catch { throw new Error("The saved settings could not be read. Check the config file before proceeding; no provider was selected.") }
 }
 
 export function saveSettings(settings: Settings): void {
@@ -90,8 +94,8 @@ export function saveSettings(settings: Settings): void {
   if (errors.length) throw new Error(errors.join(" "))
   const target = configPath()
   mkdirSync(dirname(target), { recursive: true, mode: 0o700 })
-  const temporary = `${target}.tmp-${process.pid}`
-  writeFileSync(temporary, JSON.stringify(settings, null, 2) + "\n", { mode: 0o600 })
+  const temporary = `${target}.tmp-${crypto.randomUUID()}`
+  writeFileSync(temporary, JSON.stringify(settings, null, 2) + "\n", { mode: 0o600, flag:"wx" })
   chmodSync(temporary, 0o600)
   renameSync(temporary, target)
 }

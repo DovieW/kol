@@ -13,6 +13,7 @@ export type RunStatus =
 
 export interface Settings {
   schemaVersion: 2
+  access?: "local" | "mods"
   provider: Provider
   model: string
   language: string

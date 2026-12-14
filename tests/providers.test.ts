@@ -17,6 +17,26 @@ writeFileSync(audio, "test")
 afterEach(() => { globalThis.fetch = originalFetch; process.env.OPENAI_API_KEY = originalOpenAI; process.env.GROQ_API_KEY = originalGroq; process.env.AZURE_SPEECH_KEY = originalMicrosoft; process.env.AZURE_SPEECH_ENDPOINT = originalEndpoint })
 
 describe("provider requests", () => {
+  test("auto detection omits hints and ambiguous network failures are not resubmitted", async () => {
+    process.env.OPENAI_API_KEY = "test-key"
+    let calls = 0
+    let form: FormData
+    globalThis.fetch = (async (_url: string, init: any) => {
+      calls++
+      form = init.body
+      throw new Error("private details")
+    }) as any
+    await expect(transcribeChunk(audio, normalizeSettings({ provider:"openai", model:"gpt-transcribe", language:"auto" }))).rejects.toThrow("Review before resuming")
+    expect(calls).toBe(1)
+    expect(form!.has("languages[]")).toBeFalse()
+    expect(form!.has("language")).toBeFalse()
+  })
+  test("provider response bodies are not part of persistent error messages", async () => {
+    process.env.OPENAI_API_KEY = "test-key"
+    globalThis.fetch = (async () => Response.json({ error: { message: "private transcript" } }, { status: 503 })) as any
+    await expect(transcribeChunk(audio, normalizeSettings({provider:"openai"}))).rejects.toThrow(/^openai returned HTTP 503: review before resuming; the request may have been processed\.$/)
+    await expect(compareTranscripts("a","one","b","two")).rejects.toThrow(/^OpenAI returned HTTP 503\.$/)
+  })
   test("uses the documented language field for gpt-4o-transcribe", async () => {
     process.env.OPENAI_API_KEY = "test-key"
     let form: FormData | null = null
@@ -46,7 +66,7 @@ describe("provider requests", () => {
       url = String(input); request = init
       return Response.json({ durationMilliseconds: 3000, combinedPhrases: [{ text: "hello" }], phrases: [{ text: "hello", offsetMilliseconds: 500, durationMilliseconds: 1500, speaker: 0 }] })
     }) as any
-    const settings = normalizeSettings({ provider: "microsoft", model: "MAI-Transcribe-2", diarize: true })
+    const settings = normalizeSettings({ provider: "microsoft", model: "MAI-Transcribe-2", diarize: true, language: "en" })
     const result = await transcribeChunk(audio, settings)
     expect(settings.provider).toBe("microsoft")
     expect(url).toBe("https://example.cognitiveservices.azure.com/speechtotext/transcriptions:transcribe?api-version=2025-10-15")
@@ -127,6 +147,13 @@ describe("provider requests", () => {
     globalThis.fetch = (async (_input: any, init: any) => { request = JSON.parse(init.body); return new Response(JSON.stringify({ output_text: "Winner: Transcript A" }), { status: 200 }) }) as any
     expect(await compareTranscripts("a.txt", "one", "b.txt", "two")).toContain("Transcript A")
     expect(request.model).toBe("gpt-5.6-luna")
+    expect(request.store).toBeFalse()
+  })
+  test("partial data is never delivered as a complete result", async () => {
+    process.env.OPENAI_API_KEY = "test-key"
+    globalThis.fetch = (async () => Response.json({ status:"incomplete", output_text:"partial",text:"partial" })) as any
+    await expect(compareTranscripts("a","one","b","two")).rejects.toThrow("no complete text")
+    await expect(transcribeChunk(audio,normalizeSettings({provider:"openai"}))).rejects.toThrow("Incomplete provider")
   })
 })
 

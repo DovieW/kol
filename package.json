@@ -1,7 +1,7 @@
 {
-  "name": "transcribe-cli",
-  "version": "2.2.2",
-  "description": "A resumable terminal transcription library for local media and YouTube",
+  "name": "kol",
+  "version": "3.0.0",
+  "description": "Kol: native dictation and a resumable transcription workbench",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -24,8 +24,8 @@
     "solid-js": "1.9.12"
   },
   "devDependencies": {
-    "@types/bun": "1.3.14",
-    "bun": "1.3.14",
+    "@types/bun": "1.4.5",
+    "bun": "1.4.5",
     "typescript": "5.9.3"
   }
 }

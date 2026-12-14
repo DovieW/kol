@@ -6,6 +6,8 @@ const chunk = (durationSeconds: number, status: ChunkRecord["status"]) => ({ dur
 test("ETA weights audio duration and excludes previously completed audio on resume", () => {
   const chunks = [chunk(200, "completed"), chunk(200, "completed"), chunk(100, "active"), chunk(100, "pending")]
   expect(runProgress(chunks, 60, 200)).toEqual({ completed: 2, total: 4, active: 1, fraction: 2 / 3, eta: 60 })
+  expect(runProgress([{status:"completed", durationSeconds:400, count:2}, ...chunks.slice(2)],60,200))
+    .toEqual(runProgress(chunks,60,200))
   expect(runProgress(chunks, 60, 400).eta).toBeNull()
   expect(runProgress([chunk(100, "completed")], 60).eta).toBe(0)
   expect(runProgress([], 60).eta).toBeNull()

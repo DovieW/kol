@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { Authentication, systemCredentialStore, validateEndpoint, type AuthProvider, type CredentialStore, type SavedAuth } from "../src/auth"
+import { Authentication, nativeCredentialStore, systemCredentialStore, validateEndpoint, type AuthProvider, type CredentialStore, type SavedAuth } from "../src/auth"
 
 const originals = Object.fromEntries(["OPENAI_API_KEY", "GROQ_API_KEY", "AZURE_SPEECH_KEY", "AZURE_SPEECH_ENDPOINT", "XDG_CURRENT_DESKTOP"].map((name) => [name, process.env[name]]))
 afterEach(() => { for (const [name, value] of Object.entries(originals)) { if (value === undefined) delete process.env[name]; else process.env[name] = value } })
@@ -10,6 +10,25 @@ function memoryStore() {
 }
 
 describe("system authentication", () => {
+  for (const platform of ["win32", "darwin"] as const) test(`${platform}: local native and workbench entries share a namespace`, async () => {
+    const items = new Map<string, string>()
+    const store = nativeCredentialStore(platform, {
+      async get({ service, name }) { return items.get(service + "/" + name) ?? null },
+      async set({ service, name, value, persist }) {
+        expect(persist).toBe(platform === "win32" ? "local" : undefined)
+        items.set(service + "/" + name, value)
+      },
+      async delete({ service, name }) { return items.delete(service + "/" + name) },
+    })
+    const auth = new Authentication(store)
+    await auth.save("groq", "key", "fixture")
+    expect(items.get("transcribe-cli/groq")).toBe('{"key":"fixture"}')
+    expect(await store.read("groq")).toMatchObject({ key:"fixture" })
+    await auth.remove("groq")
+    expect(await store.read("groq")).toEqual({})
+    items.set("transcribe-cli/groq", "invalid-private-data")
+    await expect(store.read("groq")).rejects.toThrow("Replace it")
+  })
   test("saved keys persist across instances and removal preserves environment overrides", async () => {
     delete process.env.OPENAI_API_KEY
     const { store, records } = memoryStore()

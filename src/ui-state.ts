@@ -1,3 +1,4 @@
+import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { readFileSync } from "node:fs"
 import { configPath } from "./config"
@@ -12,7 +13,7 @@ export interface UiPreferences {
 }
 
 export function loadUiPreferences(): UiPreferences {
-  const defaults: UiPreferences = { version: 1, icons: "nerd", mediaDirectory: process.env.HOME || process.cwd(), exportDirectory: process.env.HOME || process.cwd(), libraryView: "runs" }
+  const defaults: UiPreferences = { version: 1, icons: "nerd", mediaDirectory: (process.env.HOME || homedir()), exportDirectory: (process.env.HOME || homedir()), libraryView: "runs" }
   try {
     const saved = JSON.parse(readFileSync(join(dirname(configPath()), "ui.json"), "utf8"))
     if (saved.version !== 1) return defaults

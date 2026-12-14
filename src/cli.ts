@@ -1,6 +1,7 @@
 import { authentication, AUTH_PROVIDERS } from "./auth"
 import { existsSync, readFileSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
+import { modsStatus, providerAccess } from "./mods"
 import { loadSettings, saveSettings } from "./config"
 import { JobRunner } from "./job"
 import { modelsFor } from "./models"
@@ -10,15 +11,16 @@ import { createAndRun } from "./service"
 import { Library } from "./storage"
 import type { Provider, Settings } from "./types"
 
-export const VERSION = "2.2.2"
+export const VERSION = "3.0.0"
 
 export const HELP = `Usage:
   transcribe
   transcribe run INPUT [--name NAME] [settings]
   transcribe resume RUN
   transcribe restart RUN
-  transcribe compare LEFT RIGHT
-  transcribe export RUN --format txt|json --output PATH
+  transcribe compare LEFT RIGHT [--access local|mods]
+  transcribe providers status
+  transcribe export RUN --format txt|json --output PATH [--replace]
   transcribe migrate [PATH...]
   transcribe doctor
   transcribe settings
@@ -29,6 +31,7 @@ Run settings:
   --model MODEL                 Provider transcription model
   --language CODE               Remembered language hint
   --diarize / --no-diarize      OpenAI or MAI-Transcribe-2 speaker labels
+  --access local|mods           Use local credentials or Desktop Mods
   --prompt TEXT                 Context or subtitle cleanup prompt
   --chunk-seconds N             Default: 900
   --chunk-overlap-seconds N     Default: 0
@@ -37,7 +40,7 @@ Run settings:
   --max-upload-mb N             Default: 24
   --max-retries N               Default: 10
   --initial-retry-seconds N     Default: 30
-  --keep-audio / --keep-chunks
+  --cleanup / --no-cleanup       Enable/disable OpenAI subtitle cleanup\n  --keep-audio / --keep-chunks
 
 Use Authentication in the TUI to save API keys in your system wallet.
 OPENAI_API_KEY, GROQ_API_KEY, FIREWORKS_API_KEY, and AZURE_SPEECH_KEY
@@ -55,24 +58,42 @@ function parseSettings(args: string[]): { settings: Settings, name?: string } {
   const settings = loadSettings()
   let name: string | undefined
   let providerChanged = false, modelChanged = false
+  let diarize: boolean | undefined, cleanup: boolean | undefined
   for (let index = 0; index < args.length;) {
     const flag = args[index]!
     if (flag === "--name") { name = take(args, index, flag); continue }
-    if (flag === "--provider") { settings.provider = take(args, index, flag) as Provider; settings.diarize = false; providerChanged = true; continue }
+    if (flag === "--provider") { settings.provider = take(args, index, flag) as Provider; providerChanged = true; continue }
     if (flag === "--model") { settings.model = take(args, index, flag); modelChanged = true; continue }
+    if (flag === "--access") { settings.access = providerAccess(take(args, index, flag)); continue }
     if (flag === "--language") { settings.language = take(args, index, flag); continue }
     if (flag === "--prompt") { settings.prompt = take(args, index, flag); continue }
     const numbers: Record<string, keyof Settings> = { "--chunk-seconds": "chunkSeconds", "--chunk-overlap-seconds": "chunkOverlapSeconds", "--continuity-chars": "continuityChars", "--chunk-concurrency": "chunkConcurrency", "--max-upload-mb": "maxUploadMb", "--max-retries": "maxRetries", "--initial-retry-seconds": "initialRetrySeconds" }
     if (numbers[flag]) { (settings as any)[numbers[flag]!] = Number(take(args, index, flag)); continue }
-    if (flag === "--diarize") { settings.diarize = true; args.splice(index, 1); continue }
-    if (flag === "--no-diarize") { settings.diarize = false; if (settings.model === "gpt-4o-transcribe-diarize") settings.model = "gpt-4o-transcribe"; args.splice(index, 1); continue }
+    if (flag === "--diarize" || flag === "--no-diarize") { diarize = flag === "--diarize"; args.splice(index, 1); continue }
     if (flag === "--keep-audio") { settings.keepAudio = true; args.splice(index, 1); continue }
     if (flag === "--keep-chunks") { settings.keepChunks = true; args.splice(index, 1); continue }
-    if (flag === "--cleanup") { settings.cleanup = true; settings.provider = "youtube-transcript"; args.splice(index, 1); continue }
+    if (flag === "--cleanup" || flag === "--no-cleanup") { cleanup = flag === "--cleanup"; args.splice(index, 1); continue }
     throw new Error(`Unknown option: ${flag}`)
   }
-  if (settings.diarize && settings.provider !== "microsoft") { settings.provider = "openai"; settings.model = "gpt-4o-transcribe-diarize" }
-  if (providerChanged && !modelChanged && !(settings.diarize && settings.provider === "openai")) settings.model = modelsFor(settings.provider).find((model) => model.default)?.id || ""
+  // Resolve explicit options together. An incompatible request must fail
+  // before saving defaults, preparing media or contacting another provider.
+  if (cleanup) {
+    if ((providerChanged && settings.provider !== "youtube-transcript") || (modelChanged && settings.model !== "youtube"))
+      throw new Error("--cleanup requires the YouTube subtitles provider.")
+    settings.provider = "youtube-transcript"
+    providerChanged = true
+  }
+  if (cleanup !== undefined) settings.cleanup = cleanup
+  if (providerChanged && !modelChanged) settings.model = modelsFor(settings.provider).find((model) => model.default)?.id || ""
+  const speakerModel = "gpt-4o-transcribe-diarize"
+  settings.diarize = diarize ?? (providerChanged || modelChanged ? settings.model === speakerModel : settings.diarize)
+  if (settings.diarize && settings.provider === "openai") {
+    if (modelChanged && settings.model !== speakerModel) throw new Error(`--diarize requires ${speakerModel} on OpenAI.`)
+    settings.model = speakerModel
+  } else if (!settings.diarize && settings.model === speakerModel) {
+    if (modelChanged) throw new Error("--no-diarize conflicts with the speaker label model.")
+    settings.model = "gpt-4o-transcribe"
+  }
   saveSettings(settings)
   return { settings, name }
 }
@@ -89,6 +110,7 @@ export async function runCli(argv: string[], library: Library): Promise<number> 
   const command = argv[0]
   if (command === "help" || command === "--help" || command === "-h") { console.log(HELP); return 0 }
   if (command === "version" || command === "--version") { console.log(`transcribe ${VERSION}`); return 0 }
+  if (command === "providers" && argv.length === 2 && argv[1] === "status") { console.log(JSON.stringify(await modsStatus(), null, 2)); return 0 }
   if (command === "settings") { console.log(JSON.stringify(loadSettings(), null, 2)); return 0 }
   if (command === "migrate") { const result = library.migrateLegacy(argv.slice(1)); console.log(`Imported ${result.sources} source(s) and ${result.runs} run(s).`); return 0 }
   if (command === "doctor") {
@@ -113,7 +135,13 @@ export async function runCli(argv: string[], library: Library): Promise<number> 
     if (!input || input.startsWith("--")) throw new Error("run requires a media path or URL.")
     const rest = argv.slice(2), parsed = parseSettings(rest)
     const results = await createAndRun(library, input, parsed.name, parsed.settings, (event) => console.error(`[${event.type.toUpperCase()}] ${event.message}`))
-    for (const run of results) console.log(join(run.artifactDir, "transcript.txt"))
+    for (const run of results) {
+      if (run.status !== "completed") {
+        console.error(`${run.status}: ${run.name}. Resume with transcribe resume ${run.id}`)
+        return run.status === "paused" ? 130 : 1
+      }
+      console.log(join(run.artifactDir, "transcript.txt"))
+    }
     return 0
   }
   if (command === "resume" || command === "restart") {
@@ -124,23 +152,28 @@ export async function runCli(argv: string[], library: Library): Promise<number> 
     return run.status === "completed" || run.status === "paused" ? 0 : 1
   }
   if (command === "compare") {
+    const args = argv.slice(1)
+    const i = args.indexOf("--access")
+    const access = i >= 0 ? providerAccess(take(args,i,"--access")) : loadSettings().access
+    argv = [command,...args]
     if (!argv[1] || !argv[2] || argv[3]) throw new Error("compare requires exactly two run references or TXT files.")
     const first = transcriptPath(library, argv[1]), second = transcriptPath(library, argv[2])
     if (first === second) throw new Error("Choose two different transcripts.")
-    console.log(await compareTranscripts(basename(first), readFileSync(first, "utf8"), basename(second), readFileSync(second, "utf8")))
+    console.log(await compareTranscripts(basename(first), readFileSync(first, "utf8"), basename(second), readFileSync(second, "utf8"), access))
     return 0
   }
   if (command === "export") {
     const reference = argv[1]
     if (!reference) throw new Error("export requires a run reference.")
-    let format: "txt" | "json" = "txt", output = ""
+    let format: "txt" | "json" = "txt", output = "", replace = false
     for (let index = 2; index < argv.length;) {
       if (argv[index] === "--format") { const value = take(argv, index, "--format"); if (value !== "txt" && value !== "json") throw new Error("--format must be txt or json."); format = value; continue }
       if (argv[index] === "--output") { output = take(argv, index, "--output"); continue }
+      if (argv[index] === "--replace") { replace = true; argv.splice(index,1); continue }
       throw new Error(`Unknown option: ${argv[index]}`)
     }
     if (!output) throw new Error("export requires --output PATH.")
-    console.log(library.exportRun(reference, format, output)); return 0
+    console.log(library.exportRun(reference, format, output, replace)); return 0
   }
   throw new Error(`Unknown command: ${command}\n\n${HELP}`)
 }

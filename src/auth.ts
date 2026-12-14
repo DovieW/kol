@@ -52,6 +52,37 @@ except Exception:
     sys.exit(2)
 `
 
+function decodeEntry(provider: AuthProvider, data: string | null): SavedAuth {
+  if (!data?.trim()) return {}
+  try {
+    const value = JSON.parse(data)
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error()
+    return { key: typeof value.key === "string" ? value.key : undefined, endpoint: typeof value.endpoint === "string" ? value.endpoint : undefined }
+  } catch { throw new Error(`The saved ${provider} credential is invalid. Replace it in Authentication.`) }
+}
+
+// Match native/providers/wallet.cpp. Never put a credential on a command line
+// or allow Windows to roam a local API key to another device.
+export function nativeCredentialStore(platform: "win32" | "darwin", secrets = Bun.secrets): CredentialStore {
+  const name = platform === "win32" ? "Windows Credential Manager" : "macOS Keychain"
+  const item = (provider: AuthProvider) => ({ service: "transcribe-cli", name: provider })
+  return {
+    name,
+    async read(provider) {
+      let data: string | null
+      try { data = await secrets.get(item(provider)) }
+      catch { throw new Error(`${name} could not read credentials. Unlock your system wallet and try again.`) }
+      return decodeEntry(provider, data)
+    },
+    async write(provider, value) {
+      try {
+        if (!Object.keys(value).length) await secrets.delete(item(provider))
+        else await secrets.set({ ...item(provider), value: JSON.stringify(value), ...(platform === "win32" ? {persist: "local" as const} : {}) })
+      } catch { throw new Error(`${name} could not save credentials. Nothing was saved to a plaintext file.`) }
+    },
+  }
+}
+
 export function systemCredentialStore(which = Bun.which, execute: SecretCommand = secretCommand): CredentialStore {
   const kwallet = which("kwallet-query") || which("kwallet6-query")
   const python = which("/usr/bin/python3") || which("python3")
@@ -71,12 +102,7 @@ export function systemCredentialStore(which = Bun.which, execute: SecretCommand 
       const result = await execute(args("read", provider))
       if ((useKWallet && result.code === 4) || (!useKWallet && result.code === 1 && !result.output)) return {}
       if (result.code !== 0) throw new Error(`${name} could not read credentials. Unlock your system wallet and try again. On KDE, ensure python3-dbus is installed, or use environment variables.`)
-      if (!result.output.trim()) return {}
-      try {
-        const value = JSON.parse(result.output)
-        if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error()
-        return { key: typeof value.key === "string" ? value.key : undefined, endpoint: typeof value.endpoint === "string" ? value.endpoint : undefined }
-      } catch { throw new Error(`The saved ${provider} credential is invalid. Replace it in Authentication.`) }
+      return decodeEntry(provider, result.output)
     },
     async write(provider, value) {
       available()
@@ -96,7 +122,8 @@ export function validateEndpoint(value: string): string {
 }
 
 export class Authentication {
-  constructor(readonly store: CredentialStore = systemCredentialStore()) {}
+  constructor(readonly store: CredentialStore = process.platform === "win32" || process.platform === "darwin"
+    ? nativeCredentialStore(process.platform) : systemCredentialStore()) {}
   async status(provider: AuthProvider): Promise<AuthStatus> {
     const env = AUTH_PROVIDERS.find((item) => item.id === provider)!.env
     const saved = await this.store.read(provider)

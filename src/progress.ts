@@ -5,15 +5,18 @@ export function durationLabel(seconds: number): string {
   return value >= 3600 ? `${Math.floor(value / 3600)}h ${Math.floor(value % 3600 / 60)}m` : value >= 60 ? `${Math.floor(value / 60)}m ${value % 60}s` : `${value}s`
 }
 
-export function runProgress(chunks: ChunkRecord[], elapsedSeconds: number, initialCompletedSeconds = 0) {
+type ProgressGroup = Pick<ChunkRecord,"status" | "durationSeconds"> & { count?:number }
+const count = (groups: ProgressGroup[]) => groups.reduce((sum, group) => sum + (group.count ?? 1),0)
+
+export function runProgress(chunks: ProgressGroup[], elapsedSeconds: number, initialCompletedSeconds = 0) {
   const completed = chunks.filter((chunk) => chunk.status === "completed")
   const totalSeconds = chunks.reduce((sum, chunk) => sum + chunk.durationSeconds, 0)
   const completedSeconds = completed.reduce((sum, chunk) => sum + chunk.durationSeconds, 0)
   const processed = completedSeconds - initialCompletedSeconds
   const remaining = Math.max(0, totalSeconds - completedSeconds)
   return {
-    completed: completed.length, total: chunks.length,
-    active: chunks.filter((chunk) => chunk.status === "active").length,
+    completed: count(completed), total: count(chunks),
+    active: count(chunks.filter((chunk) => chunk.status === "active")),
     fraction: totalSeconds ? completedSeconds / totalSeconds : 0,
     eta: !remaining && chunks.length ? 0 : processed > 0 && elapsedSeconds > 0 ? elapsedSeconds * remaining / processed : null,
   }

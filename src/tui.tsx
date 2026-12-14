@@ -74,7 +74,7 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
       const entry = controller.entries.get(id)
       const elapsed = entry ? ((entry.endedAt || clock()) - entry.startedAt) / 1000 : 0
       const run = entry?.run || library.requireRun(id)
-      const progress = runProgress(library.listChunks(id), elapsed, initialCompleted.get(id) || 0)
+      const progress = runProgress(library.progressGroups(id), elapsed, initialCompleted.get(id) || 0)
       const limit = run.settings.continuityChars > 0 ? 1 : Math.max(1, run.settings.chunkConcurrency)
       const eta = !entry?.busy ? "—" : entry.pausing ? "paused after current requests" : progress.eta === null ? "calculating…" : progress.eta === 0 ? "finishing…" : `~${durationLabel(progress.eta)} remaining (chunks)`
       return `${progressBar(progress.fraction)}  ${progress.completed}/${progress.total} chunks\nElapsed ${durationLabel(elapsed)} · Parallel ${entry?.busy ? progress.active : 0}/${limit}\nETA ${eta}`
@@ -293,10 +293,10 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
       prepareViewer(run.name, readFileSync(textPath, "utf8"), run, document, returnTo)
     }
 
-    const launchRun = (run: RunRecord, restart = false, showViewer = false) => {
+    const launchRun = (run: RunRecord, restart = false, showViewer = false, playlist = false) => {
       const id = run.id
-      initialCompleted.set(id, restart ? 0 : library.listChunks(id).filter((chunk) => chunk.status === "completed").reduce((sum, chunk) => sum + chunk.durationSeconds, 0))
-      void controller.start(run, restart).then((completed) => {
+      initialCompleted.set(id, restart ? 0 : library.progressGroups(id).filter((chunk) => chunk.status === "completed").reduce((sum, chunk) => sum + chunk.durationSeconds, 0))
+      void controller.start(run, restart, playlist ? "queued" : "interactive").then((completed) => {
         setNotification(`${completed.name} · ${completed.status}`)
         if (selectedRun()?.id === id) setSelectedRun(completed)
         if (showViewer && screen() === "active" && selectedRun()?.id === id && completed.status === "completed") openRunViewer(completed, "jobs")
@@ -308,7 +308,7 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
       let progressAt = -1
       const task = (async () => {
         try {
-          await requireCredentialFor(chosenSettings.provider)
+          if (chosenSettings.access !== "mods") await requireCredentialFor(chosenSettings.provider)
           if (shuttingDown()) return
           if (navigationVersion === requestedAt) { go("active"); progressAt = navigationVersion }
           const created = await createRunsFor(library, chosenInput, chosenName || undefined, chosenSettings, uniqueName)
@@ -316,10 +316,10 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
           for (const run of created) {
             if (stillHere) setSelectedRun(run)
             if (shuttingDown()) continue
-            launchRun(run, false, showViewer && created.length === 1)
+            launchRun(run, false, showViewer && created.length === 1, created.length > 1)
           }
           setSourcesVersion((value) => value + 1)
-          setNotification(`Started ${created.length} run${created.length === 1 ? "" : "s"}`)
+          setNotification(created.length > 1 ? `Queued ${created.length} runs · two at a time` : "Started 1 run")
         } catch (reason) {
           if (navigationVersion === progressAt || navigationVersion === requestedAt) showFailure(reason, failureReturn)
           else setNotification((reason as Error).message)
@@ -335,7 +335,7 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
       if (/^https?:\/\//i.test(location)) return fail("Quick Transcribe accepts a local media file. Use New transcription for URLs.")
       try { requireMediaFile(location) } catch (reason) { return fail(reason) }
       if (settings.provider === "youtube-transcript") return fail("Quick Transcribe requires an audio provider. Change the remembered provider in Settings.")
-      try { await requireCredentialFor(settings.provider) } catch (reason) { return fail(reason) }
+      try { if (settings.access !== "mods") await requireCredentialFor(settings.provider) } catch (reason) { return fail(reason) }
       input = location
       runName = suggestedRunName(location, settings)
       void startRuns(true, true, "quick-input")
@@ -347,7 +347,7 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
         prepareViewer("comparison", "Comparing with OpenAI gpt-5.6-luna…", null, null, returnTo)
         const firstText = readFileSync(first, "utf8"), secondText = readFileSync(second, "utf8")
         const expectedTitle = viewerTitle()
-        const result = await compareTranscripts(basename(first), firstText, basename(second), secondText)
+        const result = await compareTranscripts(basename(first), firstText, basename(second), secondText, settings.access)
         if (screen() === "compare-result" && viewerTitle() === expectedTitle) { setViewerRawText(result); setViewerText(result) }
         else setNotification("Transcript comparison finished. Open Compare to run another comparison.")
       } catch (reason) { showFailure(reason, viewerReturn) }
@@ -356,6 +356,7 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
     const settingRows = (): SelectOption[] => options([
       ["Transcription · Provider", settings.provider, "provider"], ["Model", settings.diarize && settings.provider === "openai" ? "gpt-4o-transcribe-diarize" : settings.model, "model"],
       ["Language", settings.language, "language"], ["Diarization", settings.diarize ? "on" : "off", "diarize"],
+      ["Provider access", settings.access === "mods" ? "Desktop Mods" : "Local API key", "access"],
       ["YouTube subtitle cleanup", settings.cleanup ? "on" : "off", "cleanup"], ["Prompt", settings.prompt || "none", "prompt"],
       ["Processing · Chunk seconds", String(settings.chunkSeconds), "chunkSeconds"], ["Chunk overlap", String(settings.chunkOverlapSeconds), "chunkOverlapSeconds"],
       ["Continuity characters", String(settings.continuityChars), "continuityChars"], ["Chunk concurrency", String(settings.chunkConcurrency), "chunkConcurrency"],
@@ -368,11 +369,18 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
       if (key === "appearance") { go("appearance"); return }
       if (key === "auth") { openAuth("settings"); return }
       if (key === "done") { try { saveSettings(settings); go(settingsReturn) } catch (reason) { fail(reason) }; return }
+      if (key === "access") {
+        settings.access = settings.access === "mods" ? "local" : "mods"
+        setSettingsVersion((value) => value + 1)
+        return
+      }
       if (key === "provider") { pickerReturn = screen() === "settings-group" ? "settings-group" : "settings"; go("new-provider"); return }
       if (key === "model") { pickerReturn = screen() === "settings-group" ? "settings-group" : "settings"; go("new-model"); return }
       if (["diarize", "cleanup", "keepAudio", "keepChunks"].includes(key)) {
+        if (key === "diarize" && !settings.diarize && settings.provider !== "openai" && settings.model !== "MAI-Transcribe-2")
+          return fail(new Error("For speaker labels, first select OpenAI or Microsoft MAI-Transcribe-2."))
         ;(settings as any)[key] = !(settings as any)[key]
-        if (key === "diarize" && settings.diarize && settings.provider !== "microsoft") { settings.provider = "openai"; settings.model = "gpt-4o-transcribe-diarize" }
+        if (key === "diarize" && settings.diarize && settings.provider === "openai") settings.model = "gpt-4o-transcribe-diarize"
         if (key === "diarize" && !settings.diarize && settings.provider === "openai") settings.model = "gpt-4o-transcribe"
         setSettingsVersion((value) => value + 1); return
       }
@@ -507,16 +515,18 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
     const openViewerEditor = async () => {
       const runId = viewerRunId()
       if (!runId) { setViewerNotice("This result is not attached to an editable run."); return }
-      const path = join(library.requireRun(runId).artifactDir, "transcript.txt")
+      let release: (() => void) | undefined
       const editor = process.env.VISUAL || process.env.EDITOR || Bun.which("nvim") || Bun.which("vim") || Bun.which("vi")
       if (!editor) { setViewerNotice("Set $EDITOR or $VISUAL to open transcripts."); return }
       const command = typeof editor === "string" ? editor.trim().split(/\s+/).filter(Boolean) : [String(editor)]
       renderer.suspend()
       try {
+        release = library.claim(runId)
+        const path = join(library.writableRun(runId).artifactDir,"transcript.txt")
         const exitCode = await Bun.spawn([...command, path], { stdin: "inherit", stdout: "inherit", stderr: "inherit" }).exited
         setViewerNotice(exitCode === 0 ? "Editor closed." : `Editor exited with status ${exitCode}.`)
       } catch (reason) { setViewerNotice(`Could not open editor: ${(reason as Error).message}`) }
-      finally { renderer.resume() }
+      finally { release?.(); renderer.resume() }
     }
 
     const Viewer = () => {
@@ -620,7 +630,7 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
         <Show when={dimensions().width >= 100}><box width={22} flexShrink={0} border borderColor={focus() === "nav" ? blue : theme.border} padding={1} flexDirection="column" onMouseDown={() => setFocus("nav")}><text fg={muted}>WORKSPACE</text><ChoiceList onActivate={() => setFocus("nav")} {...selectStyle} focused={focus() === "nav" && !palette() && !confirmation() && !shuttingDown()} options={navigation().map((item) => ({ ...item, name: `${glyph(actionIcon(item.value, item.name))}  ${item.value === "new" ? "New run" : item.name}` }))} selectedIndex={Math.max(0, navigation().findIndex((item) => item.value === section()))} flexGrow={1} onSelect={(_, option) => option && navigate(String(option.value))}/><text fg={muted}>F6 switch pane</text><text fg={muted}>Ctrl-P actions</text></box></Show>
         <box flexGrow={1} minWidth={1} flexDirection="column">
       <Show when={screen() === "home"}><Menu title="Home" subtitle="Quick actions and recent runs" items={options([
-        ["Quick Transcribe", `Choose a local file and start with ${settings.provider}/${settings.diarize && settings.provider === "openai" ? "gpt-4o-transcribe-diarize" : settings.model}`, "quick"],
+        ["Quick Transcribe", `Choose a local file and start with ${settings.provider}/${settings.diarize && settings.provider === "openai" ? "gpt-4o-transcribe-diarize" : settings.model} · ${settings.access || "local"}`, "quick"],
         ["New transcription", "Name the run and review settings before starting", "new"], ["Library", "Browse sources and named runs", "library"],
         ["Authentication", "Manage API keys in the system wallet", "auth"], ["Compare transcripts", "Choose two library runs or text files", "compare"], ["Settings", "Remember provider, model, and job defaults", "settings"],
         ["Jobs", `${busyJobs().length} active runs`, "jobs"], ["Help", "Commands and keyboard shortcuts", "help"], ["Quit", "Return to the shell", "quit"],
@@ -646,7 +656,7 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
       ])} select={(option) => { settings.provider = option.value as Provider; settings.diarize = false; settings.model = modelsFor(settings.provider).find((model) => model.default)?.id || "youtube"; setSettingsVersion((value) => value + 1); go(pickerReturn) }}/></Show>
       <Show when={screen() === "new-model"}><Menu title="model" items={settings.provider === "youtube-transcript" ? options([["YouTube subtitles", "Use the best available English subtitles", "youtube"]]) : modelsFor(settings.provider).map((model) => ({ name: model.label, description: `${model.id}${model.diarization ? " · speaker labels" : ""}`, value: model.id }))} select={(option) => { settings.model = String(option.value); settings.diarize = settings.model === "gpt-4o-transcribe-diarize"; setSettingsVersion((value) => value + 1); go(pickerReturn) }}/></Show>
       <Show when={screen() === "review"}><Menu title="New transcription · setup" subtitle="Choose a file and adjust the settings below. Changes stay in this draft." items={(settingsVersion(), options([
-        ["Start transcription", input ? `${settings.provider} / ${settings.model}` : "Choose a file first", "start"],
+        ["Start transcription", input ? `${settings.provider} / ${settings.model} · ${settings.access === "mods" ? "Desktop Mods" : "local"}` : "Choose a file first", "start"],
         ["Change file", input || "No file selected", "file"], ["Name", runName || "Suggested after choosing a file", "name"],
         ["Change provider", settings.provider, "provider"], ["Change model", settings.model, "model"],
         ["Language", settings.language, "language"], ["Diarization", settings.diarize ? "On · speaker labels" : "Off", "diarize"],
@@ -744,10 +754,11 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
           const name = String(submitted).trim()
           if (!name || name === "." || name === ".." || /[\\/]/.test(name)) throw new Error("Enter a filename without folders.")
           const target = join(exportFolder, name), run = selectedRun()!, format = exportFormat
+          const replace = existsSync(target)
           const save = () => {
-            try { const destination = library.exportRun(run.id, format, target); go("run"); setRunNotice(`Exported to ${destination}`); setNotification(`Exported to ${destination}`) } catch (reason) { fail(reason) }
+            try { const destination = library.exportRun(run.id, format, target, replace); go("run"); setRunNotice(`Exported to ${destination}`); setNotification(`Exported to ${destination}`) } catch (reason) { fail(reason) }
           }
-          if (existsSync(target)) setConfirmation({ title: "Replace existing file?", description: target, action: save })
+          if (replace) setConfirmation({ title: "Replace existing file?", description: target, action: save })
           else save()
         } catch (reason) { fail(reason) }
       }}/><ErrorLine/></box></Show>
@@ -764,7 +775,7 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
         else editSetting(option.value as "appearance" | "auth" | "done")
       }}/></Show>
       <Show when={screen() === "settings-group"}><Menu title={`Settings · ${settingsGroup()}`} subtitle="Change defaults, then Save and return in Settings" items={(settingsVersion(), settingRows().filter((item) => {
-        const groups: Record<string, string[]> = { transcription: ["provider", "model", "language", "diarize", "prompt"], processing: ["chunkSeconds", "chunkOverlapSeconds", "continuityChars", "chunkConcurrency", "maxUploadMb", "maxRetries", "initialRetrySeconds"], output: ["cleanup", "keepAudio", "keepChunks"] }
+        const groups: Record<string, string[]> = { transcription: ["provider", "access", "model", "language", "diarize", "prompt"], processing: ["chunkSeconds", "chunkOverlapSeconds", "continuityChars", "chunkConcurrency", "maxUploadMb", "maxRetries", "initialRetrySeconds"], output: ["cleanup", "keepAudio", "keepChunks"] }
         return groups[settingsGroup()]!.includes(String(item.value))
       }))} select={(option) => editSetting(option.value as keyof Settings)}/></Show>
       <Show when={screen() === "setting-input"}><box flexDirection="column" padding={1}><Header title={editingKey ? `edit ${String(editingKey)}` : message()} subtitle={message() === "delete" ? `Type exactly: ${selectedRun()?.name}` : "Enter a value and press Enter"}/><input focused={contentFocused()} value={editingKey ? String((settings as any)[editingKey] ?? "") : ""} onSubmit={(submitted) => {

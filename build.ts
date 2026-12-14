@@ -7,6 +7,7 @@ const result = await Bun.build({
   sourcemap: "linked",
   plugins: [solidPlugin],
   external: [
+    "@opentui/core-linux-x64",
     "@opentui/core-linux-x64-musl",
     "@opentui/core-linux-arm64",
     "@opentui/core-linux-arm64-musl",
@@ -14,9 +15,9 @@ const result = await Bun.build({
     "@opentui/core-darwin-arm64",
     "@opentui/core-win32-x64",
     "@opentui/core-win32-arm64",
-  ],
+  ].filter(name => name !== `@opentui/core-${process.platform}-${process.arch}`),
   compile: {
-    outfile: "./dist/transcribe",
+    outfile: process.platform === "win32" ? "./dist/transcribe.exe" : "./dist/transcribe",
   },
 })
 

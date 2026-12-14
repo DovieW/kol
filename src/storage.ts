@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite"
 import { createHash, randomUUID } from "node:crypto"
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { constants, lstatSync, mkdtempSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 import { normalizeSettings, stateRoot } from "./config"
 import { expandUserPath } from "./paths"
@@ -12,8 +12,8 @@ function legacyId(prefix: string, value: string): string { return `${prefix}_${c
 
 export function atomicJson(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-  const temporary = `${path}.tmp-${process.pid}`
-  writeFileSync(temporary, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 })
+  const temporary = `${path}.tmp-${randomUUID()}`
+  writeFileSync(temporary, JSON.stringify(value, null, 2) + "\n", { mode: 0o600, flag: "wx" })
   chmodSync(temporary, 0o600)
   renameSync(temporary, path)
 }
@@ -23,24 +23,84 @@ export class Library {
   readonly db: Database
 
   constructor(root = stateRoot()) {
-    this.root = root
-    mkdirSync(root, { recursive: true, mode: 0o700 })
-    if ((statSync(root).mode & 0o777) !== 0o700) chmodSync(root, 0o700)
-    const databasePath = join(root, "library.sqlite3")
+    this.root = resolve(root)
+    mkdirSync(this.root, { recursive: true, mode: 0o700 })
+    const folder = lstatSync(this.root)
+    if (!folder.isDirectory() || process.platform !== "win32" && (folder.mode & 0o077))
+      throw new Error("The library needs a private directory (mode 700) that is not a link. Check TRANSCRIBE_STATE_DIR.")
+    const databasePath = join(this.root, "library.sqlite3")
+    for (const suffix of ["","-shm","-wal","-journal"]) {
+      const file = lstatSync(databasePath + suffix, {throwIfNoEntry:false})
+      if (file && (!file.isFile() || file.nlink !== 1)) throw new Error("The library database must not be a link.")
+    }
     this.db = new Database(databasePath, { create: true })
     if ((statSync(databasePath).mode & 0o777) !== 0o600) chmodSync(databasePath, 0o600)
-    this.db.run("PRAGMA journal_mode = WAL")
     this.db.run("PRAGMA busy_timeout = 5000")
+    this.db.run("PRAGMA journal_mode = WAL")
     this.db.run("PRAGMA foreign_keys = ON")
     this.migrateSchema()
+    this.db.run("CREATE TABLE IF NOT EXISTS legacy_imports(id TEXT PRIMARY KEY)")
+    this.db.run("CREATE TABLE IF NOT EXISTS run_owners(run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, pid INTEGER NOT NULL, token TEXT NOT NULL)")
+    this.restoreInterrupted()
   }
 
   close(): void { this.db.close() }
 
+  private artifactPath(sourceId: string, runId?: string): string {
+    if (!/^src_[a-f0-9-]+$/.test(sourceId) || (runId !== undefined && !/^run_[a-f0-9-]+$/.test(runId)))
+      throw new Error("Invalid run identifiers.")
+    const parts = ["sources",sourceId]
+    if (runId) parts.push("runs",runId)
+    let folder = this.root
+    for (const part of parts) {
+      folder = join(folder,part)
+      const entry = lstatSync(folder, {throwIfNoEntry:false})
+      if (entry && !entry.isDirectory()) throw new Error("Library folders must be directories, not links.")
+    }
+    return folder
+  }
+
+  private restoreInterrupted(): void {
+    const stale = this.db.query("SELECT id FROM runs WHERE status IN ('preparing','transcribing','pausing')").all() as {id:string}[]
+    if (!stale.length) return
+    this.db.transaction(() => {
+      for (const {id} of stale) {
+        if (this.isOwned(id)) continue
+        // No scheduled retry: an upload may have completed remotely after
+        // this process exited. Retain the exact last committed checkpoints.
+        const message = "Interrupted. Review before resuming; an unfinished request may have been billed."
+        this.db.run("UPDATE runs SET status='paused', error=?, updated_at=? WHERE id=? AND status IN ('preparing','transcribing','pausing')", [message,now(),id])
+        this.db.run("UPDATE chunks SET status='failed', error=? WHERE run_id=? AND status='active'", [message,id])
+        this.db.run("DELETE FROM run_owners WHERE run_id=?", [id])
+      }
+    }).immediate()
+  }
+
+  // A terminal and the desktop can be open together. Never hold a write
+  // transaction across a network call, or expire a lease just because a
+  // laptop slept. Only reclaim an owner whose process is known to be gone.
+  isOwned(id: string): boolean {
+    const owner = this.db.query("SELECT pid FROM run_owners WHERE run_id = ?").get(id) as {pid:number} | null
+    if (!owner) return false
+    try { process.kill(owner.pid, 0); return true }
+    catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH" }
+  }
+
+  claim(id: string): () => void {
+    const token = randomUUID()
+    this.db.transaction(() => {
+      if (this.isOwned(id)) throw new Error("This run is already active in another window or terminal.")
+      this.db.run("INSERT OR REPLACE INTO run_owners(run_id,pid,token) VALUES(?,?,?)", [id, process.pid, token])
+    }).immediate()
+    return () => { this.db.run("DELETE FROM run_owners WHERE run_id=? AND token=?", [id, token]) }
+  }
+
   private migrateSchema(): void {
     this.db.run(`CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)`)
     const version = Number((this.db.query("SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations").get() as {version: number}).version)
+    if (version > 1) throw new Error("The file library was written by a newer Kol version. Upgrade before opening it.")
     if (version < 1) this.db.transaction(() => {
+      if (this.db.query("SELECT 1 FROM schema_migrations WHERE version=1").get()) return
       this.db.run(`CREATE TABLE sources(
         id TEXT PRIMARY KEY, kind TEXT NOT NULL, locator TEXT NOT NULL, title TEXT NOT NULL,
         fingerprint TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -69,11 +129,11 @@ export class Library {
         PRIMARY KEY(playlist_id, position)
       )`)
       this.db.run("INSERT INTO schema_migrations(version, applied_at) VALUES(1, ?)", [now()])
-    })()
+    }).immediate()
   }
 
   sourceById(reference: string): SourceRecord | null {
-    const rows = this.db.query("SELECT * FROM sources WHERE id = ? OR id LIKE ? ORDER BY id LIMIT 2").all(reference, `${reference}%`) as any[]
+    const rows = this.db.query("SELECT * FROM sources WHERE instr(id, ?) = 1 ORDER BY id LIMIT 2").all(reference || null) as any[]
     if (rows.length > 1) throw new Error(`Ambiguous source reference: ${reference}`)
     return rows[0] ? this.mapSource(rows[0]) : null
   }
@@ -82,17 +142,16 @@ export class Library {
     const canonical = kind === "local" ? resolve(locator) : locator
     const existing = this.db.query("SELECT * FROM sources WHERE kind = ? AND locator = ?").get(kind, canonical) as any
     if (existing) {
-      const changedMedia = Boolean(fingerprint && existing.fingerprint && fingerprint !== existing.fingerprint)
+      const changedMedia = Boolean(fingerprint && fingerprint !== existing.fingerprint)
       if ((title && title !== existing.title) || changedMedia) this.db.run("UPDATE sources SET title = ?, fingerprint = ?, updated_at = ? WHERE id = ?", [title || existing.title, fingerprint ?? existing.fingerprint, now(), existing.id])
-      if (changedMedia) rmSync(join(this.root, "sources", existing.id, "cache"), { recursive: true, force: true })
       const source = this.sourceById(existing.id)!
-      atomicJson(join(this.root, "sources", source.id, "source.json"), { schemaVersion: 1, ...source })
+      atomicJson(join(this.artifactPath(source.id), "source.json"), { schemaVersion: 1, ...source })
       return source
     }
     const timestamp = now()
     const source: SourceRecord = { id: id("src"), kind, locator: canonical, title: title || basename(canonical), fingerprint: fingerprint ?? null, createdAt: timestamp, updatedAt: timestamp }
     this.db.run("INSERT INTO sources VALUES(?, ?, ?, ?, ?, ?, ?)", [source.id, source.kind, source.locator, source.title, source.fingerprint, timestamp, timestamp])
-    const directory = join(this.root, "sources", source.id)
+    const directory = this.artifactPath(source.id)
     mkdirSync(directory, { recursive: true, mode: 0o700 })
     atomicJson(join(directory, "source.json"), { schemaVersion: 1, ...source })
     return source
@@ -129,7 +188,7 @@ export class Library {
   }
 
   runByReference(reference: string): RunRecord | null {
-    let rows = this.db.query("SELECT * FROM runs WHERE id = ? OR id LIKE ? ORDER BY id LIMIT 3").all(reference, `${reference}%`) as any[]
+    let rows = this.db.query("SELECT * FROM runs WHERE instr(id, ?) = 1 ORDER BY id LIMIT 3").all(reference || null) as any[]
     if (!rows.length) rows = this.db.query("SELECT * FROM runs WHERE name = ? ORDER BY updated_at DESC LIMIT 3").all(reference) as any[]
     if (rows.length > 1) throw new Error(`Ambiguous run reference: ${reference}; use a UUID prefix.`)
     return rows[0] ? this.mapRun(rows[0]) : null
@@ -140,7 +199,7 @@ export class Library {
     if (!cleanName) throw new Error("Run name cannot be blank.")
     if (this.db.query("SELECT 1 FROM runs WHERE source_id = ? AND name = ?").get(source.id, cleanName)) throw new Error(`A run named "${cleanName}" already exists for this source. Choose a different name or restart the existing run.`)
     const runId = id("run")
-    const artifactDir = join(this.root, "sources", source.id, "runs", runId)
+    const artifactDir = this.artifactPath(source.id,runId)
     mkdirSync(artifactDir, { recursive: true, mode: 0o700 })
     const timestamp = now()
     this.db.run(`INSERT INTO runs(id, source_id, name, status, provider, model, settings_json, artifact_dir, error, created_at, updated_at, completed_at)
@@ -151,8 +210,7 @@ export class Library {
   }
 
   updateRun(id: string, values: { status?: RunStatus, error?: string | null, name?: string, completedAt?: string | null }): RunRecord {
-    const run = this.runByReference(id)
-    if (!run) throw new Error(`Run not found: ${id}`)
+    const run = this.writableRun(id)
     if (values.name !== undefined) {
       const name = values.name.trim()
       if (!name) throw new Error("Run name cannot be blank.")
@@ -173,6 +231,17 @@ export class Library {
 
   deleteRun(reference: string): void {
     const run = this.requireRun(reference)
+    const release = this.claim(run.id)
+    try { this.removeRun(run) } finally { release() }
+  }
+
+  private removeRun(run: RunRecord) {
+    if (run.artifactDir !== this.artifactPath(run.sourceId,run.id)) {
+      // Imported v1 directories may contain unrelated files, including original media.
+      this.db.run("INSERT OR IGNORE INTO legacy_imports VALUES(?)", [run.id])
+      this.db.run("DELETE FROM runs WHERE id = ?", [run.id])
+      return
+    }
     this.updateRun(run.id, { status: "deleting" })
     try { rmSync(run.artifactDir, { recursive: true, force: true }) }
     catch (error) {
@@ -191,6 +260,14 @@ export class Library {
       for (const chunk of chunks) this.db.run(`INSERT INTO chunks(run_id, position, start_seconds, duration_seconds, status, path, attempts)
         VALUES(?, ?, ?, ?, ?, ?, 0)`, [runId, chunk.position, chunk.startSeconds, chunk.durationSeconds, chunk.status, chunk.path])
     })()
+  }
+
+  // Status refreshes must not read transcript bodies, prompts or segment JSON.
+  progressGroups(runId: string) {
+    return this.db.query(`SELECT status, COUNT(*) AS count, SUM(duration_seconds) AS durationSeconds
+      FROM chunks WHERE run_id = ? GROUP BY status`).all(runId) as {
+        status:ChunkRecord["status"], count:number, durationSeconds:number
+      }[]
   }
 
   listChunks(runId: string): ChunkRecord[] {
@@ -212,22 +289,80 @@ export class Library {
   writeTranscript(run: RunRecord, document: TranscriptDocument): void {
     atomicJson(join(run.artifactDir, "transcript.json"), document)
     const target = join(run.artifactDir, "transcript.txt")
-    const temporary = `${target}.tmp-${process.pid}`
-    writeFileSync(temporary, document.text.trimEnd() + "\n", { mode: 0o600 })
+    const temporary = `${target}.tmp-${randomUUID()}`
+    writeFileSync(temporary, document.text.trimEnd() + "\n", { mode: 0o600, flag: "wx" })
     renameSync(temporary, target)
   }
 
-  exportRun(reference: string, format: "txt" | "json", output: string): string {
+  exportRun(reference: string, format: "txt" | "json", output: string, replace = false): string {
     const run = this.requireRun(reference)
     if (run.status !== "completed") throw new Error(`Run is ${run.status}, not completed.`)
-    const source = join(run.artifactDir, `transcript.${format}`)
+    let source = join(run.artifactDir, `transcript.${format}`)
+    if (format === "txt" && !existsSync(source)) source += ".completed"
     if (!existsSync(source)) throw new Error(`Artifact is missing: ${source}`)
     if (!output.trim()) throw new Error("Enter an export file path.")
     const destination = resolve(expandUserPath(output.trim()))
-    if (existsSync(destination) && statSync(destination).isDirectory()) throw new Error("Choose a file path for export, not a directory.")
-    mkdirSync(dirname(destination), { recursive: true })
-    copyFileSync(source, destination)
+    const entry = lstatSync(destination, {throwIfNoEntry:false})
+    if (entry && !entry.isFile()) throw new Error("Choose a file path for export, not a directory or link.")
+    if (entry && !replace) throw new Error("Export already exists. Choose a new name or confirm replacement with --replace.")
+    mkdirSync(dirname(destination), { recursive: true, mode:0o700 })
+    // Stage a confirmed replacement next to the destination. A failed copy
+    // must not truncate a previous export, even on a full volume.
+    if (replace && entry) {
+      const staging = join(dirname(destination), ".kol-export-" + randomUUID())
+      copyFileSync(source, staging, constants.COPYFILE_EXCL)
+      try { renameSync(staging, destination) }
+      catch (error) { rmSync(staging, {force:true}); throw error }
+    } else copyFileSync(source, destination, constants.COPYFILE_EXCL)
     return destination
+  }
+
+  // v1 and early v2 could refer to an arbitrary media directory. Never
+  // overwrite its manifests, delete its chunks, or edit the original text.
+  // Transfer only explicitly recognized transcripts into a private directory.
+  writableRun(reference: string): RunRecord {
+    const run = this.requireRun(reference)
+    const dir = this.artifactPath(run.sourceId,run.id)
+    const parent = dirname(dir)
+    if (dir === run.artifactDir) {
+      for (const sub of ["prepared","chunks","subtitles"]) {
+        const entry = lstatSync(join(dir,sub),{throwIfNoEntry:false})
+        if (entry && !entry.isDirectory()) throw new Error("Linked media directories are not supported.")
+      }
+      return run
+    }
+    mkdirSync(parent, { recursive: true, mode: 0o700 })
+    const temp = mkdtempSync(join(parent,".import-"))
+    try {
+      for (const format of ["txt","json"]) {
+        const name = "transcript." + format
+        const file = [name,name + ".completed"].map(n => join(run.artifactDir,n))
+          .find(path => lstatSync(path,{throwIfNoEntry:false})?.isFile())
+        if (!file) continue
+        const target = join(temp,name)
+        copyFileSync(file,target,constants.COPYFILE_EXCL)
+        chmodSync(target,0o600)
+      }
+      if (run.status === "completed" && !existsSync(join(temp,"transcript.txt")))
+        throw new Error("The imported transcript is missing or is a symbolic link.")
+      const owned = {...run,artifactDir:dir}
+      this.writeRunManifest({...owned,artifactDir:temp})
+      this.db.transaction(() => {
+        this.db.run("UPDATE runs SET artifact_dir=? WHERE id=?", [dir,run.id])
+        this.db.run("INSERT OR IGNORE INTO legacy_imports VALUES(?)", [run.id])
+        renameSync(temp,dir)
+      }).immediate()
+      return owned
+    } finally { rmSync(temp,{recursive:true,force:true}) }
+  }
+
+  // Don't walk every run, media file and manifest each time a terminal opens.
+  // An explicit "migrate" still rescans if a second archive is copied later.
+  discoverLegacy(): void {
+    const marker = "default-search-v1"
+    if (this.db.query("SELECT 1 FROM legacy_imports WHERE id=?").get(marker)) return
+    this.migrateLegacy()
+    this.db.run("INSERT OR IGNORE INTO legacy_imports VALUES(?)",[marker])
   }
 
   migrateLegacy(paths: string[] = []): { sources: number, runs: number } {
@@ -241,39 +376,46 @@ export class Library {
         for (const entry of readdirSync(directory, { withFileTypes: true })) {
           const path = join(directory, entry.name)
           if (entry.isDirectory()) walk(path, depth + 1)
-          else if (entry.name === "run.json") runFiles.push(path)
+          else if (entry.isFile() && entry.name === "run.json") runFiles.push(path)
         }
       }
-      if (statSync(root).isDirectory()) walk(root, 0)
+      if (lstatSync(root).isDirectory()) walk(root, 0)
       for (const runFile of runFiles) {
         let raw: any
         try { raw = JSON.parse(readFileSync(runFile, "utf8")) } catch { continue }
-        if (!raw.source || !raw.provider) continue
+        if (typeof raw?.source !== "string" || !raw.source || !raw.provider) continue
+        const directory = dirname(runFile)
+        const runId = legacyId("run", directory)
+        if (this.runByReference(runId) || this.db.query("SELECT 1 FROM legacy_imports WHERE id=?").get(runId)) continue
         const locator = String(raw.source)
         const kind: SourceKind = /^https?:\/\//.test(locator) ? "youtube" : "local"
         const sourceId = legacyId("src", `${kind}:${kind === "local" ? resolve(locator) : locator}`)
-        let source = this.sourceById(sourceId)
+        const match =  this.db.query("SELECT id FROM sources WHERE kind=? AND locator=?")
+          .get(kind,kind === "local" ? resolve(locator) : locator) as {id:string} | null
+        let source = this.sourceById(match?.id ?? sourceId)
         if (!source) {
           const timestamp = now()
           source = { id: sourceId, kind, locator: kind === "local" ? resolve(locator) : locator, title: basename(locator), fingerprint: null, createdAt: timestamp, updatedAt: timestamp }
           this.db.run("INSERT OR IGNORE INTO sources VALUES(?, ?, ?, ?, NULL, ?, ?)", [source.id, source.kind, source.locator, source.title, timestamp, timestamp])
-          atomicJson(join(this.root, "sources", source.id, "source.json"), { schemaVersion: 1, ...source })
+          atomicJson(join(this.artifactPath(source.id), "source.json"), { schemaVersion: 1, ...source })
           sourceCount++
         }
-        const directory = dirname(runFile)
-        const runId = legacyId("run", directory)
-        if (this.runByReference(runId)) continue
         const settings = normalizeSettings(raw)
-        const name = basename(directory)
+        const base = basename(directory)
+        let name = base
+        for (let n = 2; this.db.query("SELECT 1 FROM runs WHERE source_id=? AND name=?").get(source.id,name); n++)
+          name = base + " (" + n + ")"
         const completed = existsSync(join(directory, "transcript.txt.completed")) || existsSync(join(directory, "transcript.txt"))
         const timestamp = statSync(runFile).mtime.toISOString()
         this.db.run(`INSERT INTO runs VALUES(?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`, [
           runId, source.id, name, completed ? "completed" : "paused", settings.provider, settings.model,
           JSON.stringify(settings), directory, timestamp, timestamp, completed ? timestamp : null,
         ])
-        const backup = join(directory, "run.legacy-v1.json")
-        if (!existsSync(backup)) copyFileSync(runFile, backup)
-        this.writeRunManifest(this.requireRun(runId))
+        try { this.writableRun(runId) }
+        catch (error) {
+          this.db.run("DELETE FROM runs WHERE id=? AND artifact_dir=?", [runId,directory])
+          throw error
+        }
         runCount++
       }
     }

@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
 import { HELP, VERSION, runCli } from "./cli"
 import { Library } from "./storage"
-import { runTui } from "./tui"
 
 process.umask(0o077)
 
@@ -15,16 +14,20 @@ if (["help", "--help", "-h"].includes(argv[0] || "")) {
   process.exit(0)
 }
 
-const library = new Library()
+let library: Library | undefined
 try {
-  library.migrateLegacy()
-  if (!argv.length) {
+  library = new Library()
+  if (argv[0] !== "migrate") library.discoverLegacy()
+  if (argv[0] === "--native-bridge" && !process.stdin.isTTY) {
+    const { serveWorkbench } = await import("./workbench")
+    await serveWorkbench(library)
+  } else if (!argv.length) {
     if (!process.stdin.isTTY || !process.stdout.isTTY) { console.error(HELP); process.exitCode = 2 }
-    else await runTui(library)
+    else await (await import("./tui")).runTui(library)
   } else process.exitCode = await runCli(argv, library)
 } catch (error) {
   console.error(`transcribe: ${(error as Error).message}`)
   process.exitCode = 1
 } finally {
-  library.close()
+  library?.close()
 }

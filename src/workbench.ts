@@ -1,0 +1,247 @@
+import { createInterface } from "node:readline"
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
+import { basename, join, resolve } from "node:path"
+import { createHash, randomUUID } from "node:crypto"
+import { loadSettings, normalizeSettings, saveSettings } from "./config"
+import { JobRunner } from "./job"
+import { JobController, type Runner } from "./jobs"
+import { MODELS, validateSettings } from "./models"
+import { runProgress } from "./progress"
+import { modsStatus, providerAccess } from "./mods"
+import { compareTranscripts } from "./providers"
+import { createRuns, nextAvailableRunName } from "./service"
+import type { Library } from "./storage"
+import type { RunRecord, Settings } from "./types"
+
+type Args = Record<string, unknown>
+type Event = { active: number, notice?:string, jobs: ReturnType<Workbench["jobs"]> }
+const maxView = 4 * 1024 * 1024
+const text = (value: unknown) => typeof value === "string" ? value : ""
+function confirmed(args: Args) {
+  if (args.confirmed !== true) throw new Error("Confirm the operation before proceeding.")
+}
+function settingsFor(args: Args) {
+  if (!args.settings || typeof args.settings !== "object") throw new Error("Choose transcription settings first.")
+  const input = args.settings as Settings
+  const settings = normalizeSettings({ ...input })
+  if (settings.provider !== input.provider || settings.model !== input.model)
+    throw new Error("Select the matching provider and diarization model.")
+  const errors = validateSettings(settings)
+  if (errors.length) throw new Error(errors.join(" "))
+  return settings
+}
+function transcript(file: string) {
+  const stat = statSync(file)
+  if (!stat.isFile() || stat.size > maxView) throw new Error("Choose a text file up to 4 MiB, or export the full result.")
+  const content = readFileSync(file,"utf8")
+  if (content.includes("\0")) throw new Error("Choose a plain-text transcript.")
+  return {content, revision:createHash("sha256").update(content).digest("hex")}
+}
+function savedFile(run: RunRecord) {
+  const file = join(run.artifactDir,"transcript.txt")
+  return existsSync(file) ? file : file + ".completed"
+}
+function summary(run: RunRecord) {
+  const { id, name, sourceId, provider, model, status, updatedAt } = run
+  return { id, name, sourceId, provider, model, status, updatedAt }
+}
+
+// The native tray owns the pipe. Jobs survive a closed GUI; losing the tray
+// stops scheduling new uploads and waits for in-flight requests to checkpoint.
+export class Workbench {
+  private controller: JobController
+  private changeQueued = false
+  private notice?:string
+  private baseline = new Map<string, number>()
+  private closing = false
+
+  constructor(private library: Library, private emit: (event: Event) => void,
+    factory: (notify: ConstructorParameters<typeof JobRunner>[1]) => Runner =
+      notify => new JobRunner(library,notify,{handleSignals:false})) {
+    this.controller = new JobController(factory, () => this.changed())
+  }
+  get active() { return this.controller.active.length }
+  jobs() {
+    return this.controller.active.map(entry => {
+      const base = {id:entry.run.id,name:entry.run.name,message:entry.event.message,pausing:entry.pausing}
+      if (!entry.runner) return {...base,fraction:0}
+      const chunks = this.library.progressGroups(entry.run.id)
+      const progress = runProgress(chunks,(Date.now()-entry.startedAt)/1000,this.baseline.get(entry.run.id))
+      return {...base,...progress}
+    })
+  }
+  private changed() {
+    // Collapse a playlist's synchronous starts into one IPC snapshot.
+    if (this.changeQueued) return
+    this.changeQueued = true
+    queueMicrotask(() => {
+      this.changeQueued = false
+      this.emit({ active:this.active, jobs:this.jobs(), notice:this.notice })
+      this.notice = undefined
+    })
+  }
+  private ensureIdle(run: RunRecord) {
+    if (this.controller.isActive(run.id) || this.library.isOwned(run.id))
+      throw new Error("This run is already active.")
+  }
+  private schedule(runs: RunRecord[], restart=false) {
+    if (this.closing) throw new Error("Kol is closing.")
+    for (const run of runs) this.ensureIdle(run)
+    for (const run of runs) {
+      this.baseline.set(run.id,restart || run.status === "draft" ? 0 : this.library.progressGroups(run.id)
+        .filter(c=>c.status === "completed").reduce((sum,c)=>sum+c.durationSeconds,0))
+      const task = this.controller.start(run,restart)
+      void task.catch(() => {
+        // This also covers failures before JobRunner could take ownership.
+        this.notice = "A file job could not finish. Check its details before resuming."
+        this.changed()
+      }).finally(()=>{
+        if (this.controller.entries.get(run.id)?.settled !== task) return
+        this.baseline.delete(run.id)
+        this.controller.entries.delete(run.id)
+      })
+    }
+    return runs.map(summary)
+  }
+  private listing(args: Args) {
+    const search = text(args.search).toLowerCase()
+    const sourceId = text(args.sourceId)
+    const sources = this.library.listSources()
+    const runs = sourceId ? this.library.listRunsForSource(sourceId) : this.library.listRuns()
+    const titles = new Map(sources.map(s=>[s.id,s.title]))
+    const matching = runs.filter(run=>!search ||
+      [run.name,run.model,run.provider,titles.get(run.sourceId)].some(value=>value?.toLowerCase().includes(search)))
+    const start = Math.max(0,Number(args.offset) || 0)
+    return {
+      jobs:this.jobs(), count:matching.length, runs:matching.slice(start,start+50).map(summary),
+      sources:sources.map(({id,title,kind})=>({id,title,kind})),
+    }
+  }
+  async dispatch(action: string, args: Args) {
+    if (this.closing) throw new Error("Kol is closing.")
+    const id = text(args.id)
+    const name = text(args.name).trim()
+    switch (action) {
+      case "shutdown": await this.close(); return true
+      case "init": return { settings:loadSettings(), models:MODELS, ...this.listing(args) }
+      case "list": return this.listing(args)
+      case "completed": return this.library.listRuns().filter(r => r.status === "completed").map(summary)
+      case "settings": {
+        const settings = settingsFor(args)
+        saveSettings(settings)
+        return settings
+      }
+      case "create": {
+        const input = text(args.input).trim()
+        if (!input) throw new Error("Choose audio, video or a YouTube URL.")
+        if (args.start) confirmed(args)
+        const settings = settingsFor(args)
+        if (settings.provider === "youtube-transcript" && !/^https?:\/\//i.test(input))
+          throw new Error("Subtitle extraction requires a YouTube URL.")
+        const runs = await createRuns(this.library,input,name,settings,true)
+        return args.start ? this.schedule(runs) : runs.map(summary)
+      }
+      case "pause":
+        this.controller.pause(id)
+        this.changed()
+        return true
+      case "pauseAll":
+        this.controller.pauseAll()
+        this.changed()
+        return true
+      case "providers": return modsStatus()
+      case "compare": {
+        confirmed(args)
+        const file = (ref: string, path: string) => {
+          if (!ref && path && /\.txt$/i.test(path)) return resolve(path)
+          const run = this.library.requireRun(ref)
+          if (run.status !== "completed") throw new Error("Only completed runs can be compared.")
+          return savedFile(run)
+        }
+        const a = file(text(args.left),text(args.firstPath))
+        const b = file(text(args.right),text(args.secondPath))
+        if (a === b) throw new Error("Choose two different transcripts.")
+        return compareTranscripts(basename(a),transcript(a).content,basename(b),transcript(b).content,providerAccess(args.access))
+      }
+    }
+    if (!id) throw new Error("Choose a run.")
+    const run = this.library.requireRun(id)
+    switch (action) {
+      case "detail": {
+        const source = this.library.requireSource(run.sourceId)
+        const chunks = this.library.progressGroups(id)
+        const progress = runProgress(chunks,0)
+        const file = savedFile(run)
+        const readable = run.status === "completed" && existsSync(file)
+        const tooLarge = readable && statSync(file).size > maxView
+        return { run, source, progress, tooLarge, locked:this.library.isOwned(id),
+          ...(readable && !tooLarge ? transcript(file) : {}) }
+      }
+      case "start":
+      case "restart":
+        confirmed(args)
+        return this.schedule([run],action === "restart")
+      case "duplicate": {
+        const desired = name || run.name + " copy"
+        const unique = nextAvailableRunName(desired, this.library.listRuns(run.sourceId).map(r=>r.name))
+        return summary(this.library.duplicateRun(id,unique))
+      }
+      case "export":
+        confirmed(args)
+        if (!["txt","json"].includes(text(args.format))) throw new Error("Unknown format.")
+        return this.library.exportRun(id,args.format === "json" ? "json" : "txt",text(args.output),args.replace === true)
+      case "rename":
+      case "edit": {
+        this.ensureIdle(run)
+        const release = this.library.claim(run.id)
+        try {
+          if (action === "rename") return summary(this.library.updateRun(run.id, {name}))
+          const file = savedFile(this.library.writableRun(id))
+          if (run.status !== "completed" || !text(args.content).trim()) throw new Error("Only completed transcripts can be edited.")
+          if (transcript(file).revision !== args.revision) throw new Error("This transcript changed elsewhere. Copy your changes, then reload.")
+          // Same behavior as the terminal editor: TXT is editable; JSON stays verbatim.
+          const tmp = file + ".tmp-" + randomUUID()
+          writeFileSync(tmp,text(args.content),{mode:0o600,flag:"wx"})
+          renameSync(tmp,file)
+          return true
+        } finally { release() }
+      }
+      case "delete":
+        confirmed(args)
+        this.ensureIdle(run)
+        this.library.deleteRun(run.id)
+        return true
+      default: throw new Error("Unknown workbench operation.")
+    }
+  }
+  async close() {
+    this.closing = true
+    await this.controller.shutdown()
+  }
+}
+
+export async function serveWorkbench(library: Library) {
+  let connected = true
+  const send = (packet: Record<string,unknown>) => {
+    if (!connected) return
+    const json = JSON.stringify(packet)
+    process.stdout.write((Buffer.byteLength(json) > 15 * 1024 * 1024
+      ? JSON.stringify({id:packet.id,ok:false,error:"Result too large. Export it instead."}) : json) + "\n")
+  }
+  process.stdout.on("error", () => { connected = false; process.stdin.destroy() })
+  const workbench = new Workbench(library,data=>send({event:"workbench", data}))
+  const tasks = new Set<Promise<void>>()
+  const lines = createInterface({input:process.stdin,terminal:false})
+  for await (const line of lines) {
+    if (line.length > 2 * 1024 * 1024) break
+    const {id,action,params} = JSON.parse(line)
+    if (!Number.isSafeInteger(id) || typeof action !== "string" || !params || typeof params !== "object") break
+    const task = workbench.dispatch(action,params).then(data=>send({id,ok:true,data}))
+      .catch((reason:unknown)=>send({id,ok:false,error:reason instanceof Error ? reason.message : "This operation failed."}))
+    tasks.add(task)
+    void task.finally(()=>tasks.delete(task))
+  }
+  connected = false
+  await workbench.close()
+  await Promise.allSettled(tasks)
+}

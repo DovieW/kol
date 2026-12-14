@@ -1,17 +1,114 @@
-import { afterEach, expect, spyOn, test } from "bun:test"
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test"
+import { existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { execFileSync } from "node:child_process"
 import * as processTools from "../src/process"
 import * as media from "../src/media"
+import * as providers from "../src/providers"
 import { JobRunner } from "../src/job"
 import { inspectInput, prepareAudio } from "../src/media"
-import { createRuns } from "../src/service"
+import { createRuns, suggestedRunName } from "../src/service"
 import { Library } from "../src/storage"
-import { normalizeSettings } from "../src/config"
+import { loadSettings, normalizeSettings } from "../src/config"
+import { runCli } from "../src/cli"
 
 const root = join("/tmp", `transcribe-media-${crypto.randomUUID()}`)
-mkdirSync(root, { recursive: true })
+beforeEach(() => { mkdirSync(root, { recursive: true }) })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+test("conflicting CLI options cannot substitute a different provider or overwrite defaults", async () => {
+  const saved = process.env.TRANSCRIBE_CONFIG_DIR
+  const config = join(root,"config")
+  process.env.TRANSCRIBE_CONFIG_DIR = config
+  const library = new Library(join(root,"work"))
+  try {
+    for (const flags of [
+      ["--provider","groq","--diarize"], ["--diarize","--provider","groq"],
+      ["--provider","groq","--cleanup"], ["--cleanup","--provider","groq"],
+      ["--provider","openai","--model","gpt-transcribe","--diarize"],
+    ]) {
+      await expect(runCli(["run",join(root,"unavailable.wav"),...flags],library)).rejects.toThrow(/diariz|cleanup/i)
+    }
+    expect(existsSync(config)).toBeFalse()
+    expect(library.listRuns()).toHaveLength(0)
+    const incompatible = normalizeSettings({provider:"groq",diarize:true})
+    expect(incompatible.provider).toBe("groq")
+    for (const [provider, model] of [["openai","gpt-4o-transcribe-diarize"], ["microsoft","MAI-Transcribe-2"]] as const) {
+      await expect(runCli(["run",join(root,"unavailable.wav"),"--diarize","--provider",provider],library))
+        .rejects.toThrow("Media file not found")
+      const settings = loadSettings()
+      expect(settings).toMatchObject({provider,model,diarize:true})
+      expect(suggestedRunName("source.wav",settings)).toBe(`source — ${model}`)
+    }
+  } finally {
+    library.close()
+    if (saved === undefined) delete process.env.TRANSCRIBE_CONFIG_DIR
+    else process.env.TRANSCRIBE_CONFIG_DIR = saved
+  }
+})
+
+test("pausing a playlist stops after the current item without reporting a nonexistent export", async () => {
+  const saved = process.env.TRANSCRIBE_CONFIG_DIR
+  process.env.TRANSCRIBE_CONFIG_DIR = join(root,"config")
+  const library = new Library(join(root,"work"))
+  const output = spyOn(console,"log").mockImplementation(() => {})
+  const status = spyOn(console,"error").mockImplementation(() => {})
+  const command = spyOn(processTools,"command").mockImplementation(async (args,options) => {
+    if (args.includes("--flat-playlist")) return JSON.stringify({id:"set",entries:[{id:"first"},{id:"second"}]})
+    if (!args.includes("--write-subs")) throw new Error("Unexpected media command")
+    process.emit("SIGINT","SIGINT")
+    expect(options?.signal?.aborted).toBe(true)
+    throw new Error("download paused")
+  })
+  try {
+    const code = await runCli(["run","https://example.invalid/list","--provider","youtube-transcript","--no-cleanup"],library)
+    expect(code).toBe(130)
+    expect(command).toHaveBeenCalledTimes(2)
+    expect(output).not.toHaveBeenCalled()
+    expect(status.mock.calls.at(-1)?.[0]).toContain("Resume with transcribe resume")
+    expect(library.listRuns().map(r=>r.status).sort()).toEqual(["draft","paused"])
+  } finally {
+    command.mockRestore(); output.mockRestore(); status.mockRestore(); library.close()
+    if (saved === undefined) delete process.env.TRANSCRIBE_CONFIG_DIR
+    else process.env.TRANSCRIBE_CONFIG_DIR = saved
+  }
+})
+
+test("subtitle attempts never reuse stale captions", async () => {
+  writeFileSync(join(root,"subtitle.en.vtt"),"old content")
+  const cmd = spyOn(processTools,"command").mockResolvedValue("")
+  try {
+    await expect(media.downloadYoutubeSubtitles("https://example.invalid/",root)).rejects.toThrow("No English")
+    cmd.mockImplementation(async args => {
+      writeFileSync(args[args.indexOf("-o")+1]+".en.vtt","WEBVTT\n\nnew content\n")
+      return ""
+    })
+    expect(await media.downloadYoutubeSubtitles("https://example.invalid/",root)).toBe("new content")
+  } finally { cmd.mockRestore() }
+})
+
+test.if(Boolean(Bun.which("ffmpeg") && Bun.which("ffprobe")))("real encoder, private audio retention, and restart without stale chunks", async () => {
+  const library = new Library(join(root,"state"))
+  const path = join(root,"generated.wav")
+  function generate(seconds:number) {
+    execFileSync("ffmpeg",["-nostdin","-y","-v","error","-f","lavfi","-i","sine=frequency=500:duration="+seconds,path])
+  }
+  const upload = spyOn(providers,"transcribeChunk").mockResolvedValue({text:"test",segments:[],usage:{},raw:{}})
+  try {
+    generate(11)
+    const run = library.createRun(library.sourceFor("local",path),"recording",normalizeSettings({chunkSeconds:10}))
+    const runner = new JobRunner(library,undefined,{handleSignals:false})
+    expect((await runner.run(run.id)).status).toBe("completed")
+    expect(upload).toHaveBeenCalledTimes(2)
+    expect(existsSync(join(run.artifactDir,"prepared"))).toBeFalse()
+    expect(existsSync(join(run.artifactDir,"chunks"))).toBeFalse()
+    generate(1)
+    expect((await runner.restart(run.id)).status).toBe("completed")
+    expect(upload).toHaveBeenCalledTimes(3)
+    expect(library.listChunks(run.id)).toHaveLength(1)
+    expect(existsSync(path)).toBeTrue()
+  } finally { upload.mockRestore(); library.close() }
+})
 
 test("directories are rejected before runs, cache files, or ffmpeg preparation", async () => {
   await expect(inspectInput(root)).rejects.toThrow("Choose a media file")
@@ -28,6 +125,15 @@ test("directories are rejected before runs, cache files, or ffmpeg preparation",
   } finally { library.close() }
 })
 
+
+test("linked files cannot be reused as prepared audio", async () => {
+  const input = join(root,"input.wav"), cache = join(root,"cache")
+  mkdirSync(cache)
+  writeFileSync(input,"fixture")
+  linkSync(input,join(cache,"source.mp3"))
+  await expect(prepareAudio(input,"local",cache)).rejects.toThrow("Invalid prepared audio file")
+  expect(await Bun.file(input).text()).toBe("fixture")
+})
 
 test("concurrent runs share preparation and only publish complete audio", async () => {
   mkdirSync(root, { recursive: true })
@@ -69,4 +175,60 @@ test("pausing during preparation prevents chunk uploads and keeps the run resuma
     expect(chunks).not.toHaveBeenCalled()
     expect(library.requireRun(run.id).status).toBe("paused")
   } finally { prepare.mockRestore(); chunks.mockRestore(); library.close() }
+})
+
+test("an interrupted encoder cannot leave a partial, reusable chunk", async () => {
+  const chunks = join(root, "chunks")
+  const cmd = spyOn(processTools, "command").mockImplementation(async args => {
+    if (args[0] === "ffprobe") return "12"
+    writeFileSync(args.at(-1)!, "partial")
+    throw new Error("interrupted")
+  })
+  try {
+    await expect(media.createChunks("test.wav",chunks,normalizeSettings())).rejects.toThrow("interrupted")
+    expect(existsSync(join(chunks,"chunk-00001.mp3"))).toBe(false)
+  } finally { cmd.mockRestore() }
+})
+
+test("a stale chunk path blocks the entire resumed run before any upload", async () => {
+  const library = new Library(join(root, "work"))
+  const run = library.createRun(library.sourceFor("local", join(root,"source.wav")), "paused", normalizeSettings())
+  const chunks = join(run.artifactDir,"chunks")
+  mkdirSync(chunks)
+  const paths = [join(chunks,"chunk-00001.mp3"),join(root,"chunk-00002.mp3")]
+  for (const path of paths) writeFileSync(path,"fixture")
+  library.setChunks(run.id,paths.map((path,position) => ({
+    position, path, startSeconds:position*5,durationSeconds:5,status:"pending",
+  })))
+  const upload = spyOn(providers,"transcribeChunk").mockRejectedValue(new Error("unexpected upload"))
+  try {
+    const runner = new JobRunner(library,undefined,{handleSignals:false})
+    await expect(runner.run(run.id)).rejects.toThrow("Chunk 2 is missing or invalid")
+    expect(upload).not.toHaveBeenCalled()
+    expect(library.requireRun(run.id).status).toBe("failed")
+    expect(paths.every(path => existsSync(path))).toBeTrue()
+  } finally { upload.mockRestore(); library.close() }
+})
+
+test("resuming uses pending chunks without re-reading the source or re-paying for successes", async () => {
+  const library = new Library(join(root, "work"))
+  const run = library.createRun(library.sourceFor("local", join(root,"unavailable.wav")), "suspended", normalizeSettings())
+  const chunks = join(run.artifactDir,"chunks")
+  mkdirSync(chunks)
+  const pending = join(chunks,"chunk-00002.mp3")
+  writeFileSync(pending,"second")
+  library.setChunks(run.id,[0,1].map(position => ({
+    position, path:position ? pending : join(chunks,"chunk-00001.mp3"),
+    startSeconds:position*5,durationSeconds:5,status:"pending",
+  })))
+  library.updateChunk(library.listChunks(run.id)[0]!.id,{status:"completed",text:"first"})
+  const upload = spyOn(providers,"transcribeChunk").mockResolvedValue({text:"second",segments:[],usage:{},raw:{}})
+  try {
+    const runner = new JobRunner(library,undefined,{handleSignals:false})
+    expect((await runner.run(run.id)).status).toBe("completed")
+    expect(upload).toHaveBeenCalledTimes(1)
+    expect(upload.mock.calls[0]![0]).toBe(pending)
+    expect((await Bun.file(join(run.artifactDir,"transcript.txt")).text()).trim()).toBe("first\n\nsecond")
+    expect(existsSync(pending)).toBeFalse()
+  } finally { upload.mockRestore(); library.close() }
 })

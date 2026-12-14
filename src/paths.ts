@@ -1,17 +1,18 @@
+import { homedir } from "node:os"
 import { readdirSync, statSync } from "node:fs"
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { fuzzyScore } from "./fuzzy"
 
 export interface PathSuggestion { name: string, description: string, path: string, directory: boolean }
 
-export function expandUserPath(value: string): string {
-  if (value === "~") return process.env.HOME || value
-  if (value.startsWith(`~${sep}`)) return join(process.env.HOME || "~", value.slice(2))
+export function expandUserPath(value: string, home = process.env.HOME || homedir()): string {
+  if (value === "~") return home
+  if (value.startsWith(`~${sep}`) || value.startsWith("~/")) return join(home, value.slice(2))
   return value
 }
 
 function displayPath(path: string, original: string): string {
-  const home = process.env.HOME
+  const home = (process.env.HOME || homedir())
   if (original.startsWith("~") && home && (path === home || path.startsWith(`${home}${sep}`))) return `~${path.slice(home.length)}`
   if (!isAbsolute(original)) {
     const result = relative(process.cwd(), path)

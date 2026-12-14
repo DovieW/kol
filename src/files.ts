@@ -1,3 +1,4 @@
+import { homedir } from "node:os"
 import { readdirSync } from "node:fs"
 import { basename, dirname, extname, join, resolve } from "node:path"
 
@@ -6,7 +7,7 @@ const ignored = new Set([".git", ".cache", ".local", "node_modules", "target", "
 export interface FileChoice { name: string, description: string, path: string }
 
 export function defaultSearchRoots(): string[] {
-  const home = process.env.HOME || "."
+  const home = (process.env.HOME || homedir())
   return [process.cwd(), "Downloads", "Desktop", "Documents", "Music", "Videos"].map((entry) => entry === process.cwd() ? entry : join(home, entry))
 }
 
