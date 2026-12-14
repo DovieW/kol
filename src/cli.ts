@@ -28,6 +28,9 @@ export const HELP = `Usage:
 
 Run settings:
   --provider openai|groq|fireworks|microsoft|youtube-transcript
+  --rewrite-model ID            OpenAI rewrite model
+  --effort LEVEL                Reasoning effort (default auto)
+  --service-tier TIER           default, fast, flex (Luna), ultrafast (Sol/6.2 Astra)
   --model MODEL                 Provider transcription model
   --language CODE               Remembered language hint
   --diarize / --no-diarize      OpenAI or MAI-Transcribe-2 speaker labels
@@ -63,6 +66,9 @@ function parseSettings(args: string[]): { settings: Settings, name?: string } {
     const flag = args[index]!
     if (flag === "--name") { name = take(args, index, flag); continue }
     if (flag === "--provider") { settings.provider = take(args, index, flag) as Provider; providerChanged = true; continue }
+    if (flag === "--rewrite-model") { settings.rewriteModel = take(args,index,flag); continue }
+    if (flag === "--effort") { settings.effort = take(args,index,flag); continue }
+    if (flag === "--service-tier") { settings.serviceTier = take(args,index,flag); continue }
     if (flag === "--model") { settings.model = take(args, index, flag); modelChanged = true; continue }
     if (flag === "--access") { settings.access = providerAccess(take(args, index, flag)); continue }
     if (flag === "--language") { settings.language = take(args, index, flag); continue }
@@ -85,15 +91,7 @@ function parseSettings(args: string[]): { settings: Settings, name?: string } {
   }
   if (cleanup !== undefined) settings.cleanup = cleanup
   if (providerChanged && !modelChanged) settings.model = modelsFor(settings.provider).find((model) => model.default)?.id || ""
-  const speakerModel = "gpt-4o-transcribe-diarize"
-  settings.diarize = diarize ?? (providerChanged || modelChanged ? settings.model === speakerModel : settings.diarize)
-  if (settings.diarize && settings.provider === "openai") {
-    if (modelChanged && settings.model !== speakerModel) throw new Error(`--diarize requires ${speakerModel} on OpenAI.`)
-    settings.model = speakerModel
-  } else if (!settings.diarize && settings.model === speakerModel) {
-    if (modelChanged) throw new Error("--no-diarize conflicts with the speaker label model.")
-    settings.model = "gpt-4o-transcribe"
-  }
+  settings.diarize = diarize ?? (providerChanged || modelChanged ? false : settings.diarize)
   saveSettings(settings)
   return { settings, name }
 }
@@ -153,13 +151,18 @@ export async function runCli(argv: string[], library: Library): Promise<number> 
   }
   if (command === "compare") {
     const args = argv.slice(1)
+    const prefs = loadSettings()
+    for (const [flag,key] of [["--effort","effort"],["--rewrite-model","rewriteModel"],["--service-tier","serviceTier"]] as const) {
+      const at = args.indexOf(flag)
+      if (at >= 0) prefs[key] = take(args,at,flag)
+    }
     const i = args.indexOf("--access")
     const access = i >= 0 ? providerAccess(take(args,i,"--access")) : loadSettings().access
     argv = [command,...args]
     if (!argv[1] || !argv[2] || argv[3]) throw new Error("compare requires exactly two run references or TXT files.")
     const first = transcriptPath(library, argv[1]), second = transcriptPath(library, argv[2])
     if (first === second) throw new Error("Choose two different transcripts.")
-    console.log(await compareTranscripts(basename(first), readFileSync(first, "utf8"), basename(second), readFileSync(second, "utf8"), access))
+    console.log(await compareTranscripts(basename(first), readFileSync(first, "utf8"), basename(second), readFileSync(second, "utf8"), access,prefs))
     return 0
   }
   if (command === "export") {

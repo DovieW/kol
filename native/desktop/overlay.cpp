@@ -6,6 +6,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QScreen>
+#include <QTextLayout>
 #include <QStyleHints>
 #include <cmath>
 #ifdef KOL_LAYERS
@@ -67,6 +68,7 @@ Overlay::Overlay() {
 void Overlay::configure(const QJsonObject& preferences) {
     scale_ = preferences["scale"].toDouble(100) / 100.;
     placement_ = preferences["overlay"].toString("bottom");
+    previewEnabled_ = preferences["preview"].toBool(true);
     reduced_ = preferences["reduceMotion"].toBool();
     resize(qRound(baseWidth * scale_), qRound(baseHeight * scale_));
     if (isVisible())
@@ -115,9 +117,27 @@ void Overlay::position() {
     setPosition(area.center().x() - width() / 2,
                 top ? area.top() + margin : area.bottom() - height() - margin);
 }
+void Overlay::preview(const QString& value) {
+    const auto next = previewEnabled_ && placement_ != "off" && status_ != Dictation::State::Idle
+                          ? value.right(600).simplified()
+                          : QString{};
+    if (text_ == next)
+        return;
+    const bool resizeNeeded = text_.isEmpty() != next.isEmpty();
+    text_ = next;
+    if (resizeNeeded) {
+        resize(qRound((text_.isEmpty() ? baseWidth : 430) * scale_),
+               qRound((text_.isEmpty() ? baseHeight : 120) * scale_));
+        if (isVisible())
+            position();
+    }
+    update();
+}
 void Overlay::state(Dictation::State next) {
     const auto old = status_;
     status_ = next;
+    if (next == Dictation::State::Idle || next == Dictation::State::Cancelling)
+        preview({});
     if (next == Dictation::State::Idle || placement_ == "off") {
         hide();
         tick_.stop();
@@ -143,6 +163,8 @@ void Overlay::state(Dictation::State next) {
 }
 int Overlay::button(QPointF point) const {
     point /= scale_;
+    if (!text_.isEmpty())
+        point -= QPointF(94, placement_ == "top" ? 0 : 58);
     if (recording() && QLineF(point, stopAt).length() <= 19)
         return 1;
     if (status_ != Dictation::State::Cancelling && QLineF(point, cancelAt).length() <= 16)
@@ -189,6 +211,36 @@ void Overlay::paint(QPainter& p) const {
     p.setCompositionMode(QPainter::CompositionMode_SourceOver);
     p.setRenderHint(QPainter::Antialiasing);
     p.scale(scale_, scale_);
+    if (!text_.isEmpty()) {
+        p.save();
+        const int y = placement_ == "top" ? 61 : 4;
+        p.setPen(QColor(255, 255, 255, 36));
+        p.setBrush(QColor(26, 26, 34, 244));
+        p.drawRoundedRect(QRectF(5, y, 420, 54), 16, 16);
+        auto f = QGuiApplication::font();
+        f.setPixelSize(15);
+        QTextLayout layout(text_, f);
+        QTextOption option;
+        option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        option.setAlignment(Qt::AlignHCenter);
+        layout.setTextOption(option);
+        layout.beginLayout();
+        for (;;) {
+            auto line = layout.createLine();
+            if (!line.isValid())
+                break;
+            line.setLineWidth(390);
+        }
+        layout.endLayout();
+        p.setPen(ink);
+        const int start = qMax(0, layout.lineCount() - 2);
+        for (int i = start; i < layout.lineCount(); ++i) {
+            auto line = layout.lineAt(i);
+            line.draw(&p, QPointF(20, y + 27 - (layout.lineCount() - start) * 10 + (i - start) * 20));
+        }
+        p.restore();
+        p.translate(94, placement_ == "top" ? 0 : 58);
+    }
     const QRectF pill(6, 5, 230, 50);
     p.setPen(Qt::NoPen);
     for (int i = 5; i > 0; --i) {

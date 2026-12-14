@@ -149,7 +149,7 @@ export class JobRunner {
         for (const [key, value] of Object.entries(raw.usage || {})) if (typeof value === "number") usage[key] = (usage[key] || 0) + value
       }
       const text = completed.map((chunk) => chunk.text?.trim()).filter(Boolean).join("\n\n")
-      const document: TranscriptDocument = { schemaVersion: 1, runId: run.id, source: { id: source.id, kind: source.kind, locator: source.locator, title: source.title }, provider: run.provider, model: run.settings.diarize && run.provider === "openai" ? "gpt-4o-transcribe-diarize" : run.model, language: run.settings.language, text, segments, usage, createdAt: new Date().toISOString() }
+      const document: TranscriptDocument = { schemaVersion: 1, runId: run.id, source: { id: source.id, kind: source.kind, locator: source.locator, title: source.title }, provider: run.provider, model: run.model, language: run.settings.language, text, segments, usage, createdAt: new Date().toISOString() }
       this.library.writeTranscript(run, document)
       if (!run.settings.keepChunks) rmSync(join(run.artifactDir, "chunks"), { recursive: true, force: true })
       run = this.library.updateRun(run.id, { status: "completed", completedAt: new Date().toISOString() })
@@ -179,10 +179,10 @@ export class JobRunner {
       throw error
     }
     if (this.pauseRequested) return this.library.updateRun(run.id, { status: "paused" })
-    if (run.settings.cleanup) text = await cleanupTranscript(text, run.settings.prompt, run.settings.access)
+    if (run.settings.cleanup) text = await cleanupTranscript(text, run.settings.prompt, run.settings.access,run.settings)
     // A cleanup already accepted by the provider must be checkpointed even
     // if the user pressed Pause during the request.
-    const document: TranscriptDocument = { schemaVersion: 1, runId: run.id, source: { id: source.id, kind: source.kind, locator: source.locator, title: source.title }, provider: "youtube-transcript", model: run.settings.cleanup ? "gpt-5.4-nano" : "youtube", language: run.settings.language, text, segments: [], usage: {}, createdAt: new Date().toISOString() }
+    const document: TranscriptDocument = { schemaVersion: 1, runId: run.id, source: { id: source.id, kind: source.kind, locator: source.locator, title: source.title }, provider: "youtube-transcript", model: run.settings.cleanup ? (run.settings.rewriteModel || "gpt-6-luna") : "youtube", language: run.settings.language, text, segments: [], usage: {}, createdAt: new Date().toISOString() }
     this.library.writeTranscript(run, document)
     const completed = this.library.updateRun(run.id, { status: "completed", completedAt: new Date().toISOString() })
     this.notify({ type: "done", message: `Transcript written to ${join(run.artifactDir, "transcript.txt")}` })

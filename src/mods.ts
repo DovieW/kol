@@ -1,6 +1,8 @@
 import { isAbsolute, join } from "node:path"
 import { homedir } from "node:os"
 
+import { rewriteModels } from "./models"
+
 const LIMIT = 40 * 1024 * 1024
 const uncertain = "No confirmed result from Desktop Mods. The provider may have processed the request. Check before retrying."
 const unavailable = "Desktop Mods is unavailable. Check the installed launcher and AI Providers permission."
@@ -83,7 +85,8 @@ export async function modsStatus() {
     const models: Record<string,string[]> = {}
     for (const task of ["transcribe","text"]) {
       const ids = info?.models?.[task]
-      const allowed = Array.isArray(ids) ? ids.filter(id => typeof id === "string" && /^[a-zA-Z0-9_./:-]{1,128}$/.test(id)) : []
+      const allowed = Array.isArray(ids) ? ids.filter(id => typeof id === "string" && /^[a-zA-Z0-9_./:-]{1,128}$/.test(id)
+        && (name !== "openai" || (task === "transcribe" ? id === "gpt-transcribe" : rewriteModels.includes(id)))) : []
       models[task] = allowed
       const pick = defaults[task]
       if (pick?.provider === name && allowed.includes(pick.model)) choices[task] = { provider:name, model:pick.model }

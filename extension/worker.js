@@ -1,6 +1,7 @@
 import { match } from "./rules.js"
 import { load } from "./store.js"
 
+let catalogReply
 let port
 let epoch = crypto.randomUUID()
 let active
@@ -46,7 +47,12 @@ function connect() {
     port = null
     changed()
   })
-  link.onMessage.addListener(async ({ id }) => {
+  link.onMessage.addListener(async ({ id, writing }) => {
+    if (writing) {
+      catalogReply?.(writing)
+      catalogReply = null
+      return
+    }
     let result
     try {
       result = await context()
@@ -59,7 +65,20 @@ function connect() {
 chrome.runtime.onInstalled.addListener(connect)
 chrome.runtime.onStartup.addListener(connect)
 chrome.runtime.onMessage.addListener((request, sender, reply) => {
-  if (sender.url !== chrome.runtime.getURL("popup.html") || request !== "status") return
+  if (sender.url !== chrome.runtime.getURL("popup.html")) return
+  if (request === "catalog") {
+    connect()
+    catalogReply = reply
+    port.postMessage({ op: "catalog" })
+    setTimeout(() => {
+      if (catalogReply === reply) {
+        catalogReply = null
+        reply(null)
+      }
+    }, 600)
+    return true
+  }
+  if (request !== "status") return
   connect()
   setTimeout(() => reply(Boolean(port)), 150)
   return true

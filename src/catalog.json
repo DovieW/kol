@@ -1,9 +1,7 @@
 [
-  {"provider":"openai","id":"gpt-transcribe","label":"GPT Transcribe","diarization":false,"prompt":true,"timestamps":false,"languageField":"languages"},
-  {"provider":"openai","id":"gpt-4o-transcribe","label":"GPT-4o Transcribe","diarization":false,"prompt":true,"timestamps":false,"languageField":"language","default":true},
-  {"provider":"openai","id":"gpt-4o-mini-transcribe","label":"GPT-4o mini Transcribe","diarization":false,"prompt":true,"timestamps":false,"languageField":"language"},
-  {"provider":"openai","id":"whisper-1","label":"Whisper 1","diarization":false,"prompt":true,"timestamps":true,"languageField":"language"},
-  {"provider":"openai","id":"gpt-4o-transcribe-diarize","label":"GPT-4o Transcribe Diarize","diarization":true,"prompt":false,"timestamps":true,"languageField":"none"},
+  {"provider":"openai","id":"gpt-transcribe","label":"GPT Transcribe","diarization":false,"prompt":true,"timestamps":false,"languageField":"languages","default":true},
+  {"provider":"openai","id":"gpt-live-transcribe","label":"GPT Live Transcribe","diarization":false,"prompt":true,"timestamps":false,"languageField":"languages","live":true},
+  {"provider":"openai","id":"gpt-realtime-whisper","label":"GPT Realtime Whisper","diarization":false,"prompt":false,"timestamps":false,"languageField":"languages","live":true},
   {"provider":"microsoft","id":"MAI-Transcribe-2","label":"MAI Transcribe 2","diarization":true,"prompt":false,"timestamps":true,"languageField":"none","default":true},
   {"provider":"microsoft","id":"MAI-Transcribe-1.5","label":"MAI Transcribe 1.5","diarization":false,"prompt":false,"timestamps":false,"languageField":"none"},
   {"provider":"groq","id":"whisper-large-v3-turbo","label":"Whisper Large v3 Turbo","diarization":false,"prompt":true,"timestamps":true,"languageField":"language","default":true},

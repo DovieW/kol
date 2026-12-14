@@ -4,6 +4,7 @@
 #include <QObject>
 
 namespace kol {
+class Live;
 class History;
 class Dictation final : public QObject {
     Q_OBJECT
@@ -38,6 +39,7 @@ class Dictation final : public QObject {
     void inserted(quint64 token, const QString& message);
   signals:
     void changed(kol::Dictation::State state);
+    void preview(QString text);
     void levels(const kol::Levels& levels);
     void beginCapture(quint64 token, const QString& device, const QString& path);
     void endCapture(quint64 token);
@@ -52,6 +54,9 @@ class Dictation final : public QObject {
     void fail(const QString& error);
     void complete(const QString& cleaned = {}, const QString& error = {});
     void reset(const QString& message = {});
+    Live* live_ = nullptr;
+    QString liveError_;
+    void finalizeTranscript();
     History& history_;
     Provider& provider_;
     State state_ = State::Idle;

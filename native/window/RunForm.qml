@@ -86,7 +86,7 @@ ScrollView {
                     currentIndex: form.choices.findIndex(m=>m.id === form.config.model)
                     onActivated: i => {
                         const pick = form.choices[i]
-                        form.change({model:pick.id, diarize:pick.provider === "openai" && pick.diarization})
+                        form.change({model:pick.id, diarize:false})
                     }
                 }
             }
@@ -106,6 +106,13 @@ ScrollView {
                 label: "Clean up captions"
                 help: "Send downloaded subtitles to OpenAI."
                 Toggle { checked:form.config.cleanup; onClicked: form.change({cleanup:checked}) }
+            }
+            RewriteChoices {
+                visible:form.subs && !!form.config.cleanup
+                selected:form.config.rewriteModel || "gpt-6-luna"
+                tier:form.config.serviceTier || "default"
+                effort:form.config.effort || "auto"
+                onPicked:(name,speed,level)=>form.change({rewriteModel:name,serviceTier:speed,effort:level})
             }
             Area {
                 visible: !!form.selected?.prompt || (form.subs && form.config.cleanup)
@@ -154,9 +161,9 @@ ScrollView {
                 fileWorkbench: form.work
                 task: form.subs ? "text" : "transcribe"
                 canAdopt: !form.subs
-                selectedModel: form.subs ? "gpt-5.4-nano" : form.config.model
+                selectedModel: form.subs ? (form.config.rewriteModel || "gpt-6-luna") : form.config.model
                 external: form.external
-                onFileDefault: (providerId, modelId) => form.change({provider:providerId,model:modelId,diarize:modelId === "gpt-4o-transcribe-diarize",cleanup:false})
+                onFileDefault: (providerId, modelId) => form.change({provider:providerId,model:modelId,diarize:false,cleanup:false})
             }
             ColumnLayout {
                 visible: form.advanced && !form.subs

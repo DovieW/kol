@@ -1,7 +1,10 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { readFileSync } from "node:fs"
-import { models, match, patternFor } from "../extension/rules.js"
+import { writing, models, match, patternFor } from "../extension/rules.js"
+test("extension ships the same offline rewrite tiers and reasoning levels",()=>{
+  assert.deepEqual(writing,JSON.parse(readFileSync(new URL("../src/writing.json",import.meta.url))))
+})
 test("browser has exactly the native dictation catalog", () => {
   const catalog = JSON.parse(readFileSync(new URL("../src/catalog.json", import.meta.url)))
   assert.deepEqual(

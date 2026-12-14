@@ -21,5 +21,11 @@ export async function load(shared, update) {
   if (data?.error === "conflict") throw Error("Rules changed. Reopen the editor.")
   if (!Array.isArray(data?.rules) || !Number.isSafeInteger(data.revision))
     throw Error("Cannot open these rules.")
+  for (const rule of data.rules) {
+    if (["gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1"].includes(rule.model))
+      rule.model = "gpt-transcribe"
+    if (rule.cleanupProvider === "openai" && /^gpt-[45]/.test(rule.cleanupModel))
+      rule.cleanupModel = "gpt-6-luna"
+  }
   return data
 }

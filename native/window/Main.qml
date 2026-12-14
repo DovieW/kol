@@ -69,6 +69,7 @@ ApplicationWindow {
     function setSnapshot(data) {
         status = data.state
         devices = data.devices
+        Theme.writing = data.writing || []
         models = data.models
         keys = data.shortcuts
         input = data.input

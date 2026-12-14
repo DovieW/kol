@@ -113,7 +113,7 @@ ColumnLayout {
             onClicked: {
                 const s = root.suggestion
                 if (root.fileWorkbench) { root.fileDefault(s.provider,s.model); return }
-                const params = root.task === "text" ? {cleanupProvider:s.provider, cleanupModel:s.model} : {provider:s.provider, model:s.model}
+                const params = root.task === "text" ? {cleanupProvider:s.provider, cleanupModel:s.model,serviceTier:"default",effort:"auto"} : {provider:s.provider, model:s.model}
                 params[s.provider + "Source"] = "mods"
                 root.host.ask("Use Mods default", "Use " + s.model + " and route both dictation and cleanup requests for " + Theme.provider(s.provider) + " through Desktop Mods?", () => root.host.save(params, () => root.adopted()))
             }

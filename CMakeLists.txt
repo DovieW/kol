@@ -24,15 +24,17 @@ else()
   endif()
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Network Sql Multimedia Qml Quick QuickControls2 Concurrent)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Network WebSockets Sql Multimedia Qml Quick QuickControls2 Concurrent)
 add_library(kol_core STATIC
   native/catalog.qrc
   native/core/settings.cpp
   native/core/import.cpp
   native/core/history.cpp
+  native/core/catalog.cpp
   native/core/dictation.cpp
   native/providers/wallet.cpp
   native/providers/mods.cpp
+  native/providers/live.cpp
   native/providers/provider.cpp
   native/platform/shortcuts.cpp
   native/platform/insertion.cpp
@@ -40,7 +42,7 @@ add_library(kol_core STATIC
   native/audio/capture.cpp
 )
 target_include_directories(kol_core PUBLIC native)
-target_link_libraries(kol_core PUBLIC Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Network Qt6::Sql)
+target_link_libraries(kol_core PUBLIC Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Network Qt6::WebSockets Qt6::Sql)
 target_compile_definitions(kol_core PUBLIC KOL_VERSION="${PROJECT_VERSION}")
 target_link_libraries(kol_core PUBLIC Qt6::Concurrent)
 if(WIN32)

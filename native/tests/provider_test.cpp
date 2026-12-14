@@ -1,3 +1,5 @@
+#include "providers/live.h"
+#include <QWebSocketServer>
 #include "providers/wallet.h"
 #include "providers/provider.h"
 #include "audio/wave.h"
@@ -167,6 +169,73 @@ class ProviderTest final : public QObject {
         QCOMPARE(results.count(), 1);
         QVERIFY(!results.first()[1].value<Outcome>().error.isEmpty());
         QCOMPARE(p.http.count, 1);
+    }
+    void streamedCleanup() {
+        TestProvider p;
+        QSignalSpy preview(&p, &Provider::preview);
+        QSignalSpy done(&p, &Provider::completed);
+        auto cfg = defaults();
+        cfg["cleanup"] = true;
+        cfg["cleanupModel"] = "gpt-6.2-astra";
+        cfg["serviceTier"] = "ultrafast";
+        p.start(7, {true, requestSnapshot(cfg), {}, "test"});
+        QTRY_COMPARE(p.http.count, 1);
+        auto body = QJsonDocument::fromJson(p.http.body).object();
+        QCOMPARE(body["service_tier"].toString(), "ultrafast");
+        QVERIFY(body["stream"].toBool());
+        p.http.reply->respond(200,
+                              "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hi\"}\n\ndata: "
+                              "{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\","
+                              "\"output_text\":\"Hi!\"}}\n\n");
+        QCOMPARE(preview.size(), 1);
+        QCOMPARE(done.size(), 1);
+        QCOMPARE(done[0][1].value<Outcome>().text, "Hi!");
+    }
+    void liveTurn() {
+        QWebSocketServer server("fixture", QWebSocketServer::NonSecureMode);
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QTemporaryDir dir;
+        WaveWriter wav;
+        auto path = dir.filePath("live.wav");
+        QVERIFY(wav.open(path));
+        QByteArray a(6400, 'a'), b(6400, 'b');
+        QVERIFY(wav.append(a));
+        auto* session = new Live(this);
+        session->audio_.setFileName(path);
+        session->request_ = {{"model", "gpt-live-transcribe"}, {"language", "auto"}};
+        QSignalSpy preview(session, &Live::preview), done(session, &Live::finished);
+        session->socket_.open(server.serverUrl());
+        session->pump();
+        QTRY_VERIFY(server.hasPendingConnections());
+        QScopedPointer<QWebSocket> peer(server.nextPendingConnection());
+        // Acknowledge configuration only after startup audio has been captured.
+        QSignalSpy messages(peer.data(), &QWebSocket::textMessageReceived);
+        peer->sendTextMessage(R"({"type":"session.updated"})");
+        QTRY_VERIFY(session->ready_);
+        QVERIFY(wav.append(b));
+        QVERIFY(wav.finish());
+        session->pump();
+        session->pump(wav.size());
+        QTRY_VERIFY(messages.size() >= 3);
+        QByteArray received;
+        int commits = 0;
+        for (const auto& m : messages) {
+            auto obj = QJsonDocument::fromJson(m[0].toString().toUtf8()).object();
+            if (obj["type"] == "input_audio_buffer.append")
+                received += QByteArray::fromBase64(obj["audio"].toString().toLatin1());
+            if (obj["type"] == "input_audio_buffer.commit")
+                ++commits;
+        }
+        QCOMPARE(commits, 1);
+        QCOMPARE(received, QByteArray(9600, 'a') + QByteArray(9600, 'b'));
+        peer->sendTextMessage(
+            R"({"type":"conversation.item.input_audio_transcription.delta","item_id":"1","delta":"draft"})");
+        peer->sendTextMessage(
+            R"({"type":"conversation.item.input_audio_transcription.completed","item_id":"1","transcript":"final"})");
+        peer->sendTextMessage(R"({"type":"input_audio_buffer.committed","item_id":"1"})");
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(done[0][0].toString(), "final");
+        QCOMPARE(preview.size(), 1);
     }
     void cleanup() {
         auto job = example();

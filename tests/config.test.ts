@@ -42,7 +42,7 @@ describe("settings and model capabilities", () => {
 
   test("contains every promised OpenAI and Groq model", () => {
     expect(modelsFor("openai").map((model) => model.id)).toEqual([
-      "gpt-transcribe", "gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1", "gpt-4o-transcribe-diarize",
+      "gpt-transcribe",
     ])
     expect(modelsFor("groq").map((model) => model.id)).toEqual(["whisper-large-v3-turbo", "whisper-large-v3"])
   })
@@ -50,13 +50,12 @@ describe("settings and model capabilities", () => {
   test("Microsoft only offers supported MAI file models", () => {
     expect(modelsFor("microsoft").map((model) => model.id)).toEqual(["MAI-Transcribe-2", "MAI-Transcribe-1.5"])
     expect(normalizeSettings({ provider: "microsoft" }).model).toBe("MAI-Transcribe-2")
-    expect(validateSettings(normalizeSettings({ provider: "microsoft", model: "MAI-Transcribe-1.5", diarize: true }))).toContain("Diarization requires OpenAI or Microsoft MAI-Transcribe-2.")
+    expect(validateSettings(normalizeSettings({ provider: "microsoft", model: "MAI-Transcribe-1.5", diarize: true }))).toContain("Diarization requires Microsoft MAI-Transcribe-2.")
   })
 
-  test("diarization is a first-class specialized model", () => {
-    const settings = normalizeSettings({ provider: "openai", diarize: true })
-    expect(effectiveModel(settings).id).toBe("gpt-4o-transcribe-diarize")
-    expect(effectiveModel(settings).diarization).toBeTrue()
+  test("retired presets migrate, explicit speaker requests require Microsoft", () => {
+    expect(normalizeSettings({provider:"openai",model:"whisper-1"}).model).toBe("gpt-transcribe")
+    expect(validateSettings(normalizeSettings({provider:"openai",diarize:true}))[0]).toMatch(/Diarization/)
   })
 
   test("rejects unsafe chunk settings", () => {

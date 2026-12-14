@@ -1,8 +1,39 @@
+export const writing = [
+  {
+    id: "gpt-6-luna",
+    label: "GPT-6 Luna",
+    tiers: ["default", "fast", "flex"],
+    efforts: ["none", "low", "medium", "high", "xhigh", "max"],
+  },
+  {
+    id: "gpt-6.1-terra",
+    label: "GPT-6.1 Terra",
+    tiers: ["default", "fast"],
+    efforts: ["none", "low", "medium", "high", "xhigh", "max"],
+  },
+  {
+    id: "gpt-6.2-sol",
+    label: "GPT-6.2 Sol",
+    tiers: ["default", "fast", "ultrafast"],
+    efforts: ["low", "medium", "high", "xhigh", "max"],
+  },
+  {
+    id: "gpt-6.2-astra",
+    label: "GPT-6.2 Astra",
+    tiers: ["default", "fast", "ultrafast"],
+    efforts: ["low", "medium", "high", "xhigh", "max"],
+  },
+  {
+    id: "gpt-6.3-astra",
+    label: "GPT-6.3 Astra",
+    tiers: ["default", "fast"],
+    efforts: ["low", "medium", "high", "xhigh", "max"],
+  },
+]
 export const models = [
   { id: "gpt-transcribe", label: "GPT Transcribe", provider: "openai" },
-  { id: "gpt-4o-transcribe", label: "GPT-4o Transcribe", provider: "openai" },
-  { id: "gpt-4o-mini-transcribe", label: "GPT-4o mini Transcribe", provider: "openai" },
-  { id: "whisper-1", label: "Whisper 1", provider: "openai" },
+  { id: "gpt-live-transcribe", label: "GPT Live Transcribe", provider: "openai" },
+  { id: "gpt-realtime-whisper", label: "GPT Realtime Whisper", provider: "openai" },
   { id: "whisper-large-v3-turbo", label: "Whisper Large v3 Turbo", provider: "groq" },
   { id: "whisper-large-v3", label: "Whisper Large v3", provider: "groq" },
 ]
@@ -24,6 +55,10 @@ export function match(raw, rules) {
   for (const { pattern, ...fields } of [...rules].sort((a, b) => a.pattern.length - b.pattern.length)) {
     if (patternFor(pattern) !== pattern) throw Error("Invalid site rule")
     if (path === pattern || path.startsWith(pattern + "/")) {
+      if (fields.cleanupModel) {
+        result.serviceTier = "default"
+        result.effort = "auto"
+      }
       for (const [key, value] of Object.entries(fields)) {
         if (
           ![
@@ -32,6 +67,8 @@ export function match(raw, rules) {
             "autoEnter",
             "cleanup",
             "cleanupModel",
+            "serviceTier",
+            "effort",
             "cleanupProvider",
             "cleanupPrompt",
           ].includes(key)

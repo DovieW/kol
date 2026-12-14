@@ -12,6 +12,7 @@ class Overlay final : public QRasterWindow {
     Overlay();
     void configure(const QJsonObject& preferences);
     void state(Dictation::State status);
+    void preview(const QString& text);
     void levels(const Levels& sample);
     void paint(QPainter& painter) const;
   signals:
@@ -31,6 +32,8 @@ class Overlay final : public QRasterWindow {
     int button(QPointF point) const;
     bool recording() const;
     Dictation::State status_ = Dictation::State::Idle;
+    QString text_;
+    bool previewEnabled_ = true;
     bool reduced_ = false;
     QString placement_ = "bottom";
     qreal scale_ = 1;

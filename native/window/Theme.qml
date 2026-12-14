@@ -2,6 +2,7 @@ pragma Singleton
 import QtQuick
 
 QtObject {
+    property var writing: []
     property bool dark: false
     readonly property color canvas: dark ? "#151519" : "#f6f6fa"
     readonly property color paper: dark ? "#1e1e24" : "#ffffff"

@@ -45,6 +45,15 @@ redirect or arbitrary HTTP options. Supported operations:
   Use `"auto"` to omit the hint, or a language code. Use an empty prompt for
   models without prompt support. Result: `{text,segments,usage}`. Segments
   contain text and optional speaker, start and end.
+- For live OpenAI transcription only, `transcribe` takes an empty object for
+  GPT Live Transcribe or GPT Realtime Whisper. The approved executable receives
+  a temporary Realtime session secret (30-second creation window), never the
+  provider key. It opens its own transcription socket. Treat the session
+  secret as sensitive: do not persist, expose it to the UI, or log it.
+- OpenAI `text` accepts optional `service_tier`, `effort` and boolean
+  `stream`. For streaming only, before the final response the helper can emit
+  lines prefixed by @ followed by a JSON object with a `delta` string.
+  These are previews only. An incomplete response must not be sent.
 - Kol → OpenAI or Groq: `text` with `{instructions,input}`. Instructions up to
   16 KiB, text input up to 2 MiB. Result: `{text,usage}`.
 - ImageGen → OpenAI: `image` with

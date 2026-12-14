@@ -137,6 +137,7 @@ int browserHost() {
                 client->disconnectFromServer();
         }
     });
+    dictationModels(); // initialize the embedded catalog in the headless host
     auto reader = QThread::create([&] {
         quint32 n;
         while (fread(&n, 4, 1, stdin) == 1 && n > 0 && n <= 65536) {
@@ -147,6 +148,14 @@ int browserHost() {
             QMetaObject::invokeMethod(
                 &server,
                 [&, msg] {
+                    if (msg["op"] == "catalog") {
+                        const auto payload = frame({{"writing", diskModels()}});
+                        quint32 length = payload.size();
+                        if (fwrite(&length, 4, 1, stdout) == 1 &&
+                            fwrite(payload.constData(), 1, length, stdout) == length)
+                            fflush(stdout);
+                        return;
+                    }
                     if (auto* client = waiting.take(msg["id"].toString())) {
                         client->write(frame(msg["context"].toObject()));
                         client->disconnectFromServer();

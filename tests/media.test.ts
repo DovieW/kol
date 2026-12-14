@@ -33,7 +33,7 @@ test("conflicting CLI options cannot substitute a different provider or overwrit
     expect(library.listRuns()).toHaveLength(0)
     const incompatible = normalizeSettings({provider:"groq",diarize:true})
     expect(incompatible.provider).toBe("groq")
-    for (const [provider, model] of [["openai","gpt-4o-transcribe-diarize"], ["microsoft","MAI-Transcribe-2"]] as const) {
+    for (const [provider, model] of [["microsoft","MAI-Transcribe-2"]] as const) {
       await expect(runCli(["run",join(root,"unavailable.wav"),"--diarize","--provider",provider],library))
         .rejects.toThrow("Media file not found")
       const settings = loadSettings()

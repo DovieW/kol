@@ -33,6 +33,32 @@ class OverlayTest final : public QObject {
         pill.state(Dictation::State::Starting);
         QVERIFY(!pill.isVisible());
     }
+    void transcript() {
+        Overlay pill;
+        pill.configure(defaults());
+        pill.state(Dictation::State::Recording);
+        QSignalSpy stop(&pill, &Overlay::stop);
+        pill.preview(QString::fromUtf8("שלום עולם · hello"));
+        QCOMPARE(pill.size(), QSize(430, 120));
+        if (qEnvironmentVariableIsSet("KOL_RENDER_DIR")) {
+            QImage frame(pill.size(), QImage::Format_ARGB32_Premultiplied);
+            frame.fill(Qt::transparent);
+            QPainter painter(&frame);
+            pill.paint(painter);
+            painter.end();
+            QVERIFY(frame.save(qEnvironmentVariable("KOL_RENDER_DIR") + "/preview.png"));
+        }
+        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(125, 89));
+        QCOMPARE(stop.size(), 1);
+        pill.state(Dictation::State::Idle);
+        QCOMPARE(pill.size(), QSize(242, 62));
+        auto p = defaults();
+        p["preview"] = false;
+        pill.configure(p);
+        pill.state(Dictation::State::Cleaning);
+        pill.preview("draft");
+        QCOMPARE(pill.size(), QSize(242, 62));
+    }
     void render() {
         Overlay pill;
         auto prefs = defaults();

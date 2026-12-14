@@ -56,6 +56,11 @@ QString Desktop::start(bool trayOnly) {
     events_.append(Code::Launch);
     wire();
     setupTray();
+    if (settings_.values()["autoCatalog"].toBool())
+        refreshCatalog(this, {}, true, [this](QString e) {
+            if (e.isEmpty())
+                server_.notify("settings", snapshot());
+        });
     const auto& prefs = settings_.values();
     overlay_.configure(prefs);
     if (prefs["onboarded"].toBool()) {
@@ -134,6 +139,11 @@ void Desktop::wire() {
     connect(&dictation_, &Dictation::endCapture, &audio_, &Capture::stop);
     connect(&audio_, &Capture::received, &dictation_, &Dictation::received);
     connect(&audio_, &Capture::finished, &dictation_, &Dictation::captured);
+    connect(&dictation_, &Dictation::preview, &overlay_, &Overlay::preview);
+    connect(&provider_, &Provider::preview, this, [this](const QString& text) {
+        if (dictation_.state() == State::Cleaning)
+            overlay_.preview(text);
+    });
     connect(&dictation_, &Dictation::levels, &overlay_, &Overlay::levels);
     connect(&dictation_, &Dictation::levels, this, [this](const Levels& sample) {
         if (!server_.hasWindow())
@@ -279,7 +289,8 @@ QJsonObject Desktop::status() const {
             {"version", KOL_VERSION}};
 }
 QJsonObject Desktop::snapshot() const {
-    return {{"settings", settings_.values()},
+    return {{"writing", writingModels()},
+            {"settings", settings_.values()},
             {"state", status()},
             {"devices", Capture::devices()},
             {"shortcuts", keys_.status()},
@@ -514,6 +525,11 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         if (dictation_.mode() == Dictation::Mode::Test && dictation_.capturing())
             dictation_.stop();
         reply(ok());
+        return;
+    }
+    if (cmd == "catalog.refresh") {
+        refreshCatalog(this, args["file"].toString(), false,
+                       [this, reply](QString e) { reply(e.isEmpty() ? ok(snapshot()) : problem(e)); });
         return;
     }
     if (cmd == "browser.install") {

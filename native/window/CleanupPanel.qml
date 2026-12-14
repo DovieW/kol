@@ -6,7 +6,6 @@ Panel {
     readonly property var cfg: host.config
     property bool dirty: false
     function reset() {
-        modelId.text = cfg.cleanupModel
         prompt.text = cfg.cleanupPrompt
         dirty = false
     }
@@ -28,15 +27,18 @@ Panel {
             onActivated: index => {
                 const provider = model[index].toLowerCase()
                 if (provider !== panel.cfg.cleanupProvider) {
-                    const value = index ? "llama-3.3-70b-versatile" : "gpt-5.4-nano"
-                    panel.host.save({cleanupProvider:provider, cleanupModel:value}, () => modelId.text = value)
+                    const value = index ? "llama-3.3-70b-versatile" : "gpt-6-luna"
+                    panel.host.save({cleanupProvider:provider, cleanupModel:value,serviceTier:"default",effort:"auto"})
                 }
             }
         }
     }
-    Setting {
-        label: "Model ID"
-        Field { id: modelId; implicitWidth: 235; maximumLength: 128; onTextEdited: panel.dirty = true }
+    RewriteChoices {
+        provider: panel.cfg.cleanupProvider
+        selected: panel.cfg.cleanupModel
+        tier: panel.cfg.serviceTier
+        effort:panel.cfg.effort
+        onPicked: (name,speed,level)=>panel.host.save({cleanupModel:name,serviceTier:speed,effort:level})
     }
     Type { text: "Instructions"; strong: true }
     Area {
@@ -49,8 +51,8 @@ Panel {
         Tap { text:"Discard"; kind:"quiet"; onClicked: panel.reset() }
         Tap {
             text: "Save cleanup"; kind:"primary"
-            enabled: !!prompt.text.trim() && !!modelId.text.trim()
-            onClicked: panel.host.save({cleanupModel:modelId.text.trim(), cleanupPrompt:prompt.text.trim()}, () => panel.reset())
+            enabled: !!prompt.text.trim()
+            onClicked: panel.host.save({cleanupPrompt:prompt.text.trim()}, () => panel.reset())
         }
     }
     Setting {

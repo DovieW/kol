@@ -8,6 +8,37 @@ using namespace kol;
 class LibraryTest final : public QObject {
     Q_OBJECT
   private slots:
+    void loadFileCatalog() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto prev = qgetenv("KOL_HOME");
+        qputenv("KOL_HOME", dir.path().toUtf8());
+        const auto restore = qScopeGuard([prev] {
+            if (prev.isNull())
+                qunsetenv("KOL_HOME");
+            else
+                qputenv("KOL_HOME", prev);
+        });
+        QFile file(dir.filePath("update.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(R"([{"id":"gpt-6.9-luna","efforts":["low"]}])");
+        file.close();
+        QString result = "pending";
+        auto loadFile = [&] {
+            refreshCatalog(this, file.fileName(), false, [&](QString error) { result = error; });
+        };
+        loadFile();
+        QCOMPARE(result, QString{});
+        QCOMPARE(writingModel("gpt-6.9-luna")["tiers"].toArray(), QJsonArray{"default"});
+        auto saved = diskModels();
+        QCOMPARE(saved, writingModels());
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("not JSON");
+        file.close();
+        loadFile();
+        QVERIFY(!result.isEmpty());
+        QCOMPARE(diskModels(), saved);
+    }
     void rules() {
         auto prefs = defaults();
         bool enter = false;
@@ -35,7 +66,19 @@ class LibraryTest final : public QObject {
         QCOMPARE(s.load(), QString{});
         QVERIFY(validate(s.values()).isEmpty());
         QVERIFY(s.values()["keepText"].toBool() && s.values()["keepAudio"].toBool());
-        QCOMPARE(dictationModels().size(), 6);
+        QCOMPARE(dictationModels().size(), 5);
+        QVERIFY(modelInfo("openai", "gpt-live-transcribe")["live"].toBool());
+        QVERIFY(modelInfo("openai", "gpt-realtime-whisper")["live"].toBool());
+        QVERIFY(modelInfo("openai", "whisper-1").isEmpty());
+        QVERIFY(writingModel("gpt-6.2-astra")["tiers"].toArray().contains("ultrafast"));
+        QVERIFY(!writingModel("gpt-6.3-astra")["tiers"].toArray().contains("ultrafast"));
+        QVERIFY(
+            parseCatalog(R"([{"id":"gpt-6.3-astra","tiers":["default","ultrafast"],"efforts":["low"]}])")
+                .isEmpty());
+        QVERIFY(
+            !parseCatalog(
+                 R"({"openai":{"models":{"gpt-6.2-sol":{"id":"gpt-6.2-sol","reasoning_options":[{"type":"effort","values":["low"]}]}}}})")
+                 .isEmpty());
         QVERIFY(!modelInfo("openai", "gpt-transcribe").isEmpty());
         QVERIFY(modelInfo("groq", "gpt-transcribe").isEmpty());
         QVERIFY(!s.update({{"provider", "groq"}}).isEmpty());

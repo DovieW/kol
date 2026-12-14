@@ -59,6 +59,8 @@ ModsResult decode(QByteArray bytes, bool status) {
     }
     auto data = result["data"].toObject();
     if (!status) {
+        if (data["session"].isString())
+            return {QJsonObject{{"session", data["session"]}}, {}};
         if (!data["text"].isString())
             return failed(false);
         return {QJsonObject{{"text", data["text"]}}, {}};
@@ -73,6 +75,8 @@ ModsResult decode(QByteArray bytes, bool status) {
             QJsonArray items;
             for (const auto& entry : info["models"].toObject()[task].toArray()) {
                 const auto id = entry.toString();
+                if (task == "text" && name == "openai" && writingModel(id).isEmpty())
+                    continue;
                 if (task == "transcribe" && modelInfo(name, id).isEmpty())
                     continue;
                 if (id.isEmpty() || id.size() > 128 || items.size() >= 100)
@@ -146,6 +150,14 @@ void ModsRequest::start(QJsonObject packet, ModsCallback callback) {
 }
 void ModsRequest::drain() {
     response_.append(process_.readAllStandardOutput());
+    while (partial && response_.startsWith('@')) {
+        const auto pos = response_.indexOf('\n');
+        if (pos < 0)
+            break;
+        auto delta = QJsonDocument::fromJson(response_.mid(1, pos - 1)).object()["delta"].toString();
+        response_.remove(0, pos + 1);
+        partial(delta);
+    }
     if (response_.size() > (status_ ? 128 * 1024 : 8 * 1024 * 1024))
         done(failed(status_));
 }

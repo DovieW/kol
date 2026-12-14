@@ -17,6 +17,7 @@ class ModsRequest : public QObject {
     ~ModsRequest() override;
     void start(QJsonObject packet, ModsCallback callback);
     void cancel();
+    std::function<void(QString)> partial;
 
   private:
     void drain();

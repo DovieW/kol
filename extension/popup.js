@@ -1,4 +1,4 @@
-import { models, patternFor } from "./rules.js"
+import { writing, models, patternFor } from "./rules.js"
 import { load } from "./store.js"
 const $ = (id) => document.getElementById(id)
 const say = (text) => ($("result").textContent = text)
@@ -9,6 +9,25 @@ for (const item of models)
 let current = "",
   shared = false,
   data
+function choices() {
+  const selected = writing.find((m) => m.id === $("textModel").value)
+  $("options").hidden = !selected
+  $("tier").replaceChildren(
+    ...(selected?.tiers || []).map((v) => new Option(v === "default" ? "Standard" : v, v)),
+  )
+  $("effort").replaceChildren(...["auto", ...(selected?.efforts || [])].map((v) => new Option(v, v)))
+}
+function provider() {
+  const items =
+    $("provider").value === "openai"
+      ? writing
+      : $("provider").value === "groq"
+        ? [{ id: "llama-3.3-70b-versatile" }, { id: "openai/gpt-oss-20b" }]
+        : []
+  $("textModel").replaceChildren(...items.map((m) => new Option(m.label || m.id, m.id)))
+  choices()
+  display()
+}
 function display() {
   const on = $("cleanup").selectedIndex === 2
   $("rewrite").hidden = !on
@@ -24,7 +43,11 @@ function edit() {
   $("enter").selectedIndex = rule.autoEnter === undefined ? 0 : rule.autoEnter ? 2 : 1
   $("cleanup").selectedIndex = rule.cleanup === undefined ? 0 : rule.cleanup ? 2 : 1
   $("provider").value = rule.cleanupProvider || ""
+  provider()
   $("textModel").value = rule.cleanupModel || ""
+  choices()
+  $("tier").value = rule.serviceTier || "default"
+  $("effort").value = rule.effort || "auto"
   $("prompt").value = rule.cleanupPrompt || ""
   $("model").selectedIndex =
     1 + models.findIndex((m) => m.id === rule.model && m.provider === rule.provider)
@@ -69,6 +92,8 @@ async function save(remove) {
           Object.assign(item, {
             cleanupProvider: $("provider").value,
             cleanupModel: $("textModel").value,
+            serviceTier: $("tier").value || "default",
+            effort: $("effort").value || "auto",
           })
         if ($("prompt").value.trim()) item.cleanupPrompt = $("prompt").value.trim()
       }
@@ -102,7 +127,8 @@ $("list").onchange = () => {
   edit()
 }
 $("cleanup").onchange = display
-$("provider").onchange = display
+$("provider").onchange = provider
+$("textModel").onchange = choices
 $("form").onsubmit = (event) => {
   event.preventDefault()
   save(false)
@@ -112,4 +138,6 @@ connect()
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
 if (/^https?:\/\//.test(tab?.url)) current = new URL(tab.url).origin
 $("source").value = (await chrome.storage.local.get("shared")).shared ? "mods" : "local"
+const fresh = await chrome.runtime.sendMessage("catalog").catch(() => null)
+if (Array.isArray(fresh) && fresh.length) writing.splice(0, writing.length, ...fresh)
 await openStore()

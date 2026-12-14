@@ -12,6 +12,9 @@ export type RunStatus =
   | "deleting"
 
 export interface Settings {
+  rewriteModel?: string
+  serviceTier?: string
+  effort?: string
   schemaVersion: 2
   access?: "local" | "mods"
   provider: Provider

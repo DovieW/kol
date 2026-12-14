@@ -1,3 +1,4 @@
+import { rewriteModels, efforts, tiers } from "./models"
 import { ChoiceList } from "./choice-list"
 import { JobController } from "./jobs"
 import { durationLabel, progressBar, runProgress } from "./progress"
@@ -344,18 +345,21 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
     const compare = async (first: string, second: string) => {
       try {
         const returnTo = screen()
-        prepareViewer("comparison", "Comparing with OpenAI gpt-5.6-luna…", null, null, returnTo)
+        prepareViewer("comparison", "Comparing with OpenAI…", null, null, returnTo)
         const firstText = readFileSync(first, "utf8"), secondText = readFileSync(second, "utf8")
         const expectedTitle = viewerTitle()
-        const result = await compareTranscripts(basename(first), firstText, basename(second), secondText, settings.access)
+        const result = await compareTranscripts(basename(first), firstText, basename(second), secondText, settings.access,settings)
         if (screen() === "compare-result" && viewerTitle() === expectedTitle) { setViewerRawText(result); setViewerText(result) }
         else setNotification("Transcript comparison finished. Open Compare to run another comparison.")
       } catch (reason) { showFailure(reason, viewerReturn) }
     }
 
     const settingRows = (): SelectOption[] => options([
-      ["Transcription · Provider", settings.provider, "provider"], ["Model", settings.diarize && settings.provider === "openai" ? "gpt-4o-transcribe-diarize" : settings.model, "model"],
+      ["Transcription · Provider", settings.provider, "provider"], ["Model", settings.model, "model"],
       ["Language", settings.language, "language"], ["Diarization", settings.diarize ? "on" : "off", "diarize"],
+      ["Rewrite model", settings.rewriteModel || "gpt-6-luna","rewriteModel"],
+      ["Reasoning",settings.effort || "auto","effort"],
+      ["Service tier",settings.serviceTier || "default","serviceTier"],
       ["Provider access", settings.access === "mods" ? "Desktop Mods" : "Local API key", "access"],
       ["YouTube subtitle cleanup", settings.cleanup ? "on" : "off", "cleanup"], ["Prompt", settings.prompt || "none", "prompt"],
       ["Processing · Chunk seconds", String(settings.chunkSeconds), "chunkSeconds"], ["Chunk overlap", String(settings.chunkOverlapSeconds), "chunkOverlapSeconds"],
@@ -369,6 +373,12 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
       if (key === "appearance") { go("appearance"); return }
       if (key === "auth") { openAuth("settings"); return }
       if (key === "done") { try { saveSettings(settings); go(settingsReturn) } catch (reason) { fail(reason) }; return }
+      if (key === "rewriteModel" || key === "serviceTier" || key === "effort") {
+        const values=key==="rewriteModel"?rewriteModels:key==="effort"?["auto",...efforts(settings.rewriteModel)]:tiers(settings.rewriteModel)
+        settings[key]=values[(values.indexOf(settings[key]??values[0]!) + 1)%values.length]
+        if (key==="rewriteModel") {settings.serviceTier="default";settings.effort="auto"}
+        setSettingsVersion(v=>v+1); return
+      }
       if (key === "access") {
         settings.access = settings.access === "mods" ? "local" : "mods"
         setSettingsVersion((value) => value + 1)
@@ -377,11 +387,9 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
       if (key === "provider") { pickerReturn = screen() === "settings-group" ? "settings-group" : "settings"; go("new-provider"); return }
       if (key === "model") { pickerReturn = screen() === "settings-group" ? "settings-group" : "settings"; go("new-model"); return }
       if (["diarize", "cleanup", "keepAudio", "keepChunks"].includes(key)) {
-        if (key === "diarize" && !settings.diarize && settings.provider !== "openai" && settings.model !== "MAI-Transcribe-2")
-          return fail(new Error("For speaker labels, first select OpenAI or Microsoft MAI-Transcribe-2."))
+        if (key === "diarize" && !settings.diarize && settings.model !== "MAI-Transcribe-2")
+          return fail(new Error("For speaker labels, first select Microsoft MAI-Transcribe-2."))
         ;(settings as any)[key] = !(settings as any)[key]
-        if (key === "diarize" && settings.diarize && settings.provider === "openai") settings.model = "gpt-4o-transcribe-diarize"
-        if (key === "diarize" && !settings.diarize && settings.provider === "openai") settings.model = "gpt-4o-transcribe"
         setSettingsVersion((value) => value + 1); return
       }
       editingKey = key
@@ -630,7 +638,7 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
         <Show when={dimensions().width >= 100}><box width={22} flexShrink={0} border borderColor={focus() === "nav" ? blue : theme.border} padding={1} flexDirection="column" onMouseDown={() => setFocus("nav")}><text fg={muted}>WORKSPACE</text><ChoiceList onActivate={() => setFocus("nav")} {...selectStyle} focused={focus() === "nav" && !palette() && !confirmation() && !shuttingDown()} options={navigation().map((item) => ({ ...item, name: `${glyph(actionIcon(item.value, item.name))}  ${item.value === "new" ? "New run" : item.name}` }))} selectedIndex={Math.max(0, navigation().findIndex((item) => item.value === section()))} flexGrow={1} onSelect={(_, option) => option && navigate(String(option.value))}/><text fg={muted}>F6 switch pane</text><text fg={muted}>Ctrl-P actions</text></box></Show>
         <box flexGrow={1} minWidth={1} flexDirection="column">
       <Show when={screen() === "home"}><Menu title="Home" subtitle="Quick actions and recent runs" items={options([
-        ["Quick Transcribe", `Choose a local file and start with ${settings.provider}/${settings.diarize && settings.provider === "openai" ? "gpt-4o-transcribe-diarize" : settings.model} · ${settings.access || "local"}`, "quick"],
+        ["Quick Transcribe", `Choose a local file and start with ${settings.provider}/${settings.model} · ${settings.access || "local"}`, "quick"],
         ["New transcription", "Name the run and review settings before starting", "new"], ["Library", "Browse sources and named runs", "library"],
         ["Authentication", "Manage API keys in the system wallet", "auth"], ["Compare transcripts", "Choose two library runs or text files", "compare"], ["Settings", "Remember provider, model, and job defaults", "settings"],
         ["Jobs", `${busyJobs().length} active runs`, "jobs"], ["Help", "Commands and keyboard shortcuts", "help"], ["Quit", "Return to the shell", "quit"],
@@ -647,14 +655,14 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
       <Show when={screen() === "auth-endpoint"}><box flexDirection="column" padding={1}><Header title="authentication · Microsoft Speech endpoint" subtitle="Use the resource HTTPS URL without a path. Enter saves; Esc cancels."/><ErrorLine/><input focused={contentFocused()} placeholder="https://YOUR-RESOURCE.cognitiveservices.azure.com" onSubmit={(value) => { void saveAuth("endpoint", String(value)) }}/><Show when={authBusy()}><text>Saving…</text></Show></box></Show>
       <Show when={screen() === "auth-remove"}><Menu title="remove saved credentials?" subtitle="Environment variables remain available." items={options([["Cancel", "Keep saved credentials", "cancel"], ["Remove", "Clear this provider's saved key and endpoint", "remove"]])} select={(option) => { if (option.value === "remove") void removeAuth(); else if (!authBusy()) go("auth-provider") }}/></Show>
 
-      <Show when={screen() === "quick-input"}><Menu title="quick transcribe · choose media" subtitle={`Starts immediately with ${settings.provider}/${settings.diarize && settings.provider === "openai" ? "gpt-4o-transcribe-diarize" : settings.model} · ${settings.language}`} items={fileItems(mediaChoices(), "Enter a local media path not listed below", "Enter an exact local path…")} select={(option) => option.value === "__manual__" ? go("quick-location") : startQuick(String(option.value))}/></Show>
+      <Show when={screen() === "quick-input"}><Menu title="quick transcribe · choose media" subtitle={`Starts immediately with ${settings.provider}/${settings.model} · ${settings.language}`} items={fileItems(mediaChoices(), "Enter a local media path not listed below", "Enter an exact local path…")} select={(option) => option.value === "__manual__" ? go("quick-location") : startQuick(String(option.value))}/></Show>
       <Show when={screen() === "quick-location"}><PathEntry title="quick transcribe · exact path" placeholder="local media path" extensions={MEDIA_EXTENSIONS} initialValue={`${preferences.mediaDirectory}${sep}`} submit={startQuick}/></Show>
       <Show when={screen() === "new-input"}><Menu title="new transcription · media" items={fileItems(mediaChoices(), "Use this for a YouTube URL or a file not listed below")} select={(option) => option.value === "__manual__" ? go("new-location") : acceptInput(String(option.value))}/></Show>
       <Show when={screen() === "new-location"}><PathEntry title="new transcription · exact location" placeholder="path or URL" extensions={MEDIA_EXTENSIONS} initialValue={`${preferences.mediaDirectory}${sep}`} submit={acceptInput} allowUrls/></Show>
       <Show when={screen() === "new-provider"}><Menu title="provider" items={options([
         ["OpenAI", "GPT transcription models", "openai"], ["Microsoft", "MAI transcription models", "microsoft"], ["Groq", "Whisper Large v3", "groq"], ["Fireworks", "Whisper v3", "fireworks"], ["YouTube transcript", "Use existing English subtitles", "youtube-transcript"],
       ])} select={(option) => { settings.provider = option.value as Provider; settings.diarize = false; settings.model = modelsFor(settings.provider).find((model) => model.default)?.id || "youtube"; setSettingsVersion((value) => value + 1); go(pickerReturn) }}/></Show>
-      <Show when={screen() === "new-model"}><Menu title="model" items={settings.provider === "youtube-transcript" ? options([["YouTube subtitles", "Use the best available English subtitles", "youtube"]]) : modelsFor(settings.provider).map((model) => ({ name: model.label, description: `${model.id}${model.diarization ? " · speaker labels" : ""}`, value: model.id }))} select={(option) => { settings.model = String(option.value); settings.diarize = settings.model === "gpt-4o-transcribe-diarize"; setSettingsVersion((value) => value + 1); go(pickerReturn) }}/></Show>
+      <Show when={screen() === "new-model"}><Menu title="model" items={settings.provider === "youtube-transcript" ? options([["YouTube subtitles", "Use the best available English subtitles", "youtube"]]) : modelsFor(settings.provider).map((model) => ({ name: model.label, description: `${model.id}${model.diarization ? " · speaker labels" : ""}`, value: model.id }))} select={(option) => { settings.model = String(option.value); settings.diarize = false; setSettingsVersion((value) => value + 1); go(pickerReturn) }}/></Show>
       <Show when={screen() === "review"}><Menu title="New transcription · setup" subtitle="Choose a file and adjust the settings below. Changes stay in this draft." items={(settingsVersion(), options([
         ["Start transcription", input ? `${settings.provider} / ${settings.model} · ${settings.access === "mods" ? "Desktop Mods" : "local"}` : "Choose a file first", "start"],
         ["Change file", input || "No file selected", "file"], ["Name", runName || "Suggested after choosing a file", "name"],
@@ -775,7 +783,7 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
         else editSetting(option.value as "appearance" | "auth" | "done")
       }}/></Show>
       <Show when={screen() === "settings-group"}><Menu title={`Settings · ${settingsGroup()}`} subtitle="Change defaults, then Save and return in Settings" items={(settingsVersion(), settingRows().filter((item) => {
-        const groups: Record<string, string[]> = { transcription: ["provider", "access", "model", "language", "diarize", "prompt"], processing: ["chunkSeconds", "chunkOverlapSeconds", "continuityChars", "chunkConcurrency", "maxUploadMb", "maxRetries", "initialRetrySeconds"], output: ["cleanup", "keepAudio", "keepChunks"] }
+        const groups: Record<string, string[]> = { transcription: ["provider", "access", "model","rewriteModel","serviceTier","effort", "language", "diarize", "prompt"], processing: ["chunkSeconds", "chunkOverlapSeconds", "continuityChars", "chunkConcurrency", "maxUploadMb", "maxRetries", "initialRetrySeconds"], output: ["cleanup", "keepAudio", "keepChunks"] }
         return groups[settingsGroup()]!.includes(String(item.value))
       }))} select={(option) => editSetting(option.value as keyof Settings)}/></Show>
       <Show when={screen() === "setting-input"}><box flexDirection="column" padding={1}><Header title={editingKey ? `edit ${String(editingKey)}` : message()} subtitle={message() === "delete" ? `Type exactly: ${selectedRun()?.name}` : "Enter a value and press Enter"}/><input focused={contentFocused()} value={editingKey ? String((settings as any)[editingKey] ?? "") : ""} onSubmit={(submitted) => {

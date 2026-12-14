@@ -20,7 +20,9 @@ Panel {
         speech.currentIndex = models.findIndex(m=>m.id === r.model && m.provider === r.provider)+1
         cleanup.currentIndex = r.cleanup === undefined ? 0 : r.cleanup ? 2 : 1
         rewrite.currentIndex = ["","openai","groq"].indexOf(r.cleanupProvider || "")
-        modelId.text = r.cleanupModel || ""
+        writing.selected = r.cleanupModel || "gpt-6-luna"
+        writing.effort = r.effort || "auto"
+        writing.tier = r.serviceTier || "default"
         prompt.text = r.cleanupPrompt || ""
     }
     function save() {
@@ -36,7 +38,9 @@ Panel {
         if(item.cleanup) {
             if(rewrite.currentIndex) {
                 item.cleanupProvider=rewrite.currentIndex===1?"openai":"groq"
-                item.cleanupModel=modelId.text.trim()
+                item.cleanupModel=writing.selected
+                item.serviceTier=writing.tier
+                item.effort=writing.effort
             }
             if(prompt.text.trim()) item.cleanupPrompt=prompt.text.trim()
         }
@@ -72,9 +76,14 @@ Panel {
         Choice { id:cleanup; model:["Default","Off","On"] }
     }
     Setting { label:"Rewrite provider"; visible:cleanup.currentIndex===2
-        Choice { id:rewrite; model:["Default","OpenAI","Groq"] }
+        Choice { id:rewrite; onActivated:i=>{writing.selected=i===2?"llama-3.3-70b-versatile":"gpt-6-luna";writing.tier="default";writing.effort="auto"}; model:["Default","OpenAI","Groq"] }
     }
-    Field { id:modelId; visible:cleanup.currentIndex===2 && rewrite.currentIndex>0; Layout.fillWidth:true; placeholderText:"Rewrite model ID" }
+    RewriteChoices {
+        id:writing
+        visible:cleanup.currentIndex===2 && rewrite.currentIndex>0
+        provider:rewrite.currentIndex===2?"groq":"openai"
+        onPicked:(name,speed,level)=>{selected=name;tier=speed;effort=level}
+    }
     Type { text:"Instructions (blank uses default)"; visible:cleanup.currentIndex===2 }
     Area { id:prompt; visible:cleanup.currentIndex===2; Layout.fillWidth:true; Layout.minimumHeight:82 }
     RowLayout {

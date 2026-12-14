@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 Item {
@@ -10,6 +11,10 @@ Item {
     property int section: 0
     readonly property var cfg: host.config
     readonly property bool dirty: !setup && section === 1 && cleanup.dirty
+    function refresh(file) {
+        host.call("catalog.refresh",{file},data=>{host.setSnapshot(data);host.flash("Updated rewrite models.")})
+    }
+    FileDialog { id:catalogFile; nameFilters:["JSON files (*.json)"]; onAccepted: root.refresh(root.host.bridge.path(selectedFile)) }
     function setSection(next) {
         function go() { root.section = next; scroll.contentItem.contentY = 0 }
         if (dirty) host.ask("Discard edits", "Leave without saving your cleanup instructions?", () => { cleanup.reset(); go() }, true)
@@ -85,6 +90,19 @@ Item {
                     }
                     ShortcutsPanel { host: root.host; setup: root.setup; visible: root.setup || root.section === 3 }
                     CleanupPanel { id: cleanup; host: root.host; visible: root.section === 1 }
+                    Panel {
+                        visible:root.section===1
+                        title:"Model catalog"
+                        Setting {
+                            label:"Check on launch"
+                            help:"Fetch model metadata from models.dev once a day. No keys or recordings are sent."
+                            Toggle { checked:root.cfg.autoCatalog; onClicked:root.host.save({autoCatalog:checked}) }
+                        }
+                        RowLayout {
+                            Tap { text:"Update now"; onClicked:root.refresh("") }
+                            Tap { text:"Import JSON"; onClicked:catalogFile.open() }
+                        }
+                    }
                     Words { host: root.host; visible: root.section === 2 }
                     AppRules { host: root.host; visible: root.section === 6 }
                     Panel {
@@ -105,6 +123,10 @@ Item {
                                 currentIndex: ["top","bottom","off"].indexOf(root.cfg.overlay)
                                 onActivated: index => root.host.save({overlay:model[index].toLowerCase()})
                             }
+                        }
+                        Setting {
+                            label:"Live transcript preview"
+                            Toggle {checked:root.cfg.preview;onClicked:root.host.save({preview:checked})}
                         }
                         Setting {
                             label: "Pill size"

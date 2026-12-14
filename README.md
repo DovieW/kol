@@ -92,6 +92,34 @@ cleanup prompt is **off** by default. Enabling it sends the transcript to the
 chosen cleanup model in a separate request. The raw transcript stays available
 when text retention is enabled.
 
+### Live dictation and rewrite
+
+Choose GPT Live Transcribe or GPT Realtime Whisper for microphone dictation.
+Audio streams to OpenAI during recording. Stopping commits a turn; only the
+final transcript goes to optional cleanup and only the final result is pasted.
+Turn off the two-line preview in Appearance without changing transport.
+Cancel stops local work, not charges for audio already sent. A disconnected
+session does not upload again. For retained audio select GPT Transcribe
+and re-transcribe. Desktop Mods requires a compatible helper and a new
+executable grant. It issues a short-lived session credential; the permanent
+key stays in Mods. Local keys work independently.
+
+OpenAI cleanup defaults to GPT-6 Luna, Standard, and the lowest supported
+reasoning effort. Fast costs extra. Ultrafast is offered for 6.2 Sol and
+6.2 Astra, not 6.3 Astra. Service tiers apply to text only. Example:
+`kol compare a.txt b.txt --rewrite-model gpt-6.2-astra --service-tier ultrafast --effort low`.
+Groq cleanup uses its own models and no OpenAI options.
+
+**Settings → Cleanup → Model catalog**: Update now retrieves the public
+models.dev index. Check on launch is optional (once per day). Import JSON
+reads a local models.dev snapshot or an array like [writing.json](src/writing.json).
+No file is uploaded. The catalog extends the bundled GPT-6 rewrite families
+and effort choices. Service tiers aren't in models.dev; use the bundled
+choices or a trusted JSON file. No endpoints, keys or code are loaded.
+Restart running terminal jobs' UI to pick up new choices. Existing Jobs retain
+their settings. Desktop Mods only allows its verified IDs and tiers. New
+speech protocols still require a Kol update.
+
 ### App and site rules
 
 Dictate once in the destination app. In **Settings → App rules**, choose
@@ -266,12 +294,10 @@ Keep keys out of Git. For source development, Bun loads the ignored `.env`
 file automatically. The standalone binary uses saved wallet credentials and the process
 environment; exported variables take precedence.
 
-The OpenAI picker includes `gpt-transcribe`, `gpt-4o-transcribe`,
-`gpt-4o-mini-transcribe`, `whisper-1`, and
-`gpt-4o-transcribe-diarize`. Groq offers its Whisper Large v3 models, and
-Fireworks offers its Whisper v3 models. Availability, limits, and billing are
-controlled by each provider. For speaker labels, select `--provider openai
---diarize` or `--provider microsoft --model MAI-Transcribe-2 --diarize`.
+Use `gpt-transcribe` for OpenAI files or regular dictation. For speaker labels
+select `--provider microsoft --model MAI-Transcribe-2 --diarize`. Groq still
+offers Whisper Large v3 and Turbo. Old OpenAI file preferences move to GPT
+Transcribe; historical output is unchanged.
 Incompatible speaker-label and subtitle-cleanup flags are rejected rather
 than switching an explicitly selected provider.
 
@@ -333,7 +359,7 @@ transcribe
 Or use the CLI directly:
 
 ```bash
-transcribe run recording.mp4 --name interview --provider openai --model gpt-4o-transcribe
+transcribe run recording.mp4 --name interview --provider openai --model gpt-transcribe
 transcribe run 'https://www.youtube.com/watch?v=...' --provider youtube-transcript
 transcribe resume RUN_ID
 transcribe restart RUN_ID

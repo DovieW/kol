@@ -25,7 +25,7 @@ Item {
     function compare() {
         work.host.ask("Compare transcripts","Send both texts to OpenAI using " + (access === "mods" ? "Desktop Mods" : "your local key") + " for a comparison? Provider charges may apply. The comparison is not added to your library.",()=>{
             root.waiting = true
-            work.action("compare",{access:root.access, confirmed:true,left:work.leftId,right:work.rightId,firstPath:paths[0],secondPath:paths[1]},result=>{
+            work.action("compare",{access:root.access,rewriteModel:writing.selected,serviceTier:writing.tier,effort:writing.effort, confirmed:true,left:work.leftId,right:work.rightId,firstPath:paths[0],secondPath:paths[1]},result=>{
                 root.waiting = false
                 work.compareResult = result
             },()=>root.waiting = false)
@@ -69,7 +69,7 @@ Item {
             }
             RowLayout {
                 Layout.fillWidth:true
-                Info { Layout.fillWidth:true; text:"OpenAI  ·  gpt-5.6-luna" }
+                RewriteChoices { id:writing; selected:root.work.defaults.rewriteModel || "gpt-6-luna"; tier:root.work.defaults.serviceTier || "default"; effort:root.work.defaults.effort || "auto"; onPicked:(name,speed,level)=>{selected=name;tier=speed;effort=level} }
                 Tap {
                     text:root.waiting ? "Comparing…" : "Compare"; kind:"primary"
                     enabled: !!(root.work.leftId || root.paths[0]) && !!(root.work.rightId || root.paths[1])

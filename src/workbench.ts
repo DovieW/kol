@@ -161,7 +161,7 @@ export class Workbench {
         const a = file(text(args.left),text(args.firstPath))
         const b = file(text(args.right),text(args.secondPath))
         if (a === b) throw new Error("Choose two different transcripts.")
-        return compareTranscripts(basename(a),transcript(a).content,basename(b),transcript(b).content,providerAccess(args.access))
+        return compareTranscripts(basename(a),transcript(a).content,basename(b),transcript(b).content,providerAccess(args.access),{effort:String(args.effort??"auto"),rewriteModel:String(args.rewriteModel??"gpt-6-luna"),serviceTier:String(args.serviceTier??"default")})
       }
     }
     if (!id) throw new Error("Choose a run.")

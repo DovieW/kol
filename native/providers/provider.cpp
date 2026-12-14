@@ -36,12 +36,22 @@ QString Submission::validate() const {
         return "This recording has an unavailable provider. Select a new model to re-transcribe.";
     if (cleanup) {
         static const QRegularExpression valid(R"(\A[a-zA-Z0-9_./:-]{1,128}\z)");
+        if (provider() == "openai") {
+            const auto spec = writingModel(model());
+            const auto tier = request["serviceTier"].toString("default"),
+                       effort = request["effort"].toString("auto");
+            if (!spec["tiers"].toArray().contains(tier) ||
+                (effort != "auto" && !spec["efforts"].toArray().contains(effort)))
+                return "Unsupported rewrite model or service settings.";
+        }
         if (!request["cleanup"].toBool() || !valid.match(model()).hasMatch() || input.isEmpty() ||
             request["cleanupPrompt"].toString().trimmed().isEmpty() ||
             request["cleanupPrompt"].toString().size() > 8192)
             return "Check your cleanup model and instructions.";
     } else {
         static const QRegularExpression language(R"(\A(auto|[a-z]{2})\z)");
+        if (modelInfo(provider(), model())["live"].toBool())
+            return "Choose a file transcription model to transcribe saved audio.";
         if (modelInfo(provider(), model()).isEmpty() ||
             !language.match(request["language"].toString()).hasMatch() ||
             request["hint"].toString().toUtf8().size() > 2048)
@@ -60,6 +70,12 @@ QJsonObject Submission::parameters() const {
         const auto instructions = request["cleanupPrompt"].toString();
         if (openai) {
             params["store"] = false;
+            params["service_tier"] = request["serviceTier"].toString("default");
+            auto effort = request["effort"].toString("auto");
+            if (effort == "auto")
+                effort = writingModel(model())["efforts"].toArray().at(0).toString();
+            params["reasoning"] = QJsonObject{{"effort", effort}};
+            params["text"] = QJsonObject{{"verbosity", "low"}};
             params["instructions"] = instructions;
             params["input"] = input;
         } else {
@@ -153,6 +169,9 @@ void Provider::cancel() {
         reply->deleteLater();
     }
     body_.clear();
+    draft_.clear();
+    cursor_ = 0;
+    finalEvent_.clear();
 }
 void Provider::finish(quint64 token, const Outcome& outcome) {
     if (token != token_)
@@ -174,7 +193,21 @@ void Provider::start(quint64 token, Submission job) {
                                                      {"audio", QString::fromLatin1(job.audio.toBase64())},
                                                      {"language", job.request["language"]},
                                                      {"prompt", job.request["hint"].toString()}};
+        if (job.cleanup && job.provider() == "openai") {
+            const auto options = job.parameters();
+            data["service_tier"] = options["service_tier"];
+            data["effort"] = options["reasoning"].toObject()["effort"];
+        }
         mods_ = new ModsRequest(this);
+        if (job.cleanup && job.provider() == "openai") {
+            data["stream"] = true;
+            mods_->partial = [this, token](QString delta) {
+                if (token == token_) {
+                    draft_ = (draft_ + delta).right(600);
+                    emit preview(draft_);
+                }
+            };
+        }
         mods_->start({{"op", job.cleanup ? "text" : "transcribe"},
                       {"provider", job.provider()},
                       {"model", job.model()},
@@ -219,7 +252,9 @@ void Provider::submit(quint64 token, const Submission& job, const QByteArray& ke
     request.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
     request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
     request.setTransferTimeout(60000);
-    const auto params = job.parameters();
+    auto params = job.parameters();
+    if (job.cleanup && openai)
+        params["stream"] = true;
     if (job.cleanup) {
         request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
         reply_ = transport()->post(request, QJsonDocument(params).toJson(QJsonDocument::Compact));
@@ -243,10 +278,35 @@ void Provider::submit(quint64 token, const Submission& job, const QByteArray& ke
     }
     auto* reply = reply_.data();
     reply->setReadBufferSize(maxResponse + 1);
-    auto read = [this, token, reply]() {
+    auto read = [this, token, reply, stream = job.cleanup && openai]() {
         if (reply_ != reply || token != token_)
             return false;
         body_.append(reply->readAll());
+        if (stream && body_.size() <= maxResponse) {
+            for (;;) {
+                auto end = body_.indexOf('\n', cursor_);
+                if (end < 0)
+                    break;
+                auto line = body_.mid(cursor_, end - cursor_);
+                cursor_ = end + 1;
+                if (!line.startsWith("data:"))
+                    continue;
+                auto event = QJsonDocument::fromJson(line.mid(5)).object();
+                auto kind = event["type"].toString();
+                if (kind == "response.output_text.delta") {
+                    draft_ = (draft_ + event["delta"].toString()).right(600);
+                    emit preview(draft_);
+                } else if (kind == "response.completed" &&
+                           event["response"].toObject()["status"] == "completed") {
+                    finalEvent_ =
+                        QJsonDocument(event["response"].toObject()).toJson(QJsonDocument::Compact);
+                } else if (kind == "response.failed" || kind == "response.incomplete" ||
+                           kind == "error") {
+                    finish(token, failure(unknown, true));
+                    return false;
+                }
+            }
+        }
         if (body_.size() <= maxResponse)
             return true;
         finish(token, failure(unknown, true));
@@ -262,7 +322,8 @@ void Provider::submit(quint64 token, const Submission& job, const QByteArray& ke
                     finish(token, failure(unknown, true));
                     return;
                 }
-                finish(token, parseResult(Submission{clean, request, {}, {}}, code, body_));
+                finish(token, parseResult(Submission{clean, request, {}, {}}, code,
+                                          finalEvent_.isEmpty() ? body_ : finalEvent_));
             });
     QTimer::singleShot(180000, reply, [this, token] { finish(token, failure(unknown, true)); });
 }

@@ -3,7 +3,13 @@
 #include <QJsonObject>
 #include <QString>
 
+#include <functional>
 namespace kol {
+QJsonArray parseCatalog(const QByteArray&);
+QJsonArray writingModels();
+QJsonArray diskModels();
+QJsonObject writingModel(QString);
+void refreshCatalog(QObject*, const QString&, bool, std::function<void(QString)>);
 QString dataRoot();
 bool privateDirectory(const QString& path);
 QString newId();

@@ -1,5 +1,6 @@
 #include "dictation.h"
 #include "history.h"
+#include "providers/live.h"
 #include "settings.h"
 #include <QDateTime>
 #include <QFutureWatcher>
@@ -20,6 +21,10 @@ void Dictation::set(State state) {
     emit changed(state);
 }
 void Dictation::reset(const QString& message) {
+    if (live_)
+        live_->cancel();
+    live_ = nullptr;
+    liveError_.clear();
     ++token_;
     const auto finished = id_;
     id_.clear();
@@ -56,6 +61,26 @@ QString Dictation::start(const QJsonObject& prefs, Mode mode, bool autoEnter) {
         });
     }
     emit beginCapture(token_, prefs["device"].toString(), history_.audioPath(id_));
+    if (mode != Mode::Test && modelInfo("openai", request_["model"].toString())["live"].toBool()) {
+        live_ = new Live(this);
+        connect(live_, &Live::preview, this, &Dictation::preview);
+        connect(live_, &Live::finished, this, [this, tag = token_](QString text, QString error) {
+            if (tag != token_ || !live_)
+                return;
+            live_ = nullptr;
+            if (state_ != State::Transcribing) {
+                liveError_ = error;
+                if (capturing())
+                    stop();
+                return;
+            }
+            if (!error.isEmpty())
+                return fail(error);
+            parts_.append(text);
+            finalizeTranscript();
+        });
+        live_->start(request_, history_.audioPath(id_));
+    }
     return {};
 }
 QString Dictation::stop(bool send) {
@@ -74,6 +99,10 @@ QString Dictation::cancel() {
     if (state_ == State::Cancelling)
         return {};
     if (capturing() || state_ == State::Stopping || state_ == State::Copying) {
+        if (live_) {
+            live_->cancel();
+            live_ = nullptr;
+        }
         const auto stop = capturing();
         set(State::Cancelling);
         if (stop)
@@ -93,6 +122,8 @@ void Dictation::received(quint64 token, const Levels& sample) {
     if (state_ == State::Starting)
         set(State::Recording);
     emit levels(sample);
+    if (live_)
+        live_->pump();
     if (mode_ == Mode::Test && sample.milliseconds() >= 10000)
         stop();
 }
@@ -116,6 +147,13 @@ void Dictation::captured(quint64 token, qint64 bytes, const QString& error) {
         fail(storage);
         return;
     }
+    if (!liveError_.isEmpty())
+        return fail(liveError_);
+    if (live_) {
+        set(State::Transcribing);
+        live_->pump(bytes);
+        return;
+    }
     upload();
 }
 QString Dictation::retry(const QString& id) {
@@ -127,6 +165,8 @@ QString Dictation::retry(const QString& id) {
     if (bytes <= 0 || bytes != row["bytes"].toInteger() || !snapshot["keepText"].toBool() ||
         !snapshot["keepAudio"].toBool() || !snapshot.contains("hint"))
         return "No saved retry state. Re-transcribe with current settings if audio is available.";
+    if (modelInfo("openai", snapshot["model"].toString())["live"].toBool())
+        return "Select GPT Transcribe and re-transcribe the saved recording.";
     const auto parts = history_.parts(id);
     if (parts.size() > (bytes + ChunkBytes - 1) / ChunkBytes || !history_.retry(id))
         return "Only interrupted or failed recordings can be retried.";
@@ -144,6 +184,8 @@ QString Dictation::retranscribe(const QString& id, const QJsonObject& preference
         return problem;
     if (!preferences["keepText"].toBool())
         return "Enable saving text before creating another history version.";
+    if (modelInfo("openai", preferences["model"].toString())["live"].toBool())
+        return "Choose a non-live model for saved audio.";
     const auto from = history_.audioPath(id);
     if (!history_.get(id)["hasAudio"].toBool())
         return "No saved audio.";
@@ -177,26 +219,27 @@ QString Dictation::retranscribe(const QString& id, const QJsonObject& preference
     watcher->setFuture(QtConcurrent::run([from, to] { return QFile::copy(from, to); }));
     return {};
 }
-void Dictation::upload() {
-    const auto offset = parts_.size() * ChunkBytes;
-    if (offset >= bytes_) {
-        const auto raw = parts_.join("\n");
-        if (!history_.setRaw(id_, raw)) {
-            fail(storage);
-            return;
-        }
-        if (!request_["cleanup"].toBool()) {
-            complete();
-            return;
-        }
-        if (!history_.transition(id_, "cleaning", bytes_)) {
-            fail(storage);
-            return;
-        }
-        set(State::Cleaning);
-        provider_.start(++token_, {true, request_, {}, raw});
+void Dictation::finalizeTranscript() {
+    const auto raw = parts_.join("\n");
+    if (!history_.setRaw(id_, raw)) {
+        fail(storage);
         return;
     }
+    if (!request_["cleanup"].toBool()) {
+        complete();
+        return;
+    }
+    if (!history_.transition(id_, "cleaning", bytes_)) {
+        fail(storage);
+        return;
+    }
+    set(State::Cleaning);
+    provider_.start(++token_, {true, request_, {}, raw});
+}
+void Dictation::upload() {
+    const auto offset = parts_.size() * ChunkBytes;
+    if (offset >= bytes_)
+        return finalizeTranscript();
     const auto path = history_.audioPath(id_);
     if (audioBytes(path) != bytes_) {
         fail("Saved recording changed unexpectedly.");

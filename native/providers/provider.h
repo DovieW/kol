@@ -30,6 +30,7 @@ class Provider : public QObject {
     virtual void start(quint64 token, Submission job);
     virtual void cancel();
   signals:
+    void preview(QString text);
     void completed(quint64 token, const kol::Outcome& result);
 
   protected:
@@ -43,6 +44,9 @@ class Provider : public QObject {
     QNetworkAccessManager* network_ = nullptr;
     ModsRequest* mods_ = nullptr;
     QByteArray body_;
+    QString draft_;
+    qsizetype cursor_ = 0;
+    QByteArray finalEvent_;
 };
 } // namespace kol
 Q_DECLARE_METATYPE(kol::Outcome)

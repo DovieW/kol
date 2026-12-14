@@ -37,13 +37,13 @@ describe("provider requests", () => {
     await expect(transcribeChunk(audio, normalizeSettings({provider:"openai"}))).rejects.toThrow(/^openai returned HTTP 503: review before resuming; the request may have been processed\.$/)
     await expect(compareTranscripts("a","one","b","two")).rejects.toThrow(/^OpenAI returned HTTP 503\.$/)
   })
-  test("uses the documented language field for gpt-4o-transcribe", async () => {
+  test("migrates the old transcription language field", async () => {
     process.env.OPENAI_API_KEY = "test-key"
     let form: FormData | null = null
     globalThis.fetch = (async (_input: any, init: any) => { form = init.body; return new Response(JSON.stringify({ text: "hello", languages: [{ code: "en" }], usage: { total_tokens: 3 } }), { status: 200 }) }) as any
     const result = await transcribeChunk(audio, normalizeSettings({ provider: "openai", model: "gpt-4o-transcribe", language: "en" }))
-    expect(form!.get("language")).toBe("en")
-    expect(form!.get("languages[]")).toBeNull()
+    expect(form!.get("language")).toBeNull()
+    expect(form!.get("languages[]")).toBe("en")
     expect(result.text).toBe("hello")
   })
 
@@ -119,14 +119,11 @@ describe("provider requests", () => {
     read.mockRestore()
   })
 
-  test("uses diarized_json and automatic chunking", async () => {
-    process.env.OPENAI_API_KEY = "test-key"
-    let form: FormData | null = null
-    globalThis.fetch = (async (_input: any, init: any) => { form = init.body; return new Response(JSON.stringify({ text: "hello", segments: [{ start: 0, end: 1, speaker: "A", text: "hello" }] }), { status: 200 }) }) as any
-    const result = await transcribeChunk(audio, normalizeSettings({ provider: "openai", diarize: true }))
-    expect(form!.get("response_format")).toBe("diarized_json")
-    expect(form!.get("chunking_strategy")).toBe("auto")
-    expect(result.segments[0]?.speaker).toBe("A")
+  test("Ultrafast is available for Sol and 6.2 Astra, not 6.3",async()=>{
+    const {writingOptions}=await import("../src/models")
+    expect(writingOptions({rewriteModel:"gpt-6.2-sol",serviceTier:"ultrafast"})).toMatchObject({service_tier:"ultrafast",store:false,reasoning:{effort:"low"}})
+    expect(writingOptions({rewriteModel:"gpt-6.2-astra",serviceTier:"ultrafast"}).service_tier).toBe("ultrafast")
+    expect(()=>writingOptions({rewriteModel:"gpt-6.3-astra",serviceTier:"ultrafast"})).toThrow()
   })
 
   test("transcription and comparison use saved keys without environment variables", async () => {
@@ -141,12 +138,12 @@ describe("provider requests", () => {
     } finally { read.mockRestore() }
   })
 
-  test("comparison is ephemeral and uses gpt-5.6-luna", async () => {
+  test("comparison is ephemeral and uses gpt-6-luna", async () => {
     process.env.OPENAI_API_KEY = "test-key"
     let request: any
     globalThis.fetch = (async (_input: any, init: any) => { request = JSON.parse(init.body); return new Response(JSON.stringify({ output_text: "Winner: Transcript A" }), { status: 200 }) }) as any
     expect(await compareTranscripts("a.txt", "one", "b.txt", "two")).toContain("Transcript A")
-    expect(request.model).toBe("gpt-5.6-luna")
+    expect(request.model).toBe("gpt-6-luna")
     expect(request.store).toBeFalse()
   })
   test("partial data is never delivered as a complete result", async () => {

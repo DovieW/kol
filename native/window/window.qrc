@@ -17,6 +17,7 @@
     <file>Panel.qml</file>
     <file>Player.qml</file>
     <file>Preferences.qml</file>
+    <file>RewriteChoices.qml</file>
     <file>RunDetail.qml</file>
     <file>RunForm.qml</file>
     <file>Setting.qml</file>

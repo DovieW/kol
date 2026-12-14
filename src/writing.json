@@ -1,0 +1,82 @@
+[
+  {
+    "id": "gpt-6-luna",
+    "label": "GPT-6 Luna",
+    "tiers": [
+      "default",
+      "fast",
+      "flex"
+    ],
+    "efforts": [
+      "none",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "id": "gpt-6.1-terra",
+    "label": "GPT-6.1 Terra",
+    "tiers": [
+      "default",
+      "fast"
+    ],
+    "efforts": [
+      "none",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "id": "gpt-6.2-sol",
+    "label": "GPT-6.2 Sol",
+    "tiers": [
+      "default",
+      "fast",
+      "ultrafast"
+    ],
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "id": "gpt-6.2-astra",
+    "label": "GPT-6.2 Astra",
+    "tiers": [
+      "default",
+      "fast",
+      "ultrafast"
+    ],
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "id": "gpt-6.3-astra",
+    "label": "GPT-6.3 Astra",
+    "tiers": [
+      "default",
+      "fast"
+    ],
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  }
+]

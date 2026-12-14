@@ -47,5 +47,5 @@ export async function createAndRun(library: Library, input: string, name: string
 }
 
 export function suggestedRunName(input: string, settings: Settings): string {
-  return `${basename(input).replace(/\.[^.]+$/, "")} — ${settings.diarize && settings.provider === "openai" ? "gpt-4o-transcribe-diarize" : settings.model}`
+  return `${basename(input).replace(/\.[^.]+$/, "")} — ${settings.model}`
 }

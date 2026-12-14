@@ -1,0 +1,181 @@
+#include "live.h"
+#include "wallet.h"
+#include "mods.h"
+#include "audio/wave.h"
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QFutureWatcher>
+#include <QtConcurrentRun>
+#include <QtEndian>
+
+namespace kol {
+Live::Live(QObject* parent) : QObject(parent) {
+    timer_.setSingleShot(true);
+    connect(&timer_, &QTimer::timeout, this, [this] { finish(); });
+    socket_.setMaxAllowedIncomingMessageSize(4 * 1024 * 1024);
+    connect(&socket_, &QWebSocket::disconnected, this, [this] { finish(); });
+    connect(&socket_, &QWebSocket::errorOccurred, this, [this] { finish(); });
+    connect(&socket_, &QWebSocket::textMessageReceived, this, &Live::eventData);
+    connect(&socket_, &QWebSocket::connected, this, [this] {
+        QJsonObject transcription{{"model", request_["model"]}};
+        if (request_["model"] == "gpt-live-transcribe") {
+            if (request_["language"] != "auto")
+                transcription["languages"] = QJsonArray{request_["language"]};
+            if (!request_["hint"].toString().isEmpty())
+                transcription["prompt"] = request_["hint"];
+        }
+        QJsonObject input{{"format", QJsonObject{{"type", "audio/pcm"}, {"rate", 24000}}},
+                          {"turn_detection", QJsonValue::Null},
+                          {"transcription", transcription}};
+        QJsonObject session{{"type", "transcription"}, {"audio", QJsonObject{{"input", input}}}};
+        send({{"type", "session.update"}, {"session", session}});
+    });
+}
+void Live::start(QJsonObject request, QString file) {
+    request_ = request;
+    audio_.setFileName(file);
+    timer_.start(20000);
+    if (request["openaiSource"] == "mods") {
+        auto* mods = new ModsRequest(this);
+        mods->start({{"op", "transcribe"},
+                     {"provider", "openai"},
+                     {"model", request["model"]},
+                     {"data", QJsonObject{}}},
+                    [this](ModsResult r) {
+                        if (!r.error.isEmpty())
+                            finish({}, r.error);
+                        else
+                            open(r.data["session"].toString().toUtf8());
+                    });
+        return;
+    }
+    auto* watcher = new QFutureWatcher<Credential>(this);
+    connect(watcher, &QFutureWatcher<Credential>::finished, this,
+            [this, watcher] { open(watcher->result().key); });
+    watcher->setFuture(QtConcurrent::run([] { return readCredential("openai"); }));
+}
+void Live::open(QByteArray key) {
+    if (closed_)
+        return;
+    if (key.isEmpty() || key.contains('\r') || key.contains('\n'))
+        return finish({}, "Check your OpenAI key or Desktop Mods grant.");
+    QNetworkRequest req(QUrl("wss://api.openai.com/v1/realtime?intent=transcription"));
+    req.setRawHeader("Authorization", "Bearer " + key);
+    socket_.open(req);
+}
+void Live::cancel() {
+    if (closed_)
+        return;
+    closed_ = true;
+    timer_.stop();
+    audio_.close();
+    socket_.abort();
+    deleteLater();
+}
+void Live::finish(QString text, QString error) {
+    if (closed_)
+        return;
+    cancel();
+    emit finished(text, error);
+}
+void Live::send(QJsonObject event) {
+    if (!closed_ && socket_.sendTextMessage(
+                        QString::fromUtf8(QJsonDocument(event).toJson(QJsonDocument::Compact))) <= 0)
+        finish();
+}
+// Two mono 16 kHz samples become three at 24 kHz. Consume whole pairs until stop.
+QByteArray Live::pcm24(QByteArrayView pcm) {
+    QByteArray out;
+    out.reserve(pcm.size() * 3 / 2);
+    for (qsizetype i = 0; i + 1 < pcm.size(); i += 4) {
+        auto a = qFromLittleEndian<qint16>(pcm.data() + i);
+        out.append(pcm.data() + i, 2);
+        if (i + 3 >= pcm.size())
+            break;
+        auto b = qFromLittleEndian<qint16>(pcm.data() + i + 2);
+        qint16 mid = qToLittleEndian(qint16((int(a) + b) / 2));
+        out.append(reinterpret_cast<const char*>(&mid), 2);
+        out.append(pcm.data() + i + 2, 2);
+    }
+    return out;
+}
+void Live::pump(qint64 finalSize) {
+    if (closed_ || sent_)
+        return;
+    if (finalSize >= 0) {
+        total_ = finalSize;
+        timer_.start(30000);
+    }
+    if (!ready_)
+        return;
+    // The capture worker's append-only WAV is also the connection backlog.
+    if (!audio_.isOpen()) {
+        if (!audio_.exists() && total_ < 0)
+            return;
+        if (!audio_.open(QIODevice::ReadOnly | QIODevice::Unbuffered) || !audio_.seek(WaveHeaderSize))
+            return finish();
+    }
+    auto remaining =
+        (total_ < 0 ? audio_.size() - WaveHeaderSize : total_) - (audio_.pos() - WaveHeaderSize);
+    if (total_ < 0)
+        remaining -= remaining % 4;
+    while (remaining > 0 && !closed_) {
+        if (socket_.bytesToWrite() > 2 * 1024 * 1024)
+            return finish({}, "Live upload fell behind. Recording saved according to history settings.");
+        const auto count = qMin<qint64>(remaining, 6400);
+        auto data = audio_.read(count);
+        if (data.size() != count)
+            return finish();
+        send({{"type", "input_audio_buffer.append"},
+              {"audio", QString::fromLatin1(pcm24(data).toBase64())}});
+        remaining -= count;
+    }
+    if (total_ >= 0 && !closed_) {
+        sent_ = true;
+        audio_.close();
+        send({{"type", "input_audio_buffer.commit"}});
+    }
+}
+void Live::eventData(const QString& message) {
+    if (closed_)
+        return;
+    auto obj = QJsonDocument::fromJson(message.toUtf8()).object();
+    auto type = obj["type"].toString();
+    if (type == "error" || type.isEmpty() || type.endsWith(".failed"))
+        return finish();
+    if (type == "session.updated" || type == "transcription_session.updated") {
+        if (ready_)
+            return;
+        ready_ = true;
+        if (total_ < 0)
+            timer_.stop();
+        pump();
+        return;
+    }
+    const auto id = obj["item_id"].toString();
+    if (type == "input_audio_buffer.committed") {
+        if (!sent_ || id.isEmpty())
+            return finish();
+        commit_ = id;
+    } else if (type.startsWith("conversation.item.input_audio_transcription.")) {
+        if (id.isEmpty() || (!item_.isEmpty() && id != item_))
+            return finish();
+        item_ = id;
+        if (type.endsWith(".delta") && !completed_) {
+            partial_ = (partial_ + obj["delta"].toString()).right(600);
+            emit preview(partial_);
+        } else if (type.endsWith(".completed") && !completed_) {
+            if (!sent_)
+                return finish();
+            completed_ = true;
+            final_ = obj["transcript"].toString().trimmed();
+        }
+    } else
+        return;
+    if (!commit_.isEmpty() && completed_) {
+        if (commit_ != item_ || final_.isEmpty())
+            return finish();
+        finish(final_, {});
+    }
+}
+} // namespace kol

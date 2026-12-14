@@ -17,5 +17,5 @@ if (req.op === "status") {
            Buffer.from(req.data.audio,"base64").length === 1048576) {
   answer({text:" שלום ", segments:[{text:"שלום",start:0,end:2}], usage:{seconds:2}})
 } else if (req.op === "text" && req.provider === "openai" && req.data.instructions && req.data.input) {
-  answer({text:req.model === "gpt-5.6-luna" ? "Compared" : "Edited"})
+  answer({text:req.data.instructions.includes("comparing") ? "Compared" : "Edited"})
 } else deny()

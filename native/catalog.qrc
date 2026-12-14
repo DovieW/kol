@@ -1,5 +1,6 @@
 <RCC>
   <qresource prefix="/">
     <file alias="catalog.json">../src/catalog.json</file>
+    <file alias="writing.json">../src/writing.json</file>
   </qresource>
 </RCC>

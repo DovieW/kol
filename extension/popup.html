@@ -59,14 +59,14 @@
             <option value="openai">OpenAI</option>
             <option value="groq">Groq</option>
           </select>
-          <label for="textModel" id="modelLabel">Rewrite model ID</label>
-          <input
-            id="textModel"
-            name="textModel"
-            maxlength="128"
-            pattern="[a-zA-Z0-9_.\/:\-]+"
-            spellcheck="false"
-          />
+          <label for="textModel" id="modelLabel">Rewrite model</label>
+          <select id="textModel"></select>
+          <section id="options">
+            <label for="tier">Service tier · faster tiers cost more</label>
+            <select id="tier"></select>
+            <label for="effort">Reasoning</label>
+            <select id="effort"></select>
+          </section>
           <label for="prompt">Instructions · blank inherits</label>
           <textarea id="prompt" name="prompt" rows="3" maxlength="8192" dir="auto"></textarea>
         </section>
