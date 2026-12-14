@@ -27,7 +27,7 @@ class Dictation final : public QObject {
     QString id() const { return id_; }
     bool busy() const { return state_ != State::Idle; }
     bool capturing() const { return state_ == State::Starting || state_ == State::Recording; }
-    QString start(const QJsonObject& preferences, Mode mode = Mode::Toggle);
+    QString start(const QJsonObject& preferences, Mode mode = Mode::Toggle, bool autoEnter = false);
     QString stop(bool send = false);
     QString cancel();
     QString retry(const QString& id);

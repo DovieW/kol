@@ -92,6 +92,43 @@ cleanup prompt is **off** by default. Enabling it sends the transcript to the
 chosen cleanup model in a separate request. The raw transcript stays available
 when text retention is enabled.
 
+### App and site rules
+
+Dictate once in the destination app. In **Settings → App rules**, choose
+**Use last app** or enter its application ID (KDE), window class (X11), or
+executable name (Windows/macOS). Matching is exact, ignoring case. On macOS,
+enable Accessibility first. Kol needs a desktop that exposes the active app.
+
+To use site rules, install Kol and connect one Chrome or Chromium profile:
+
+1. Click **Connect Chrome / Chromium** in App rules, or run `kol browser install`
+   from the installed location. Repeat if you move the executable.
+2. Unzip `kol-extension.zip`. In `chrome://extensions`, enable Developer mode,
+   choose **Load unpacked**, and select the folder containing manifest.json.
+   Keep the folder in place. Open **Kol · Dictation rules** and check the connection.
+3. Open the destination site and use Kol's extension to save a rule. The default
+   **Kol · this browser** needs no other extension. **Browser Mods** is optional:
+   it needs the signed Browser Mods build with the Kol storage adapter. Switching
+   selects a separate local rule list; it does not copy or delete existing rules.
+   Edit both lists through Kol. Remove unwanted rules before uninstalling.
+
+Rules override auto-enter, the transcription provider/model, and rewrite
+on/off, provider/model and instructions. Rewriting sends a second request.
+At dictation start Kol applies defaults, then the app rule, then matching site
+rules from broadest to most specific. Inherited fields keep the previous value.
+For example, `https://example.com/chat` includes `/chat/room`, not `/chatty`,
+other subdomains, schemes or ports. Queries and fragments don't affect matches.
+Only regular web tabs are supported. The tabs permission lets Kol match locally;
+no page scripts are injected. The helper receives matched overrides and an opaque
+target token, not URLs, titles, page contents or credentials.
+
+Auto-enter is opt-in for toggled dictation and requires confirmed insertion.
+F4 still explicitly requests send. Kol checks the original target before paste
+and send. Switching tabs or navigating can cancel insertion; recover the result
+from History. Without the helper, Chrome uses desktop settings and app rules
+with automatic Enter suppressed. If the helper reports a rule error, reconnect
+or change storage before dictating. File jobs and retries do not use live rules.
+
 ### Moving from Kolboo
 
 Use the import panel in setup or Settings. Select only what you want, review

@@ -12,6 +12,7 @@ QJsonArray dictationModels();
 QJsonObject modelInfo(const QString& provider, const QString& model);
 QJsonObject defaults();
 QString validate(const QJsonObject& preferences);
+QString applyOverride(QJsonObject& prefs, bool& enter, const QJsonObject& rule);
 QJsonObject requestSnapshot(const QJsonObject& preferences);
 QString spellingHint(const QJsonObject& preferences);
 

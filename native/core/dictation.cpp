@@ -31,7 +31,7 @@ void Dictation::reset(const QString& message) {
     set(State::Idle);
     emit ended(finished, message);
 }
-QString Dictation::start(const QJsonObject& prefs, Mode mode) {
+QString Dictation::start(const QJsonObject& prefs, Mode mode, bool autoEnter) {
     if (busy())
         return active;
     if (const auto problem = validate(prefs); !problem.isEmpty())
@@ -46,6 +46,7 @@ QString Dictation::start(const QJsonObject& prefs, Mode mode) {
     mode_ = mode;
     request_ = snapshot;
     paste_ = prefs["paste"].toBool() && mode != Mode::Test;
+    send_ = autoEnter && paste_ && mode == Mode::Toggle;
     ++token_;
     set(State::Starting);
     if (mode == Mode::Test) {
@@ -62,7 +63,7 @@ QString Dictation::stop(bool send) {
         return "No active recording.";
     if (send && (mode_ != Mode::Toggle || !paste_))
         return "Stop and Send requires a toggled recording and automatic paste.";
-    send_ = send;
+    send_ = send_ || send;
     set(State::Stopping);
     emit endCapture(token_);
     return {};

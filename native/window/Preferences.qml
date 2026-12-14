@@ -26,7 +26,7 @@ Item {
                 anchors.fill: parent; anchors.margins: 16; spacing: 6
                 Type { text: "Settings"; size: 19; strong: true; Layout.leftMargin: 10; Layout.bottomMargin: 12 }
                 Repeater {
-                    model: ["Dictation","Cleanup","Vocabulary","Shortcuts","Appearance","Data & privacy"]
+                    model: ["Dictation","Cleanup","Vocabulary","Shortcuts","Appearance","Data & privacy","App rules"]
                     delegate: Tap {
                         required property int index
                         required property string modelData
@@ -86,6 +86,7 @@ Item {
                     ShortcutsPanel { host: root.host; setup: root.setup; visible: root.setup || root.section === 3 }
                     CleanupPanel { id: cleanup; host: root.host; visible: root.section === 1 }
                     Words { host: root.host; visible: root.section === 2 }
+                    AppRules { host: root.host; visible: root.section === 6 }
                     Panel {
                         visible: root.section === 4
                         title: "Appearance"

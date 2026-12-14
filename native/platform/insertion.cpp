@@ -8,13 +8,15 @@ Insertion::Insertion(std::unique_ptr<DesktopInput> input) : input_(std::move(inp
         if (!token)
             return;
         QString notice = warning;
-        if (send_ && notice.isEmpty() && (!accepted || !input_->sameTarget() || !input_->enter()))
+        if (send_ && notice.isEmpty() &&
+            (!accepted || (contextValid && !contextValid()) || !input_->sameTarget() || !input_->enter()))
             notice = "Enter was not sent. Check the destination before sending.";
         emit finished(token, notice);
     });
 }
 void Insertion::mark() {
     cancel();
+    contextValid = {};
     input_->mark();
 }
 void Insertion::cancel() {
@@ -22,7 +24,8 @@ void Insertion::cancel() {
     input_->cancel();
 }
 void Insertion::paste(quint64 token, const QString& text, bool send) {
-    if (!token || token_ || text.trimmed().isEmpty() || !input_->sameTarget()) {
+    if (!token || token_ || text.trimmed().isEmpty() || (contextValid && !contextValid()) ||
+        !input_->sameTarget()) {
         emit finished(token, "No paste. Focus changed or the destination could not be verified.");
         return;
     }

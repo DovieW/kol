@@ -1,4 +1,5 @@
 #include "desktop.h"
+#include "ipc/browser.h"
 #include "core/import.h"
 #include "providers/wallet.h"
 #include "providers/mods.h"
@@ -126,8 +127,6 @@ void Desktop::wire() {
     connect(&dictation_, &Dictation::beginCapture, this,
             [this](quint64 token, const QString& device, const QString& path) {
                 audio_.start(token, device, path);
-                if (dictation_.mode() != Dictation::Mode::Test && settings_.values()["paste"].toBool())
-                    input_.mark();
                 overlay_.state(State::Starting);
                 keys_.recording(true);
                 publish();
@@ -274,6 +273,7 @@ QJsonObject Desktop::status() const {
             {"busy", dictation_.busy() || importing_},
             {"recording", dictation_.capturing()},
             {"test", dictation_.mode() == Dictation::Mode::Test},
+            {"lastApp", lastApp_},
             {"canSend", send_ && send_->isEnabled()},
             {"id", dictation_.id()},
             {"version", KOL_VERSION}};
@@ -338,9 +338,39 @@ QString Desktop::action(const QString& command) {
     if (qApp->checkPermission(permission) != Qt::PermissionStatus::Granted)
         return "Allow microphone access in System Settings.";
 #endif
-    return dictation_.start(settings_.values(), command == "hold"   ? Dictation::Mode::Hold
-                                                : command == "test" ? Dictation::Mode::Test
-                                                                    : Dictation::Mode::Toggle);
+    if (dictation_.busy())
+        return "Another operation is still in progress.";
+    auto prefs = settings_.values();
+    if (command == "test")
+        return dictation_.start(prefs, Dictation::Mode::Test);
+    input_.mark();
+    const auto app = input_.application();
+    lastApp_ = app;
+    bool enter = false;
+    const auto rules = prefs["appRules"].toArray();
+    prefs["appRules"] = QJsonArray{};
+    for (const auto& item : rules) {
+        auto rule = item.toObject();
+        if (rule.take("app").toString().trimmed().compare(app, Qt::CaseInsensitive) == 0) {
+            if (auto error = applyOverride(prefs, enter, rule); !error.isEmpty())
+                return error;
+            break;
+        }
+    }
+    if (chromiumApp(app)) {
+        const auto context = siteContext(root_);
+        if (!context["token"].toString().isEmpty() && context["rule"].isObject()) {
+            if (auto error = applyOverride(prefs, enter, context["rule"].toObject()); !error.isEmpty())
+                return error;
+            input_.contextValid = [this, context] { return siteContext(root_) == context; };
+        } else {
+            enter = false;
+            if (context["error"].toBool())
+                return "Site rules unavailable. Check the Kol extension.";
+        }
+    }
+    return dictation_.start(prefs, command == "hold" ? Dictation::Mode::Hold : Dictation::Mode::Toggle,
+                            enter);
 }
 QString Desktop::configure(const QJsonObject& patch) {
     if (dictation_.busy())
@@ -484,6 +514,10 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         if (dictation_.mode() == Dictation::Mode::Test && dictation_.capturing())
             dictation_.stop();
         reply(ok());
+        return;
+    }
+    if (cmd == "browser.install") {
+        reply(checked(installBrowser()));
         return;
     }
     if (cmd == "settings.save") {

@@ -8,6 +8,27 @@ using namespace kol;
 class LibraryTest final : public QObject {
     Q_OBJECT
   private slots:
+    void rules() {
+        auto prefs = defaults();
+        bool enter = false;
+        QJsonObject app{{"provider", "groq"}, {"model", "whisper-large-v3"}, {"autoEnter", true}};
+        QVERIFY(applyOverride(prefs, enter, app).isEmpty());
+        QVERIFY(enter);
+        QVERIFY(applyOverride(prefs, enter, {{"autoEnter", false}, {"cleanup", true}}).isEmpty());
+        QVERIFY(!enter);
+        QCOMPARE(prefs["provider"].toString(), "groq");
+        QVERIFY(prefs["cleanup"].toBool());
+        QVERIFY(!applyOverride(prefs, enter, {{"groqSource", "mods"}}).isEmpty());
+        QVERIFY(!applyOverride(prefs, enter, {{"model", "gpt-transcribe"}}).isEmpty());
+        app["app"] = "Notes";
+        prefs["appRules"] = QJsonArray{app};
+        QVERIFY(validate(prefs).isEmpty());
+        app["app"] = "notes";
+        auto rows = prefs["appRules"].toArray();
+        rows.append(app);
+        prefs["appRules"] = rows;
+        QVERIFY(!validate(prefs).isEmpty());
+    }
     void settings() {
         QTemporaryDir dir;
         Settings s(dir.path());

@@ -1,4 +1,5 @@
 #include "desktop/desktop.h"
+#include "ipc/browser.h"
 #include "core/import.h"
 #include <QApplication>
 #include "providers/mods.h"
@@ -27,6 +28,7 @@ constexpr auto help = R"(Kol — dictation and transcription
   kol diagnostics                  Export content-free events to stdout
   kol providers status             Check Desktop Mods access for dictation
   kol schema                       Describe available actions as JSON
+  kol browser install              Register Chrome / Chromium site rules
 
 The dictation commands accept --json. Retry may incur a new provider charge.
 File commands use the existing transcribe workbench:
@@ -43,7 +45,8 @@ QJsonObject schema() {
         {"desktop",
          QJsonArray{"desktop", "dictate", "recording start", "recording stop", "recording send",
                     "recording cancel", "recording status", "recording test", "history list",
-                    "history show", "history retry", "diagnostics", "providers status", "import"}},
+                    "history show", "history retry", "diagnostics", "providers status", "import",
+                    "browser install"}},
         {"workbench",
          QJsonArray{"run", "resume", "restart", "compare", "export", "settings", "migrate", "doctor"}},
         {"models", dictationModels()},
@@ -164,6 +167,17 @@ QJsonObject dispatch(const QString& root, const QString& command, const QJsonObj
 }
 int terminal(QStringList args) {
     const auto command = args.value(0);
+    if (command.startsWith("chrome-extension://"))
+        return browserHost();
+    if (args == QStringList{"browser", "install"}) {
+        const auto error = installBrowser();
+        if (!error.isEmpty()) {
+            std::cerr << error.toStdString() << '\n';
+            return 1;
+        }
+        std::cout << "Registered Kol. Open the Kol extension and reconnect.\n";
+        return 0;
+    }
     if (command == "schema") {
         std::cout << frame(schema()).constData();
         return 0;

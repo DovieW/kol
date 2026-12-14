@@ -3,12 +3,14 @@
 #include <QObject>
 #include <QString>
 #include <memory>
+#include <functional>
 
 namespace kol {
 class DesktopInput : public QObject {
     Q_OBJECT
   public:
     virtual void mark() = 0;
+    virtual QString application() const { return {}; }
     virtual bool sameTarget() const = 0;
     virtual void paste(const QString& text, bool verify) = 0;
     virtual bool enter() = 0;
@@ -27,6 +29,8 @@ class Insertion final : public QObject {
   public:
     explicit Insertion(std::unique_ptr<DesktopInput> input = platformInput());
     void mark();
+    QString application() const { return input_->application(); }
+    std::function<bool()> contextValid;
     void paste(quint64 token, const QString& text, bool send);
     void cancel();
     void grant() { input_->grant(); }

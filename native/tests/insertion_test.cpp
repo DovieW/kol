@@ -20,6 +20,21 @@ class TestInput final : public DesktopInput {
 class InsertionTest final : public QObject {
     Q_OBJECT
   private slots:
+    void changedTab() {
+        auto* platform = new TestInput;
+        Insertion input{std::unique_ptr<DesktopInput>(platform)};
+        input.mark();
+        bool valid = false;
+        input.contextValid = [&] { return valid; };
+        input.paste(1, "private", true);
+        QVERIFY(platform->value.isEmpty());
+        valid = true;
+        input.paste(2, "ok", true);
+        QCOMPARE(platform->value, "ok");
+        valid = false;
+        emit platform->pasted(true, {});
+        QCOMPARE(platform->enters, 0);
+    }
     void guardedEnter() {
         auto* platform = new TestInput;
         Insertion input{std::unique_ptr<DesktopInput>(platform)};

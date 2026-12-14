@@ -40,6 +40,18 @@ struct Fixture {
 class DictationTest final : public QObject {
     Q_OBJECT
   private slots:
+    void automaticEnter() {
+        for (auto mode : {Dictation::Mode::Toggle, Dictation::Mode::Hold}) {
+            Fixture f;
+            QVERIFY(f.history.open());
+            QVERIFY(f.d.start(defaults(), mode, true).isEmpty());
+            QVERIFY(f.d.stop().isEmpty());
+            f.audio();
+            f.api.done("ok");
+            QCOMPARE(f.insert.size(), 1);
+            QCOMPARE(f.insert.first()[2].toBool(), mode == Dictation::Mode::Toggle);
+        }
+    }
     void toggle() {
         Fixture f;
         QVERIFY(f.history.open());

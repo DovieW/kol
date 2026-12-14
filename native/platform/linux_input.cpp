@@ -206,22 +206,38 @@ class LinuxInput final : public DesktopInput {
 #endif
         return {};
     }
-    bool terminalWindow() const {
+    QString application() const override {
         QString id;
 #ifdef KOL_KWAYLAND
         if (windows_ && windows_->activeWindow())
             id = windows_->activeWindow()->appId();
 #endif
         if (display_ && !target_.isEmpty()) {
-            XClassHint hint{};
-            if (XGetClassHint(display_, target_.toULongLong(), &hint)) {
-                if (hint.res_class)
-                    id = QString::fromLocal8Bit(hint.res_class);
-                XFree(hint.res_name);
-                XFree(hint.res_class);
+            Window current = target_.toULongLong();
+            for (int depth = 0; current && depth < 24; ++depth) {
+                XClassHint hint{};
+                if (XGetClassHint(display_, current, &hint)) {
+                    if (hint.res_class)
+                        id = QString::fromLocal8Bit(hint.res_class);
+                    XFree(hint.res_name);
+                    XFree(hint.res_class);
+                    if (!id.isEmpty())
+                        break;
+                }
+                Window root, parent, *children = nullptr;
+                unsigned count;
+                if (!XQueryTree(display_, current, &root, &parent, &children, &count))
+                    break;
+                XFree(children);
+                if (parent == root)
+                    break;
+                current = parent;
             }
         }
-        id = id.toLower().section('.', -1);
+        return id;
+    }
+    bool terminalWindow() const {
+        const auto id = application().toLower().section('.', -1);
         return QStringList{"konsole", "kitty",   "alacritty", "gnome-terminal", "gnome-terminal-server",
                            "wezterm", "ghostty", "tilix",     "ptyxis",         "xfce4-terminal"}
             .contains(id);

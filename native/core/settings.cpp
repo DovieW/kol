@@ -79,6 +79,7 @@ QJsonObject modelInfo(const QString& provider, const QString& model) {
 QJsonObject defaults() {
     return {{"version", 1},
             {"onboarded", false},
+            {"appRules", QJsonArray{}},
             {"provider", "openai"},
             {"model", "gpt-transcribe"},
             {"openaiSource", "local"},
@@ -123,6 +124,29 @@ QString spellingHint(const QJsonObject& prefs) {
     }
     return words.join(", ");
 }
+QString applyOverride(QJsonObject& prefs, bool& enter, const QJsonObject& rule) {
+    static const QSet<QString> keys{"provider",        "model",         "cleanup",  "cleanupModel",
+                                    "cleanupProvider", "cleanupPrompt", "autoEnter"};
+    if (rule.contains("provider") != rule.contains("model") ||
+        rule.contains("cleanupProvider") != rule.contains("cleanupModel"))
+        return "Choose a provider and model together.";
+    auto next = prefs;
+    for (auto it = rule.begin(); it != rule.end(); ++it) {
+        if (!keys.contains(it.key()) ||
+            (it.key() == "autoEnter" ? !it.value().isBool()
+                                     : it.value().type() != prefs.value(it.key()).type()))
+            return "Invalid rule field.";
+        if (it.key() != "autoEnter")
+            next.insert(it.key(), it.value());
+    }
+    next["appRules"] = QJsonArray{};
+    if (auto error = validate(next); !error.isEmpty())
+        return error;
+    next["appRules"] = prefs.value("appRules");
+    prefs = next;
+    enter = rule["autoEnter"].toBool(enter);
+    return {};
+}
 QString validate(const QJsonObject& p) {
     const auto spec = defaults();
     for (auto it = p.begin(); it != p.end(); ++it) {
@@ -131,6 +155,21 @@ QString validate(const QJsonObject& p) {
     }
     if (spec.size() != p.size() || p["version"] != 1)
         return "Settings format not supported.";
+    const auto rules = p["appRules"].toArray();
+    if (rules.size() > 100)
+        return "Keep at most 100 app rules.";
+    QSet<QString> apps;
+    for (const auto& item : rules) {
+        auto rule = item.toObject();
+        const auto app = rule.take("app").toString().trimmed().toCaseFolded();
+        if (app.isEmpty() || app.size() > 200 || apps.contains(app) || rule.isEmpty())
+            return "Each app needs one unique name and at least one override.";
+        apps.insert(app);
+        auto copy = spec;
+        bool enter = false;
+        if (auto error = applyOverride(copy, enter, rule); !error.isEmpty())
+            return error;
+    }
     if (modelInfo(p["provider"].toString(), p["model"].toString()).isEmpty())
         return "Select an available OpenAI or Groq transcription model.";
     const auto choice = [&](QString key, QStringList options) {
@@ -235,6 +274,8 @@ QString Settings::update(const QJsonObject& patch) {
     if (auto error = validate(next); !error.isEmpty())
         return error;
     const auto bytes = QJsonDocument(next).toJson();
+    if (bytes.size() > 1024 * 1024)
+        return "Settings are too large to save.";
     QSaveFile file(path_);
     if (QFileInfo(path_).isSymLink() || !file.open(QIODevice::WriteOnly)
 #ifndef Q_OS_WIN

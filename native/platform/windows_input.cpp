@@ -1,4 +1,5 @@
 #include "insertion.h"
+#include <QFileInfo>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QMimeData>
@@ -70,6 +71,16 @@ class WindowsInput final : public DesktopInput {
         automation_.Reset();
         if (initialized_)
             CoUninitialize();
+    }
+    QString application() const override {
+        auto process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, target_.pid);
+        if (!process)
+            return {};
+        wchar_t name[32768];
+        DWORD size = 32768;
+        bool ok = QueryFullProcessImageNameW(process, 0, name, &size);
+        CloseHandle(process);
+        return ok ? QFileInfo(QString::fromWCharArray(name, int(size))).fileName() : QString{};
     }
     void mark() override {
         target_ = foreground();

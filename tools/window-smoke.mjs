@@ -106,7 +106,7 @@ try {
   await shot("history")
   await click(1019,34)
   await shot("dictation")
-  for (const [i,name] of ["cleanup","vocabulary","shortcuts","appearance","data"].entries()) {
+  for (const [i,name] of ["cleanup","vocabulary","shortcuts","appearance","data","rules"].entries()) {
     await click(88,193+i*44)
     await shot(name)
   }

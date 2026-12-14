@@ -47,6 +47,7 @@ try {
   mkdirSync(profile, { mode: 0o700 })
   writeFileSync(join(profile, "settings.json"), JSON.stringify({
     onboarded: true, device: Buffer.from("kol_virtual_input0").toString("base64url"),
+    appRules:[{app:"xmessage",provider:"groq",model:"whisper-large-v3",cleanup:true,cleanupPrompt:"Synthetic rewrite",autoEnter:true}],
   }))
   sound = run("pulseaudio", ["-n", ...(process.env.KOL_PULSE_MODULES ? ["--dl-search-path="+process.env.KOL_PULSE_MODULES] : []), "--daemonize=no", "--exit-idle-time=-1",
     "-L", "module-native-protocol-unix socket=" + join(work, "sound") + " auth-anonymous=1",
@@ -152,6 +153,16 @@ try {
       }
       x("key",keycode("F3"))
       await until(()=>status().state==="Recording","keyboard dictation")
+      const history = new DatabaseSync(join(profile,"dictations.sqlite3"),{readOnly:true})
+      try {
+        const row=history.prepare("SELECT request FROM dictations WHERE id=?").get(status().id)
+        const request=JSON.parse(Buffer.from(row.request).toString())
+        assert.equal(request.provider,"groq")
+        assert.equal(request.model,"whisper-large-v3")
+        assert.equal(request.cleanupPrompt,"Synthetic rewrite")
+        assert.equal(request.autoEnter,undefined)
+        assert.equal(request.appRules,undefined)
+      } finally { history.close() }
       const escape = "Escape"
       x("keydown",escape,"sleep","0.8","keyup",escape)
       await until(()=>status().state==="Idle","hold to cancel")

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Kol · Site rules</title>
+  <link rel="stylesheet" href="style.css" />
+  <main>
+    <header>
+      <h1>Kol <span>/ Site rules</span></h1>
+      <button type="button" id="connect">Connect</button>
+    </header>
+    <p id="bridge" role="status"></p>
+    <label for="source">Save rules in</label>
+    <select id="source">
+      <option value="local">Kol · this browser</option>
+      <option value="mods">Browser Mods</option>
+    </select>
+    <p>Each location keeps its own rules. Switching does not copy them.</p>
+    <label for="list">Saved rules</label>
+    <select id="list"></select>
+    <form id="form" method="post" action="popup.html">
+      <fieldset id="fields" disabled>
+        <legend>Match this site or path</legend>
+        <input
+          id="pattern"
+          name="pattern"
+          aria-label="Site or path"
+          required
+          type="url"
+          maxlength="1024"
+          placeholder="https://example.com/chat"
+          spellcheck="false"
+        />
+        <p>Includes child paths, not other subdomains. Query strings and fragments are ignored.</p>
+        <div class="row">
+          <label for="enter">Auto-enter</label>
+          <select id="enter" name="enter">
+            <option>Inherit</option>
+            <option>Off</option>
+            <option>On · send after paste</option>
+          </select>
+        </div>
+        <label for="model">Transcription</label>
+        <select name="model" id="model">
+          <option>Inherit app model</option>
+        </select>
+        <div class="row">
+          <label for="cleanup">Rewrite</label>
+          <select name="cleanup" id="cleanup">
+            <option>Inherit</option>
+            <option>Off</option>
+            <option>On · extra request</option>
+          </select>
+        </div>
+        <section id="rewrite" hidden>
+          <label for="provider">Rewrite provider</label>
+          <select name="provider" id="provider">
+            <option value="">Use desktop settings</option>
+            <option value="openai">OpenAI</option>
+            <option value="groq">Groq</option>
+          </select>
+          <label for="textModel" id="modelLabel">Rewrite model ID</label>
+          <input
+            id="textModel"
+            name="textModel"
+            maxlength="128"
+            pattern="[a-zA-Z0-9_.\/:\-]+"
+            spellcheck="false"
+          />
+          <label for="prompt">Instructions · blank inherits</label>
+          <textarea id="prompt" name="prompt" rows="3" maxlength="8192" dir="auto"></textarea>
+        </section>
+        <footer>
+          <button type="button" id="remove">Remove</button
+          ><button id="save" type="submit">Save rule</button>
+        </footer>
+      </fieldset>
+    </form>
+    <p role="status" id="result"></p>
+  </main>
+  <script type="module" src="popup.js"></script>
+</html>

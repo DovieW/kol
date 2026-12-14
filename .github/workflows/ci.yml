@@ -54,6 +54,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           npm test
+          node --test tools/rules.test.mjs
           bash -n install.sh
           /usr/lib/qt6/bin/qmllint -W 0 -I native/window native/window/*.qml
       - run: npm run build
@@ -88,6 +89,10 @@ jobs:
         run: |
           $env:PATH += ";$env:ProgramFiles\Inno Setup 6;${env:ProgramFiles(x86)}\Inno Setup 6"
           ./tools/package-windows.ps1 -BuildDir build
+      - name: Package Kol site rules
+        if: runner.os == 'Linux'
+        working-directory: extension
+        run: zip ../dist/kol-extension.zip manifest.json popup.html style.css *.js
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kol-${{ matrix.os }}
@@ -95,6 +100,7 @@ jobs:
           path: |
             dist/kol-*.deb
             dist/kol-*.AppImage
+            dist/kol-extension.zip
             dist/kol-*.exe
             dist/kol-*.dmg
             dist/transcribe-linux-x64

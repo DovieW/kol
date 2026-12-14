@@ -1,4 +1,6 @@
 #include "insertion.h"
+#include <libproc.h>
+#include <QFileInfo>
 #include <ApplicationServices/ApplicationServices.h>
 #include <QTimer>
 #include <unistd.h>
@@ -50,6 +52,12 @@ class MacInput final : public DesktopInput {
     }
     QJsonObject status() const override {
         return {{"backend", "macOS"}, {"ready", bool(AXIsProcessTrusted())}};
+    }
+    QString application() const override {
+        char path[PROC_PIDPATHINFO_MAXSIZE];
+        return target_ && proc_pidpath(pid_, path, sizeof(path)) > 0
+                   ? QFileInfo(QString::fromUtf8(path)).fileName()
+                   : QString{};
     }
     void mark() override {
         release(target_);
