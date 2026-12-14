@@ -1,0 +1,43 @@
+#pragma once
+#include "audio/wave.h"
+#include "core/dictation.h"
+#include <QElapsedTimer>
+#include <QRasterWindow>
+#include <QTimer>
+
+namespace kol {
+class Overlay final : public QRasterWindow {
+    Q_OBJECT
+  public:
+    Overlay();
+    void configure(const QJsonObject& preferences);
+    void state(Dictation::State status);
+    void levels(const Levels& sample);
+    void paint(QPainter& painter) const;
+  signals:
+    void stop();
+    void cancel();
+
+  protected:
+    void paintEvent(QPaintEvent*) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    bool event(QEvent* event) override;
+
+  private:
+    void position();
+    void animation();
+    int button(QPointF point) const;
+    bool recording() const;
+    Dictation::State status_ = Dictation::State::Idle;
+    bool reduced_ = false;
+    QString placement_ = "bottom";
+    qreal scale_ = 1;
+    Levels sample_;
+    QTimer tick_;
+    QElapsedTimer clock_;
+    int hover_ = 0, pressed_ = 0;
+};
+QIcon appIcon();
+} // namespace kol

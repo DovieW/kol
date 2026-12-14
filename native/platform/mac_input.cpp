@@ -1,0 +1,160 @@
+#include "insertion.h"
+#include <ApplicationServices/ApplicationServices.h>
+#include <QTimer>
+#include <unistd.h>
+
+namespace kol {
+namespace {
+template <typename T> void release(T& ref) {
+    if (ref)
+        CFRelease(ref);
+    ref = nullptr;
+}
+CFTypeRef attribute(AXUIElementRef field, CFStringRef key) {
+    CFTypeRef value = nullptr;
+    if (field)
+        AXUIElementCopyAttributeValue(field, key, &value);
+    return value;
+}
+AXUIElementRef focused(AXUIElementRef system) {
+    auto obj = attribute(system, kAXFocusedUIElementAttribute);
+    if (obj && CFGetTypeID(obj) == AXUIElementGetTypeID())
+        return (AXUIElementRef)obj;
+    release(obj);
+    return nullptr;
+}
+CFRange range(AXUIElementRef field) {
+    CFRange result{-1, -1};
+    auto selected = attribute(field, kAXSelectedTextRangeAttribute);
+    if (selected && CFGetTypeID(selected) == AXValueGetTypeID())
+        AXValueGetValue(static_cast<AXValueRef>(const_cast<void*>(selected)), kAXValueCFRangeType,
+                        &result);
+    release(selected);
+    return result;
+}
+class MacInput final : public DesktopInput {
+  public:
+    MacInput() : system_(AXUIElementCreateSystemWide()) { AXUIElementSetMessagingTimeout(system_, 0.3f); }
+    ~MacInput() override {
+        release(target_);
+        release(system_);
+    }
+    void grant() override {
+        const void* keys[] = {kAXTrustedCheckOptionPrompt};
+        const void* values[] = {kCFBooleanTrue};
+        auto options = CFDictionaryCreate(nullptr, keys, values, 1, &kCFTypeDictionaryKeyCallBacks,
+                                          &kCFTypeDictionaryValueCallBacks);
+        AXIsProcessTrustedWithOptions(options);
+        CFRelease(options);
+        emit changed();
+    }
+    QJsonObject status() const override {
+        return {{"backend", "macOS"}, {"ready", bool(AXIsProcessTrusted())}};
+    }
+    void mark() override {
+        release(target_);
+        if (!AXIsProcessTrusted())
+            return;
+        target_ = focused(system_);
+        if (target_ && (AXUIElementGetPid(target_, &pid_) != kAXErrorSuccess || pid_ == getpid()))
+            release(target_);
+    }
+    bool sameTarget() const override {
+        if (!target_)
+            return false;
+        auto active = focused(system_);
+        const bool same = active && CFEqual(active, target_);
+        release(active);
+        auto role = attribute(target_, kAXSubroleAttribute);
+        const bool password = role && CFEqual(role, kAXSecureTextFieldSubrole);
+        release(role);
+        return same && !password;
+    }
+    void paste(const QString& text, bool verify) override {
+        if (!sameTarget()) {
+            emit pasted(false, "Focus changed. Nothing was pasted.");
+            return;
+        }
+        const auto start = range(target_);
+        Boolean writable = false;
+        bool ok = false;
+        if (AXUIElementIsAttributeSettable(target_, kAXSelectedTextAttribute, &writable) ==
+                kAXErrorSuccess &&
+            writable) {
+            auto string = text.toCFString();
+            ok = AXUIElementSetAttributeValue(target_, kAXSelectedTextAttribute, string) ==
+                 kAXErrorSuccess;
+            CFRelease(string);
+        } else if (!text.contains('\n') && !text.contains('\r')) {
+            // Some applications expose focus but not selected-text replacement.
+            // A Unicode event is sent only to the original process.
+            ok = true;
+            for (qsizetype i = 0; i < text.size() && ok;) {
+                auto count = qMin<qsizetype>(16, text.size() - i);
+                if (text[i + count - 1].isHighSurrogate() && count > 1)
+                    --count;
+                ok = sameTarget() && stroke(0, text.mid(i, count));
+                i += count;
+            }
+        }
+        if (!ok) {
+            emit pasted(
+                false,
+                "Insertion unavailable. Check macOS Accessibility permission and the destination.");
+            return;
+        }
+        const auto generation = ++generation_;
+        QTimer::singleShot(180, this, [this, start, generation, verify, text] {
+            if (generation_ != generation)
+                return;
+            bool confirmed = false;
+            if (verify && start.location >= 0 && sameTarget() &&
+                range(target_).location == start.location + text.size()) {
+                auto inserted = CFRangeMake(start.location, text.size());
+                auto param = AXValueCreate(kAXValueCFRangeType, &inserted);
+                CFTypeRef data = nullptr;
+                if (AXUIElementCopyParameterizedAttributeValue(target_,
+                                                               kAXStringForRangeParameterizedAttribute,
+                                                               param, &data) == kAXErrorSuccess &&
+                    data && CFGetTypeID(data) == CFStringGetTypeID())
+                    confirmed = QString::fromCFString(static_cast<CFStringRef>(data)) == text;
+                release(data);
+                release(param);
+            }
+            emit pasted(confirmed, {});
+        });
+    }
+    void cancel() override { ++generation_; }
+    bool enter() override {
+        const auto modifiers = kCGEventFlagMaskCommand | kCGEventFlagMaskShift |
+                               kCGEventFlagMaskAlternate | kCGEventFlagMaskControl;
+        return sameTarget() &&
+               !(CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState) & modifiers) &&
+               stroke(36, {});
+    }
+
+  private:
+    bool stroke(CGKeyCode code, const QString& text) {
+        auto down = CGEventCreateKeyboardEvent(nullptr, code, true);
+        auto up = CGEventCreateKeyboardEvent(nullptr, code, false);
+        const bool ok = down && up;
+        if (ok) {
+            if (!text.isEmpty())
+                CGEventKeyboardSetUnicodeString(down, text.size(), text.utf16());
+            CGEventPostToPid(pid_, down);
+            CGEventPostToPid(pid_, up);
+        }
+        release(down);
+        release(up);
+        return ok;
+    }
+    AXUIElementRef system_;
+    AXUIElementRef target_ = nullptr;
+    pid_t pid_ = 0;
+    quint64 generation_ = 0;
+};
+} // namespace
+std::unique_ptr<DesktopInput> platformInput() {
+    return std::make_unique<MacInput>();
+}
+} // namespace kol

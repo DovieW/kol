@@ -1,0 +1,32 @@
+<RCC>
+  <qresource prefix="/ui">
+    <file>Area.qml</file>
+    <file>AudioSetup.qml</file>
+    <file>Choice.qml</file>
+    <file>CleanupPanel.qml</file>
+    <file>Compare.qml</file>
+    <file>DataPanel.qml</file>
+    <file>Field.qml</file>
+    <file>Glyph.qml</file>
+    <file>History.qml</file>
+    <file>ImportPanel.qml</file>
+    <file>Info.qml</file>
+    <file>KeySetup.qml</file>
+    <file>Main.qml</file>
+    <file>Panel.qml</file>
+    <file>Player.qml</file>
+    <file>Preferences.qml</file>
+    <file>RunDetail.qml</file>
+    <file>RunForm.qml</file>
+    <file>Setting.qml</file>
+    <file>ShortcutsPanel.qml</file>
+    <file>Tap.qml</file>
+    <file>Theme.qml</file>
+    <file>Toggle.qml</file>
+    <file>Transcribe.qml</file>
+    <file>Type.qml</file>
+    <file>VoiceSetup.qml</file>
+    <file>Words.qml</file>
+    <file>qmldir</file>
+  </qresource>
+</RCC>

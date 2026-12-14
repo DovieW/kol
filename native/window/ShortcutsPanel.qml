@@ -1,0 +1,97 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Layouts
+Panel {
+    id: panel
+    required property var host
+    property bool setup: false
+    readonly property bool portal: host.keys.backend === "Wayland portal"
+    title: "Shortcuts"
+    Repeater {
+        model: [
+            ["toggle","Start or stop"],
+            ["send","Stop and send"],
+            ["hold","Hold to dictate"],
+            ["open","Open Kol"],
+            ["pasteLast","Paste last text"]
+        ]
+        delegate: Setting {
+            id: setting
+            required property var modelData
+            required property int index
+            property string key: modelData[0]
+            property string requested: panel.host.config[key] || ""
+            property string actual: panel.host.keys.assigned?.[key] || ""
+            visible: !panel.setup || index < 2
+            label: modelData[1]
+            help: !panel.setup && requested && requested !== actual ? (actual ? "Requested: " + requested : "Not assigned by your system") : key === "send" ? "Press Enter only after a verified paste." : ""
+            Tap {
+                id: capture
+                property bool listening: false
+                text: listening ? "Press shortcut…" : setting.actual || setting.requested || "Set shortcut"
+                enabled: !panel.host.status.busy
+                onListeningChanged: panel.host.call("shortcuts.editing", {active:listening})
+                Component.onDestruction: if (listening && panel.host) panel.host.call("shortcuts.editing", {active:false})
+                onEnabledChanged: if (!enabled) listening = false
+                onVisibleChanged: if (!visible) listening = false
+                Connections {
+                    target: panel.host
+                    function onActiveChanged() {
+                        if (!panel.host.active) capture.listening = false
+                    }
+                }
+                kind: listening ? "active" : "normal"
+                Accessible.name: setting.label + ": " + text
+                onClicked: {
+                    listening = !listening
+                    if (listening) forceActiveFocus()
+                }
+                onActiveFocusChanged: if (!activeFocus) listening = false
+                Keys.onPressed: event => {
+                    if (!listening) return
+                    event.accepted = true
+                    if (event.isAutoRepeat) return
+                    if (event.key === Qt.Key_Escape) { listening = false; return }
+                    const combo = panel.host.bridge.shortcut(event.key, event.modifiers)
+                    if (combo) {
+                        listening = false
+                        panel.host.save({[setting.key]:combo})
+                    }
+                }
+            }
+            Tap { glyph: "close"; tip: "Clear " + setting.label; kind: "quiet"; enabled: !!setting.requested && !panel.host.status.busy; onClicked: panel.host.save({[setting.key]:""}) }
+        }
+    }
+    Info { visible: !!panel.host.keys.error; color: Theme.warn; text: panel.host.keys.error || ""; Layout.fillWidth: true }
+    Info {
+        Layout.fillWidth: true
+        text: panel.portal ? "Wayland controls global shortcuts. Use the × on the recording pill to cancel." : "Hold Escape for 0.6 seconds during recording to cancel."
+    }
+    Tap { visible: panel.portal && !panel.setup; text: "System shortcuts"; onClicked: panel.host.call("shortcuts.configure") }
+    Setting {
+        label: "Paste after dictation"
+        help: panel.host.input.error || "Requires focus to stay on your destination."
+        Toggle { checked: panel.host.config.paste; onClicked: panel.host.save({paste:checked}) }
+    }
+    Setting {
+        visible: panel.host.input.backend === "Wayland" && (panel.host.config.paste || !!panel.host.input.ready)
+        label: "Keyboard & clipboard"
+        help: panel.host.input.pending ? "Waiting for desktop permission…" : panel.host.input.ready ? "Paste is available." : "Allow Kol to paste on Wayland, or copy your text from History."
+        active: !panel.host.input.pending
+        Tap {
+            text: panel.host.input.ready ? "Revoke" : "Grant access"
+            enabled: panel.host.config.paste || !!panel.host.input.ready
+            onClicked: panel.host.call(panel.host.input.ready ? "paste.revoke" : "paste.grant")
+        }
+    }
+    Setting {
+        visible: panel.host.input.backend === "macOS" && !!panel.host.config.paste
+        label: "Accessibility"
+        help: panel.host.input.ready ? "Paste is available." : "Allow Kol under System Settings → Privacy & Security → Accessibility."
+        Tap {
+            text: "Grant access"
+            visible: !panel.host.input.ready
+            onClicked: panel.host.call("paste.grant")
+        }
+    }
+}

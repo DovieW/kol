@@ -1,0 +1,48 @@
+#pragma once
+#include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QPointer>
+
+namespace kol {
+class ModsRequest;
+struct Submission {
+    bool cleanup = false;
+    QJsonObject request;
+    QByteArray audio;
+    QString input;
+    QString provider() const;
+    QString model() const;
+    QString source() const;
+    QString validate() const;
+    QJsonObject parameters() const;
+};
+struct Outcome {
+    QString text;
+    QString error;
+    bool uncertain = false;
+};
+Outcome parseResult(const Submission& job, int status, const QByteArray& data);
+class Provider : public QObject {
+    Q_OBJECT
+  public:
+    explicit Provider(QObject* parent = nullptr);
+    ~Provider() override;
+    virtual void start(quint64 token, Submission job);
+    virtual void cancel();
+  signals:
+    void completed(quint64 token, const kol::Outcome& result);
+
+  protected:
+    virtual QNetworkAccessManager* transport();
+
+  private:
+    void submit(quint64 token, const Submission& job, const QByteArray& key);
+    void finish(quint64 token, const Outcome& outcome);
+    quint64 token_ = 0;
+    QPointer<QNetworkReply> reply_;
+    QNetworkAccessManager* network_ = nullptr;
+    ModsRequest* mods_ = nullptr;
+    QByteArray body_;
+};
+} // namespace kol
+Q_DECLARE_METATYPE(kol::Outcome)

@@ -1,0 +1,128 @@
+#include "runtime.h"
+#include "core/settings.h"
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QMetaEnum>
+#include <QJsonDocument>
+#include <QProcessEnvironment>
+#include <QSaveFile>
+#include <QSettings>
+#include <QStandardPaths>
+
+namespace kol {
+QString sibling(const QString& name) {
+    auto path = QCoreApplication::applicationDirPath() + "/" + name;
+#ifdef Q_OS_WIN
+    path += ".exe";
+#endif
+    return path;
+}
+void stripCredentials(QProcess& child) {
+    auto env = QProcessEnvironment::systemEnvironment();
+    if (env.value("QT_MEDIA_BACKEND") == "fallback")
+        env.remove("QT_MEDIA_BACKEND");
+    for (const auto* key : {"OPENAI_API_KEY", "GROQ_API_KEY", "FIREWORKS_API_KEY", "AZURE_SPEECH_KEY",
+                            "AZURE_SPEECH_ENDPOINT"})
+        env.remove(key);
+    child.setProcessEnvironment(env);
+}
+QString loginItem(bool enable) {
+    const auto error = "Could not change Start at Login.";
+    const auto executable = QCoreApplication::applicationFilePath();
+#ifdef Q_OS_WIN
+    QSettings startup("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                      QSettings::NativeFormat);
+    if (enable)
+        startup.setValue("Kol", "\"" + QDir::toNativeSeparators(executable) + "\" desktop --tray");
+    else
+        startup.remove("Kol");
+    startup.sync();
+    if (startup.status() != QSettings::NoError)
+        return error;
+#else
+#ifdef Q_OS_MACOS
+    const auto dir = QDir::homePath() + "/Library/LaunchAgents";
+    const auto path = dir + "/app.kol.dictation.plist";
+    const auto body = QString(R"(<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>Label</key><string>app.kol.dictation</string>
+<key>ProgramArguments</key><array><string>%1</string><string>desktop</string><string>--tray</string></array>
+<key>RunAtLoad</key><true/></dict></plist>)")
+                          .arg(executable.toHtmlEscaped());
+#else
+    const auto dir =
+        QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/autostart";
+    const auto path = dir + "/app.kol.dictation.desktop";
+    auto binary = qEnvironmentVariable("APPIMAGE", executable);
+    if (binary.contains('\n') || binary.contains('"') || binary.contains('\r') || binary.contains('$') ||
+        binary.contains('\\') || binary.contains(QChar(96)))
+        return error;
+    binary.replace("%", "%%");
+    const auto body =
+        QString(
+            "[Desktop Entry]\nType=Application\nName=Kol\nExec=\"%1\" desktop --tray\nTerminal=false\n")
+            .arg(binary);
+#endif
+    if (QFileInfo(path).isSymLink())
+        return error;
+    if (!enable) {
+        if (QFileInfo::exists(path) && !QFile::remove(path))
+            return error;
+        return {};
+    }
+    QSaveFile file(path);
+    const auto data = body.toUtf8();
+    if (!QDir().mkpath(dir) || !file.open(QIODevice::WriteOnly) || file.write(data) != data.size() ||
+        !file.commit())
+        return error;
+#endif
+    return {};
+}
+Events::Events(const QString& root) : path_(root + "/events.log"), session_(newId().left(8)) {
+}
+void Events::append(Code code, qint64 metric) {
+    QFile file(path_);
+    if (QFileInfo(path_).isSymLink())
+        return;
+    if (file.size() > 64 * 1024) {
+        if (QFileInfo::exists(path_ + ".1") && !QFile::remove(path_ + ".1"))
+            return;
+        if (!QFile::rename(path_, path_ + ".1"))
+            return;
+    }
+    if (!file.open(QIODevice::Append, QFile::ReadOwner | QFile::WriteOwner))
+        return;
+    file.write(QByteArray::number(QDateTime::currentMSecsSinceEpoch()) + ' ' + session_.toLatin1() + ' ' +
+               QByteArray::number(int(code)) + ' ' + QByteArray::number(metric) + '\n');
+}
+QJsonObject Events::diagnostics() const {
+    QJsonArray events;
+    const auto codes = QMetaEnum::fromType<Code>();
+    for (const auto& path : {path_ + ".1", path_}) {
+        QFile file(path);
+        if (QFileInfo(path).isSymLink() || file.size() > 70 * 1024 || !file.open(QIODevice::ReadOnly))
+            continue;
+        while (!file.atEnd()) {
+            const auto line = file.readLine(128).trimmed().split(' ');
+            if (line.size() != 4 || line[1].size() != 8)
+                continue;
+            const auto code = codes.valueToKey(line[2].toInt());
+            bool valid = false;
+            const int sessionHash = int(line[1].toUInt(&valid, 16));
+            if (!valid || !code)
+                continue;
+            events.append(QJsonObject{{"timestamp", line[0].toLongLong()},
+                                      {"session", sessionHash},
+                                      {"event", QString::fromLatin1(code)},
+                                      {"metric", line[3].toLongLong()}});
+        }
+    }
+    return {{"version", KOL_VERSION},
+            {"platform", QSysInfo::kernelType()},
+            {"arch", QSysInfo::currentCpuArchitecture()},
+            {"qt", qVersion()},
+            {"events", events}};
+}
+} // namespace kol

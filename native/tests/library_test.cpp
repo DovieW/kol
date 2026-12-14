@@ -1,0 +1,138 @@
+#include "audio/wave.h"
+#include "core/settings.h"
+#include "core/history.h"
+#include <QTemporaryDir>
+#include <QtTest>
+using namespace kol;
+
+class LibraryTest final : public QObject {
+    Q_OBJECT
+  private slots:
+    void settings() {
+        QTemporaryDir dir;
+        Settings s(dir.path());
+        QCOMPARE(s.load(), QString{});
+        QVERIFY(validate(s.values()).isEmpty());
+        QVERIFY(s.values()["keepText"].toBool() && s.values()["keepAudio"].toBool());
+        QCOMPARE(dictationModels().size(), 6);
+        QVERIFY(!modelInfo("openai", "gpt-transcribe").isEmpty());
+        QVERIFY(modelInfo("groq", "gpt-transcribe").isEmpty());
+        QVERIFY(!s.update({{"provider", "groq"}}).isEmpty());
+        QVERIFY(!s.update({{"apiKey", "never persist"}}).isEmpty());
+        QVERIFY(!s.update({{"hold", "f3"}}).isEmpty());
+        QVERIFY(!s.update({{"audioDays", 1.25}}).isEmpty());
+        QVERIFY(!s.update({{"language", "none"}}).isEmpty());
+        const QJsonArray words{QJsonObject{{"word", "Kol"}, {"model", ""}},
+                               QJsonObject{{"word", "מילים"}, {"model", "gpt-transcribe"}}};
+        QCOMPARE(s.update({{"language", "he"}, {"vocabulary", words}, {"audioDays", 5}}), QString{});
+        const auto previous = requestSnapshot(s.values());
+        QCOMPARE(previous["hint"].toString(), "Kol, מילים");
+        QVERIFY(s.update({{"provider", "groq"}, {"model", "whisper-large-v3"}}).isEmpty());
+        Settings other(dir.path());
+        QCOMPARE(other.load(), QString{});
+        QCOMPARE(other.values(), s.values());
+        QCOMPARE(spellingHint(other.values()), "Kol");
+        QCOMPARE(previous["provider"].toString(), "openai");
+        QFile file(dir.filePath("settings.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("invalid");
+        file.close();
+        QVERIFY(!other.load().isEmpty());
+        QCOMPARE(other.values(), s.values());
+    }
+    void history() {
+        QTemporaryDir dir;
+        History h(dir.path());
+        QVERIFY(h.open());
+        const auto id = newId();
+        QVERIFY(h.audioPath("../../outside").isEmpty());
+        QVERIFY(!h.start("bad", {}, 1));
+        QVERIFY(h.start(id, requestSnapshot(defaults()), 1));
+        QVERIFY(!h.start(id, {}, 1));
+        QVERIFY(h.transition(id, "transcribing", 200));
+        QVERIFY(!h.checkpoint(id, 1, "out of order"));
+        QVERIFY(h.checkpoint(id, 0, "original"));
+        QVERIFY(!h.checkpoint(id, 0, "duplicate"));
+        QCOMPARE(h.parts(id), QStringList{"original"});
+        QVERIFY(h.setRaw(id, "original"));
+        QVERIFY(h.transition(id, "cleaning", 200));
+        QVERIFY(h.finish(id, "Cleaned"));
+        QVERIFY(!h.finish(id, "stale"));
+        QCOMPARE(h.lastText(), "Cleaned");
+        QVERIFY(h.edit(id, "Edited 100%"));
+        QCOMPARE(h.parts(id).size(), 0);
+        QCOMPARE(h.get(id)["raw"].toString(), "original");
+        QCOMPARE(h.get(id)["cleaned"].toString(), "Cleaned");
+        QCOMPARE(h.lastText(), "Edited 100%");
+        QCOMPARE(h.page().size(), 1);
+        QCOMPARE(h.page("original").size(), 1);
+        QCOMPARE(h.page("100%").size(), 1);
+        QCOMPARE(h.page("%%").size(), 0);
+        QCOMPARE(h.page({}, 1).size(), 0);
+        QVERIFY(h.erase(id));
+        QVERIFY(h.page().isEmpty());
+        QVERIFY(h.lastText().isEmpty());
+    }
+    void interrupted() {
+        QTemporaryDir dir;
+        const auto id = newId(), failed = newId();
+        {
+            History h(dir.path());
+            QVERIFY(h.open());
+            for (const auto& key : {id, failed}) {
+                QVERIFY(h.start(key, requestSnapshot(defaults()), 1));
+                WaveWriter w;
+                QVERIFY(w.open(h.audioPath(key)));
+                QVERIFY(w.append(QByteArray(10000, 'a')));
+                if (key == failed) {
+                    QVERIFY(w.finish());
+                    QVERIFY(h.transition(key, "transcribing", 10000));
+                    QVERIFY(h.checkpoint(key, 0, "done"));
+                }
+            }
+        }
+        History h(dir.path());
+        QVERIFY(h.open());
+        QVERIFY(h.recover());
+        QCOMPARE(h.get(id)["status"].toString(), "interrupted");
+        QVERIFY(h.get(id)["hasAudio"].toBool());
+        QCOMPARE(h.get(id)["bytes"].toInt(), 10000);
+        QCOMPARE(h.parts(failed), QStringList{"done"});
+        QVERIFY(h.retry(failed));
+        QVERIFY(!h.retry(failed));
+        QVERIFY(h.setRaw(failed, "done"));
+        QVERIFY(h.finish(failed, {}));
+        QVERIFY(!h.retry(failed));
+        QVERIFY(h.prune({{"textDays", 1}}, 86400001LL * 2));
+        QVERIFY(h.get(failed)["raw"].isNull());
+        QVERIFY(h.get(failed)["hasAudio"].toBool());
+        QVERIFY(h.prune({{"audioDays", 1}}, 86400001LL * 2));
+        QVERIFY(h.get(failed).isEmpty());
+        QVERIFY(!QFile::exists(h.audioPath(failed)));
+        QVERIFY(h.get(id)["hasAudio"].toBool());
+    }
+    void privacy() {
+        QTemporaryDir dir;
+        History h(dir.path());
+        QVERIFY(h.open());
+        auto snapshot = requestSnapshot(defaults());
+        snapshot["keepAudio"] = snapshot["keepText"] = false;
+        snapshot["hint"] = "private";
+        auto id = newId();
+        QVERIFY(h.start(id, snapshot, 1));
+        WaveWriter w;
+        QVERIFY(w.open(h.audioPath(id)));
+        QVERIFY(w.append("xx"));
+        QVERIFY(w.finish());
+        QVERIFY(h.transition(id, "transcribing", 2));
+        QVERIFY(!h.checkpoint(id, 0, "example"));
+        QVERIFY(h.setRaw(id, "test"));
+        QVERIFY(!h.get(id)["request"].toObject().contains("hint"));
+        QVERIFY(h.get(id)["raw"].isNull());
+        QVERIFY(h.finish(id, {}));
+        QVERIFY(h.page().isEmpty());
+        QVERIFY(!QFileInfo::exists(h.audioPath(id)));
+    }
+};
+QTEST_GUILESS_MAIN(LibraryTest)
+#include "library_test.moc"

@@ -1,0 +1,586 @@
+#include "desktop.h"
+#include "core/import.h"
+#include "providers/wallet.h"
+#include "providers/mods.h"
+#include <QApplication>
+#include <QDateTime>
+#include <QClipboard>
+#include <utility>
+#include <QFileInfo>
+#include <QFutureWatcher>
+#include <QJsonDocument>
+#include <QMediaDevices>
+#include <QMetaEnum>
+#include <QUrl>
+#include <QtConcurrentRun>
+#ifdef Q_OS_MACOS
+#include <QPermissions>
+#endif
+
+namespace kol {
+using State = Dictation::State;
+using Code = Events::Code;
+namespace {
+constexpr quint64 lastPaste = ~quint64(0);
+QJsonObject checked(const QString& error) {
+    return error.isEmpty() ? ok() : problem(error);
+}
+} // namespace
+Desktop::Desktop(const QString& root)
+    : settings_(root), history_(root), events_(root), dictation_(history_, provider_), root_(root) {
+}
+Desktop::~Desktop() {
+    quitting_ = true;
+    tray_.hide();
+    provider_.cancel();
+    input_.cancel();
+    if (ui_.state() != QProcess::NotRunning) {
+        server_.notify("exit");
+        if (!ui_.waitForFinished(500)) {
+            ui_.terminate();
+            ui_.waitForFinished(1000);
+        }
+    }
+    events_.append(Code::Exit);
+}
+QString Desktop::start(bool trayOnly) {
+    if (auto error = settings_.load(); !error.isEmpty())
+        return error;
+    if (!history_.open() || !history_.recover() ||
+        !history_.prune(settings_.values(), QDateTime::currentMSecsSinceEpoch()))
+        return "Unable to open the private dictation library. Check permissions, available disk space "
+               "and file format.";
+    if (!server_.listen(root_))
+        return "Unable to start the local session.";
+    events_.append(Code::Launch);
+    wire();
+    setupTray();
+    const auto& prefs = settings_.values();
+    overlay_.configure(prefs);
+    if (prefs["onboarded"].toBool()) {
+        keys_.update(prefs);
+        input_.enable(prefs["paste"].toBool());
+    }
+    if (!trayOnly)
+        show();
+    return {};
+}
+void Desktop::setupTray() {
+    auto icon = appIcon();
+    QApplication::setWindowIcon(icon);
+    tray_.setIcon(icon);
+    tray_.setToolTip("Kol");
+    menu_.addAction("Show Kol", this, [this] { show(); });
+    menu_.addSeparator();
+    toggle_ = menu_.addAction("Start dictation", this, [this] { action("toggle"); });
+    send_ = menu_.addAction("Stop and send", this, [this] { action("send"); });
+    cancel_ = menu_.addAction("Cancel", this, [this] { action("cancel"); });
+    menu_.addSeparator();
+    menu_.addAction("Copy last text", this, [this] {
+        const auto text = history_.lastText();
+        if (text.isEmpty()) {
+            notify("No saved text yet.");
+            return;
+        }
+        QApplication::clipboard()->setText(text);
+    });
+    menu_.addAction("Transcribe a file…", this, [this] { show("transcribe"); });
+    menu_.addAction("Settings…", this, [this] { show("settings"); });
+    menu_.addSeparator();
+    menu_.addAction("Quit Kol", this, &Desktop::quit);
+    tray_.setContextMenu(&menu_);
+    connect(&tray_, &QSystemTrayIcon::activated, this, [this](auto reason) {
+        if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
+            show();
+    });
+    connect(&tray_, &QSystemTrayIcon::messageClicked, this, [this] { show(); });
+    tray_.show();
+    publish();
+}
+void Desktop::wire() {
+    connect(&server_, &Server::request, this, &Desktop::handle);
+    connect(&server_, &Server::windowClosed, &workbench_, &Workbench::detach);
+    connect(&workbench_, &Workbench::drained, qApp, &QCoreApplication::quit, Qt::QueuedConnection);
+    connect(&workbench_, &Workbench::failed, this, &Desktop::notify);
+    connect(&workbench_, &Workbench::update, this,
+            [this](const QJsonObject& event) { server_.notify("workbench", event); });
+    connect(&server_, &Server::windowClosed, this, [this] {
+        keys_.setEditing(false);
+        if (dictation_.mode() == Dictation::Mode::Test && dictation_.capturing())
+            dictation_.stop();
+    });
+    connect(&ui_, &QProcess::errorOccurred, this, [this](auto error) {
+        if (error != QProcess::FailedToStart || quitting_)
+            return;
+        events_.append(Code::WindowFailed);
+        notify("The Kol window is unavailable. Check the installation.");
+    });
+    connect(&ui_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+        if (quitting_)
+            return;
+        if (code || status != QProcess::NormalExit) {
+            events_.append(Code::WindowFailed);
+            notify("The window closed unexpectedly. Dictation is still running.");
+        }
+    });
+    connect(&dictation_, &Dictation::beginCapture, this,
+            [this](quint64 token, const QString& device, const QString& path) {
+                audio_.start(token, device, path);
+                if (dictation_.mode() != Dictation::Mode::Test && settings_.values()["paste"].toBool())
+                    input_.mark();
+                overlay_.state(State::Starting);
+                keys_.recording(true);
+                publish();
+            });
+    connect(&dictation_, &Dictation::endCapture, &audio_, &Capture::stop);
+    connect(&audio_, &Capture::received, &dictation_, &Dictation::received);
+    connect(&audio_, &Capture::finished, &dictation_, &Dictation::captured);
+    connect(&dictation_, &Dictation::levels, &overlay_, &Overlay::levels);
+    connect(&dictation_, &Dictation::levels, this, [this](const Levels& sample) {
+        if (!server_.hasWindow())
+            return;
+        QJsonArray bars;
+        for (auto peak : sample.bars)
+            bars.append(peak);
+        server_.notify("levels", QJsonObject{{"ms", sample.milliseconds()}, {"bars", bars}});
+    });
+    connect(&dictation_, &Dictation::insert, &input_, &Insertion::paste);
+    connect(&dictation_, &Dictation::cancelInsertion, &input_, &Insertion::cancel);
+    connect(&input_, &Insertion::finished, this, [this](quint64 tag, const QString& message) {
+        if (tag == lastPaste) {
+            if (!message.isEmpty())
+                notify(message);
+        } else
+            dictation_.inserted(tag, message);
+    });
+    connect(&dictation_, &Dictation::changed, this, [this](State state) {
+        switch (state) {
+        case State::Starting:
+            clock_.start();
+            notice_.clear();
+            events_.append(Code::CaptureStart);
+            return;
+        case State::Recording:
+            events_.append(Code::FirstAudio, clock_.elapsed());
+            break;
+        case State::Stopping:
+            events_.append(Code::Stopped, clock_.elapsed());
+            break;
+        case State::Transcribing:
+            events_.append(Code::Upload);
+            break;
+        case State::Cleaning:
+            events_.append(Code::Cleanup);
+            break;
+        case State::Inserting:
+            events_.append(Code::Inserting);
+            break;
+        case State::Cancelling:
+            events_.append(Code::Cancelled);
+            break;
+        default:
+            break;
+        }
+        keys_.recording(dictation_.capturing());
+        overlay_.state(state);
+        publish();
+    });
+    connect(&dictation_, &Dictation::ended, this, [this](const QString&, const QString& message) {
+        events_.append(message.isEmpty() ? Code::Completed : Code::Problem);
+        history_.prune(settings_.values(), QDateTime::currentMSecsSinceEpoch());
+        if (!message.isEmpty())
+            notify(message);
+        server_.notify("history");
+    });
+    connect(&overlay_, &Overlay::stop, this, [this] { dictation_.stop(); });
+    connect(&overlay_, &Overlay::cancel, this, [this] { dictation_.cancel(); });
+    connect(&keys_, &Shortcuts::pressed, this, [this](const QString& id) {
+        if (const auto error = action(id); !error.isEmpty())
+            notify(error);
+    });
+    connect(&keys_, &Shortcuts::taken, this,
+            [this](const QString& id) { server_.notify("shortcuts.taken", shortcutLabel(id)); });
+    connect(&keys_, &Shortcuts::released, this, [this](const QString& id) {
+        if (id == "hold" && dictation_.mode() == Dictation::Mode::Hold && dictation_.capturing())
+            dictation_.stop();
+    });
+    connect(&keys_, &Shortcuts::interrupted, this, [this] {
+        if (dictation_.mode() == Dictation::Mode::Hold && dictation_.capturing())
+            dictation_.cancel();
+    });
+    connect(&keys_, &Shortcuts::changed, this, [this] {
+        events_.append(Code::Shortcuts, keys_.status()["assigned"].toObject().size());
+        server_.notify("shortcuts", keys_.status());
+    });
+    connect(&input_, &Insertion::changed, this, [this] { server_.notify("input", input_.status()); });
+    auto* devices = new QMediaDevices(this);
+    connect(devices, &QMediaDevices::audioInputsChanged, this, [this] {
+        if (server_.hasWindow())
+            server_.notify("devices", Capture::devices());
+    });
+}
+void Desktop::show(const QString& page) {
+    page_ = page;
+    if (server_.hasWindow()) {
+        server_.notify("show", page);
+        return;
+    }
+    if (ui_.state() != QProcess::NotRunning)
+        return;
+    stripCredentials(ui_);
+    ui_.setStandardOutputFile(QProcess::nullDevice());
+    ui_.setStandardErrorFile(QProcess::nullDevice());
+    ui_.start(sibling("kol-window"), QStringList{"--attach"});
+    ui_.write(frame({{"socket", socketPath(root_)}, {"ticket", server_.windowTicket()}}));
+    ui_.closeWriteChannel();
+    events_.append(Code::WindowStarted);
+}
+void Desktop::quit() {
+    if (importing_) {
+        notify("Wait for the local import to finish.");
+        return;
+    }
+    if (dictation_.busy()) {
+        notify("Stop or cancel the active recording first.");
+        return;
+    }
+    if (server_.hasWindow()) {
+        server_.notify("quit");
+        return;
+    }
+    quitting_ = true;
+    workbench_.drain();
+}
+void Desktop::notify(const QString& message) {
+    notice_ = message;
+    if (server_.hasWindow())
+        server_.notify("notice", message);
+    else if (tray_.isVisible())
+        tray_.showMessage("Kol", message);
+}
+void Desktop::publish() {
+    const auto recording = dictation_.capturing();
+    const auto busy = dictation_.busy() || importing_;
+    toggle_->setText(recording ? "Stop dictation" : "Start dictation");
+    toggle_->setEnabled(recording || !busy);
+    send_->setEnabled(recording && dictation_.mode() == Dictation::Mode::Toggle &&
+                      settings_.values()["paste"].toBool());
+    cancel_->setEnabled(busy);
+    tray_.setToolTip(recording ? "Kol · Recording" : busy ? "Kol · Working" : "Kol");
+    server_.notify("status", status());
+}
+QJsonObject Desktop::status() const {
+    return {{"state", QMetaEnum::fromType<State>().valueToKey(int(dictation_.state()))},
+            {"busy", dictation_.busy() || importing_},
+            {"recording", dictation_.capturing()},
+            {"test", dictation_.mode() == Dictation::Mode::Test},
+            {"canSend", send_ && send_->isEnabled()},
+            {"id", dictation_.id()},
+            {"version", KOL_VERSION}};
+}
+QJsonObject Desktop::snapshot() const {
+    return {{"settings", settings_.values()},
+            {"state", status()},
+            {"devices", Capture::devices()},
+            {"shortcuts", keys_.status()},
+            {"input", input_.status()},
+            {"models", dictationModels()},
+            {"notice", notice_},
+            {"page", page_},
+            {"platform", QSysInfo::kernelType()}};
+}
+QString Desktop::action(const QString& command) {
+    if (quitting_)
+        return "Kol is waiting for active requests before quitting.";
+    if (importing_ && command != "open")
+        return "Wait for the local import to finish.";
+    if (command == "open") {
+        show();
+        return {};
+    }
+    if (command == "cancel")
+        return dictation_.cancel();
+    if (command == "send")
+        return dictation_.stop(true);
+    if (command == "stop")
+        return dictation_.stop();
+    if (command == "toggle" && dictation_.capturing()) {
+        if (dictation_.mode() == Dictation::Mode::Hold)
+            return "Release the held shortcut to stop.";
+        return dictation_.stop();
+    }
+    if (command == "pasteLast") {
+        if (dictation_.busy())
+            return "Finish the current recording first.";
+        const auto text = history_.lastText();
+        if (text.isEmpty())
+            return "There is no saved text to paste.";
+        input_.mark();
+        input_.paste(lastPaste, text, false);
+        return {};
+    }
+    if (command != "toggle" && command != "hold" && command != "start" && command != "test")
+        return "Unknown recording command.";
+    if (command != "test" && !settings_.values()["onboarded"].toBool()) {
+        show();
+        return "Finish the short setup before dictating.";
+    }
+#ifdef Q_OS_MACOS
+    QMicrophonePermission permission;
+    if (qApp->checkPermission(permission) == Qt::PermissionStatus::Undetermined) {
+        qApp->requestPermission(permission, this, [this](const QPermission& result) {
+            notify(result.status() == Qt::PermissionStatus::Granted
+                       ? "Microphone enabled. Start again when ready."
+                       : "Allow microphone access in System Settings.");
+        });
+        return {};
+    }
+    if (qApp->checkPermission(permission) != Qt::PermissionStatus::Granted)
+        return "Allow microphone access in System Settings.";
+#endif
+    return dictation_.start(settings_.values(), command == "hold"   ? Dictation::Mode::Hold
+                                                : command == "test" ? Dictation::Mode::Test
+                                                                    : Dictation::Mode::Toggle);
+}
+QString Desktop::configure(const QJsonObject& patch) {
+    if (dictation_.busy())
+        return "Finish the current operation before changing dictation settings.";
+    const auto before = settings_.values();
+    if (auto error = settings_.update(patch); !error.isEmpty())
+        return error;
+    const auto& prefs = settings_.values();
+    if (before["startAtLogin"] != prefs["startAtLogin"]) {
+        if (auto error = loginItem(prefs["startAtLogin"].toBool()); !error.isEmpty()) {
+            settings_.update(before);
+            return error;
+        }
+    }
+    overlay_.configure(prefs);
+    if (prefs["onboarded"].toBool()) {
+        keys_.update(prefs);
+        input_.enable(prefs["paste"].toBool());
+    }
+    if (!history_.prune(prefs, QDateTime::currentMSecsSinceEpoch()))
+        return "Settings saved. Some expired items could not be removed.";
+    server_.notify("history");
+    return {};
+}
+void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJsonObject& args,
+                     bool window) {
+    auto reply = [this, socket = QPointer<QLocalSocket>(socket), id](const QJsonObject& result) {
+        server_.reply(socket, id, result);
+    };
+    if (quitting_) {
+        reply(problem("Kol is waiting for active requests before quitting."));
+        return;
+    }
+    const auto key = args["id"].toString();
+    if (cmd == "status") {
+        reply(ok(status()));
+        return;
+    }
+    if (cmd == "show") {
+        show(args["page"].toString());
+        reply(ok());
+        return;
+    }
+    if (cmd == "record") {
+        const auto error = action(args["command"].toString());
+        reply(error.isEmpty() ? ok(status()) : problem(error));
+        return;
+    }
+    if (cmd == "diagnostics") {
+        reply(ok(events_.diagnostics()));
+        return;
+    }
+    if (cmd == "history.page") {
+        reply(ok(
+            history_.page(args["search"].toString(), args["offset"].toInt(), args["limit"].toInt(50))));
+        return;
+    }
+    if (cmd == "history.get") {
+        auto row = history_.get(key);
+        row.remove("request");
+        if (row.isEmpty()) {
+            reply(problem("Dictation not found."));
+            return;
+        }
+        if (row["hasAudio"].toBool() && window)
+            row["audio"] = QUrl::fromLocalFile(history_.audioPath(key)).toString();
+        reply(ok(row));
+        return;
+    }
+    if (importing_ && (cmd.startsWith("history.") || cmd == "settings.save" ||
+                       cmd.startsWith("import.") || cmd == "quit")) {
+        reply(problem("Wait for the local import to finish."));
+        return;
+    }
+    if (cmd == "history.retry") {
+        reply(checked(dictation_.retry(key)));
+        return;
+    }
+    if (!window) {
+        reply(problem("Unknown command."));
+        return;
+    }
+    if (cmd == "import.preview" || cmd == "import.apply") {
+        const auto token = args["token"].toString();
+        const bool apply = cmd == "import.apply";
+        if (dictation_.busy() || (apply && token.isEmpty())) {
+            reply(problem("Finish dictation and preview the import first."));
+            return;
+        }
+        importing_ = true;
+        publish();
+        auto* watcher = new QFutureWatcher<ImportReport>(this);
+        connect(watcher, &QFutureWatcher<ImportReport>::finished, this, [this, watcher, reply, apply] {
+            watcher->deleteLater();
+            importing_ = false;
+            publish();
+            const auto result = watcher->result();
+            if (apply)
+                server_.notify("history");
+            if (!result.error.isEmpty()) {
+                reply(problem(result.error));
+                return;
+            }
+            if (apply && !result.patch.isEmpty()) {
+                if (const auto issue = configure(result.patch); !issue.isEmpty()) {
+                    reply(problem("History import finished. Settings: " + issue));
+                    return;
+                }
+                server_.notify("settings", snapshot());
+            }
+            reply(ok(result.summary));
+        });
+        watcher->setFuture(QtConcurrent::run(
+            [root = root_, prefs = settings_.values(), options = args["options"].toObject(), apply,
+             token] { return importKolboo(root, prefs, options, apply, token); }));
+        return;
+    }
+    if (cmd == "mods.status") {
+        auto* check = new ModsRequest(this);
+        check->start({{"op", "status"}}, [reply, check](ModsResult r) {
+            check->deleteLater();
+            reply(r.error.isEmpty() ? ok(r.data) : problem(r.error));
+        });
+        return;
+    }
+    if (cmd == "workbench.detach") {
+        workbench_.detach();
+        reply(ok());
+        return;
+    }
+    if (cmd.startsWith("workbench.")) {
+        workbench_.request(cmd.mid(10), args, reply);
+        return;
+    }
+    if (cmd == "init") {
+        reply(ok(snapshot()));
+        page_.clear();
+        return;
+    }
+    if (cmd == "test.end") {
+        if (dictation_.mode() == Dictation::Mode::Test && dictation_.capturing())
+            dictation_.stop();
+        reply(ok());
+        return;
+    }
+    if (cmd == "settings.save") {
+        const auto error = configure(args);
+        // Native switches and combo boxes update before the write. Restore
+        // their bindings from the durable snapshot before displaying a failure.
+        if (!error.isEmpty())
+            server_.notify("settings", snapshot());
+        reply(error.isEmpty() ? ok(snapshot()) : problem(error));
+        return;
+    }
+    if (cmd == "shortcuts.configure") {
+        keys_.configure();
+        reply(ok());
+        return;
+    }
+    if (cmd == "paste.status") {
+        reply(ok(input_.status()));
+        return;
+    }
+    if (cmd == "shortcuts.editing") {
+        keys_.setEditing(args["active"].toBool());
+        reply(ok());
+        return;
+    }
+    if (cmd == "paste.grant") {
+        input_.grant();
+        reply(ok());
+        return;
+    }
+    if (cmd == "paste.revoke") {
+        input_.revoke();
+        reply(ok());
+        return;
+    }
+    if (cmd == "notice.clear") {
+        notice_.clear();
+        reply(ok());
+        return;
+    }
+    if (cmd == "quit") {
+        if (dictation_.busy()) {
+            reply(problem("Stop or cancel the recording first."));
+            return;
+        }
+        quitting_ = true;
+        if (workbench_.busy())
+            notify("Pausing jobs. Kol will quit after active work finishes.");
+        reply(ok());
+        workbench_.drain();
+        return;
+    }
+    if (cmd == "history.retranscribe") {
+        reply(checked(dictation_.retranscribe(key, settings_.values())));
+        return;
+    }
+    if (cmd == "history.delete" || cmd == "history.edit") {
+        if (!validId(key) || key == dictation_.id()) {
+            reply(problem("Select a finished item."));
+            return;
+        }
+        const bool success = cmd == "history.delete"
+                                 ? args["confirmed"].toBool() && history_.erase(key)
+                                 : args["text"].isString() && history_.edit(key, args["text"].toString());
+        reply(success ? ok() : problem("The history change could not be saved."));
+        return;
+    }
+    if (cmd == "auth.status" || cmd == "auth.save" || cmd == "auth.remove") {
+        const auto provider = args["provider"].toString();
+        if (environmentKey(provider).isEmpty()) {
+            reply(problem("Invalid provider."));
+            return;
+        }
+        if (walletBusy_) {
+            reply(problem("The wallet is busy."));
+            return;
+        }
+        walletBusy_ = true;
+        auto* watcher = new QFutureWatcher<QJsonObject>(this);
+        connect(watcher, &QFutureWatcher<QJsonObject>::finished, this, [this, watcher, reply] {
+            walletBusy_ = false;
+            reply(watcher->result());
+            watcher->deleteLater();
+        });
+        watcher->setFuture(QtConcurrent::run([provider, cmd, args] {
+            QString error;
+            if (cmd == "auth.save")
+                error = saveCredential(provider, args["key"].toString().trimmed().toUtf8(),
+                                       args["endpoint"].toString().trimmed());
+            else if (cmd == "auth.remove")
+                error = removeCredential(provider);
+            if (!error.isEmpty())
+                return problem(error);
+            return ok(readCredential(provider).status());
+        }));
+        return;
+    }
+    reply(problem("Unknown window command."));
+}
+} // namespace kol

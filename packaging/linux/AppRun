@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+base=$(dirname -- "$(readlink -f -- "$0")")
+if [ "$#" = 0 ]; then
+    set -- desktop
+fi
+exec "$base/usr/bin/kol" "$@"

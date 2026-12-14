@@ -1,0 +1,52 @@
+#pragma once
+#include <QJsonObject>
+#include <QSet>
+#include <QTimer>
+#include <QKeySequence>
+#include <memory>
+
+namespace kol {
+using Bindings = QMap<QString, QKeySequence>;
+QString shortcutLabel(const QString& action);
+Bindings shortcutsFor(const QJsonObject& preferences);
+QString portalTrigger(const QKeySequence& sequence);
+class ShortcutBackend : public QObject {
+    Q_OBJECT
+  public:
+    virtual void bind(const Bindings& keys) = 0;
+    virtual void armEscape(bool) {}
+    virtual void configure() {}
+    virtual QString name() const = 0;
+  signals:
+    void assignment(const QJsonObject& assigned, const QString& error);
+    void key(const QString& action, bool down);
+    void lost();
+};
+std::unique_ptr<ShortcutBackend> platformShortcuts();
+class Shortcuts final : public QObject {
+    Q_OBJECT
+  public:
+    explicit Shortcuts(std::unique_ptr<ShortcutBackend> platform = platformShortcuts());
+    void update(const QJsonObject& preferences);
+    void recording(bool active);
+    void setEditing(bool enabled);
+    void configure();
+    QJsonObject status() const;
+  signals:
+    void changed();
+    void pressed(const QString& action);
+    void released(const QString& action);
+    void interrupted();
+    void taken(const QString& action);
+
+  private:
+    void reset();
+    std::unique_ptr<ShortcutBackend> platform_;
+    Bindings desired_;
+    QJsonObject assigned_;
+    QString error_;
+    bool bound_ = false, recording_ = false, editing_ = false;
+    QSet<QString> down_, suppressed_;
+    QTimer escape_;
+};
+} // namespace kol

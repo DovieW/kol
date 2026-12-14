@@ -1,0 +1,254 @@
+#include "overlay.h"
+#include <QCursor>
+#include <QGuiApplication>
+#include <QIcon>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QScreen>
+#include <QStyleHints>
+#include <cmath>
+#ifdef KOL_LAYERS
+#include <LayerShellQt/Window>
+#endif
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
+
+namespace kol {
+namespace {
+constexpr int baseWidth = 242, baseHeight = 62;
+const QColor ink("#f8f8fc"), muted("#a4a6ba"), accent("#afa1ff"), coral("#ff756f");
+constexpr QPointF stopAt{31, 31}, cancelAt{214, 31};
+void circle(QPainter& p, QPointF center, qreal radius, QColor color) {
+    p.setPen(Qt::NoPen);
+    p.setBrush(color);
+    p.drawEllipse(center, radius, radius);
+}
+} // namespace
+QIcon appIcon() {
+    QIcon icon;
+    for (int size : {16, 22, 32, 48, 64, 128, 256}) {
+        QPixmap px(size, size);
+        px.fill(Qt::transparent);
+        QPainter p(&px);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.scale(size / 64., size / 64.);
+        p.setPen(Qt::NoPen);
+        QLinearGradient gradient(0, 0, 64, 64);
+        gradient.setColorAt(0, "#a394ff");
+        gradient.setColorAt(1, "#604add");
+        p.setBrush(gradient);
+        p.drawRoundedRect(QRectF(2, 2, 60, 60), 18, 18);
+        p.setPen(QPen(Qt::white, 5.5, Qt::SolidLine, Qt::RoundCap));
+        const int bars[] = {5, 12, 18, 9, 4};
+        for (int i = 0; i < 5; ++i)
+            p.drawLine(14 + i * 9, 32 - bars[i], 14 + i * 9, 32 + bars[i]);
+        p.end();
+        icon.addPixmap(px);
+    }
+    return icon;
+}
+Overlay::Overlay() {
+    setFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint |
+             Qt::WindowDoesNotAcceptFocus | Qt::NoDropShadowWindowHint);
+    auto format = requestedFormat();
+    format.setAlphaBufferSize(8);
+    setFormat(format);
+    setTitle("Kol dictation");
+    resize(baseWidth, baseHeight);
+    tick_.setInterval(40);
+    connect(&tick_, &QTimer::timeout, this, [this] { update(); });
+    connect(this, &QWindow::screenChanged, this, [this] {
+        if (isVisible())
+            position();
+    });
+}
+void Overlay::configure(const QJsonObject& preferences) {
+    scale_ = preferences["scale"].toDouble(100) / 100.;
+    placement_ = preferences["overlay"].toString("bottom");
+    reduced_ = preferences["reduceMotion"].toBool();
+    resize(qRound(baseWidth * scale_), qRound(baseHeight * scale_));
+    if (isVisible())
+        position();
+}
+bool Overlay::recording() const {
+    return status_ == Dictation::State::Recording || status_ == Dictation::State::Starting;
+}
+void Overlay::animation() {
+    if (isVisible() && !recording() && !reduced_)
+        tick_.start();
+    else
+        tick_.stop();
+}
+void Overlay::levels(const Levels& sample) {
+    const auto changed = sample_.milliseconds() / 1000 != sample.milliseconds() / 1000;
+    sample_ = sample;
+    if (isVisible() && recording() && (!reduced_ || changed))
+        update();
+}
+void Overlay::position() {
+    const auto top = placement_ == "top";
+    const int margin = qRound(22 * scale_);
+#ifdef KOL_LAYERS
+    if (QGuiApplication::platformName().startsWith("wayland")) {
+        using Window = LayerShellQt::Window;
+        auto* layer = Window::get(this);
+        if (layer) {
+            layer->setScope("kol-dictation");
+            layer->setLayer(Window::LayerOverlay);
+            layer->setExclusiveZone(0);
+            layer->setKeyboardInteractivity(Window::KeyboardInteractivityNone);
+            layer->setAnchors(top ? Window::AnchorTop : Window::AnchorBottom);
+            layer->setMargins(QMargins(0, top ? margin : 0, 0, top ? 0 : margin));
+            layer->setDesiredSize(size());
+            return;
+        }
+    }
+#endif
+    auto* current = QGuiApplication::screenAt(QCursor::pos());
+    if (!current)
+        current = screen();
+    if (!current)
+        return;
+    const auto area = current->availableGeometry();
+    setPosition(area.center().x() - width() / 2,
+                top ? area.top() + margin : area.bottom() - height() - margin);
+}
+void Overlay::state(Dictation::State next) {
+    const auto old = status_;
+    status_ = next;
+    if (next == Dictation::State::Idle || placement_ == "off") {
+        hide();
+        tick_.stop();
+        pressed_ = hover_ = 0;
+        return;
+    }
+    if (old == Dictation::State::Idle) {
+        sample_ = {};
+        clock_.start();
+    }
+    if (!isVisible()) {
+        position();
+#ifdef Q_OS_WIN
+        create();
+        const HWND hwnd = reinterpret_cast<HWND>(winId());
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE,
+                          GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
+#endif
+        show();
+    }
+    animation();
+    update();
+}
+int Overlay::button(QPointF point) const {
+    point /= scale_;
+    if (recording() && QLineF(point, stopAt).length() <= 19)
+        return 1;
+    if (status_ != Dictation::State::Cancelling && QLineF(point, cancelAt).length() <= 16)
+        return 2;
+    return 0;
+}
+void Overlay::mousePressEvent(QMouseEvent* event) {
+    pressed_ = event->button() == Qt::LeftButton ? button(event->position()) : 0;
+    update();
+}
+void Overlay::mouseReleaseEvent(QMouseEvent* event) {
+    const auto clicked = std::exchange(pressed_, 0);
+    if (clicked && event->button() == Qt::LeftButton && clicked == button(event->position())) {
+        if (clicked == 1)
+            emit stop();
+        else
+            emit cancel();
+    }
+    update();
+}
+void Overlay::mouseMoveEvent(QMouseEvent* event) {
+    const auto hit = button(event->position());
+    if (hover_ != hit) {
+        hover_ = hit;
+        setCursor(hit ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        update();
+    }
+}
+bool Overlay::event(QEvent* event) {
+    if (event->type() == QEvent::Leave) {
+        hover_ = 0;
+        unsetCursor();
+        update();
+    }
+    return QRasterWindow::event(event);
+}
+void Overlay::paintEvent(QPaintEvent*) {
+    QPainter painter(this);
+    paint(painter);
+}
+void Overlay::paint(QPainter& p) const {
+    p.setCompositionMode(QPainter::CompositionMode_Source);
+    p.fillRect(QRect(QPoint{}, size()), Qt::transparent);
+    p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.scale(scale_, scale_);
+    const QRectF pill(6, 5, 230, 50);
+    p.setPen(Qt::NoPen);
+    for (int i = 5; i > 0; --i) {
+        p.setBrush(QColor(0, 0, 0, 11));
+        p.drawRoundedRect(pill.adjusted(-i, -i + 2, i, i + 2), 25 + i, 25 + i);
+    }
+    QLinearGradient glass(0, 5, 0, 55);
+    glass.setColorAt(0, QColor("#292934"));
+    glass.setColorAt(1, QColor("#191921"));
+    p.setBrush(glass);
+    p.setPen(QPen(QColor(255, 255, 255, 50), 1));
+    p.drawRoundedRect(pill, 25, 25);
+    QFont label = QGuiApplication::font();
+    label.setPixelSize(14);
+    label.setWeight(QFont::DemiBold);
+    p.setFont(label);
+    if (recording()) {
+        circle(p, stopAt, 16, QColor(255, 106, 110, hover_ == 1 ? 72 : 32));
+        p.setBrush(coral);
+        p.drawRoundedRect(QRectF(25, 25, 12, 12), 3, 3);
+        if (status_ == Dictation::State::Starting) {
+            p.setPen(ink);
+            p.drawText(QRectF(50, 5, 143, 50), Qt::AlignCenter, "Opening mic…");
+        } else {
+            const auto sec = sample_.milliseconds() / 1000;
+            const auto minutes = QString::number(sec / 60).rightJustified(2, '0');
+            const auto seconds = QString::number(sec % 60).rightJustified(2, '0');
+            p.setPen(ink);
+            p.drawText(QRectF(139, 5, 55, 50), Qt::AlignCenter, minutes + ":" + seconds);
+            p.setPen(Qt::NoPen);
+            for (int i = 0; i < 20; ++i) {
+                const float peak = sample_.bars.value(i * sample_.bars.size() / 20, 0.f);
+                const auto h = reduced_ ? 4. : 3. + peak * 22.;
+                auto color = accent;
+                color.setAlphaF(0.52 + 0.48 * peak);
+                p.setBrush(color);
+                p.drawRoundedRect(QRectF(55 + 4 * i, 30.5 - h / 2, 2.6, h), 1.3, 1.3);
+            }
+        }
+    } else {
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(183, 169, 255, 60), 2.4));
+        p.drawEllipse(QRectF(21, 21, 19, 19));
+        p.setPen(QPen(accent, 2.4, Qt::SolidLine, Qt::RoundCap));
+        p.drawArc(QRectF(21, 21, 19, 19), reduced_ ? 0 : -int(clock_.elapsed() % 980) * 360 * 16 / 980,
+                  112 * 16);
+        p.setPen(ink);
+        const auto message = status_ == Dictation::State::Cleaning     ? "Cleaning up…"
+                             : status_ == Dictation::State::Inserting  ? "Pasting…"
+                             : status_ == Dictation::State::Cancelling ? "Cancelling…"
+                             : status_ == Dictation::State::Copying    ? "Preparing…"
+                                                                       : "Transcribing…";
+        p.drawText(QRectF(45, 5, 146, 50), Qt::AlignCenter, message);
+    }
+    if (status_ != Dictation::State::Cancelling) {
+        if (hover_ == 2)
+            circle(p, cancelAt, 13, QColor(255, 255, 255, pressed_ == 2 ? 44 : 25));
+        p.setPen(QPen(hover_ == 2 ? ink : muted, 1.7, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPointF(210, 27), QPointF(218, 35));
+        p.drawLine(QPointF(218, 27), QPointF(210, 35));
+    }
+}
+} // namespace kol

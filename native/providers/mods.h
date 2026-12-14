@@ -1,0 +1,29 @@
+#pragma once
+#include <QJsonObject>
+#include <QProcess>
+#include <functional>
+
+namespace kol {
+// One invocation per operation. No local key lookup and no retry/fallback.
+struct ModsResult {
+    QJsonObject data;
+    QString error;
+    bool uncertain = false;
+};
+using ModsCallback = std::function<void(ModsResult)>;
+class ModsRequest : public QObject {
+  public:
+    explicit ModsRequest(QObject* parent = nullptr);
+    ~ModsRequest() override;
+    void start(QJsonObject packet, ModsCallback callback);
+    void cancel();
+
+  private:
+    void drain();
+    void done(ModsResult result);
+    QProcess process_;
+    ModsCallback callback_;
+    QByteArray response_;
+    bool status_ = false;
+};
+} // namespace kol

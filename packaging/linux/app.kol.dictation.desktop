@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Kol
+GenericName=Dictation and transcription
+Comment=Record dictation or transcribe files
+Exec=kol desktop
+Icon=app.kol.dictation
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=dictation;transcribe;voice;speech;recording;
+StartupWMClass=app.kol.dictation
+X-KDE-Wayland-Interfaces=org_kde_plasma_window_management;

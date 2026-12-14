@@ -1,0 +1,283 @@
+#include "desktop/desktop.h"
+#include "core/import.h"
+#include <QApplication>
+#include "providers/mods.h"
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QLockFile>
+#include <QThread>
+#include <iostream>
+#ifndef Q_OS_WIN
+#include <unistd.h>
+#include <sys/stat.h>
+#endif
+
+namespace {
+using namespace kol;
+constexpr auto help = R"(Kol — dictation and transcription
+
+  kol                              Terminal workbench (also: transcribe)
+  kol desktop [--tray]             Open the native app or start in the tray
+  kol dictate                      Start or stop a toggled dictation
+  kol recording start|stop|send|cancel|status|test
+  kol history [list [SEARCH]|show ID|retry ID]
+  kol import [DIR] --settings|--shortcuts|--words|--history|--audio
+                                 Preview any combination. Add --apply to copy.
+  kol diagnostics                  Export content-free events to stdout
+  kol providers status             Check Desktop Mods access for dictation
+  kol schema                       Describe available actions as JSON
+
+The dictation commands accept --json. Retry may incur a new provider charge.
+File commands use the existing transcribe workbench:
+  kol run INPUT [settings]         Local media, URL or playlist
+  kol resume RUN | restart RUN | compare LEFT RIGHT
+  kol export RUN --format txt|json --output PATH [--replace]
+  kol settings | migrate [PATH...] | doctor | workbench --help
+)";
+QJsonObject schema() {
+    return {
+        {"version", 1},
+        {"product", "kol"},
+        {"build", KOL_VERSION},
+        {"desktop",
+         QJsonArray{"desktop", "dictate", "recording start", "recording stop", "recording send",
+                    "recording cancel", "recording status", "recording test", "history list",
+                    "history show", "history retry", "diagnostics", "providers status", "import"}},
+        {"workbench",
+         QJsonArray{"run", "resume", "restart", "compare", "export", "settings", "migrate", "doctor"}},
+        {"models", dictationModels()},
+        {"response",
+         QJsonObject{{"ok", "boolean"}, {"data", "result on success"}, {"error", "string on failure"}}}};
+}
+int report(const QJsonObject& result, bool json) {
+    const bool success = result["ok"].toBool();
+    if (json)
+        std::cout << frame(result).constData();
+    else if (!success)
+        std::cerr << "kol: " << result["error"].toString().toUtf8().constData() << '\n';
+    else if (result["data"].isObject() || result["data"].isArray())
+        std::cout << QJsonDocument::fromVariant(result["data"].toVariant()).toJson().constData();
+    return success ? 0 : 1;
+}
+int forward(QStringList args) {
+    const auto path = sibling("transcribe");
+    if (!QFileInfo(path).isExecutable())
+        return report(
+            problem("Install the transcribe workbench beside kol to use file and terminal commands."),
+            false);
+#ifdef Q_OS_WIN
+    QProcess process;
+    process.setProcessChannelMode(QProcess::ForwardedChannels);
+    process.setInputChannelMode(QProcess::ForwardedInputChannel);
+    process.start(path, args);
+    if (process.waitForStarted() && process.waitForFinished(-1) &&
+        process.exitStatus() == QProcess::NormalExit)
+        return process.exitCode();
+#else
+    args.prepend(path);
+    QList<QByteArray> bytes;
+    for (const auto& arg : args)
+        bytes.append(arg.toLocal8Bit());
+    QList<char*> raw;
+    for (auto& word : bytes)
+        raw.append(word.data());
+    raw.append(nullptr);
+    execv(raw.first(), raw.data());
+#endif
+    return report(problem("Cannot start the terminal workbench."), false);
+}
+int graphical(QApplication& app, const QString& root, bool trayOnly) {
+    if (!privateDirectory(root))
+        return report(problem("Kol requires a writable private data directory (0700)."), false);
+    app.setQuitOnLastWindowClosed(false);
+    app.setDesktopFileName("app.kol.dictation");
+    QLockFile lock(root + "/session.lock");
+    lock.setStaleLockTime(0);
+    if (!lock.tryLock()) {
+        bool connected = false;
+        const auto result = call(root, {{"action", trayOnly ? "status" : "show"}}, connected);
+        if (result["ok"].toBool())
+            return 0;
+        return report(problem("Another instance is busy or still starting."), false);
+    }
+    Desktop resident(root);
+    const auto error = resident.start(trayOnly);
+    if (!error.isEmpty())
+        return report(problem(error), false);
+    return app.exec();
+}
+QString desktopProgram() {
+#ifdef Q_OS_WIN
+    return sibling("kol-desktop");
+#elif defined(Q_OS_MACOS)
+    // Keep the microphone and accessibility identity tied to the .app.
+    if (QCoreApplication::applicationDirPath().endsWith("/Contents/MacOS"))
+        return sibling("Kol");
+    return sibling("Kol.app/Contents/MacOS/Kol");
+#else
+    return QCoreApplication::applicationFilePath();
+#endif
+}
+QJsonObject dispatch(const QString& root, const QString& command, const QJsonObject& params = {}) {
+    bool connected = false;
+    const QJsonObject request{{"action", command}, {"params", params}};
+    auto result = call(root, request, connected);
+    if (connected)
+        return result;
+    const auto action = params["command"].toString();
+    if (command == "status")
+        return ok(QJsonObject{{"state", "Offline"}, {"busy", false}});
+    if (command == "diagnostics")
+        return ok(Events(root).diagnostics());
+    if (command == "history.page" || command == "history.get") {
+        if (!QFileInfo::exists(root + "/dictations.sqlite3"))
+            return command == "history.page" ? ok(QJsonArray{}) : problem("Dictation not found.");
+        History library(root);
+        if (!library.openReadOnly())
+            return problem("Cannot read private history.");
+        if (command == "history.page")
+            return ok(library.page(params["search"].toString(), params["offset"].toInt(),
+                                   params["limit"].toInt(50)));
+        auto row = library.get(params["id"].toString());
+        if (row.isEmpty())
+            return problem("Dictation not found.");
+        row.remove("request");
+        return ok(row);
+    }
+    if (command != "history.retry" && action != "start" && action != "test" && action != "toggle")
+        return result;
+    QProcess child;
+    child.setProgram(desktopProgram());
+    child.setArguments({"desktop", "--tray"});
+    child.setStandardInputFile(QProcess::nullDevice());
+    child.setStandardOutputFile(QProcess::nullDevice());
+    child.setStandardErrorFile(QProcess::nullDevice());
+    if (!child.startDetached())
+        return problem("Cannot start Kol desktop.");
+    // Only retry the connection, not an action that might already have run.
+    for (int retry = 0; retry < 40 && !connected; ++retry) {
+        QThread::msleep(qMin(250, 20 + retry * 10));
+        result = call(root, request, connected);
+    }
+    return result;
+}
+int terminal(QStringList args) {
+    const auto command = args.value(0);
+    if (command == "schema") {
+        std::cout << frame(schema()).constData();
+        return 0;
+    }
+    if (command == "help" || command == "--help" || command == "-h") {
+        std::cout << help;
+        return 0;
+    }
+    if (command == "version" || command == "--version") {
+        std::cout << "kol " << KOL_VERSION << '\n';
+        return 0;
+    }
+    if (!QStringList{"recording", "dictate", "history", "diagnostics", "providers", "import"}.contains(
+            command)) {
+        if (command == "workbench")
+            args.removeFirst();
+        return forward(args);
+    }
+    const auto root = dataRoot();
+    const auto json = args.removeAll("--json") > 0;
+    args.removeFirst();
+    const auto sub = args.value(0);
+    if (command == "import") {
+        const bool apply = args.removeAll("--apply") > 0;
+        QJsonObject options;
+        for (const auto& item : QStringList{"settings", "shortcuts", "words", "audio", "history"}) {
+            if (args.removeAll("--" + item))
+                options[item] = true;
+        }
+        if (args.size() > 1 || args.value(0).startsWith('-'))
+            return report(problem("Invalid import option. See kol --help."), json);
+        if (!args.isEmpty())
+            options["folder"] = QFileInfo(args[0]).absoluteFilePath();
+        QLockFile lock(root + "/session.lock");
+        lock.setStaleLockTime(0);
+        if (apply && (!privateDirectory(root) || !lock.tryLock()))
+            return report(problem("Use the import panel in the running app, or quit the tray app before "
+                                  "applying from the terminal."),
+                          json);
+        Settings prefs(root);
+        if (auto problemText = prefs.load(); !problemText.isEmpty())
+            return report(problem(problemText), json);
+        const auto result = importKolboo(root, prefs.values(), options, apply);
+        if (!result.error.isEmpty())
+            return report(problem(result.error), json);
+        if (apply && !result.patch.isEmpty()) {
+            if (auto issue = prefs.update(result.patch); !issue.isEmpty())
+                return report(problem("History copied. Could not apply preferences: " + issue), json);
+        }
+        auto summary = result.summary;
+        summary.remove("token");
+        return report(ok(summary), json);
+    }
+    if (command == "providers" && args == QStringList{"status"}) {
+        QEventLoop loop;
+        ModsRequest check;
+        QJsonObject response;
+        check.start({{"op", "status"}}, [&](ModsResult result) {
+            response = result.error.isEmpty() ? ok(result.data) : problem(result.error);
+            loop.quit();
+        });
+        if (response.isEmpty())
+            loop.exec();
+        return report(response, json);
+    }
+    if (command == "diagnostics" && args.isEmpty())
+        return report(dispatch(root, "diagnostics"), json);
+    if (command == "dictate" && args.isEmpty())
+        return report(dispatch(root, "record", {{"command", "toggle"}}), json);
+    if (command == "recording" && args.size() == 1) {
+        if (sub == "status")
+            return report(dispatch(root, "status"), json);
+        if (QStringList{"start", "stop", "send", "cancel", "test"}.contains(sub))
+            return report(dispatch(root, "record", {{"command", sub}}), json);
+    }
+    if (command == "history") {
+        if (args.isEmpty() || (sub == "list" && args.size() <= 2))
+            return report(dispatch(root, "history.page", {{"search", args.value(1)}}), json);
+        if (args.size() == 2 && (sub == "show" || sub == "retry") && validId(args[1]))
+            return report(
+                dispatch(root, sub == "show" ? "history.get" : "history.retry", {{"id", args[1]}}), json);
+    }
+    return report(problem("Invalid command. See kol --help."), json);
+}
+} // namespace
+int main(int argc, char** argv) {
+#ifndef Q_OS_WIN
+    umask(0077);
+#endif
+    QCoreApplication::setApplicationName("Kol");
+    QCoreApplication::setApplicationVersion(KOL_VERSION);
+    bool gui = argc > 1 && QByteArray(argv[1]) == "desktop";
+#ifdef KOL_GUI
+    gui = true;
+#elif defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    if (gui) {
+        QCoreApplication app(argc, argv);
+        if (!QProcess::startDetached(desktopProgram(), app.arguments().mid(1)))
+            return report(problem("Cannot start Kol desktop. Check the installation."), false);
+        return 0;
+    }
+#endif
+    if (gui) {
+#if defined(Q_OS_LINUX)
+        // The tray needs only QAudioSource and QMediaDevices. Qt 6's
+        // fallback integration provides both without loading a video codec
+        // or graphics plugin. The separate window keeps normal media support.
+        if (qEnvironmentVariableIsEmpty("QT_MEDIA_BACKEND"))
+            qputenv("QT_MEDIA_BACKEND", "fallback");
+#endif
+        QApplication app(argc, argv);
+        const auto args = app.arguments();
+        return graphical(app, kol::dataRoot(), args.contains("--tray"));
+    }
+    QCoreApplication app(argc, argv);
+    return terminal(app.arguments().mid(1));
+}

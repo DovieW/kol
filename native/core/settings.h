@@ -1,0 +1,29 @@
+#pragma once
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QString>
+
+namespace kol {
+QString dataRoot();
+bool privateDirectory(const QString& path);
+QString newId();
+bool validId(const QString& id);
+QJsonArray dictationModels();
+QJsonObject modelInfo(const QString& provider, const QString& model);
+QJsonObject defaults();
+QString validate(const QJsonObject& preferences);
+QJsonObject requestSnapshot(const QJsonObject& preferences);
+QString spellingHint(const QJsonObject& preferences);
+
+class Settings {
+  public:
+    explicit Settings(const QString& root);
+    QString load();
+    QString update(const QJsonObject& patch);
+    const QJsonObject& values() const { return values_; }
+
+  private:
+    QString path_;
+    QJsonObject values_;
+};
+} // namespace kol

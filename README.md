@@ -1,37 +1,122 @@
 <p align="center">
-  <img src="assets/transcribe-cli-logo.png" alt="transcribe-cli logo" width="180">
+  <img src="packaging/kol.svg" alt="" width="100">
 </p>
 
-<h1 align="center">transcribe-cli</h1>
+<h1 align="center">Kol</h1>
 
 [![CI](https://github.com/DovieW/transcribe-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/DovieW/transcribe-cli/actions/workflows/ci.yml)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A terminal transcription workbench for local media and YouTube. `transcribe`
-combines an interactive TUI with a scriptable CLI, a resumable job engine, and
-a local SQLite library.
+**Press F3, speak, press F3 again.** Kol records on demand, transcribes with
+your choice of OpenAI or Groq, then pastes at the original destination. No
+Kol account, cloud library, telemetry or always-on microphone. You will need
+a provider key and network access to transcribe. Your provider may charge you.
 
-It supports OpenAI, Microsoft MAI, Groq, Fireworks AI, and existing YouTube subtitles. API
-keys can be saved in your system wallet using the TUI. Environment variables
-remain supported and override saved credentials.
+This is the next version of Transcribe CLI. Use the native app or keep your
+terminal workflow. Both file interfaces use the same resumable job engine,
+settings and local SQLite library. Dictation has its own preferences and history.
 
-## Highlights
+## Quick start
 
-- Responsive workbench with Nerd Font icons, searchable actions, remembered navigation, and a noninteractive CLI
-- Simultaneous transcription runs with independent progress and pause controls
-- Local audio/video, individual YouTube videos, and playlists
-- File picker: Enter selects the highlighted file or opens a folder; review lets you change the file
-- Resumable chunked jobs with retries and configurable concurrency
-- OpenAI speaker diarization
-- Named alternate runs and AI-assisted transcript comparison
-- Copy transcript from the run menu; searchable viewer, OSC 52 clipboard copy, and `$EDITOR` handoff
-- TXT and JSON exports browse folders, then prompt for a filename and confirm the saved path
-- TXT and structured JSON exports
-- Private XDG storage with portable manifests beside every run
+The Linux build targets x86-64 Ubuntu/Kubuntu 26.04. Choose **one** package
+from a trusted build and verify its checksum. The DEB installs the desktop
+entry and all three executables. The AppImage bundles Qt but relies on modern
+system media and desktop libraries; it isn't a build for older distributions.
 
-## Requirements
+```sh
+sudo apt install ./kol-3.0.0-linux-x86_64.deb
+kol desktop
+```
 
-The prebuilt release currently supports Linux x86-64, including WSL 2.
+Alternatively mark the AppImage executable and launch it directly. With no
+arguments it opens the desktop. Pass `workbench` to open the terminal UI.
+For local development, Windows and macOS build instructions, and platform
+test status, see [building and testing](docs/development.md). Updates are
+manual. The old standalone installer only installs the terminal workbench.
+
+1. Quit any app using the same global shortcuts, including Kolboo. Pick a
+   provider and model. The default is OpenAI `gpt-transcribe` with automatic
+   language detection. Save a key in your system wallet, reuse an existing
+   Transcribe key, or explicitly choose [Desktop Mods](#desktop-mods).
+2. Check your microphone. **Test** records up to ten seconds locally, without
+   submitting or adding a history item. No microphone stays open when idle.
+3. Put your cursor in a text field. **F3** starts and stops a dictation.
+   To submit as well, use **F4 instead of the second F3**. Kol sends Enter
+   only for a toggled recording after verifying insertion at the same target.
+   Some apps do not expose enough information to verify a paste. Check the
+   target and copy from History if needed. F4 never starts a recording.
+4. Use the recording pill's × or `kol recording cancel` to cancel. Outside
+   Wayland, holding Esc for 0.6 seconds during a recording works too. Settings
+   also offers hold-to-talk, show window, paste last, pill placement, reduced
+   motion and optional startup at login.
+5. Close the window to leave only the tray app running. Use **Quit** in the
+   tray menu to exit. The file engine is started only when needed.
+
+On Wayland, approve global shortcuts through your desktop and use **Settings →
+Shortcuts** to give Kol permission to paste. Check the actual assignment shown
+there; the desktop can decline or change a requested key. Availability of the
+overlay, focus tracking and paste depends on the compositor, portals and target
+application. On macOS, grant Microphone and Accessibility permissions. If
+automatic paste is unavailable or disabled, use History.
+
+### Commands
+
+```sh
+kol                           # terminal workbench (same as transcribe)
+kol desktop --tray            # stay in the tray
+kol dictate                   # toggle
+kol recording status --json   # also: start, stop, send, cancel, test
+kol history list
+kol history show ID           # prints private content
+kol history retry ID          # explicit retry, can incur charges
+kol diagnostics               # bounded, content-free events
+kol schema                    # versioned native operations and dictation models
+kol workbench --help          # file engine options
+```
+
+Native operations support a JSON envelope with `--json`; file commands
+preserve the original terminal output. `kol settings` shows **file** settings.
+
+### History and spelling
+
+In **History**, search, play back, copy, edit, retry, start another transcription,
+export or delete a dictation. Text and audio are retained locally by default
+with no time limit. Set each independently in Settings. Disabling retention
+limits recovery. New recordings use the selected input and settings at start;
+recovery never submits interrupted recordings automatically. A provider may
+already have processed an interrupted request. Check before paying to retry.
+
+Use spelling hints for names and terminology across compatible models or only
+the current model. These are hints, not guaranteed replacements. The optional
+cleanup prompt is **off** by default. Enabling it sends the transcript to the
+chosen cleanup model in a separate request. The raw transcript stays available
+when text retention is enabled.
+
+### Moving from Kolboo
+
+Use the import panel in setup or Settings. Select only what you want, review
+the preview, then confirm. Alternatively preview from the terminal:
+
+```sh
+kol import --settings --shortcuts --words --history --audio
+```
+
+Pass a Kolboo data directory after `import` if it is not in its standard
+location. Quit Kol's tray app before repeating with `--apply`. Only compatible
+preferences, shortcuts, spelling hints, completed transcripts, and supported
+WAVs can be copied. Select **both** history and audio on the first import if
+you want both: already imported entries are skipped. Retention settings apply.
+The original stays untouched. No credentials, accounts, managed routing or
+organization settings are imported. Existing Transcribe users do not need this
+step.
+
+## File transcription
+
+The **Transcribe** tab and terminal workbench handle local audio/video,
+YouTube and playlists. They support OpenAI, Groq, Fireworks AI, Microsoft MAI
+and available English YouTube captions. Create named alternative runs, pause
+or resume, compare results, edit text and export TXT or JSON. File model choices
+do not switch your global dictation model.
 
 - `ffmpeg` and `ffprobe` for local media and audio preparation
 - `yt-dlp` for YouTube URLs and subtitles
@@ -43,7 +128,7 @@ On Ubuntu or Debian:
 sudo apt install ffmpeg yt-dlp
 ```
 
-## Install
+### Terminal-only install (Linux x86-64)
 
 Install the latest standalone binary to `~/.local/bin`:
 
@@ -61,7 +146,7 @@ The installer verifies the release checksum before replacing the binary. Set
 `TRANSCRIBE_INSTALL_DIR` to choose another destination or
 `TRANSCRIBE_VERSION=v2.0.1` to install a specific release.
 
-### Build from source
+### Build the terminal only
 
 Building requires npm; the pinned development dependencies provide Bun and
 TypeScript locally.
@@ -79,7 +164,7 @@ install -Dm755 dist/transcribe ~/.local/bin/transcribe
 After compilation, the `transcribe` executable does not require npm, Node.js,
 or Bun.
 
-## Workbench
+### Terminal navigation
 
 The TUI keeps navigation on the left and shows a details or transcript preview pane
 on wide terminals. Narrow terminals use a compact navigation bar and one content
@@ -96,9 +181,12 @@ run name, provider, model, language, speaker labels, and advanced options.
 **Quick Transcribe** starts a local file with remembered defaults. **Library**
 shows all runs with status filtering and an optional source-grouped view.
 
-Runs continue while you browse, copy, export, or start more runs. There is no
-app-level concurrency cap; each run retains its chunk concurrency and provider
-retry settings. **Jobs** shows independent progress and pause controls.
+Runs continue while you browse, copy, export, or start more runs. A playlist
+starts at most two runs at once in the graphical or terminal workbench.
+Explicit terminal actions can start additional runs. A scripted playlist
+processes one item at a time; a pause leaves the rest as drafts. Each run
+retains its own chunk concurrency. A rejected 429 can be retried automatically,
+but an uncertain submission requires manual review. **Jobs** shows independent progress and pause controls.
 **Ctrl-C** pauses all active runs; when idle it quits. Quitting with active runs
 asks whether to pause them and waits for current work to settle before closing.
 Jobs run inside the app, not as a detached service; interrupted runs can be
@@ -114,7 +202,8 @@ last-used folders, and the preferred library view are stored in `ui.json` beside
 
 Open `transcribe` → **Authentication** → choose a provider → **Set API key**.
 Type or paste the key into the masked field and press Enter. Keys persist in
-KWallet on KDE, or in the desktop Secret Service on other Linux desktops.
+KWallet on KDE, the desktop Secret Service on other Linux desktops, Windows
+Credential Manager or macOS Keychain.
 Microsoft also has a **Set Speech endpoint** action. Saved credentials work
 for both the TUI and CLI, including OpenAI comparison and subtitle cleanup.
 
@@ -144,7 +233,10 @@ The OpenAI picker includes `gpt-transcribe`, `gpt-4o-transcribe`,
 `gpt-4o-mini-transcribe`, `whisper-1`, and
 `gpt-4o-transcribe-diarize`. Groq offers its Whisper Large v3 models, and
 Fireworks offers its Whisper v3 models. Availability, limits, and billing are
-controlled by each provider.
+controlled by each provider. For speaker labels, select `--provider openai
+--diarize` or `--provider microsoft --model MAI-Transcribe-2 --diarize`.
+Incompatible speaker-label and subtitle-cleanup flags are rejected rather
+than switching an explicitly selected provider.
 
 Microsoft offers `MAI-Transcribe-2` (default) and `MAI-Transcribe-1.5` through
 the Azure Speech enhanced transcription API. Configure its key and endpoint
@@ -165,6 +257,33 @@ Environment variables override saved credentials, so update or unset any older
 
 See [OpenAI file transcription](https://developers.openai.com/api/docs/guides/speech-to-text)
 and [Microsoft MAI transcription](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/mai-transcribe).
+
+### Desktop Mods
+
+Optional, local integration. Leave access on **Local** unless you use Desktop
+Mods. In Desktop Mods → AI Providers, configure the OpenAI or Groq key once.
+Approve the exact installed executable for that provider: `kol` (on Windows
+`kol-desktop.exe`) for dictation and `transcribe` for file jobs, including
+the graphical Transcribe tab. Grant both if using both interfaces. Trust
+only verified builds. Changed binaries require approval again. An AppImage
+must be mounted or extracted to select the internal executables; the DEB is
+simpler for persistent desktop integration.
+
+Choose **Desktop Mods** in the relevant provider controls and check access.
+The [local broker](docs/provider-bridge-v1.md) performs named operations; Kol receives results, never a shared
+key. It requires an installed, compatible Desktop Mods build on Linux or
+Windows. To use a different installation, set `DESKTOP_MODS_BIN` to its
+absolute path. No automatic fallback to a different provider, local credential
+or model if that installation is missing or access has been revoked. Existing
+runs keep their chosen source. Revoke grants in Desktop Mods; local credentials
+are independent.
+
+```sh
+kol providers status --json          # native client
+kol workbench providers status       # file client
+kol run speech.wav --provider groq --access mods
+kol run speech.wav --provider openai --access local
+```
 
 ## Use
 
@@ -191,12 +310,23 @@ Run `transcribe --help` for every job setting.
 
 ## Data and privacy
 
-New installations use:
+There is no Kol server. The native library on Linux is in
+`${XDG_STATE_HOME:-~/.local/state}/kol` (other systems use the app's local
+data directory). Use `KOL_HOME` for an isolated native profile. Keep it
+private. Local WAVs, settings, the spelling list, and SQLite databases are
+not encrypted by Kol. Protect them with your OS account and disk encryption.
+Clipboard managers and target applications may retain pasted text. Prefer
+History and disable automatic paste when this is a concern. Never share
+private history output as diagnostic logs.
+
+New terminal and file workbench installations use:
 
 - Configuration: `${XDG_CONFIG_HOME:-~/.config}/transcribe/config.json`
 - Library: `${XDG_STATE_HOME:-~/.local/state}/transcribe`
 
 Override these with `TRANSCRIBE_CONFIG_DIR` and `TRANSCRIBE_STATE_DIR`.
+Choose a dedicated private state directory (mode 700 on Unix), not a parent
+folder, shared directory, or link.
 Settings, the SQLite database, source metadata, work files, and transcripts are
 created with private permissions. Existing users of the earlier dotfiles build
 continue using its library automatically and have their settings copied to the
@@ -208,6 +338,8 @@ Transcript comparison and optional subtitle cleanup use OpenAI. Review the
 chosen provider's data policies before processing sensitive recordings.
 
 ## Development
+
+For native builds, packaging and the offline test matrix see [development.md](docs/development.md). See [architecture.md](docs/architecture.md) for the process and data boundaries.
 
 ```bash
 npm ci

@@ -1,0 +1,55 @@
+#pragma once
+
+#include <QAudioFormat>
+#include <QFile>
+#include <QString>
+#include <QVector>
+
+namespace kol {
+constexpr int SampleRate = 16000;
+constexpr int BytesPerSecond = SampleRate * 2;
+constexpr qint64 WaveHeaderSize = 44;
+constexpr qint64 ChunkBytes = 600 * BytesPerSecond;
+
+struct Levels {
+    QVector<float> bars;
+    qint64 bytes = 0;
+    qint64 milliseconds() const { return bytes * 1000 / BytesPerSecond; }
+};
+
+// Stateful across device reads, including partial/interleaved PCM frames.
+class Normalizer {
+  public:
+    explicit Normalizer(QAudioFormat format);
+    bool usable() const;
+    QByteArray convert(QByteArrayView input);
+    bool hasPartialFrame() const { return !pending_.isEmpty(); }
+
+  private:
+    QAudioFormat format_;
+    QByteArray pending_;
+    int phase_ = 0;
+    double sum_ = 0;
+    int count_ = 0;
+};
+
+QByteArray waveHeader(qint64 bytes);
+QVector<float> waveform(QByteArrayView pcm, int bars);
+bool repairWave(const QString& path);
+QByteArray wavePart(const QString& path, qint64 offset, qint64 limit = ChunkBytes);
+qint64 audioBytes(const QString& path);
+
+class WaveWriter {
+  public:
+    bool open(const QString& path);
+    bool append(QByteArrayView pcm);
+    bool finish();
+    qint64 size() const { return size_; }
+
+  private:
+    QFile file_;
+    qint64 size_ = 0;
+    qint64 flushed_ = 0;
+};
+} // namespace kol
+Q_DECLARE_METATYPE(kol::Levels)

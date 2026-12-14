@@ -4,22 +4,97 @@ on:
   push:
     branches: [master]
   pull_request:
+  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  package:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, windows-2025, macos-15]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build qt6-base-dev qt6-multimedia-dev qt6-declarative-dev qt6-wayland qt6-qpa-plugins \
+            libqt6sql6-sqlite libxtst-dev libatspi2.0-dev libglib2.0-dev liblayershellqtinterface-dev kwayland-dev \
+            qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-workerscript qml6-module-qtcore \
+            qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-templates \
+            qml6-module-qtquick-window qml6-module-qtquick-shapes qml6-module-qtquick-dialogs qml6-module-qtmultimedia \
+            qml6-module-qtnetwork xvfb xauth x11-utils x11-xserver-utils xdotool dbus-daemon at-spi2-core \
+            pulseaudio fonts-dejavu-core squashfs-tools patchelf dpkg-dev ffmpeg
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        if: runner.os == 'Windows'
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        if: runner.os != 'Linux'
+        with:
+          version: '6.10.2'
+          modules: 'qtmultimedia qtshadertools'
+          arch: ${{ runner.os == 'Windows' && 'win64_msvc2022_64' || 'clang_64' }}
+          cache: true
       - run: npm ci --no-audit --no-fund
-      - run: npm test
       - run: npm run check
+      - name: Offline terminal, media and provider tests
+        if: runner.os == 'Linux'
+        run: |
+          npm test
+          bash -n install.sh
+          /usr/lib/qt6/bin/qmllint -W 0 -I native/window native/window/*.qml
       - run: npm run build
-      - run: ./dist/transcribe version
-      - run: bash -n install.sh
+      - name: Build desktop, terminal and tests
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 3
+          cmake --build build --target workbench_test --parallel 3
+      - name: Native offline tests
+        run: ctest --test-dir build --output-on-failure
+      - name: Test the real file engine
+        run: ./build/workbench_test
+      - name: Package and exercise Linux
+        if: runner.os == 'Linux'
+        run: |
+          node tools/package-linux.mjs build
+          cp dist/transcribe dist/transcribe-linux-x64
+          dpkg-deb -x dist/*.deb build/installed
+          node tools/import-smoke.mjs build/installed/usr/bin/kol
+          KOL_TEST_WINDOW=xvfb xvfb-run -a -s "-screen 0 1280x880x24" dbus-run-session -- node tools/window-smoke.mjs build/installed/usr/bin/kol-window
+          KOL_INTEGRATION=1 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/installed/usr/bin/kol
+          images=("$PWD"/dist/*.AppImage)
+          test "${#images[@]}" = 1
+          (cd build && "${images[0]}" --appimage-extract >/dev/null)
+          KOL_INTEGRATION=1 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/squashfs-root/AppRun
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        run: bash tools/package-macos.sh build
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:PATH += ";$env:ProgramFiles\Inno Setup 6;${env:ProgramFiles(x86)}\Inno Setup 6"
+          ./tools/package-windows.ps1 -BuildDir build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kol-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            dist/kol-*.deb
+            dist/kol-*.AppImage
+            dist/kol-*.exe
+            dist/kol-*.dmg
+            dist/transcribe-linux-x64

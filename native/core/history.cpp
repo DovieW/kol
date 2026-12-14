@@ -1,0 +1,309 @@
+#include "history.h"
+#include "audio/wave.h"
+#include "settings.h"
+#include <QDir>
+#include <QJsonDocument>
+#include <QSqlQuery>
+#include <QSqlRecord>
+
+namespace kol {
+namespace {
+bool bind(QSqlQuery& query, const QString& sql, const QVariantList& args) {
+    if (!query.prepare(sql))
+        return false;
+    for (const auto& arg : args)
+        query.addBindValue(arg);
+    return query.exec();
+}
+QJsonObject unpack(const QSqlQuery& query) {
+    QJsonObject row;
+    const auto fields = query.record();
+    for (int i = 0; i < fields.count(); ++i) {
+        const auto key = fields.fieldName(i);
+        if (key == "request")
+            row[key] = QJsonDocument::fromJson(query.value(i).toByteArray()).object();
+        else
+            row[key] =
+                query.isNull(i) ? QJsonValue(QJsonValue::Null) : QJsonValue::fromVariant(query.value(i));
+    }
+    return row;
+}
+QString nonNull(const QString& value) {
+    return value.isNull() ? QString("") : value;
+}
+} // namespace
+History::History(QString root) : root_(std::move(root)) {
+}
+History::~History() {
+    if (!db_.isValid())
+        return;
+    auto connection = db_.connectionName();
+    db_.close();
+    db_ = QSqlDatabase{};
+    QSqlDatabase::removeDatabase(connection);
+}
+bool History::exec(const QString& sql, const QVariantList& args) {
+    QSqlQuery query(db_);
+    if (!bind(query, sql, args))
+        return false;
+    return !sql.startsWith("UPDATE ") || query.numRowsAffected() == 1;
+}
+bool History::openReadOnly() {
+    const auto path = root_ + "/dictations.sqlite3";
+    if (db_.isValid() || QFileInfo(path).isSymLink() || !QFileInfo(path).isFile())
+        return false;
+    db_ = QSqlDatabase::addDatabase("QSQLITE", "kol-" + newId());
+    db_.setDatabaseName(path);
+    db_.setConnectOptions("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=1000");
+    return db_.open() && exec("PRAGMA trusted_schema=OFF");
+}
+bool History::open() {
+    const auto path = root_ + "/dictations.sqlite3";
+    if (db_.isValid() || !privateDirectory(root_) || !privateDirectory(root_ + "/audio") ||
+        QFileInfo(path).isSymLink())
+        return false;
+    db_ = QSqlDatabase::addDatabase("QSQLITE", "kol-" + newId());
+    db_.setDatabaseName(path);
+    db_.setConnectOptions("QSQLITE_BUSY_TIMEOUT=1500");
+    if (!db_.open() || !exec("PRAGMA foreign_keys=ON") || !exec("PRAGMA journal_mode=WAL") ||
+        !exec("PRAGMA secure_delete=ON") || !exec("PRAGMA trusted_schema=OFF"))
+        return false;
+    QSqlQuery version(db_);
+    if (!version.exec("PRAGMA user_version") || !version.next() || version.value(0).toInt() > 1)
+        return false;
+    version.finish();
+    return db_.transaction() && exec(R"(CREATE TABLE IF NOT EXISTS dictations(
+        id TEXT PRIMARY KEY, created INTEGER NOT NULL, status TEXT NOT NULL,
+        request BLOB NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
+        keepText INTEGER NOT NULL, keepAudio INTEGER NOT NULL,
+        bytes INTEGER NOT NULL DEFAULT 0, raw TEXT, cleaned TEXT, edited TEXT,
+        error TEXT NOT NULL DEFAULT ''
+    ))") && exec(R"(CREATE TABLE IF NOT EXISTS parts(
+        id TEXT NOT NULL REFERENCES dictations(id) ON DELETE CASCADE,
+        part INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY(id,part)
+    ))") && exec("CREATE INDEX IF NOT EXISTS recent ON dictations(created DESC,id DESC)") &&
+           exec("PRAGMA user_version=1") && db_.commit();
+}
+QString History::audioPath(const QString& id) const {
+    return validId(id) ? root_ + "/audio/" + id + ".wav" : QString();
+}
+bool History::start(const QString& id, const QJsonObject& snapshot, qint64 timestamp) {
+    if (!validId(id))
+        return false;
+    auto stored = snapshot;
+    if (!snapshot["keepText"].toBool()) {
+        stored.remove("hint");
+        stored.remove("cleanupPrompt");
+    }
+    return exec("INSERT INTO dictations(id,created,status,request,provider,model,keepText,keepAudio) "
+                "VALUES(?,?,'capturing',?,?,?,?,?)",
+                {id, timestamp, QJsonDocument(stored).toJson(QJsonDocument::Compact),
+                 snapshot["provider"].toString(), snapshot["model"].toString(),
+                 snapshot["keepText"].toBool(), snapshot["keepAudio"].toBool()});
+}
+bool History::transition(const QString& id, const QString& status, qint64 bytes, const QString& error) {
+    if (!QStringList{"transcribing", "cleaning", "failed", "interrupted"}.contains(status) || bytes < 0)
+        return false;
+    if (!exec("UPDATE dictations SET status=?,bytes=?,error=? WHERE id=? AND status IN "
+              "('capturing','transcribing','cleaning')",
+              {status, bytes, nonNull(error), id}))
+        return false;
+    return (status != "failed" && status != "interrupted") || applyPrivacy(id);
+}
+bool History::checkpoint(const QString& id, int part, const QString& text) {
+    if (part < 0 || text.trimmed().isEmpty())
+        return false;
+    QSqlQuery query(db_);
+    return bind(query, R"(INSERT INTO parts(id,part,text)
+        SELECT id,?,? FROM dictations WHERE id=? AND status='transcribing' AND keepText
+        AND (SELECT count(*) FROM parts WHERE id=?)=?)",
+                {part, text, id, id, part}) &&
+           query.numRowsAffected() == 1;
+}
+QStringList History::parts(const QString& id) const {
+    QSqlQuery query(db_);
+    QStringList result;
+    if (bind(query, "SELECT text FROM parts WHERE id=? ORDER BY part", {id}))
+        while (query.next())
+            result.append(query.value(0).toString());
+    return result;
+}
+bool History::setRaw(const QString& id, const QString& text) {
+    return !text.isEmpty() && exec("UPDATE dictations SET raw=CASE WHEN keepText THEN ? END WHERE id=? "
+                                   "AND status='transcribing'",
+                                   {text, id});
+}
+bool History::finish(const QString& id, const QString& cleaned, const QString& error) {
+    if (!db_.transaction())
+        return false;
+    if (!exec(
+            R"(UPDATE dictations SET status='completed',error=?,cleaned=CASE WHEN keepText THEN nullif(?,'') END
+        WHERE id=? AND status IN ('transcribing','cleaning') AND (raw IS NOT NULL OR NOT keepText))",
+            {nonNull(error), cleaned, id}) ||
+        !exec("DELETE FROM parts WHERE id=?", {id}) || !db_.commit()) {
+        db_.rollback();
+        return false;
+    }
+    return applyPrivacy(id);
+}
+bool History::edit(const QString& id, const QString& text) {
+    if (text.size() > 4 * 1024 * 1024)
+        return false;
+    return exec("UPDATE dictations SET edited=? WHERE id=? AND keepText AND status='completed'",
+                {text, id});
+}
+bool History::retry(const QString& id) {
+    if (audioBytes(audioPath(id)) <= 0)
+        return false;
+    return exec("UPDATE dictations SET status='transcribing',error='' WHERE id=? AND status IN "
+                "('failed','interrupted') AND keepText AND keepAudio",
+                {id});
+}
+bool History::removeAudio(const QString& id) {
+    if (!validId(id))
+        return false;
+    const auto path = audioPath(id);
+    return (!QFileInfo::exists(path) && !QFileInfo(path).isSymLink()) || QFile::remove(path);
+}
+bool History::erase(const QString& id) {
+    if (!validId(id))
+        return false;
+    return exec("UPDATE dictations SET status='deleting' WHERE id=?", {id}) && removeAudio(id) &&
+           exec("DELETE FROM dictations WHERE id=?", {id});
+}
+bool History::applyPrivacy(const QString& id) {
+    QSqlQuery query(db_);
+    if (!bind(query, "SELECT keepAudio,keepText,bytes FROM dictations WHERE id=?", {id}) || !query.next())
+        return false;
+    const bool audio = query.value(0).toBool() && query.value(2).toLongLong() > 0;
+    const bool text = query.value(1).toBool();
+    query.finish();
+    if (!text && !audio)
+        return erase(id);
+    return audio || removeAudio(id);
+}
+bool History::importEntry(const QJsonObject& row, const QString& audio) {
+    const auto id = row["id"].toString();
+    const auto file = audioPath(id);
+    if (file.isEmpty() || QFileInfo(file).exists() || QFileInfo(file).isSymLink())
+        return false;
+    const auto bytes = row["bytes"].toInteger();
+    if (!exec(
+            R"(INSERT INTO dictations(id,created,status,request,provider,model,keepText,keepAudio,bytes,raw,cleaned,edited)
+        VALUES(?,?,'importing','{}',?,?,?,?,?,?,?,?))",
+            {id, row["created"].toInteger(), row["provider"].toString(), row["model"].toString(),
+             row["raw"].isString(), bytes > 0, bytes, row["raw"].toVariant(), row["cleaned"].toVariant(),
+             row["edited"].toVariant()}))
+        return false;
+    // Reserve the row first, so interrupted copies are discoverable at startup.
+    // Never link to the original file, which Kolboo may later change or delete.
+    if ((bytes > 0 &&
+         (audioBytes(audio) != bytes || !QFile::copy(audio, file) || audioBytes(file) != bytes)) ||
+        !exec("UPDATE dictations SET status='completed' WHERE id=? AND status='importing'", {id})) {
+        erase(id);
+        return false;
+    }
+    return true;
+}
+bool History::recover() {
+    QSqlQuery query(db_);
+    if (!query.exec("SELECT id,status FROM dictations WHERE status NOT IN "
+                    "('failed','interrupted','completed') OR NOT keepAudio"))
+        return false;
+    QList<QPair<QString, QString>> rows;
+    while (query.next())
+        rows.append({query.value(0).toString(), query.value(1).toString()});
+    query.finish();
+    for (const auto& [id, status] : rows) {
+        if (!validId(id))
+            return false;
+        if (status == "deleting" || status == "importing") {
+            if (!erase(id))
+                return false;
+            continue;
+        }
+        if (status == "completed" || status == "interrupted" || status == "failed") {
+            if (!applyPrivacy(id))
+                return false;
+            continue;
+        }
+        const auto path = audioPath(id);
+        if (status == "capturing")
+            repairWave(path);
+        const auto n = audioBytes(path);
+        if (!transition(id, "interrupted", qMax<qint64>(0, n),
+                        n > 0 ? "Interrupted. Review the audio before retrying. A previous request may "
+                                "have been charged."
+                              : "Interrupted. No usable audio was found."))
+            return false;
+    }
+    return true;
+}
+bool History::prune(const QJsonObject& prefs, qint64 now) {
+    const auto text = prefs["textDays"].toInt();
+    const auto audio = prefs["audioDays"].toInt();
+    if (text <= 0 && audio <= 0)
+        return true;
+    const qint64 day = 86400000;
+    QSqlQuery query(db_);
+    if (!bind(query, R"(SELECT id,keepText AND created<? AS dropText,keepAudio AND created<? AS dropAudio
+        FROM dictations WHERE status='completed' AND (dropText OR dropAudio))",
+              {text > 0 ? now - text * day : qint64(0), audio > 0 ? now - audio * day : qint64(0)}))
+        return false;
+    struct Row {
+        QString id;
+        bool text;
+        bool audio;
+    };
+    QList<Row> rows;
+    while (query.next())
+        rows.append({query.value(0).toString(), query.value(1).toBool(), query.value(2).toBool()});
+    query.finish();
+    for (const auto& row : rows) {
+        if (row.text && !exec("UPDATE dictations SET "
+                              "keepText=0,raw=NULL,cleaned=NULL,edited=NULL,request='{}' WHERE id=?",
+                              {row.id}))
+            return false;
+        if (row.audio && !exec("UPDATE dictations SET keepAudio=0 WHERE id=?", {row.id}))
+            return false;
+        if (!applyPrivacy(row.id))
+            return false;
+    }
+    return true;
+}
+QJsonArray History::page(const QString& search, int offset, int limit) const {
+    QSqlQuery query(db_);
+    QJsonArray result;
+    const auto term = nonNull(search.left(256).trimmed());
+    if (!bind(query, R"(SELECT id,created,status,model,provider,bytes,error,keepAudio,keepText,
+        substr(coalesce(edited,cleaned,raw,''),1,260) AS preview
+        FROM dictations WHERE status NOT IN ('deleting','importing') AND (?='' OR instr(lower(coalesce(raw,'')||' '||coalesce(cleaned,'')||' '||coalesce(edited,'')||' '||model),lower(?))>0)
+        ORDER BY created DESC,id DESC LIMIT ? OFFSET ?)",
+              {term, term, qBound(1, limit, 100), qMax(0, offset)}))
+        return {};
+    while (query.next())
+        result.append(unpack(query));
+    return result;
+}
+QJsonObject History::get(const QString& id) const {
+    QSqlQuery query(db_);
+    if (!validId(id) ||
+        !bind(query,
+              "SELECT *,coalesce(edited,cleaned,raw,'') AS text FROM dictations WHERE id=? AND status "
+              "NOT IN ('deleting','importing')",
+              {id}) ||
+        !query.next())
+        return {};
+    auto row = unpack(query);
+    row["hasAudio"] = row["keepAudio"].toInt() && audioBytes(audioPath(id)) > 0;
+    return row;
+}
+QString History::lastText() const {
+    QSqlQuery query(db_);
+    if (!query.exec(R"(SELECT coalesce(edited,cleaned,raw) AS result FROM dictations
+        WHERE status='completed' AND keepText AND length(trim(result))>0 ORDER BY created DESC,id DESC LIMIT 1)") ||
+        !query.next())
+        return {};
+    return query.value(0).toString();
+}
+} // namespace kol

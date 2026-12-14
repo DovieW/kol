@@ -1,0 +1,90 @@
+#include "audio/wave.h"
+#include <QTemporaryDir>
+#include <QtTest>
+#include <QtEndian>
+
+using namespace kol;
+
+class AudioTest final : public QObject {
+    Q_OBJECT
+  private slots:
+    void normalization() {
+        QAudioFormat format;
+        format.setSampleRate(48000);
+        format.setChannelCount(2);
+        format.setSampleFormat(QAudioFormat::Int16);
+        Normalizer whole(format), split(format);
+        QByteArray raw;
+        for (int i = 0; i < 4800; ++i) {
+            const qint16 pair[] = {16384, 0};
+            raw.append(reinterpret_cast<const char*>(pair), sizeof(pair));
+        }
+        const auto expected = whole.convert(raw);
+        QCOMPARE(expected.size(), 3200);
+        QVERIFY(qAbs(qFromLittleEndian<qint16>(expected.data()) - 8192) <= 1);
+        QByteArray pieces;
+        for (int i = 0; i < raw.size(); i += 13)
+            pieces += split.convert(raw.mid(i, 13));
+        QCOMPARE(pieces, expected);
+        QVERIFY(!split.hasPartialFrame());
+        split.convert("a");
+        QVERIFY(split.hasPartialFrame());
+        QVERIFY(!Normalizer(QAudioFormat{}).usable());
+        format.setSampleRate(8000);
+        QCOMPARE(Normalizer(format).convert(raw).size(), raw.size());
+    }
+    void levels() {
+        QByteArray pcm(1000, 0);
+        QCOMPARE(waveform(pcm, 10), QVector<float>(10, 0));
+        qToLittleEndian(qint16(-32768), pcm.data() + 80);
+        qToLittleEndian(qint16(328), pcm.data() + 140);
+        const auto bars = waveform(pcm, 10);
+        QCOMPARE(bars[0], 1.f);
+        QVERIFY(bars[1] > 0.1f && bars[1] < 0.3f);
+        QCOMPARE(bars[2], 0.f);
+        QVERIFY(waveform({}, 3).isEmpty());
+    }
+    void persistence() {
+        QTemporaryDir dir;
+        QString path = dir.filePath("sound.wav");
+        WaveWriter writer;
+        QVERIFY(writer.open(path));
+        QVERIFY(!writer.open(path));
+        QVERIFY(!writer.append("1"));
+        const QByteArray pcm(8192, 'a');
+        QVERIFY(writer.append(pcm));
+        QVERIFY(writer.finish());
+        QCOMPARE(audioBytes(path), pcm.size());
+        QCOMPARE(wavePart(path, 0), waveHeader(8192) + pcm);
+        QCOMPARE(wavePart(path, 8190, 4), waveHeader(2) + pcm.last(2));
+        QVERIFY(wavePart(path, 1).isEmpty());
+        QVERIFY(wavePart(path, 8192).isEmpty());
+        QVERIFY(!writer.open(path));
+    }
+    void crashRecovery() {
+        QTemporaryDir dir;
+        QString path = dir.filePath("unfinished.wav");
+        {
+            WaveWriter writer;
+            QVERIFY(writer.open(path));
+            QVERIFY(writer.append(QByteArray(9900, 'z')));
+        }
+        QFile partial(path);
+        QVERIFY(partial.open(QIODevice::Append));
+        QCOMPARE(partial.write("!"), 1);
+        partial.close();
+        QCOMPARE(audioBytes(path), -1);
+        QVERIFY(repairWave(path));
+        QCOMPARE(audioBytes(path), 9900);
+        QCOMPARE(wavePart(path, 0).mid(44), QByteArray(9900, 'z'));
+        QVERIFY(repairWave(path));
+        QVERIFY(partial.open(QIODevice::WriteOnly));
+        partial.write(QByteArray(128, '!'));
+        partial.close();
+        QVERIFY(!repairWave(path));
+        QCOMPARE(partial.size(), 128);
+        QVERIFY(!repairWave(dir.filePath("absent")));
+    }
+};
+QTEST_GUILESS_MAIN(AudioTest)
+#include "audio_test.moc"

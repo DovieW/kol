@@ -4,6 +4,9 @@ Issues and focused pull requests are welcome.
 
 ## Local setup
 
+For C++ and Qt changes, follow the [native build and isolated checks](docs/development.md).
+For the terminal and file engine:
+
 ```bash
 npm ci
 npm test
@@ -23,4 +26,5 @@ pull request and describe any request-shape or model-availability assumptions.
 - Keep each pull request narrowly scoped.
 - Explain user-visible behavior and migration impact.
 - Confirm `npm test`, `npm run check`, and `npm run build` pass.
+- Run the affected native, QML, migration and packaging checks for desktop changes.
 - Do not include generated `dist/` files; releases build binaries in CI.

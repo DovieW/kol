@@ -1,0 +1,41 @@
+#pragma once
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QSqlDatabase>
+#include <QString>
+
+namespace kol {
+// Only the resident process opens for writing. Audio paths are derived from
+// internal IDs, never from request parameters or editable database columns.
+class History final {
+  public:
+    explicit History(QString root);
+    ~History();
+    Q_DISABLE_COPY_MOVE(History)
+    bool open();
+    bool openReadOnly();
+    bool recover();
+    bool importEntry(const QJsonObject& row, const QString& audio);
+    QString audioPath(const QString& id) const;
+    bool start(const QString& id, const QJsonObject& snapshot, qint64 timestamp);
+    bool transition(const QString& id, const QString& status, qint64 bytes, const QString& error = {});
+    bool checkpoint(const QString& id, int part, const QString& text);
+    QStringList parts(const QString& id) const;
+    bool setRaw(const QString& id, const QString& text);
+    bool finish(const QString& id, const QString& cleaned, const QString& error = {});
+    bool edit(const QString& id, const QString& text);
+    bool retry(const QString& id);
+    bool erase(const QString& id);
+    bool prune(const QJsonObject& preferences, qint64 now);
+    QJsonArray page(const QString& search = {}, int offset = 0, int limit = 50) const;
+    QJsonObject get(const QString& id) const;
+    QString lastText() const;
+
+  private:
+    bool applyPrivacy(const QString& id);
+    bool removeAudio(const QString& id);
+    bool exec(const QString& sql, const QVariantList& bindings = {});
+    QString root_;
+    QSqlDatabase db_;
+};
+} // namespace kol

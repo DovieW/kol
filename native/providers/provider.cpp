@@ -1,0 +1,269 @@
+#include "provider.h"
+#include "mods.h"
+#include "audio/wave.h"
+#include "core/settings.h"
+#include "wallet.h"
+
+#include <QFutureWatcher>
+#include <QHttpMultiPart>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QNetworkReply>
+#include <QRegularExpression>
+#include <QTimer>
+#include <QtConcurrentRun>
+
+namespace kol {
+namespace {
+constexpr int maxResponse = 4 * 1024 * 1024;
+Outcome failure(const QString& message, bool uncertain = false) {
+    return {{}, message, uncertain};
+}
+const QString unknown =
+    "No confirmed result. The provider may have charged for this request. Check before retrying.";
+} // namespace
+QString Submission::provider() const {
+    return request[cleanup ? "cleanupProvider" : "provider"].toString();
+}
+QString Submission::model() const {
+    return request[cleanup ? "cleanupModel" : "model"].toString();
+}
+QString Submission::source() const {
+    return request[provider() + "Source"].toString();
+}
+QString Submission::validate() const {
+    if ((provider() != "openai" && provider() != "groq") || (source() != "mods" && source() != "local"))
+        return "This recording has an unavailable provider. Select a new model to re-transcribe.";
+    if (cleanup) {
+        static const QRegularExpression valid(R"(\A[a-zA-Z0-9_./:-]{1,128}\z)");
+        if (!request["cleanup"].toBool() || !valid.match(model()).hasMatch() || input.isEmpty() ||
+            request["cleanupPrompt"].toString().trimmed().isEmpty() ||
+            request["cleanupPrompt"].toString().size() > 8192)
+            return "Check your cleanup model and instructions.";
+    } else {
+        static const QRegularExpression language(R"(\A(auto|[a-z]{2})\z)");
+        if (modelInfo(provider(), model()).isEmpty() ||
+            !language.match(request["language"].toString()).hasMatch() ||
+            request["hint"].toString().toUtf8().size() > 2048)
+            return "Check your transcription model and language.";
+        if (audio.size() <= WaveHeaderSize || audio.size() > ChunkBytes + WaveHeaderSize ||
+            !audio.startsWith("RIFF") ||
+            audio.first(WaveHeaderSize) != waveHeader(audio.size() - WaveHeaderSize))
+            return "Cannot read the audio. No request was sent.";
+    }
+    return {};
+}
+QJsonObject Submission::parameters() const {
+    const bool openai = provider() == "openai";
+    QJsonObject params{{"model", model()}};
+    if (cleanup) {
+        const auto instructions = request["cleanupPrompt"].toString();
+        if (openai) {
+            params["store"] = false;
+            params["instructions"] = instructions;
+            params["input"] = input;
+        } else {
+            params["messages"] = QJsonArray{QJsonObject{{"role", "system"}, {"content", instructions}},
+                                            QJsonObject{{"role", "user"}, {"content", input}}};
+        }
+    } else {
+        params["response_format"] = "json";
+        const auto info = modelInfo(provider(), model());
+        const auto hint = request["hint"].toString();
+        if (info["prompt"].toBool() && !hint.isEmpty())
+            params["prompt"] = hint;
+        const auto language = request["language"].toString();
+        if (language != "auto")
+            params[info["languageField"] == "languages" ? "languages[]" : "language"] = language;
+    }
+    return params;
+}
+Outcome parseResult(const Submission& job, int status, const QByteArray& data) {
+    if (status == 401 || status == 403)
+        return failure("Access denied. Check the API key and model access in Settings.");
+    if (status == 429)
+        return failure("Provider rate or quota limit reached. Check the account before retrying.");
+    if (status == 413)
+        return failure("Audio exceeds the provider’s upload limit.");
+    if (status <= 0 || status == 408 || status >= 500)
+        return failure(unknown, true);
+    if (status < 200 || status >= 300)
+        return failure(QString("Request rejected (HTTP %1). Check the model and settings.").arg(status));
+    if (data.size() > maxResponse)
+        return failure(unknown, true);
+    const auto json = QJsonDocument::fromJson(data).object();
+    if ((json.contains("status") && json["status"] != "completed") ||
+        (json.contains("error") && !json["error"].isNull()))
+        return failure(unknown, true);
+    QString text;
+    if (!job.cleanup) {
+        if (!json["text"].isString())
+            return failure(unknown, true);
+        text = json["text"].toString();
+    } else if (job.provider() == "openai") {
+        for (const auto& item : json["output"].toArray()) {
+            const auto part = item.toObject();
+            if (part["type"] == "message" && part.contains("status") && part["status"] != "completed")
+                return failure(unknown, true);
+        }
+        text = json["output_text"].toString();
+        if (text.isEmpty()) {
+            QStringList parts;
+            for (const auto& item : json["output"].toArray())
+                for (const auto& content : item.toObject()["content"].toArray())
+                    if (content.toObject()["type"] == "output_text")
+                        parts.append(content.toObject()["text"].toString());
+            text = parts.join('\n');
+        }
+    } else {
+        const auto first = json["choices"].toArray().at(0).toObject();
+        if (first["finish_reason"] != "stop")
+            return failure(unknown, true);
+        text = first["message"].toObject()["content"].toString();
+    }
+    if (text.trimmed().isEmpty())
+        return failure(job.cleanup
+                           ? "The cleanup returned no text."
+                           : "No speech was recognized. Play the recording to check the microphone.");
+    return {text.trimmed(), {}, false};
+}
+Provider::Provider(QObject* parent) : QObject(parent) {
+}
+Provider::~Provider() {
+    cancel();
+}
+QNetworkAccessManager* Provider::transport() {
+    if (!network_)
+        network_ = new QNetworkAccessManager(this);
+    return network_;
+}
+void Provider::cancel() {
+    token_ = 0;
+    if (mods_) {
+        mods_->cancel();
+        mods_->deleteLater();
+        mods_ = nullptr;
+    }
+    if (reply_) {
+        auto* reply = reply_.data();
+        reply_ = nullptr;
+        disconnect(reply, nullptr, this, nullptr);
+        if (reply->isRunning())
+            reply->abort();
+        reply->deleteLater();
+    }
+    body_.clear();
+}
+void Provider::finish(quint64 token, const Outcome& outcome) {
+    if (token != token_)
+        return;
+    cancel();
+    emit completed(token, outcome);
+}
+void Provider::start(quint64 token, Submission job) {
+    cancel();
+    token_ = token;
+    if (const auto error = job.validate(); !error.isEmpty()) {
+        finish(token, failure(error));
+        return;
+    }
+    if (job.source() == "mods") {
+        QJsonObject data = job.cleanup ? QJsonObject{{"instructions", job.request["cleanupPrompt"]},
+                                                     {"input", job.input}}
+                                       : QJsonObject{{"format", "wav"},
+                                                     {"audio", QString::fromLatin1(job.audio.toBase64())},
+                                                     {"language", job.request["language"]},
+                                                     {"prompt", job.request["hint"].toString()}};
+        mods_ = new ModsRequest(this);
+        mods_->start({{"op", job.cleanup ? "text" : "transcribe"},
+                      {"provider", job.provider()},
+                      {"model", job.model()},
+                      {"data", data}},
+                     [this, token, cleanup = job.cleanup](ModsResult result) {
+                         auto text = result.data["text"].toString().trimmed();
+                         if (result.error.isEmpty() && text.isEmpty())
+                             result.error =
+                                 cleanup ? "The cleanup returned no text." : "No speech was recognized.";
+                         finish(token, {text, result.error, result.uncertain});
+                     });
+        return;
+    }
+    const auto provider = job.provider();
+    auto* watcher = new QFutureWatcher<Credential>(this);
+    connect(watcher, &QFutureWatcher<Credential>::finished, this,
+            [this, watcher, token, job = std::move(job)] {
+                watcher->deleteLater();
+                if (token != token_)
+                    return;
+                const auto credential = watcher->result();
+                if (!credential.ready()) {
+                    finish(token, failure(credential.error.isEmpty()
+                                              ? "Add an API key for the selected provider in Settings."
+                                              : credential.error));
+                    return;
+                }
+                submit(token, job, credential.key);
+            });
+    watcher->setFuture(QtConcurrent::run([provider] { return readCredential(provider); }));
+    QTimer::singleShot(25000, watcher,
+                       [this, token] { finish(token, failure("System wallet timed out.")); });
+}
+void Provider::submit(quint64 token, const Submission& job, const QByteArray& key) {
+    const bool openai = job.provider() == "openai";
+    const QString origin = openai ? "https://api.openai.com/v1/" : "https://api.groq.com/openai/v1/";
+    const QString path =
+        job.cleanup ? (openai ? "responses" : "chat/completions") : "audio/transcriptions";
+    QNetworkRequest request(QUrl(origin + path));
+    request.setRawHeader("Authorization", "Bearer " + key);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
+    request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
+    request.setTransferTimeout(60000);
+    const auto params = job.parameters();
+    if (job.cleanup) {
+        request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+        reply_ = transport()->post(request, QJsonDocument(params).toJson(QJsonDocument::Compact));
+    } else {
+        auto* form = new QHttpMultiPart(QHttpMultiPart::FormDataType);
+        for (auto it = params.begin(); it != params.end(); ++it) {
+            QHttpPart field;
+            field.setHeader(QNetworkRequest::ContentDispositionHeader,
+                            "form-data; name=\"" + it.key() + "\"");
+            field.setBody(it.value().toString().toUtf8());
+            form->append(field);
+        }
+        QHttpPart file;
+        file.setHeader(QNetworkRequest::ContentDispositionHeader,
+                       "form-data; name=\"file\"; filename=\"dictation.wav\"");
+        file.setHeader(QNetworkRequest::ContentTypeHeader, "audio/wav");
+        file.setBody(job.audio);
+        form->append(file);
+        reply_ = transport()->post(request, form);
+        form->setParent(reply_);
+    }
+    auto* reply = reply_.data();
+    reply->setReadBufferSize(maxResponse + 1);
+    auto read = [this, token, reply]() {
+        if (reply_ != reply || token != token_)
+            return false;
+        body_.append(reply->readAll());
+        if (body_.size() <= maxResponse)
+            return true;
+        finish(token, failure(unknown, true));
+        return false;
+    };
+    connect(reply, &QNetworkReply::readyRead, this, read);
+    connect(reply, &QNetworkReply::finished, this,
+            [this, token, reply, read, clean = job.cleanup, request = job.request] {
+                if (!read())
+                    return;
+                const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                if (code >= 200 && code < 300 && reply->error() != QNetworkReply::NoError) {
+                    finish(token, failure(unknown, true));
+                    return;
+                }
+                finish(token, parseResult(Submission{clean, request, {}, {}}, code, body_));
+            });
+    QTimer::singleShot(180000, reply, [this, token] { finish(token, failure(unknown, true)); });
+}
+} // namespace kol

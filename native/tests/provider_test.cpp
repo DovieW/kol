@@ -1,0 +1,230 @@
+#include "providers/wallet.h"
+#include "providers/provider.h"
+#include "audio/wave.h"
+#include "core/settings.h"
+#include <QtTest>
+#include <iostream>
+#include <QNetworkReply>
+
+using namespace kol;
+namespace {
+Submission example() {
+    return {false, requestSnapshot(defaults()), waveHeader(4) + "abcd", {}};
+}
+class Reply final : public QNetworkReply {
+  public:
+    QByteArray data;
+    bool aborted = false;
+    Reply(QObject* parent) : QNetworkReply(parent) {
+        open(QIODevice::ReadOnly);
+        setFinished(false);
+    }
+    qint64 readData(char* ptr, qint64 size) override {
+        const auto len = qMin<qint64>(size, data.size());
+        if (!len)
+            return -1;
+        memcpy(ptr, data.constData(), len);
+        data.remove(0, len);
+        return len;
+    }
+    qint64 bytesAvailable() const override { return data.size() + QNetworkReply::bytesAvailable(); }
+    void abort() override {
+        aborted = true;
+        setFinished(true);
+        emit finished();
+    }
+    void respond(int status, QByteArray body) {
+        setAttribute(QNetworkRequest::HttpStatusCodeAttribute, status);
+        data = body;
+        setFinished(true);
+        emit readyRead();
+        emit finished();
+    }
+};
+class Transport : public QNetworkAccessManager {
+  public:
+    QByteArray body;
+    QNetworkRequest last;
+    Reply* reply = nullptr;
+    int count = 0;
+    QNetworkReply* createRequest(Operation op, const QNetworkRequest& request,
+                                 QIODevice* output) override {
+        if (op != PostOperation || !output)
+            qFatal("Only POST supported");
+        last = request;
+        body = output->readAll();
+        ++count;
+        return reply = new Reply(this);
+    }
+};
+class TestProvider : public Provider {
+  public:
+    Transport http;
+    QNetworkAccessManager* transport() override { return &http; }
+};
+} // namespace
+class ProviderTest final : public QObject {
+    Q_OBJECT
+  private slots:
+    void initTestCase() {
+        qputenv("OPENAI_API_KEY", "offline-open");
+        qputenv("GROQ_API_KEY", "offline-groq");
+    }
+    void credentials() {
+        const auto token = readCredential("openai");
+        QVERIFY(token.ready() && token.environment);
+        QVERIFY(!QJsonDocument(token.status()).toJson().contains("offline-open"));
+        QVERIFY(!saveCredential("openai", "not valid").isEmpty());
+        QVERIFY(!readCredential("other").ready());
+        QVERIFY(!saveCredential("microsoft", "fake", "http://localhost").isEmpty());
+        QVERIFY(!removeCredential("").isEmpty());
+    }
+    void mods() {
+        qputenv("DESKTOP_MODS_BIN", QCoreApplication::applicationFilePath().toUtf8());
+        TestProvider p;
+        QSignalSpy done(&p, &Provider::completed);
+        auto job = example();
+        job.request["openaiSource"] = "mods";
+        p.start(1, job);
+        QTRY_COMPARE(done.count(), 1);
+        QCOMPARE(done[0][1].value<Outcome>().text, "from bridge");
+        auto cfg = defaults();
+        cfg["cleanup"] = true;
+        cfg["openaiSource"] = "mods";
+        job.request = requestSnapshot(cfg);
+        job.cleanup = true;
+        job.input = "edit this";
+        p.start(2, job);
+        QTRY_COMPARE(done.count(), 2);
+        QCOMPARE(done[1][1].value<Outcome>().text, "cleaned");
+        job.input = "deny";
+        p.start(3, job);
+        QTRY_COMPARE(done.count(), 3);
+        const auto denied = done[2][1].value<Outcome>();
+        QVERIFY(!denied.uncertain && denied.error.contains("Desktop Mods") &&
+                !denied.error.contains("secret"));
+        job.input = "broken";
+        p.start(4, job);
+        QTRY_COMPARE(done.count(), 4);
+        QVERIFY(done[3][1].value<Outcome>().uncertain);
+        job.input = "edit this";
+        p.start(5, job);
+        p.cancel();
+        qputenv("DESKTOP_MODS_BIN", "not-absolute");
+        p.start(6, job);
+        QTRY_COMPARE(done.count(), 5);
+        QCOMPARE(done[4][0].toULongLong(), 6);
+        QVERIFY(!done[4][1].value<Outcome>().error.isEmpty());
+        QCOMPARE(p.http.count, 0);
+        qunsetenv("DESKTOP_MODS_BIN");
+    }
+    void protocol() {
+        TestProvider p;
+        QSignalSpy result(&p, &Provider::completed);
+        auto job = example();
+        job.request["language"] = "he";
+        job.request["hint"] = "Kol";
+        p.start(1, job);
+        QTRY_COMPARE(p.http.count, 1);
+        QCOMPARE(p.http.last.url(), QUrl("https://api.openai.com/v1/audio/transcriptions"));
+        QCOMPARE(p.http.last.rawHeader("Authorization"), "Bearer offline-open");
+        QCOMPARE(p.http.last.attribute(QNetworkRequest::RedirectPolicyAttribute).toInt(),
+                 int(QNetworkRequest::ManualRedirectPolicy));
+        QVERIFY(p.http.body.contains("name=\"languages[]\"\r\n\r\nhe"));
+        QVERIFY(p.http.body.contains("name=\"prompt\"\r\n\r\nKol"));
+        QVERIFY(p.http.body.contains(job.audio));
+        p.http.reply->respond(200, R"({"text":"שלום"})");
+        QCOMPARE(result.count(), 1);
+        QCOMPARE(result[0][1].value<Outcome>().text, "שלום");
+        job.request["provider"] = "groq";
+        job.request["model"] = "whisper-large-v3-turbo";
+        job.request["language"] = "auto";
+        p.start(2, job);
+        QTRY_COMPARE(p.http.count, 2);
+        QVERIFY(!p.http.body.contains("language"));
+        QCOMPARE(p.http.last.rawHeader("Authorization"), "Bearer offline-groq");
+        QCOMPARE(p.http.last.url(), QUrl("https://api.groq.com/openai/v1/audio/transcriptions"));
+        p.http.reply->respond(500, "do not leak this");
+        const auto failed = result[1][1].value<Outcome>();
+        QVERIFY(failed.uncertain);
+        QVERIFY(!failed.error.contains("leak"));
+        QCOMPARE(p.http.count, 2);
+    }
+    void cancel() {
+        TestProvider p;
+        QSignalSpy results(&p, &Provider::completed);
+        p.start(1, example());
+        p.cancel();
+        p.start(2, example());
+        QTRY_COMPARE(p.http.count, 1);
+        p.cancel();
+        QVERIFY(p.http.reply->aborted);
+        p.http.reply->respond(200, R"({"text":"stale"})");
+        QCOMPARE(results.count(), 0);
+        auto bad = example();
+        bad.audio.clear();
+        p.start(3, bad);
+        QCOMPARE(results.count(), 1);
+        QVERIFY(!results.first()[1].value<Outcome>().error.isEmpty());
+        QCOMPARE(p.http.count, 1);
+    }
+    void cleanup() {
+        auto job = example();
+        job.cleanup = true;
+        job.input = "example";
+        QVERIFY(!job.validate().isEmpty());
+        auto prefs = defaults();
+        prefs["cleanup"] = true;
+        job.request = requestSnapshot(prefs);
+        QCOMPARE(job.validate(), QString{});
+        QCOMPARE(job.parameters()["store"].toBool(true), false);
+        QCOMPARE(job.parameters()["input"].toString(), "example");
+        QVERIFY(parseResult(job, 200, R"({"output_text":"draft","status":"cancelled"})").uncertain);
+        QVERIFY(
+            parseResult(job, 200,
+                        R"({"output":[{"type":"message","status":"incomplete"}],"output_text":"draft"})")
+                .uncertain);
+        QCOMPARE(
+            parseResult(job, 200, R"({"output":[{"content":[{"type":"output_text","text":"Clean."}]}]})")
+                .text,
+            "Clean.");
+        job.request["cleanupProvider"] = "groq";
+        QCOMPARE(job.parameters()["messages"].toArray().at(1).toObject()["content"].toString(),
+                 "example");
+        QCOMPARE(parseResult(job, 200,
+                             R"({"choices":[{"finish_reason":"stop","message":{"content":"Result"}}]})")
+                     .text,
+                 "Result");
+        QVERIFY(parseResult(job, 200, R"({"choices":[]})").uncertain);
+        QVERIFY(!parseResult(job, 403, "key").error.isEmpty());
+        QVERIFY(!parseResult(job, 429, "rate").error.isEmpty());
+    }
+};
+int main(int argc, char** argv) {
+    QCoreApplication app(argc, argv);
+    if (app.arguments().value(1) == "provider-bridge") {
+        if (argc != 3 || app.arguments()[2] != "--stdio" || qEnvironmentVariableIsSet("OPENAI_API_KEY"))
+            return 9;
+        QFile input;
+        if (!input.open(stdin, QIODevice::ReadOnly))
+            return 5;
+        const auto req = QJsonDocument::fromJson(input.readAll()).object();
+        if (req["v"] != 1 || req["client"] != "kol" || req["provider"] != "openai" || req.contains("key"))
+            return 2;
+        const auto data = req["data"].toObject();
+        if (req["op"] == "transcribe" && data["format"] == "wav" &&
+            QByteArray::fromBase64(data["audio"].toString().toLatin1()) == example().audio)
+            std::cout << R"({"v":1,"ok":true,"data":{"text":"from bridge"}})";
+        else if (req["op"] == "text" && !data["instructions"].toString().isEmpty() &&
+                 data["input"] == "edit this")
+            std::cout << R"({"v":1,"ok":true,"data":{"text":"cleaned"}})";
+        else if (data["input"] == "deny")
+            std::cout << R"({"v":1,"ok":false,"code":"access_denied","why":"secret"})";
+        else
+            std::cout << "broken";
+        return 0;
+    }
+    ProviderTest suite;
+    return QTest::qExec(&suite, argc, argv);
+}
+#include "provider_test.moc"

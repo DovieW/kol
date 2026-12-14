@@ -1,0 +1,37 @@
+// Installed CLI exercise. No display, user settings or credentials needed.
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+
+const root = mkdtempSync(join(tmpdir(), "kol-import-"))
+const env = { ...process.env, KOL_HOME:join(root,"destination") }
+const exe = resolve(process.argv[2] || "build/kol")
+const run = (...args) => {
+    const packet = JSON.parse(execFileSync(exe,[...args,"--json"],{env,encoding:"utf8"}))
+    assert.equal(packet.ok,true)
+    return packet.data
+}
+try {
+    const folder = join(root,"legacy")
+    mkdirSync(folder)
+    const config = {stt_language:"yi",openai_api_key:"never-copy",stt_vocabulary:{entries:[{term:"sample"}]}}
+    writeFileSync(join(folder,"settings.json"),JSON.stringify(config))
+    writeFileSync(join(folder,"history.json"),JSON.stringify({entries:[{id:"1",text:"hello",timestamp:"2025-01-01T01:01:01.000Z"}]}))
+    const args=["import",folder,"--settings","--words","--history"]
+    const preview = run(...args)
+    assert.deepEqual(preview.changes,{language:"yi"})
+    assert.equal(preview.words,1)
+    assert.equal(preview.entries,1)
+    assert.ok(!existsSync(env.KOL_HOME))
+    assert.equal(run(...args,"--apply").applied,true)
+    assert.equal(run(...args,"--apply").duplicates,1)
+    assert.equal(run("history","list")[0].preview,"hello")
+    const prefs = readFileSync(join(env.KOL_HOME,"settings.json"),"utf8")
+    assert.equal(JSON.parse(prefs).language,"yi")
+    assert.ok(!prefs.includes("never-copy"))
+    console.log("Read-only preview, filtered import, idempotency and offline search OK")
+} finally {
+    rmSync(root,{recursive:true,force:true})
+}

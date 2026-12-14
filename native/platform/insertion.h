@@ -1,0 +1,45 @@
+#pragma once
+#include <QJsonObject>
+#include <QObject>
+#include <QString>
+#include <memory>
+
+namespace kol {
+class DesktopInput : public QObject {
+    Q_OBJECT
+  public:
+    virtual void mark() = 0;
+    virtual bool sameTarget() const = 0;
+    virtual void paste(const QString& text, bool verify) = 0;
+    virtual bool enter() = 0;
+    virtual void cancel() = 0;
+    virtual void grant() {}
+    virtual void enable(bool) {}
+    virtual void revoke() {}
+    virtual QJsonObject status() const = 0;
+  signals:
+    void pasted(bool accepted, const QString& warning);
+    void changed();
+};
+std::unique_ptr<DesktopInput> platformInput();
+class Insertion final : public QObject {
+    Q_OBJECT
+  public:
+    explicit Insertion(std::unique_ptr<DesktopInput> input = platformInput());
+    void mark();
+    void paste(quint64 token, const QString& text, bool send);
+    void cancel();
+    void grant() { input_->grant(); }
+    void enable(bool active) { input_->enable(active); }
+    void revoke() { input_->revoke(); }
+    QJsonObject status() const { return input_->status(); }
+  signals:
+    void finished(quint64 token, const QString& warning);
+    void changed();
+
+  private:
+    std::unique_ptr<DesktopInput> input_;
+    quint64 token_ = 0;
+    bool send_ = false;
+};
+} // namespace kol

@@ -1,0 +1,40 @@
+import QtQuick
+import QtQuick.Controls
+Button {
+    id: root
+    property string glyph: ""
+    property string kind: "normal"
+    property string tip: ""
+    property bool compact: false
+    readonly property color fg: kind === "primary" ? "white" : kind === "delete" ? Theme.red : kind === "active" ? Theme.accent : kind === "quiet" ? Theme.muted : Theme.ink
+    implicitWidth: Math.max(implicitHeight, implicitContentWidth + leftPadding + rightPadding)
+    implicitHeight: compact ? 30 : 38
+    horizontalPadding: text ? (compact ? 10 : 14) : 0
+    verticalPadding: 0
+    hoverEnabled: true
+    opacity: enabled ? 1 : 0.46
+    Accessible.name: text || tip
+    ToolTip.visible: tip && hovered
+    ToolTip.delay: 450
+    ToolTip.text: tip
+    contentItem: Item {
+        implicitWidth: row.implicitWidth
+        implicitHeight: row.implicitHeight
+        Row {
+            id: row; anchors.centerIn: parent; spacing: 7
+            Glyph { visible: root.glyph !== ""; name: root.glyph; color: root.fg; width: root.compact ? 16 : 18; anchors.verticalCenter: parent.verticalCenter }
+            Type { visible: root.text !== ""; text: root.text; size: root.compact ? 13 : 14; strong: true; color: root.fg; anchors.verticalCenter: parent.verticalCenter }
+        }
+    }
+    background: Rectangle {
+        radius: 9
+        color: {
+            if (root.kind === "primary") return root.down ? "#4934a8" : root.hovered ? "#745be1" : Theme.solid
+            if (root.kind === "active" || root.down) return Theme.shade
+            if (root.hovered) return Theme.hover
+            return root.kind === "normal" ? Theme.paper : "transparent"
+        }
+        border.width: root.visualFocus ? 2 : root.kind === "normal" ? 1 : 0
+        border.color: root.visualFocus ? Theme.accent : Theme.line
+    }
+}

@@ -1,0 +1,4 @@
+# GitHub-hosted image, not yet present in actionlint 1.7.12's runner list.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04

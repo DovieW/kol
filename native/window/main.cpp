@@ -1,0 +1,139 @@
+#include "audio/wave.h"
+#include "desktop/overlay.h"
+#include "ipc/channel.h"
+#include <QClipboard>
+#include <QFileInfo>
+#include <QFutureWatcher>
+#include <QGuiApplication>
+#include <QJsonDocument>
+#include <QKeySequence>
+#include <QQmlApplicationEngine>
+#include <QQuickStyle>
+#include <QSaveFile>
+#include <QStyleHints>
+#include <QUrl>
+#include <QtConcurrentRun>
+#include <iostream>
+
+namespace {
+using namespace kol;
+// Sample a bounded number of frames even for a multihour item. Playback uses the file itself.
+QVariantList peaks(const QString& path) {
+    QFile file(path);
+    QVariantList out;
+    if (!file.open(QIODevice::ReadOnly))
+        return out;
+    const auto samples = (file.size() - WaveHeaderSize) / 2;
+    const int bars = int(qMin<qint64>(180, samples));
+    for (int i = 0; i < bars; ++i) {
+        const auto start = samples * i / bars;
+        if (!file.seek(WaveHeaderSize + start * 2))
+            return {};
+        const auto bytes = file.read(qMin<qint64>(samples * (i + 1) / bars - start, 4096) * 2);
+        if (bytes.isEmpty())
+            return {};
+        out.append(waveform(bytes, 1).value(0));
+    }
+    return out;
+}
+class Bridge final : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool systemDark READ systemDark NOTIFY schemeChanged)
+  public:
+    Bridge() {
+        connect(qApp->styleHints(), &QStyleHints::colorSchemeChanged, this, &Bridge::schemeChanged);
+        socket_.setReadBufferSize(responseLimit + 1);
+        connect(&socket_, &QLocalSocket::disconnected, qApp, &QCoreApplication::quit);
+        connect(&socket_, &QLocalSocket::readyRead, this, [this] {
+            while (socket_.canReadLine()) {
+                const auto obj = QJsonDocument::fromJson(socket_.readLine()).object();
+                if (obj.isEmpty()) {
+                    socket_.abort();
+                    return;
+                }
+                emit message(obj.toVariantMap());
+            }
+            if (socket_.bytesAvailable() > responseLimit)
+                socket_.abort();
+        });
+    }
+    bool systemDark() const { return qApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark; }
+    bool attach() {
+        std::string line;
+        if (!std::getline(std::cin, line) || line.size() > 4096)
+            return false;
+        const auto auth = QJsonDocument::fromJson(QByteArray::fromStdString(line)).object();
+        if (auth["socket"].toString().isEmpty() || auth["ticket"].toString().isEmpty())
+            return false;
+        socket_.connectToServer(auth["socket"].toString());
+        if (!socket_.waitForConnected(2000))
+            return false;
+        socket_.write(frame({{"action", "window.attach"}, {"ticket", auth["ticket"]}, {"id", 0}}));
+        return socket_.flush() || !socket_.bytesToWrite();
+    }
+    Q_INVOKABLE bool request(int id, const QString& action, const QVariantMap& params) {
+        const auto bytes =
+            frame({{"action", action}, {"params", QJsonObject::fromVariantMap(params)}, {"id", id}});
+        return bytes.size() <= requestLimit && socket_.bytesToWrite() <= requestLimit &&
+               socket_.write(bytes) == bytes.size();
+    }
+    Q_INVOKABLE void copy(const QString& text) { qApp->clipboard()->setText(text); }
+    Q_INVOKABLE QString path(const QUrl& value) const { return value.toLocalFile(); }
+    Q_INVOKABLE QString pretty(const QVariantMap& value) const {
+        return QString::fromUtf8(QJsonDocument::fromVariant(value).toJson());
+    }
+    Q_INVOKABLE bool saveText(const QUrl& url, const QString& text) {
+        if (!url.isLocalFile() || QFileInfo(url.toLocalFile()).isSymLink())
+            return false;
+        const auto bytes = text.toUtf8();
+        QSaveFile file(url.toLocalFile());
+        return file.open(QIODevice::WriteOnly)
+#ifndef Q_OS_WIN
+               && file.setPermissions(QFile::ReadOwner | QFile::WriteOwner)
+#endif
+               && file.write(bytes) == bytes.size() && file.commit();
+    }
+    Q_INVOKABLE void waveformFor(const QUrl& url) {
+        if (!url.isLocalFile())
+            return;
+        auto* task = new QFutureWatcher<QVariantList>(this);
+        connect(task, &QFutureWatcherBase::finished, this, [this, url, task] {
+            emit waveformReady(url.toString(), task->result());
+            task->deleteLater();
+        });
+        task->setFuture(QtConcurrent::run(peaks, url.toLocalFile()));
+    }
+    Q_INVOKABLE QString shortcut(int key, int modifiers) const {
+        if (key >= Qt::Key_Shift && key <= Qt::Key_Alt)
+            return {};
+        return QKeySequence(QKeyCombination(Qt::KeyboardModifiers(modifiers), Qt::Key(key)))
+            .toString(QKeySequence::PortableText);
+    }
+  signals:
+    void message(const QVariantMap& packet);
+    void waveformReady(const QString& url, const QVariantList& bars);
+    void schemeChanged();
+
+  private:
+    QLocalSocket socket_;
+};
+} // namespace
+int main(int argc, char** argv) {
+    if (argc != 2 || QByteArray(argv[1]) != "--attach")
+        return 2;
+    QGuiApplication app(argc, argv);
+    app.setApplicationName("Kol");
+    app.setDesktopFileName("app.kol.dictation");
+    app.setWindowIcon(kol::appIcon());
+    QQuickStyle::setStyle("Basic");
+    Bridge bridge;
+    if (!bridge.attach())
+        return 1;
+    QQmlApplicationEngine engine;
+    engine.setInitialProperties({{"bridge", QVariant::fromValue(&bridge)}});
+    engine.load(QUrl("qrc:/ui/Main.qml"));
+    if (engine.rootObjects().isEmpty())
+        return 1;
+    return app.exec();
+}
+#include "main.moc"

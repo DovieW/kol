@@ -1,0 +1,133 @@
+#include "shortcuts.h"
+#include <QSocketNotifier>
+#include <X11/XKBlib.h>
+#include <X11/Xproto.h>
+#include <X11/keysym.h>
+
+namespace kol {
+namespace {
+// XGrabKey errors are asynchronous. Only intercept a grab on our dedicated
+// connection; leave unrelated errors to Qt's handler.
+Display* binding = nullptr;
+XErrorHandler previous = nullptr;
+bool rejected = false;
+int onError(Display* display, XErrorEvent* event) {
+    if (display == binding && event->request_code == X_GrabKey) {
+        rejected = true;
+        return 0;
+    }
+    return previous ? previous(display, event) : 0;
+}
+constexpr unsigned locks[] = {0, LockMask, Mod2Mask, LockMask | Mod2Mask};
+using Combo = QPair<unsigned, unsigned>;
+class XKeys final : public ShortcutBackend {
+  public:
+    XKeys() : display_(XOpenDisplay(nullptr)) {
+        if (!display_)
+            return;
+        Bool supported;
+        XkbSetDetectableAutoRepeat(display_, True, &supported);
+        auto* notifier = new QSocketNotifier(ConnectionNumber(display_), QSocketNotifier::Read, this);
+        connect(notifier, &QSocketNotifier::activated, this, [this] { drain(); });
+    }
+    ~XKeys() override {
+        if (display_)
+            XCloseDisplay(display_);
+    }
+    QString name() const override { return "X11"; }
+    void bind(const Bindings& bindings) override {
+        if (!display_) {
+            emit assignment({}, "Cannot connect to X11.");
+            return;
+        }
+        XUngrabKey(display_, AnyKey, AnyModifier, DefaultRootWindow(display_));
+        XSync(display_, False);
+        keys_.clear();
+        held_.clear();
+        QJsonObject assigned;
+        for (auto it = bindings.begin(); it != bindings.end(); ++it) {
+            if (grab(it.key(), it.value()))
+                assigned[it.key()] = it.value().toString(QKeySequence::NativeText);
+        }
+        emit assignment(assigned,
+                        assigned.size() < bindings.size()
+                            ? "Shortcut unavailable or already in use. Choose another combination."
+                            : QString{});
+    }
+    void armEscape(bool armed) override {
+        if (!display_)
+            return;
+        if (armed) {
+            grab("cancel", QKeySequence(Qt::Key_Escape));
+            return;
+        }
+        const auto code = XKeysymToKeycode(display_, XK_Escape);
+        keys_.remove({code, 0});
+        held_.remove(code);
+        for (auto mask : locks)
+            XUngrabKey(display_, code, mask, DefaultRootWindow(display_));
+        XFlush(display_);
+    }
+
+  private:
+    bool grab(const QString& action, const QKeySequence& value) {
+        const auto parts = portalTrigger(value).split('+');
+        const auto symbol = XStringToKeysym(parts.last().toLatin1().constData());
+        const auto code = XKeysymToKeycode(display_, symbol);
+        if (symbol == NoSymbol || code == 0)
+            return false;
+        unsigned state = 0;
+        if (parts.contains("CTRL"))
+            state |= ControlMask;
+        if (parts.contains("ALT"))
+            state |= Mod1Mask;
+        if (parts.contains("SHIFT"))
+            state |= ShiftMask;
+        if (parts.contains("LOGO"))
+            state |= Mod4Mask;
+        binding = display_;
+        rejected = false;
+        previous = XSetErrorHandler(onError);
+        for (auto lock : locks)
+            XGrabKey(display_, code, state | lock, DefaultRootWindow(display_), False, GrabModeAsync,
+                     GrabModeAsync);
+        XSync(display_, False);
+        XSetErrorHandler(previous);
+        binding = nullptr;
+        if (rejected) {
+            for (auto lock : locks)
+                XUngrabKey(display_, code, state | lock, DefaultRootWindow(display_));
+            XFlush(display_);
+            return false;
+        }
+        keys_.insert({code, state}, action);
+        QMetaObject::invokeMethod(this, [this] { drain(); }, Qt::QueuedConnection);
+        return true;
+    }
+    void drain() {
+        while (XPending(display_)) {
+            XEvent event;
+            XNextEvent(display_, &event);
+            if (event.type != KeyPress && event.type != KeyRelease)
+                continue;
+            const auto code = event.xkey.keycode;
+            const auto state = event.xkey.state & (ControlMask | Mod1Mask | Mod4Mask | ShiftMask);
+            if (event.type == KeyPress) {
+                const auto action = keys_.value({code, state});
+                if (!action.isEmpty() && !held_.contains(code)) {
+                    held_[code] = action;
+                    emit key(action, true);
+                }
+            } else if (held_.contains(code))
+                emit key(held_.take(code), false);
+        }
+    }
+    Display* display_;
+    QMap<Combo, QString> keys_;
+    QMap<unsigned, QString> held_;
+};
+} // namespace
+std::unique_ptr<ShortcutBackend> xShortcuts() {
+    return std::make_unique<XKeys>();
+}
+} // namespace kol

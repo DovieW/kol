@@ -1,0 +1,122 @@
+import QtQuick
+import QtQuick.Layouts
+ColumnLayout {
+    id: root
+    required property var host
+    required property string provider
+    property bool external: false
+    property var state: ({})
+    property string task: "transcribe"
+    property string selectedModel: task === "text" ? host.config.cleanupModel : host.config.model
+    property var fileWorkbench: null
+    signal fileDefault(string providerId, string modelId)
+    property bool canAdopt: true
+    signal adopted()
+    readonly property var suggestion: external && state.defaults ? state.defaults[task] || null : null
+    readonly property var permission: external && state.providers ? state.providers[provider] || null : null
+    readonly property string modsHelp: !permission ? fileWorkbench ? "Grant transcribe in Desktop Mods → AI Providers for file requests." : "Grant this build in Desktop Mods → AI Providers. No local key or fallback is used."
+        : !permission.granted ? "Grant " + (fileWorkbench ? "transcribe" : "Kol") + " access to " + Theme.provider(provider) + " in Desktop Mods → AI Providers."
+        : !permission.configured ? "Save your " + Theme.provider(provider) + " key in Desktop Mods."
+        : !permission.models[task].includes(selectedModel) ? "This model is not available through Desktop Mods."
+        : "Access granted. Key saved in Desktop Mods."
+    property bool waiting: false
+    property string feedback: ""
+    Layout.fillWidth: true
+    spacing: 9
+    function run(action) {
+        const pick = provider
+        waiting = true
+        const args = {provider}
+        if (action === "save") {
+            args.key = secret.text
+            args.endpoint = endpoint.text
+            secret.clear()
+        }
+        host.call("auth." + action, args, value => {
+            waiting = false
+            if (pick !== provider || external) return
+            state = value
+            feedback = state.ready ? (state.source === "environment" ? "Using environment key" : "Key available in system wallet") : (state.error || "No saved key found")
+            if (value.endpoint) endpoint.text = value.endpoint
+        }, () => waiting = false)
+    }
+    function checkGrant() {
+        const pick = provider
+        state = {}
+        waiting = true
+        const ready = info => {
+            waiting = false
+            if (pick === provider && external) state = info
+        }
+        const fail = () => waiting = false
+        if (fileWorkbench) fileWorkbench.action("providers", {}, ready, fail)
+        else host.call("mods.status", {}, ready, fail)
+    }
+    onExternalChanged: { state = {}; feedback = ""; if (secret) secret.clear() }
+    onProviderChanged: { state = {}; feedback = ""; if (secret) secret.clear(); if (endpoint) endpoint.clear() }
+    Setting {
+        visible: !root.external
+        label: Theme.provider(root.provider) + " API key"
+        help: root.waiting ? "Checking system wallet…" : root.feedback || "Reuse an existing key or save a new one."
+        active: !root.waiting
+        Tap {
+            text: "Check existing"; compact: true
+            onClicked: root.run("status")
+        }
+        Tap {
+            visible: root.state.source === "wallet"
+            text: "Remove"; compact: true; kind: "delete"
+            onClicked: root.host.ask("Remove key", "This removes the " + Theme.provider(root.provider) + " key from the shared Transcribe wallet, including terminal access.", () => root.run("remove"),true)
+        }
+    }
+    Field {
+        id: endpoint
+        visible: !root.external && root.provider === "microsoft"
+        Layout.fillWidth: true
+        placeholderText: "https://… (Azure endpoint)"
+    }
+    RowLayout {
+        Layout.fillWidth: true
+        visible: !root.external
+        enabled: !root.waiting && root.state.source !== "environment"
+        spacing: 8
+        Field {
+            id: secret
+            Layout.fillWidth: true
+            placeholderText: root.state.ready ? "Enter a replacement key" : "Paste API key"
+            echoMode: TextInput.Password
+            maximumLength: 4096
+            inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhHiddenText
+            onAccepted: if (save.enabled) root.run("save")
+        }
+        Tap {
+            id: save
+            glyph: "lock"
+            text: "Save key"
+            enabled: !!secret.text.trim()
+            onClicked: root.run("save")
+        }
+    }
+    Setting {
+        visible: root.external
+        label: "Desktop Mods"
+        help: root.waiting ? "Checking access…" : root.modsHelp
+        Tap { text: "Check access"; compact: true; enabled: !root.waiting; onClicked: root.checkGrant() }
+    }
+    Setting {
+        visible: !!root.suggestion && root.canAdopt && (root.suggestion.provider !== root.provider || root.suggestion.model !== root.selectedModel)
+        label: "Mods default"
+        help: root.suggestion ? Theme.provider(root.suggestion.provider) + " · " + root.suggestion.model : ""
+        Tap {
+            text: "Use default"; compact: true
+            enabled: !!root.suggestion && root.state.providers[root.suggestion.provider].granted && root.state.providers[root.suggestion.provider].configured
+            onClicked: {
+                const s = root.suggestion
+                if (root.fileWorkbench) { root.fileDefault(s.provider,s.model); return }
+                const params = root.task === "text" ? {cleanupProvider:s.provider, cleanupModel:s.model} : {provider:s.provider, model:s.model}
+                params[s.provider + "Source"] = "mods"
+                root.host.ask("Use Mods default", "Use " + s.model + " and route both dictation and cleanup requests for " + Theme.provider(s.provider) + " through Desktop Mods?", () => root.host.save(params, () => root.adopted()))
+            }
+        }
+    }
+}

@@ -4,3 +4,13 @@ dist/
 .env.*
 !.env.example
 *.log
+/build*/
+/out/
+/.cache/
+/.qt/
+/CMakeUserPresets.json
+/native/.qmlls.ini
+*.profraw
+*.gcda
+*.gcno
+.DS_Store
