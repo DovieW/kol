@@ -4,7 +4,7 @@
 
 <h1 align="center">Kol</h1>
 
-[![CI](https://github.com/DovieW/transcribe-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/DovieW/transcribe-cli/actions/workflows/ci.yml)
+[![CI](https://github.com/DovieW/kol/actions/workflows/ci.yml/badge.svg)](https://github.com/DovieW/kol/actions/workflows/ci.yml)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **Press F3, speak, press F3 again.** Kol records on demand, transcribes with
@@ -198,7 +198,7 @@ sudo apt install ffmpeg yt-dlp
 Install the latest standalone binary to `~/.local/bin`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/DovieW/transcribe-cli/master/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/DovieW/kol/master/install.sh | bash
 ```
 
 Make sure `~/.local/bin` is on `PATH`, then inspect the runtime dependencies:
@@ -217,8 +217,8 @@ Building requires npm; the pinned development dependencies provide Bun and
 TypeScript locally.
 
 ```bash
-git clone https://github.com/DovieW/transcribe-cli.git
-cd transcribe-cli
+git clone https://github.com/DovieW/kol.git
+cd kol
 npm ci
 npm test
 npm run check

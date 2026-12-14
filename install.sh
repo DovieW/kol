@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPOSITORY="${TRANSCRIBE_REPOSITORY:-DovieW/transcribe-cli}"
+REPOSITORY="${TRANSCRIBE_REPOSITORY:-DovieW/kol}"
 VERSION="${TRANSCRIBE_VERSION:-latest}"
 INSTALL_DIR="${TRANSCRIBE_INSTALL_DIR:-${XDG_BIN_HOME:-$HOME/.local/bin}}"
 ASSET="transcribe-linux-x64"
