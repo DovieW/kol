@@ -27,8 +27,9 @@ export const HELP = `Usage:
   transcribe version
 
 Run settings:
-  --provider openai|groq|fireworks|microsoft|youtube-transcript
-  --rewrite-model ID            OpenAI rewrite model
+  --rewrite-provider ACCOUNT_ID (Desktop Mods caption cleanup)
+  --provider ACCOUNT_ID|openai|groq|fireworks|microsoft|youtube-transcript
+  --rewrite-model ID            Caption cleanup model
   --effort LEVEL                Reasoning effort (default auto)
   --service-tier TIER           default, fast, flex (Luna), ultrafast (Sol/6.2 Astra)
   --model MODEL                 Provider transcription model
@@ -66,6 +67,7 @@ function parseSettings(args: string[]): { settings: Settings, name?: string } {
     const flag = args[index]!
     if (flag === "--name") { name = take(args, index, flag); continue }
     if (flag === "--provider") { settings.provider = take(args, index, flag) as Provider; providerChanged = true; continue }
+    if (flag === "--rewrite-provider") { settings.rewriteProvider = take(args,index,flag); continue }
     if (flag === "--rewrite-model") { settings.rewriteModel = take(args,index,flag); continue }
     if (flag === "--effort") { settings.effort = take(args,index,flag); continue }
     if (flag === "--service-tier") { settings.serviceTier = take(args,index,flag); continue }

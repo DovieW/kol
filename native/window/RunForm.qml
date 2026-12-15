@@ -8,15 +8,27 @@ ScrollView {
     id: form
     required property var work
     readonly property var host: work.host
-    readonly property var providers: ["openai","groq","microsoft","fireworks","youtube-transcript"]
+    property var accounts: ({})
+    function refreshAccounts() {
+        work.action("providers",{},data=>accounts=data.providers || {},()=>accounts={})
+    }
+    Component.onCompleted: if(external) refreshAccounts()
+    function ids(task) {
+        return Object.keys(accounts).filter(id=>accounts[id].granted && accounts[id].configured && accounts[id].models[task]?.length)
+    }
+    function nameFor(id) { return external ? Theme.accountName(accounts,id) || Theme.provider(id) : Theme.provider(id) }
+    readonly property var providers: external ? ids("transcribe").concat(["youtube-transcript"]) : ["openai","groq","microsoft","fireworks","youtube-transcript"]
+    readonly property string rewriteId: config.rewriteProvider || "openai"
+    readonly property var textIds: ids("text")
     property var config: Object.assign({},work.defaults)
     property bool dirty: false
     property bool advanced: false
     property bool authOpen: false
     readonly property bool external: config.access === "mods"
-    readonly property bool unsupported: !subs && !["openai","groq"].includes(config.provider)
+    readonly property bool unsupported: subs ? !!config.cleanup && !accounts[rewriteId]?.models?.text?.includes(config.rewriteModel) : !selected
     readonly property bool subs: config.provider === "youtube-transcript"
-    readonly property var choices: work.models.filter(m=>m.provider === config.provider)
+    readonly property var choices: external && !subs ? (accounts[config.provider]?.models?.transcribe || []).map(id=>
+        work.models.find(m=>m.provider===accounts[config.provider].kind && m.id===id) || {id,label:id,languageField:"language",prompt:false}) : work.models.filter(m=>m.provider === config.provider)
     readonly property var selected: choices.find(m=>m.id === config.model)
     function change(values) {
         config = Object.assign({},config,values)
@@ -35,8 +47,8 @@ ScrollView {
             }, () => form.work.loading = false)
         }
         if (!start) { go(); return }
-        const what = subs ? (config.cleanup ? "Download captions and send them to OpenAI for cleanup." : "Download available captions.") :
-            "Send audio to " + Theme.provider(config.provider) + " for transcription. Provider charges may apply."
+        const what = subs ? (config.cleanup ? "Download captions and send them to "+nameFor(rewriteId)+" for cleanup." : "Download available captions.") :
+            "Send audio to " + nameFor(config.provider) + " for transcription. Provider charges may apply."
         host.ask("Start transcription",what + (subs && !config.cleanup ? "" : external ? " Uses Desktop Mods." : " Uses local credentials.") + (source.text.trim().match(/^https?:/i) ? " Playlist links include every available item." : ""),go)
     }
     FileDialog {
@@ -69,12 +81,12 @@ ScrollView {
             Setting {
                 label: "Provider"
                 Choice {
-                    model: form.providers.map(id => Theme.provider(id))
+                    model: form.providers.map(id => form.nameFor(id))
                     currentIndex: form.providers.indexOf(form.config.provider)
                     onActivated: i => {
                         const provider = form.providers[i]
                         const model = form.work.models.find(m=>m.provider===provider && m.default)
-                        form.change({provider, model:model.id, diarize:false,cleanup:false})
+                        form.change({provider, model:form.external && provider!=="youtube-transcript" ? form.accounts[provider].models.transcribe[0] : model.id, diarize:false,cleanup:false})
                     }
                 }
             }
@@ -104,10 +116,24 @@ ScrollView {
             Setting {
                 visible: form.subs
                 label: "Clean up captions"
-                help: "Send downloaded subtitles to OpenAI."
+                help: "Send downloaded subtitles to the selected text model."
                 Toggle { checked:form.config.cleanup; onClicked: form.change({cleanup:checked}) }
             }
+            Setting {
+                visible:form.external && form.subs && !!form.config.cleanup
+                label:"Cleanup account"
+                Choice {
+                    model:form.textIds.map(id=>form.nameFor(id))
+                    currentIndex:form.textIds.indexOf(form.rewriteId)
+                    onActivated:i=>{
+                        const id=form.textIds[i]
+                        form.change({rewriteProvider:id,rewriteModel:form.accounts[id].models.text[0],effort:"auto",serviceTier:"default"})
+                    }
+                }
+            }
             RewriteChoices {
+                allowed:form.external ? form.accounts[form.rewriteId]?.models?.text || [] : null
+                openai:!form.external || form.accounts[form.rewriteId]?.kind==="openai"
                 visible:form.subs && !!form.config.cleanup
                 selected:form.config.rewriteModel || "gpt-6-luna"
                 tier:form.config.serviceTier || "default"
@@ -124,19 +150,25 @@ ScrollView {
             Setting {
                 visible: !form.subs || !!form.config.cleanup
                 label: "Access"
-                help: form.unsupported && form.external ? "Choose a local key for this provider." : ""
+                help: form.unsupported && form.external ? "Refresh access and select a permitted account and model." : ""
                 Choice {
                     model: ["My API key","Desktop Mods"]
                     currentIndex: form.external ? 1 : 0
-                    onActivated: i => form.change({access:i ? "mods" : "local"})
+                    onActivated: i => {
+                        if(i) {form.change({access:"mods"});form.refreshAccounts()}
+                        else if(form.config.provider.startsWith("custom-"))
+                            form.change({access:"local",provider:"",model:"",rewriteProvider:"openai",rewriteModel:"gpt-6-luna",effort:"auto",serviceTier:"default"})
+                        else form.change({access:"local",rewriteProvider:"openai",rewriteModel:Theme.writing.some(m=>m.id===form.config.rewriteModel)?form.config.rewriteModel:"gpt-6-luna"})
+                    }
                 }
             }
+            Tap { visible:form.external; text:"Refresh Desktop Mods accounts"; onClicked:form.refreshAccounts() }
             Flow {
                 Layout.fillWidth: true; spacing: 6
                 Tap {
                     text: form.authOpen ? "Hide access" : form.external ? "Check permission" : "Manage key"
                     kind: form.authOpen ? "active" : "quiet"
-                    visible: !form.subs || !!form.config.cleanup
+                    visible: !!form.config.provider && (!form.subs || !!form.config.cleanup)
                     onClicked: form.authOpen = !form.authOpen
                 }
                 Tap {
@@ -156,8 +188,8 @@ ScrollView {
             }
             KeySetup {
                 host: form.host
-                visible: form.authOpen && (!form.subs || !!form.config.cleanup)
-                provider: form.subs ? "openai" : form.config.provider
+                visible: !!form.config.provider && form.authOpen && (!form.subs || !!form.config.cleanup)
+                provider: form.subs ? form.rewriteId : form.config.provider
                 fileWorkbench: form.work
                 task: form.subs ? "text" : "transcribe"
                 canAdopt: !form.subs
@@ -206,7 +238,7 @@ ScrollView {
             Layout.fillWidth: true
             Info { Layout.fillWidth: true; text: form.work.loading ? "Preparing…" : "Drafts save your settings. Links need network access to load metadata." }
             Tap { text: "Save draft"; enabled: !!source.text.trim(); onClicked: form.submit(false) }
-            Tap { text: "Start"; kind: "primary"; enabled: !!source.text.trim() && !(form.external && form.unsupported); onClicked: form.submit(true) }
+            Tap { text: "Start"; kind: "primary"; enabled: !!source.text.trim() && (form.subs || !!form.selected) && !(form.external && form.unsupported); onClicked: form.submit(true) }
         }
     }
 }

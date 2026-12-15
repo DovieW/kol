@@ -20,6 +20,10 @@ class ModsRequest : public QObject {
     std::function<void(QString)> partial;
 
   private:
+    void invoke(QJsonObject packet, int version);
+    void discover(int version);
+    QJsonObject pending_;
+    ModsRequest* probe_ = nullptr;
     void drain();
     void done(ModsResult result);
     QProcess process_;

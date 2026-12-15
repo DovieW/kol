@@ -9,6 +9,7 @@ Item {
     required property var host
     property bool setup: false
     property int section: 0
+    Component.onCompleted: host.call("mods.status",{},data=>Theme.discover(data),()=>Theme.discover({}),true)
     readonly property var cfg: host.config
     readonly property bool dirty: !setup && section === 1 && cleanup.dirty
     function refresh(file) {

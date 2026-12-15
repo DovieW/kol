@@ -97,8 +97,9 @@ when text retention is enabled.
 Kol prefers already authorized Desktop Mods keys. Existing choices are preserved.
 Add a compatible base URL for each trusted endpoint (HTTPS or loopback HTTP),
 plus a transcription and/or chat model ID. Each endpoint has a separate wallet
-entry. Imported Mods endpoints support cleanup only; the key and routing remain
-in Mods. Files & YouTube uses separate job settings and built-in providers.
+entry. Granted Desktop Mods v2 accounts appear directly in Dictation and
+Cleanup for the tasks they support. Files & YouTube discovers its own grants
+and stores its own selections. Legacy v1 imported endpoints are cleanup-only.
 
 **Appearance** offers waveform, dots, level, studio and line indicators, with
 independent timer, meter and live preview switches.
@@ -354,6 +355,13 @@ absolute path. No automatic fallback to a different provider, local credential
 or model if that installation is missing or access has been revoked. Existing
 runs keep their chosen source. Revoke grants in Desktop Mods; local credentials
 are independent.
+
+Use **Check Desktop Mods** or **Refresh Desktop Mods accounts** after changing
+permissions. For terminal jobs, use `transcribe providers status`, then pass
+`--access mods --provider ACCOUNT_ID --model MODEL_ID`. Caption cleanup can
+select a separate `--rewrite-provider ACCOUNT_ID --rewrite-model MODEL_ID`.
+Use the IDs from status, not the display names. Live models are dictation-only.
+If a legacy endpoint matches several accounts, explicitly reselect one.
 
 ```sh
 kol providers status --json          # native client

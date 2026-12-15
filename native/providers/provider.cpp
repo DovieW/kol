@@ -33,11 +33,13 @@ QString Submission::source() const {
 }
 QString Submission::validate() const {
     const bool custom=provider().startsWith("custom-") && customId(request[provider()+"Base"].toString())==provider();
-    if ((!custom && provider() != "openai" && provider() != "groq") || (source() != "mods" && source() != "local"))
+    const bool account = !modsKind(provider()).isEmpty() && source() == "mods";
+    if ((!account && !custom && provider() != "openai" && provider() != "groq") ||
+        (source() != "mods" && source() != "local"))
         return "This recording has an unavailable provider. Select a new model to re-transcribe.";
     if (cleanup) {
         static const QRegularExpression valid(R"(\A[a-zA-Z0-9_./:-]{1,128}\z)");
-        if (provider() == "openai") {
+        if (openAIOptions(provider(), model(), source() == "mods")) {
             const auto spec = writingModel(model());
             const auto tier = request["serviceTier"].toString("default"),
                        effort = request["effort"].toString("auto");
@@ -45,15 +47,19 @@ QString Submission::validate() const {
                 (effort != "auto" && !spec["efforts"].toArray().contains(effort)))
                 return "Unsupported rewrite model or service settings.";
         }
-        if (!request["cleanup"].toBool() || !valid.match(model()).hasMatch() || input.isEmpty() ||
-            request["cleanupPrompt"].toString().trimmed().isEmpty() ||
+        if (!request["cleanup"].toBool() ||
+            !(source() == "mods" ? validModsModel(model()) : valid.match(model()).hasMatch()) ||
+            input.isEmpty() || request["cleanupPrompt"].toString().trimmed().isEmpty() ||
             request["cleanupPrompt"].toString().size() > 16384)
             return "Check your cleanup model and instructions.";
     } else {
         static const QRegularExpression language(R"(\A(auto|[a-z]{2})\z)");
         if (modelInfo(provider(), model())["live"].toBool())
             return "Choose a file transcription model to transcribe saved audio.";
-        if ((!custom && modelInfo(provider(), model()).isEmpty()) || model().isEmpty() ||
+        const auto id = source() == "mods" && !account && !custom
+                            ? "mods:" + provider() + ":" + provider()
+                            : provider();
+        if ((!custom && modelInfo(id, model()).isEmpty()) || model().isEmpty() ||
             !language.match(request["language"].toString()).hasMatch() ||
             request["hint"].toString().toUtf8().size() > 2048)
             return "Check your transcription model and language.";
@@ -65,7 +71,7 @@ QString Submission::validate() const {
     return {};
 }
 QJsonObject Submission::parameters() const {
-    const bool openai = provider() == "openai";
+    const bool openai = openAIOptions(provider(), model(), source() == "mods");
     QJsonObject params{{"model", model()}};
     if (cleanup) {
         const auto instructions = request["cleanupPrompt"].toString();
@@ -194,13 +200,13 @@ void Provider::start(quint64 token, Submission job) {
                                                      {"audio", QString::fromLatin1(job.audio.toBase64())},
                                                      {"language", job.request["language"]},
                                                      {"prompt", job.request["hint"].toString()}};
-        if (job.cleanup && job.provider() == "openai") {
+        if (job.cleanup && openAIOptions(job.provider(), job.model(), true)) {
             const auto options = job.parameters();
             data["service_tier"] = options["service_tier"];
             data["effort"] = options["reasoning"].toObject()["effort"];
         }
         mods_ = new ModsRequest(this);
-        if (job.cleanup && job.provider() == "openai") {
+        if (job.cleanup && openAIOptions(job.provider(), job.model(), true)) {
             data["stream"] = true;
             mods_->partial = [this, token](QString delta) {
                 if (token == token_) {

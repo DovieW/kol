@@ -6,7 +6,7 @@ Panel {
     id: words
     required property var host
     readonly property var cfg: host.config
-    readonly property var current: host.models.find(m => m.id === cfg.model)
+    readonly property var current: host.models.find(m => m.provider === cfg.provider && m.id === cfg.model)
     readonly property bool supports: !!current?.prompt || cfg.cleanup
     opacity: supports ? 1 : .55
     title: "Vocabulary"

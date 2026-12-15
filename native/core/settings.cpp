@@ -70,7 +70,34 @@ QJsonArray dictationModels() {
     static const auto models = readCatalog();
     return models;
 }
+bool validModsModel(const QString& model) {
+    static const QRegularExpression valid(R"(\A[\p{L}\p{N}_.:-][\p{L}\p{N}_./:-]{0,160}\z)");
+    return valid.match(model).hasMatch();
+}
+QString modsKind(const QString& provider) {
+    static const QRegularExpression id(
+        R"(\Amods:(openai|groq|custom):(custom-[0-9a-f]{32}|openai|groq)\z)");
+    auto match = id.match(provider);
+    if (!match.hasMatch() ||
+        (!match.captured(2).startsWith("custom-") && match.captured(1) != match.captured(2)))
+        return {};
+    return match.captured(1);
+}
+bool openAIOptions(const QString& provider, const QString& model, bool managed) {
+    if (provider == "openai" && !managed)
+        return true;
+    return (provider == "openai" || modsKind(provider) == "openai") && !writingModel(model).isEmpty();
+}
 QJsonObject modelInfo(const QString& provider, const QString& model) {
+    const auto kind = modsKind(provider);
+    if (!kind.isEmpty()) {
+        auto info = modelInfo(kind, model);
+        if (!info.isEmpty())
+            return info;
+        if (validModsModel(model) && !modelInfo("openai", model)["live"].toBool())
+            return {{"id", model}, {"provider", provider}, {"prompt", false}};
+        return {};
+    }
     for (const auto& entry : dictationModels()) {
         const auto info = entry.toObject();
         if (info["provider"] == provider && info["id"] == model)
@@ -207,28 +234,40 @@ QString validate(const QJsonObject& p) {
         apps.insert(app);
         auto copy = spec;
         copy["customProviders"]=custom;
+        copy["openaiSource"] = p["openaiSource"];
+        copy["groqSource"] = p["groqSource"];
         bool enter = false;
         if (auto error = applyOverride(copy, enter, rule); !error.isEmpty())
             return error;
     }
-    if (modelInfo(p["provider"].toString(), p["model"].toString()).isEmpty() &&
-        (p["model"].toString().isEmpty() || speech.value(p["provider"].toString())!=p["model"]))
+    const auto provider = p["provider"].toString();
+    const auto managedBuiltin =
+        (provider == "openai" || provider == "groq") && p[provider + "Source"] == "mods";
+    if (modelInfo(managedBuiltin ? "mods:" + provider + ":" + provider : provider, p["model"].toString())
+            .isEmpty() &&
+        (p["model"].toString().isEmpty() || speech.value(p["provider"].toString()) != p["model"]))
         return "Select an available transcription model.";
     const auto choice = [&](QString key, QStringList options) {
         return options.contains(p[key].toString());
     };
-    if ((!choice("cleanupProvider", {"openai", "groq"}) && text.value(p["cleanupProvider"].toString())!=p["cleanupModel"]) || !choice("openaiSource", {"local", "mods"}) ||
-        !choice("groqSource", {"local", "mods"}))
+    if ((!choice("cleanupProvider", {"openai", "groq"}) &&
+         modsKind(p["cleanupProvider"].toString()).isEmpty() &&
+         text.value(p["cleanupProvider"].toString()) != p["cleanupModel"]) ||
+        !choice("openaiSource", {"local", "mods"}) || !choice("groqSource", {"local", "mods"}))
         return "Choose a supported provider and credential source.";
     static const QRegularExpression model(R"(\A[a-zA-Z0-9_./:-]{1,128}\z)");
     static const QRegularExpression language(R"(\A(auto|[a-z]{2})\z)");
-    if (p["cleanupProvider"] == "openai") {
+    if (openAIOptions(p["cleanupProvider"].toString(), p["cleanupModel"].toString(),
+                      p["openaiSource"] == "mods")) {
         auto spec = writingModel(p["cleanupModel"].toString());
         if (!spec["tiers"].toArray().contains(p["serviceTier"]) ||
             (p["effort"] != "auto" && !spec["efforts"].toArray().contains(p["effort"])))
             return "Choose a supported rewrite model, tier and reasoning level.";
     }
-    if (!model.match(p["cleanupModel"].toString()).hasMatch() ||
+    const auto writer = p["cleanupProvider"].toString();
+    const bool managed = !modsKind(writer).isEmpty() || p[writer + "Source"] == "mods";
+    const auto writingId = p["cleanupModel"].toString();
+    if (!(managed ? validModsModel(writingId) : model.match(writingId).hasMatch()) ||
         p["cleanupPrompt"].toString().trimmed().isEmpty() || p["cleanupPrompt"].toString().size() > 8192)
         return "Enter a cleanup model ID and instructions (up to 8192 characters).";
     if (!language.match(p["language"].toString()).hasMatch())
@@ -250,8 +289,9 @@ QString validate(const QJsonObject& p) {
         const auto scope = rule["model"].toString();
         if (word.isEmpty() || word.size() > 128 || word.contains('\n') || word.contains('\r') ||
             rule.size() != 2 || !rule["model"].isString() ||
-            (!scope.isEmpty() && modelInfo("openai", scope).isEmpty() &&
-             modelInfo("groq", scope).isEmpty() && !std::any_of(speech.constBegin(),speech.constEnd(),[&](auto v){return v==scope;})))
+            (!scope.isEmpty() && !validModsModel(scope) && modelInfo("openai", scope).isEmpty() &&
+             modelInfo("groq", scope).isEmpty() &&
+             !std::any_of(speech.constBegin(), speech.constEnd(), [&](auto v) { return v == scope; })))
             return "Each spelling hint needs a word and a valid scope.";
     }
     for (const auto& item : dictationModels()) {
@@ -292,6 +332,11 @@ QJsonObject requestSnapshot(const QJsonObject& p) {
          {"provider", "model", "language", "cleanup", "openaiSource", "groqSource", "cleanupProvider",
           "cleanupModel", "serviceTier", "effort", "keepText", "keepAudio"})
         request.insert(key, p[key]);
+    for (auto key : {"provider", "cleanupProvider"}) {
+        const auto id = p[key].toString();
+        if (!modsKind(id).isEmpty())
+            request[id + "Source"] = "mods";
+    }
     for(const auto& item:p["customProviders"].toArray()){
         const auto c=item.toObject();
         const auto id=c["id"].toString();
@@ -332,12 +377,15 @@ QString Settings::load() {
     const auto saved = json.object();
     for (auto it = saved.begin(); it != saved.end(); ++it)
         next.insert(it.key(), it.value());
-    auto migrate = [](QJsonObject obj) {
-        if (!obj.value("provider").toString().startsWith("custom-") && QStringList{"gpt-4o-transcribe", "gpt-4o-mini-transcribe", "gpt-4o-transcribe-diarize",
+    const bool managedOpenAI = next.value("openaiSource") == "mods";
+    auto migrate = [managedOpenAI](QJsonObject obj) {
+        if (!managedOpenAI && modsKind(obj.value("provider").toString()).isEmpty() &&
+            !obj.value("provider").toString().startsWith("custom-") &&
+            QStringList{"gpt-4o-transcribe", "gpt-4o-mini-transcribe", "gpt-4o-transcribe-diarize",
                         "whisper-1"}
                 .contains(obj.value("model").toString()))
             obj["model"] = "gpt-transcribe";
-        if (obj.value("cleanupProvider") == "openai" && obj.contains("cleanupModel") &&
+        if (!managedOpenAI && obj.value("cleanupProvider") == "openai" && obj.contains("cleanupModel") &&
             writingModel(obj["cleanupModel"].toString()).isEmpty()) {
             obj["cleanupModel"] = "gpt-6-luna";
             obj["serviceTier"] = "default";

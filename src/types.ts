@@ -1,4 +1,4 @@
-export type Provider = "groq" | "openai" | "fireworks" | "microsoft" | "youtube-transcript"
+export type Provider = `custom-${string}` | "groq" | "openai" | "fireworks" | "microsoft" | "youtube-transcript"
 export type SourceKind = "local" | "youtube" | "playlist"
 export type RunStatus =
   | "draft"
@@ -12,6 +12,7 @@ export type RunStatus =
   | "deleting"
 
 export interface Settings {
+  rewriteProvider?: string
   rewriteModel?: string
   serviceTier?: string
   effort?: string

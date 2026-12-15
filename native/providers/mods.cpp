@@ -4,6 +4,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QTimer>
 
 namespace kol {
@@ -17,9 +18,12 @@ QString program() {
             return {};
         path = base + "/Desktop Mods/Programs/commands/mods.exe";
 #elif defined(Q_OS_LINUX)
-        path = QDir::homePath() + "/.local/lib/kol-provider-bridge/kol-bridge";
-        if (!QFileInfo::exists(path))
-            path = QDir::homePath() + "/.local/bin/mods";
+        path = QDir::homePath() + "/.local/bin/mods";
+        const auto installed = QFileInfo(path).canonicalFilePath();
+        const auto companion = QDir::homePath() + "/.local/lib/kol-provider-bridge/kol-bridge";
+        if (installed.contains(QRegularExpression(R"(/desktop-mods/0\.2\.[0-3]/mods$)")) &&
+            QFileInfo::exists(companion))
+            path = companion;
 #else
         return {};
 #endif
@@ -36,9 +40,9 @@ constexpr auto unknown =
 ModsResult failed(bool status) {
     return {{}, status ? unavailable : unknown, !status};
 }
-ModsResult decode(QByteArray bytes, bool status) {
+ModsResult decode(QByteArray bytes, bool status, int version) {
     const auto result = QJsonDocument::fromJson(bytes).object();
-    if (result["v"] != 1 || !result["ok"].isBool())
+    if (result["v"] != version || !result["ok"].isBool())
         return failed(status);
     if (!result["ok"].toBool()) {
         const auto code = result["code"].toString();
@@ -67,41 +71,51 @@ ModsResult decode(QByteArray bytes, bool status) {
             return failed(false);
         return {QJsonObject{{"text", data["text"]}}, {}};
     }
-    if (!data["providers"].isObject() || !data["defaults"].isObject())
+    if (!data["providers"].isObject())
         return failed(true);
     QJsonObject providers, defaults;
-    for (auto name : QStringList{"openai", "groq"}) {
-        const auto info = data["providers"].toObject()[name].toObject();
+    const auto entries = data["providers"].toObject();
+    for (const auto& name : entries.keys()) {
+        const auto info = entries[name].toObject();
+        const bool custom = name.startsWith("custom-") && validId(name.mid(7));
+        if (name != "openai" && name != "groq" && !custom)
+            continue;
+        if (custom && !info["granted"].toBool())
+            continue;
+        if (custom && version == 1 && customId(info["base"].toString()) != name)
+            continue;
+        const auto kind =
+            version == 1 ? (custom ? QString("custom") : name) : info["kind"].toString(name);
+        if (!QStringList{"openai", "groq", "custom"}.contains(kind) || (!custom && kind != name))
+            continue;
         QJsonObject models;
         for (auto task : QStringList{"transcribe", "text"}) {
             QJsonArray items;
             for (const auto& entry : info["models"].toObject()[task].toArray()) {
                 const auto id = entry.toString();
-                if (task == "text" && name == "openai" && writingModel(id).isEmpty())
+                if (!validModsModel(id) || items.size() >= 256 || items.contains(id))
                     continue;
-                if (task == "transcribe" && modelInfo(name, id).isEmpty())
+                if (task == "transcribe" && modelInfo("openai", id)["live"].toBool() && kind != "openai")
                     continue;
-                if (id.isEmpty() || id.size() > 128 || items.size() >= 100)
-                    continue;
-                items.append(id);
+                if (info["granted"].toBool())
+                    items.append(id);
             }
             models[task] = items;
             const auto choice = data["defaults"].toObject()[task].toObject();
             if (choice["provider"] == name && items.contains(choice["model"]))
                 defaults[task] = QJsonObject{{"provider", name}, {"model", choice["model"]}};
         }
-        providers[name] = QJsonObject{{"granted", info["granted"].toBool()},
-                                      {"configured", info["configured"].toBool()},
-                                      {"models", models}};
+        QJsonObject row{{"granted", info["granted"].toBool()},
+                        {"configured", info["configured"].toBool()},
+                        {"models", models},
+                        {"kind", kind},
+                        {"name", info["name"].toString(name).left(100)},
+                        {"protocol", info["protocol"] == "responses" ? "responses" : "chat"}};
+        if (custom && version == 1)
+            row["base"] = info["base"];
+        providers[name] = row;
     }
-    const auto entries = data["providers"].toObject();
-    for (const auto &key : entries.keys()) {
-        auto info = entries[key].toObject();
-        if (key.startsWith("custom-") && info["granted"].toBool() && customId(info["base"].toString()) == key)
-            providers[key] = QJsonObject{{"base", info["base"]}, {"models", info["models"]},
-                                         {"configured", info["configured"].toBool()}, {"granted", true}};
-    }
-    return {QJsonObject{{"providers", providers}, {"defaults", defaults}}, {}};
+    return {QJsonObject{{"version", version}, {"providers", providers}, {"defaults", defaults}}, {}};
 }
 } // namespace
 ModsRequest::ModsRequest(QObject* parent) : QObject(parent) {
@@ -111,13 +125,53 @@ ModsRequest::~ModsRequest() {
 }
 void ModsRequest::start(QJsonObject packet, ModsCallback callback) {
     callback_ = std::move(callback);
+    pending_ = packet;
+    // Endpoint hashes are v1 aliases only. Never reinterpret one as a v2 account.
+    discover(packet["provider"].toString().startsWith("custom-") ? 1 : 2);
+}
+void ModsRequest::discover(int version) {
+    probe_ = new ModsRequest(this);
+    probe_->callback_ = [this, version](ModsResult r) {
+        probe_->deleteLater();
+        probe_ = nullptr;
+        if (!callback_)
+            return;
+        if (!r.error.isEmpty() && version == 2) {
+            discover(1);
+            return;
+        }
+        if (!r.error.isEmpty() || pending_["op"] == "status") {
+            done(r);
+            return;
+        }
+        const auto provider = pending_["provider"].toString();
+        const auto id = provider.section(':', -1);
+        const auto info = r.data["providers"].toObject()[id].toObject();
+        if (provider.startsWith("mods:") &&
+            (version != 2 || info["kind"] != provider.section(':', 1, 1))) {
+            done({{}, "Desktop Mods account unavailable. Refresh and reselect the account."});
+            return;
+        }
+        if (!info["granted"].toBool() || !info["configured"].toBool() ||
+            !info["models"].toObject()[pending_["op"].toString()].toArray().contains(pending_["model"])) {
+            done(
+                {{},
+                 "Check this account, model and feature grant in Desktop Mods. Reselect if it changed."});
+            return;
+        }
+        pending_["provider"] = id;
+        invoke(std::move(pending_), version);
+    };
+    probe_->invoke({{"op", "status"}}, version);
+}
+void ModsRequest::invoke(QJsonObject packet, int version) {
     status_ = packet["op"] == "status";
     auto exe = program();
     if (exe.isEmpty()) {
         done({{}, unavailable});
         return;
     }
-    packet["v"] = 1;
+    packet["v"] = version;
     packet["client"] = "kol";
     auto bytes = QJsonDocument(packet).toJson(QJsonDocument::Compact);
     if (bytes.size() > 40 * 1024 * 1024) {
@@ -141,10 +195,10 @@ void ModsRequest::start(QJsonObject packet, ModsCallback callback) {
         else
             done(failed(status_));
     });
-    connect(&process_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+    connect(&process_, &QProcess::finished, this, [this, version](int code, QProcess::ExitStatus status) {
         drain();
         if (callback_)
-            done(!code && status == QProcess::NormalExit ? decode(std::move(response_), status_)
+            done(!code && status == QProcess::NormalExit ? decode(std::move(response_), status_, version)
                                                          : failed(status_));
     });
     connect(&process_, &QProcess::started, this, [this, bytes = std::move(bytes)] {
@@ -167,7 +221,7 @@ void ModsRequest::drain() {
         response_.remove(0, pos + 1);
         partial(delta);
     }
-    if (response_.size() > (status_ ? 128 * 1024 : 8 * 1024 * 1024))
+    if (response_.size() > (status_ ? 4096 * 1024 : 8 * 1024 * 1024))
         done(failed(status_));
 }
 void ModsRequest::done(ModsResult result) {
@@ -179,6 +233,9 @@ void ModsRequest::done(ModsResult result) {
 }
 void ModsRequest::cancel() {
     callback_ = {};
+    if (probe_)
+        probe_->cancel();
+    pending_ = {};
     process_.disconnect(this);
     if (process_.state() != QProcess::NotRunning)
         process_.kill();

@@ -20,6 +20,7 @@ ColumnLayout {
         Tap {
             text:"Check Desktop Mods"
             onClicked:root.host.call("mods.status",{},data=>{
+                Theme.discover(data)
                 const rows=data.providers
                 root.imports=Object.values(rows).filter(r=>r.base && r.configured && r.granted)
                 const ready=["openai","groq"].filter(id=>rows[id]?.configured && rows[id]?.granted)
@@ -29,6 +30,14 @@ ColumnLayout {
                     root.host.ask("Use shared keys","Use Desktop Mods for "+ready.map(id=>Theme.provider(id)).join(" and ")+" in Dictation and Cleanup?",()=>root.host.save(patch))
                 } else root.host.flash("Connected. Only granted providers with saved keys can be used.")
             })
+        }
+        Repeater {
+            model:Object.keys(Theme.accounts).filter(key=>key.startsWith("mods:"))
+            delegate: Info {
+                required property string modelData
+                Layout.fillWidth:true
+                text: Theme.provider(modelData)+" · "+[Theme.options(modelData,"transcribe").length?"Dictation":"",Theme.options(modelData,"text").length?"Cleanup":""].filter(Boolean).join(", ")
+            }
         }
         Repeater {
             model:root.imports

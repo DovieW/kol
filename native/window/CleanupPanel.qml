@@ -35,6 +35,7 @@ Panel {
         }
     }
     RewriteChoices {
+        useNative:true
         provider: panel.cfg.cleanupProvider
         selected: panel.cfg.cleanupModel
         tier: panel.cfg.serviceTier

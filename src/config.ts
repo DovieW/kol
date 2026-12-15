@@ -58,6 +58,7 @@ export function normalizeSettings(raw: Record<string, unknown> = {}): Settings {
   const settings: Settings = {
     schemaVersion: 2,
     access: providerAccess(raw.access),
+    ...(raw.rewriteProvider!==undefined ? {rewriteProvider:String(raw.rewriteProvider)} : {}),
     rewriteModel:String(raw.rewriteModel ?? "gpt-6-luna"),
     effort:String(raw.effort ?? "auto"),
     serviceTier:String(raw.serviceTier ?? "default"),
@@ -77,7 +78,7 @@ export function normalizeSettings(raw: Record<string, unknown> = {}): Settings {
     keepAudio: asBoolean(legacy("keepAudio", "keep_audio"), false),
     keepChunks: asBoolean(legacy("keepChunks", "keep_chunks"), false),
   }
-  if (provider === "openai" && /^(gpt-4o(-mini)?-transcribe(-diarize)?|whisper-1)$/.test(model)) {
+  if (settings.access!=="mods" && provider === "openai" && /^(gpt-4o(-mini)?-transcribe(-diarize)?|whisper-1)$/.test(model)) {
     settings.model = "gpt-transcribe"
     settings.diarize = false
   }

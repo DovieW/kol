@@ -84,6 +84,18 @@ class LibraryTest final : public QObject {
         p["customProviders"]=QJsonArray{row};
         QVERIFY(!validate(p).isEmpty());
     }
+    void managedSelectionsSurviveReload() {
+        QTemporaryDir dir;
+        Settings s(dir.path());
+        QCOMPARE(s.load(), QString{});
+        QJsonObject rule{{"app", "editor"}, {"cleanupProvider", "openai"}, {"cleanupModel", "other/text"}};
+        QCOMPARE(s.update({{"openaiSource", "mods"}, {"model", "whisper-1"},
+                           {"cleanupProvider", "openai"}, {"cleanupModel", "vendor/קול"},
+                           {"appRules", QJsonArray{rule}}}), QString{});
+        Settings reopened(dir.path());
+        QCOMPARE(reopened.load(), QString{});
+        QCOMPARE(reopened.values(), s.values());
+    }
     void settings() {
         QTemporaryDir dir;
         Settings s(dir.path());

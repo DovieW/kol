@@ -23,6 +23,8 @@ export function effectiveModel(settings: Settings): ModelCapability {
   const model = MODELS.find(
     (candidate) => candidate.provider === settings.provider && candidate.id === id,
   )
+  if (!model && settings.access==="mods" && bridgeId(settings.provider) && validFileModel(id))
+    return {provider:settings.provider,id,label:id,diarization:false,prompt:false,timestamps:false,languageField:"language"}
   if (!model) throw new Error(`Unsupported ${settings.provider} model: ${id}`)
   return model
 }
@@ -82,10 +84,16 @@ export function writingOptions({
     store: false,
   }
 }
+export const bridgeId = (id:string) => /^(openai|groq|custom-[a-f0-9]{32})$/.test(id)
+export const validModsModel = (id:string) => /^[\p{L}\p{N}_.:-][\p{L}\p{N}_./:-]{0,160}$/u.test(id)
+const validFileModel = (id:string) => validModsModel(id) && !["gpt-live-transcribe","gpt-realtime-whisper"].includes(id)
 export function validateSettings(settings: Settings): string[] {
   const errors: string[] = []
   try {
-    writingOptions(settings)
+    if (settings.rewriteProvider && settings.rewriteProvider!=="openai" &&
+        (settings.access!=="mods" || !bridgeId(settings.rewriteProvider))) errors.push("Select a Desktop Mods rewrite account.")
+    if (settings.access!=="mods" || rewriteModels.includes(settings.rewriteModel || "gpt-6-luna")) writingOptions(settings)
+    else if (!validModsModel(settings.rewriteModel || "")) errors.push("Invalid rewrite model.")
   } catch (error) {
     errors.push((error as Error).message)
   }
@@ -93,10 +101,10 @@ export function validateSettings(settings: Settings): string[] {
     errors.push("Choose local or mods access.")
   if (
     settings.access === "mods" &&
-    !["groq", "openai", "youtube-transcript"].includes(settings.provider)
+    settings.provider!=="youtube-transcript" && !bridgeId(settings.provider)
   )
     errors.push(
-      "Desktop Mods file transcription supports OpenAI and Groq only. Select a local key for other providers.",
+      "Unsupported Desktop Mods account. Select a local key for other providers.",
     )
   if (settings.diarize && !(settings.provider === "microsoft" && settings.model === "MAI-Transcribe-2"))
     errors.push("Diarization requires Microsoft MAI-Transcribe-2.")

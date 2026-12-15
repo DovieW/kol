@@ -1,4 +1,4 @@
-# Optional provider bridge, version 1
+# Optional provider bridge, versions 1 and 2
 
 Use only for a deliberately selected Desktop Mods source. It is not a
 prerequisite for the client, a network listener or a credential export.
@@ -22,21 +22,34 @@ a malicious user controlling the account or installation.
 ## Discovery
 
 ```json
-{"v":1,"client":"kol","op":"status"}
+{"v":2,"client":"kol","op":"status"}
 ```
 
 Clients: `kol` (native and Transcribe) or `imagegen`. Success is
-`{"v":1,"ok":true,"data":{...}}`. Discovery data includes
+`{"v":2,"ok":true,"data":{...}}`. Discovery data includes
 `providers[provider] = {granted,configured,models:{task:[id,...]}}` and
-optional `defaults[task] = {provider,model}`. Intersect with the client
-catalog. Configured means a stored credential is present, **not** verified
+optional `defaults[task] = {provider,model}`. Use only configured, granted accounts and their listed task/model pairs.
+Configured includes keyless accounts and does **not** verify
 billing, network connectivity or entitlement. A default is only a suggestion.
 No inference or key retrieval is needed to check grants.
+
+In v2, a granted row includes a plain-text display name, kind
+(`openai`, `groq`, `custom`) and protocol (`chat`, `responses`). Persist its opaque
+ID (`openai`, `groq`, or `custom-` plus 32 lowercase hex digits), not the name,
+protocol or endpoint. Native snapshots tag additional IDs with their kind;
+the wire uses only the ID. File jobs omit live models. Unknown models get no
+OpenAI-specific options. Custom text requests contain only instructions and input.
+
+Only discovery may retry v1. Legacy imported endpoint hashes use v1 where the
+broker only maps unique aliases. Missing or ambiguous grants require reselection.
+Check status before dispatch; never replay a submitted operation on another version.
+Linux uses the installed mods launcher, with the companion only for recognized
+0.2.0–0.2.3 installs. An explicit absolute DESKTOP_MODS_BIN takes precedence.
 
 ## Dispatch
 
 Require exactly `v`, `client`, `op`, `provider`, `model`, and `data`. Use
-version 1, a supported client/provider pair and an exact supported model ID.
+the discovered version, a supported client/provider pair and an exact supported model ID.
 A grant must still be active at dispatch. There are no URL, key, header,
 redirect or arbitrary HTTP options. Supported operations:
 
