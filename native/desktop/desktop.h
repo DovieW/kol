@@ -11,6 +11,10 @@
 #include "platform/shortcuts.h"
 #include <QMenu>
 #include <QSystemTrayIcon>
+#include <memory>
+#ifdef KOL_KDE_TRAY
+class KStatusNotifierItem;
+#endif
 
 namespace kol {
 class Desktop final : public QObject {
@@ -23,7 +27,7 @@ class Desktop final : public QObject {
   private:
     void wire();
     void setupTray();
-    void show(const QString& page = {});
+    void show(const QString& page = {}, const QString& activation = {});
     void notify(const QString& message);
     void publish();
     void quit();
@@ -44,7 +48,10 @@ class Desktop final : public QObject {
     Server server_;
     Workbench workbench_;
     QProcess ui_;
-    QMenu menu_;
+    std::unique_ptr<QMenu> menu_;
+#ifdef KOL_KDE_TRAY
+    std::unique_ptr<KStatusNotifierItem> kdeTray_;
+#endif
     QSystemTrayIcon tray_;
     Overlay overlay_;
     QElapsedTimer clock_;

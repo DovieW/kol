@@ -88,7 +88,7 @@ function appImage() {
     for(const path of [...binaries,...shared]){
         const report=run("ldd",[path])
         if(report.includes("not found")) throw new Error("Missing build dependency for "+path)
-        for(const [,soname,real] of report.matchAll(/(lib(?:Qt6|LayerShellQt|KWayland)\S+) => (\/\S+)/g))
+        for(const [,soname,real] of report.matchAll(/(lib(?:Qt6|LayerShellQt|KWayland|KF6)\S+) => (\/\S+)/g))
             paths.set(soname,realpathSync(real))
     }
     for(const [soname,source] of paths){

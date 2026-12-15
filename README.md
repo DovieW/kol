@@ -49,8 +49,9 @@ manual. The old standalone installer only installs the terminal workbench.
    Wayland, holding Esc for 0.6 seconds during a recording works too. Settings
    also offers hold-to-talk, show window, paste last, pill placement, reduced
    motion and optional startup at login.
-5. Close the window to leave only the tray app running. Use **Quit** in the
-   tray menu to exit. The file engine is started only when needed.
+5. Close the window to leave only the tray app running. Left-click the tray
+   icon to open or bring Kol forward. Right-click for the menu, including
+   **Quit Kol** to exit. The file engine is started only when needed.
 
 On Wayland, approve the shortcut and keyboard/clipboard prompts on launch.
 Kol asks once for paste access. Retry or revoke in **Settings → Shortcuts**. Check the actual assignment shown

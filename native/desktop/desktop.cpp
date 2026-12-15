@@ -4,6 +4,9 @@
 #include "providers/wallet.h"
 #include "providers/mods.h"
 #include <QApplication>
+#ifdef KOL_KDE_TRAY
+#include <KStatusNotifierItem>
+#endif
 #include <QDesktopServices>
 #include <QDateTime>
 #include <QClipboard>
@@ -59,7 +62,7 @@ QString Desktop::start(bool trayOnly) {
     setupTray();
     if(extensionMismatch()){
         notice_="Update the Kol extension in Settings → App rules. The last connected version does not match this build.";
-        tray_.showMessage("Kol",notice_);
+        notify(notice_);
     }
     if (settings_.values()["autoCatalog"].toBool())
         refreshCatalog(this, {}, true, [this](QString e) {
@@ -103,13 +106,14 @@ void Desktop::setupTray() {
     QApplication::setWindowIcon(icon);
     tray_.setIcon(icon);
     tray_.setToolTip("Kol");
-    menu_.addAction("Show Kol", this, [this] { show(); });
-    menu_.addSeparator();
-    toggle_ = menu_.addAction("Start dictation", this, [this] { action("toggle"); });
-    send_ = menu_.addAction("Stop and send", this, [this] { action("send"); });
-    cancel_ = menu_.addAction("Cancel", this, [this] { action("cancel"); });
-    menu_.addSeparator();
-    menu_.addAction("Copy last text", this, [this] {
+    menu_ = std::make_unique<QMenu>();
+    menu_->addAction("Show Kol", this, [this] { show(); });
+    menu_->addSeparator();
+    toggle_ = menu_->addAction("Start dictation", this, [this] { action("toggle"); });
+    send_ = menu_->addAction("Stop and send", this, [this] { action("send"); });
+    cancel_ = menu_->addAction("Cancel", this, [this] { action("cancel"); });
+    menu_->addSeparator();
+    menu_->addAction("Copy last text", this, [this] {
         const auto text = history_.lastText();
         if (text.isEmpty()) {
             notify("No saved text yet.");
@@ -117,11 +121,28 @@ void Desktop::setupTray() {
         }
         QApplication::clipboard()->setText(text);
     });
-    menu_.addAction("Transcribe a file…", this, [this] { show("transcribe"); });
-    menu_.addAction("Settings…", this, [this] { show("settings"); });
-    menu_.addSeparator();
-    menu_.addAction("Quit Kol", this, &Desktop::quit);
-    tray_.setContextMenu(&menu_);
+    menu_->addAction("Transcribe a file…", this, [this] { show("transcribe"); });
+    menu_->addAction("Settings…", this, [this] { show("settings"); });
+    menu_->addSeparator();
+    menu_->addAction("Quit Kol", this, &Desktop::quit);
+#ifdef KOL_KDE_TRAY
+    if (QGuiApplication::platformName().startsWith("wayland") &&
+        qEnvironmentVariable("XDG_CURRENT_DESKTOP").split(':').contains("KDE")) {
+        kdeTray_ = std::make_unique<KStatusNotifierItem>();
+        kdeTray_->setTitle("Kol");
+        kdeTray_->setIconByPixmap(icon);
+        kdeTray_->setToolTip(icon, "Kol", {});
+        kdeTray_->setStandardActionsEnabled(false);
+        kdeTray_->setContextMenu(menu_.release()); // KStatusNotifierItem takes ownership.
+        kdeTray_->setIsMenu(false);
+        connect(kdeTray_.get(), &KStatusNotifierItem::activateRequested, this,
+                [this](bool, const QPoint&) { show({}, kdeTray_->providedToken()); });
+        kdeTray_->setStatus(KStatusNotifierItem::Active);
+        publish();
+        return;
+    }
+#endif
+    tray_.setContextMenu(menu_.get());
     connect(&tray_, &QSystemTrayIcon::activated, this, [this](auto reason) {
         if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
             show();
@@ -255,15 +276,23 @@ void Desktop::wire() {
             server_.notify("devices", Capture::devices());
     });
 }
-void Desktop::show(const QString& page) {
+void Desktop::show(const QString& page, const QString& activation) {
     page_ = page;
     if (server_.hasWindow()) {
         server_.notify("show", page);
+        // Plasma grants focus to the tray process, but the window lives in kol-window.
+        if (!activation.isEmpty())
+            server_.notify("activate", activation);
         return;
     }
     if (ui_.state() != QProcess::NotRunning)
         return;
     stripCredentials(ui_);
+    if (!activation.isEmpty()) {
+        auto env = ui_.processEnvironment();
+        env.insert("XDG_ACTIVATION_TOKEN", activation);
+        ui_.setProcessEnvironment(env);
+    }
     ui_.setStandardOutputFile(QProcess::nullDevice());
     ui_.setStandardErrorFile(QProcess::nullDevice());
     ui_.start(sibling("kol-window"), QStringList{"--attach"});
@@ -291,6 +320,10 @@ void Desktop::notify(const QString& message) {
     notice_ = message;
     if (server_.hasWindow())
         server_.notify("notice", message);
+#ifdef KOL_KDE_TRAY
+    else if (kdeTray_)
+        kdeTray_->showMessage("Kol", message, "app.kol.dictation");
+#endif
     else if (tray_.isVisible())
         tray_.showMessage("Kol", message);
 }
@@ -302,7 +335,13 @@ void Desktop::publish() {
     send_->setEnabled(recording && dictation_.mode() == Dictation::Mode::Toggle &&
                       settings_.values()["paste"].toBool());
     cancel_->setEnabled(busy);
-    tray_.setToolTip(recording ? "Kol · Recording" : busy ? "Kol · Working" : "Kol");
+    const QString tip = recording ? "Kol · Recording" : busy ? "Kol · Working" : "Kol";
+#ifdef KOL_KDE_TRAY
+    if (kdeTray_)
+        kdeTray_->setToolTipTitle(tip);
+    else
+#endif
+        tray_.setToolTip(tip);
     server_.notify("status", status());
 }
 QJsonObject Desktop::status() const {

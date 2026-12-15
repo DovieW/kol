@@ -13,7 +13,10 @@ uses its pinned Bun and TypeScript dependencies. There is no Cargo, webview
 or Node runtime dependency for the tray.
 
 Linux: install Qt DBus, the runtime QML modules, X11/XTest, AT-SPI and GLib.
-For Plasma Wayland include KWayland and LayerShellQt when configuring. The
+For Plasma Wayland include KWayland, LayerShellQt, KF6StatusNotifierItem
+(6.14+) and KF6WindowSystem when configuring. Kol uses the KDE notifier to
+pass activation from the tray to the separate window process. Other platforms
+and builds without the KDE libraries use the Qt system tray. The
 [Linux CI step](../.github/workflows/ci.yml) lists the Ubuntu 26.04 packages,
 including test-only Xvfb, xauth, PulseAudio, X11 tools and FFmpeg. Use a
 clean test VM for platform package provisioning; a real desktop may use
@@ -41,6 +44,11 @@ For ccache add `-DCMAKE_CXX_COMPILER_LAUNCHER=ccache` on configure.
 Add new QML files to `native/window/window.qrc` and the local module.
 Use a separate Debug build with `-DKOL_SANITIZE=ON` (Clang/GCC) for ASan
 and UBSan or `-DKOL_COVERAGE=ON` for gcov instrumentation.
+
+For an interactive Plasma Wayland check, run
+`/usr/bin/python3 tools/plasma-tray-smoke.py build/kol` with python3-dbus.
+It starts a temporary tray instance without configured shortcuts or provider access,
+checks the exported context menu and primary activation, and quits that instance.
 
 ## Offline Linux checks
 

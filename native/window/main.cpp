@@ -2,6 +2,11 @@
 #include "desktop/overlay.h"
 #include "ipc/channel.h"
 #include <QClipboard>
+#ifdef KOL_KDE_TRAY
+#include <KWindowSystem>
+#include <QWindow>
+#include <QPointer>
+#endif
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QGuiApplication>
@@ -40,6 +45,9 @@ class Bridge final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool systemDark READ systemDark NOTIFY schemeChanged)
   public:
+#ifdef KOL_KDE_TRAY
+    QPointer<QWindow> window;
+#endif
     Bridge() {
         connect(qApp->styleHints(), &QStyleHints::colorSchemeChanged, this, &Bridge::schemeChanged);
         socket_.setReadBufferSize(responseLimit + 1);
@@ -51,6 +59,16 @@ class Bridge final : public QObject {
                     socket_.abort();
                     return;
                 }
+#ifdef KOL_KDE_TRAY
+                if (obj["event"] == "activate") {
+                    const auto token = obj["data"].toString();
+                    if (window && !token.isEmpty()) {
+                        KWindowSystem::setCurrentXdgActivationToken(token);
+                        KWindowSystem::activateWindow(window);
+                    }
+                    continue;
+                }
+#endif
                 emit message(obj.toVariantMap());
             }
             if (socket_.bytesAvailable() > responseLimit)
@@ -134,6 +152,9 @@ int main(int argc, char** argv) {
     engine.load(QUrl("qrc:/ui/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+#ifdef KOL_KDE_TRAY
+    bridge.window = qobject_cast<QWindow*>(engine.rootObjects().first());
+#endif
     return app.exec();
 }
 #include "main.moc"
