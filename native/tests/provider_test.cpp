@@ -81,6 +81,41 @@ class ProviderTest final : public QObject {
         QVERIFY(!saveCredential("microsoft", "fake", "http://localhost").isEmpty());
         QVERIFY(!removeCredential("").isEmpty());
     }
+    void modsV2() {
+        qputenv("DESKTOP_MODS_BIN", QCoreApplication::applicationFilePath().toUtf8());
+        qputenv("FAKE_MODS", "active");
+        TestProvider p;
+        QSignalSpy done(&p, &Provider::completed);
+        auto cfg = defaults();
+        cfg["provider"] = "mods:custom:custom-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        cfg["model"] = "voice-v2";
+        cfg["cleanup"] = true;
+        cfg["cleanupProvider"] = "mods:custom:custom-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        cfg["cleanupModel"] = "text-v2";
+        QCOMPARE(validate(cfg), QString{});
+        auto job = example();
+        job.request = requestSnapshot(cfg);
+        p.start(1, job);
+        QTRY_COMPARE(done.count(), 1);
+        QCOMPARE(done[0][1].value<Outcome>().text, "spoken");
+        qputenv("FAKE_MODS", "revoked");
+        job.cleanup = true;
+        job.audio.clear();
+        job.input = "spoken";
+        p.start(2, job);
+        QTRY_COMPARE(done.count(), 2);
+        QVERIFY(!done[1][1].value<Outcome>().error.isEmpty());
+        qputenv("FAKE_MODS", "active");
+        p.start(3, job);
+        QTRY_COMPARE(done.count(), 3);
+        QCOMPARE(done[2][1].value<Outcome>().text, "edited");
+        QCOMPARE(p.http.count, 0);
+        QVERIFY(modelInfo("mods:openai:custom-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                          "gpt-live-transcribe")["live"]
+                    .toBool());
+        qunsetenv("FAKE_MODS");
+        qunsetenv("DESKTOP_MODS_BIN");
+    }
     void mods() {
         qputenv("DESKTOP_MODS_BIN", QCoreApplication::applicationFilePath().toUtf8());
         TestProvider p;
@@ -278,6 +313,38 @@ int main(int argc, char** argv) {
         if (!input.open(stdin, QIODevice::ReadOnly))
             return 5;
         const auto req = QJsonDocument::fromJson(input.readAll()).object();
+        if (qEnvironmentVariableIsSet("FAKE_MODS")) {
+            if (req["v"] != 2 || req["client"] != "kol")
+                return 2;
+            if (req["op"] == "status") {
+                if (qgetenv("FAKE_MODS") == "revoked")
+                    std::cout << R"({"v":2,"ok":true,"data":{"providers":{}}})";
+                else
+                    std::cout << R"({"v":2,"ok":true,"data":{"providers":{
+                        "custom-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":{"kind":"custom","name":"Same","protocol":"chat","configured":true,"granted":true,"models":{"transcribe":["voice-v2"]}},
+                        "custom-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb":{"kind":"custom","name":"Same","protocol":"chat","configured":true,"granted":true,"models":{"text":["text-v2"]}}
+                    }}})";
+            } else if (req["op"] == "transcribe" &&
+                       req["provider"] == "custom-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" &&
+                       req["model"] == "voice-v2" && req["data"].toObject()["format"] == "wav")
+                std::cout << R"({"v":2,"ok":true,"data":{"text":"spoken"}})";
+            else if (req["op"] == "text" &&
+                     req["provider"] == "custom-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" &&
+                     req["model"] == "text-v2" && req["data"].toObject().size() == 2 &&
+                     req["data"].toObject()["input"] == "spoken" &&
+                     req["data"].toObject().contains("instructions"))
+                std::cout << R"({"v":2,"ok":true,"data":{"text":"edited"}})";
+            else
+                return 3;
+            return 0;
+        }
+        if (req["op"] == "status") {
+            if (req["v"] != 1)
+                return 2;
+            std::cout
+                << R"({"v":1,"ok":true,"data":{"providers":{"openai":{"configured":true,"granted":true,"models":{"text":["gpt-6-luna"],"transcribe":["gpt-transcribe"]}}}}})";
+            return 0;
+        }
         if (req["v"] != 1 || req["client"] != "kol" || req["provider"] != "openai" || req.contains("key"))
             return 2;
         const auto data = req["data"].toObject();

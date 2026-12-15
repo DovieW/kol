@@ -81,6 +81,7 @@ Panel {
         Choice { id:rewrite; onActivated:i=>{writing.selected=Theme.firstModel(Theme.rewrites[i-1]);writing.tier="default";writing.effort="auto"}; model:["Default"].concat(Theme.rewrites.map(id=>Theme.provider(id))) }
     }
     RewriteChoices {
+        useNative:true
         id:writing
         visible:cleanup.currentIndex===2 && rewrite.currentIndex>0
         provider:Theme.rewrites[rewrite.currentIndex-1] || "openai"

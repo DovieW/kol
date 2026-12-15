@@ -1,8 +1,8 @@
-import { existsSync } from "node:fs"
+import { existsSync, realpathSync } from "node:fs"
 import { isAbsolute, join } from "node:path"
 import { homedir } from "node:os"
 
-import { rewriteModels } from "./models"
+import { rewriteModels, validModsModel } from "./models"
 
 const LIMIT = 40 * 1024 * 1024
 const uncertain = "No confirmed result from Desktop Mods. The provider may have processed the request. Check before retrying."
@@ -10,8 +10,13 @@ const unavailable = "Desktop Mods is unavailable. Check the installed launcher a
 
 function launcher() {
   const companion = join(homedir(), ".local/lib/kol-provider-bridge/kol-bridge")
+  const linux = join(homedir(), ".local/bin/mods")
+  let legacy = false
+  if (!process.env.DESKTOP_MODS_BIN && process.platform === "linux") {
+    try { legacy = /\/desktop-mods\/0\.2\.[0-3]\/mods$/.test(realpathSync(linux)) } catch {}
+  }
   const path = process.env.DESKTOP_MODS_BIN || (process.platform === "linux"
-    ? (existsSync(companion) ? companion : join(homedir(), ".local/bin/mods")) : process.platform === "win32" && process.env.LOCALAPPDATA
+    ? (legacy && existsSync(companion) ? companion : linux) : process.platform === "win32" && process.env.LOCALAPPDATA
       ? join(process.env.LOCALAPPDATA, "Desktop Mods", "Programs", "commands", "mods.exe") : "")
   if (!isAbsolute(path)) throw new Error(unavailable)
   return path
@@ -43,8 +48,8 @@ type Operation = { op: "status" } | { op: "text" | "transcribe", provider: strin
 
 // Only payloads go through the pipe. Never fall back to a different credential,
 // surface helper stderr or automatically resubmit an ambiguous request.
-export async function mods(request: Operation): Promise<Record<string,unknown>> {
-  const input = new Blob([JSON.stringify({ ...request, v: 1, client: "kol" })])
+async function exchange(request: Operation, version:number): Promise<Record<string,unknown>> {
+  const input = new Blob([JSON.stringify({ ...request, v: version, client: "kol" })])
   if (input.size > LIMIT) throw new Error(failure("request_too_large"))
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/(_KEY$|TOKEN|SECRET|PASSWORD|^KOL_)/i.test(name)))
   const program = launcher()
@@ -60,12 +65,12 @@ export async function mods(request: Operation): Promise<Record<string,unknown>> 
     let total = 0
     for await (const chunk of proc.stdout) {
       total += chunk.byteLength
-      if (total > (status ? 131_072 : LIMIT)) throw new Error()
+      if (total > (status ? 4194304 : LIMIT)) throw new Error()
       chunks.push(chunk)
     }
     if (await proc.exited !== 0) throw new Error()
     result = JSON.parse(Buffer.concat(chunks).toString("utf8"))
-    if (result?.v !== 1 || typeof result.ok !== "boolean") throw new Error()
+    if (result?.v !== version || typeof result.ok !== "boolean") throw new Error()
     if (result.ok && (!result.data || typeof result.data !== "object" || Array.isArray(result.data))) throw new Error()
   } catch {
     proc.kill("SIGKILL")
@@ -76,24 +81,48 @@ export async function mods(request: Operation): Promise<Record<string,unknown>> 
 }
 
 export async function modsStatus() {
-  const data = await mods({ op: "status" })
-  const providers = data.providers as Record<string, any> | undefined
+  let version = 2
+  const data = await exchange({op:"status"},2).catch(() => {
+    version = 1
+    return exchange({op:"status"},1)
+  })
+  const providers = data.providers as Record<string, any>
   const defaults = data.defaults as Record<string, any> | undefined
-  if (!providers || !defaults) throw new Error(unavailable)
-  const output: Record<string, { configured:boolean, granted:boolean, models:Record<string,string[]> }> = {}
-  const choices: Record<string, { provider:string, model:string }> = {}
-  for (const name of ["openai","groq"]) {
-    const info = providers[name]
+  if (!providers || typeof providers !== "object" || Array.isArray(providers)) throw new Error(unavailable)
+  const output: Record<string, { name:string, kind:string, protocol:string, configured:boolean, granted:boolean, models:Record<string,string[]> }> = {}
+  const choices: Record<string, {provider:string, model:string}> = {}
+  for (const [key,info] of Object.entries(providers)) {
+    const builtin = key==="groq" || key==="openai"
+    if (!builtin && (version!==2 || !/^custom-[a-f0-9]{32}$/.test(key) || info?.granted!==true)) continue
+    const kind = info?.kind ?? key
+    if (!["openai","groq","custom"].includes(kind) || (builtin && kind!==key)) continue
     const models: Record<string,string[]> = {}
     for (const task of ["transcribe","text"]) {
       const ids = info?.models?.[task]
-      const allowed = Array.isArray(ids) ? ids.filter(id => typeof id === "string" && /^[a-zA-Z0-9_./:-]{1,128}$/.test(id)
-        && (name !== "openai" || (task === "transcribe" ? id === "gpt-transcribe" : rewriteModels.includes(id)))) : []
-      models[task] = allowed
-      const pick = defaults[task]
-      if (pick?.provider === name && allowed.includes(pick.model)) choices[task] = { provider:name, model:pick.model }
+      const allowed = Array.isArray(ids) && info.granted===true ? ids.filter(id =>
+        typeof id==="string" && validModsModel(id) &&
+        !(task==="transcribe" && ["gpt-live-transcribe","gpt-realtime-whisper"].includes(id))).slice(0,256) : []
+      models[task]=allowed
+      const pick=defaults?.[task]
+      if (pick?.provider===key && allowed.includes(pick.model)) choices[task]={provider:key,model:pick.model}
     }
-    output[name] = { configured:info?.configured === true, granted:info?.granted === true, models }
+    output[key]={kind, name:typeof info?.name==="string"?info.name.slice(0,100):key,
+      protocol:info?.protocol==="responses"?"responses":"chat", configured:info?.configured===true,
+      granted:info?.granted===true,models}
   }
-  return { providers:output, defaults:choices }
+  return {version,providers:output,defaults:choices}
+}
+
+export async function mods(request: Operation, pause?: AbortSignal): Promise<Record<string,unknown>> {
+  const status=await modsStatus()
+  if(request.op==="status") return status
+  const row=status.providers[request.provider]
+  if(!row?.granted || !row.configured || !row.models[request.op]?.includes(request.model))
+    throw new Error("Grant this account and model access in Desktop Mods or reselect the provider.")
+  if(request.op==="text" && (row.kind!=="openai" || !rewriteModels.includes(request.model))) {
+    const {instructions,input}=request.data
+    request={...request,data:{instructions,input}}
+  }
+  if (pause?.aborted) throw new Error("Paused before upload.")
+  return exchange(request,status.version)
 }

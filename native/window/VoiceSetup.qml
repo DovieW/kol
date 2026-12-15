@@ -8,7 +8,7 @@ Panel {
     readonly property var picks: host.models.filter(m => m.provider === cfg.provider)
     property bool setup: false
     signal manage()
-    readonly property var ids: ["openai","groq"].concat(Theme.custom.filter(c=>c.speech).map(c=>c.id))
+    readonly property var ids: Theme.forTask("transcribe").concat(Theme.custom.filter(c=>c.speech).map(c=>c.id))
     title: "Dictation"
     Setting {
         label: "Provider"
@@ -30,7 +30,7 @@ Panel {
         }
     }
     Setting {
-        visible: form.setup && !form.cfg.provider.startsWith("custom-")
+        visible: form.setup && ["openai","groq"].includes(form.cfg.provider)
         label: "Access"
         Choice {
             model: ["My API key","Desktop Mods"]
@@ -40,5 +40,6 @@ Panel {
     }
     Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.line }
     Tap { visible: !form.setup; text:"Manage AI providers"; onClicked: form.manage() }
-    KeySetup { visible:form.setup; host: form.host; provider: form.cfg.provider; external: form.cfg[form.sourceName] === "mods" }
+    Info { visible:!form.picks.length; text:"Provider unavailable. Check access or select a different account." }
+    KeySetup { visible:form.setup && !form.cfg.provider.startsWith("mods:"); host: form.host; provider: form.cfg.provider; external: form.cfg[form.sourceName] === "mods" }
 }

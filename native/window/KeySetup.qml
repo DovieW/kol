@@ -12,7 +12,7 @@ ColumnLayout {
     signal fileDefault(string providerId, string modelId)
     property bool canAdopt: true
     signal adopted()
-    readonly property var suggestion: external && state.defaults ? state.defaults[task] || null : null
+    readonly property var suggestion: external && state.defaults && (fileWorkbench || !state.defaults[task]?.provider?.startsWith("custom-")) ? state.defaults[task] || null : null
     readonly property var permission: external && state.providers ? state.providers[provider] || null : null
     readonly property string modsHelp: !permission ? fileWorkbench ? "Grant transcribe in Desktop Mods → AI Providers for file requests." : "Grant this build in Desktop Mods → AI Providers. No local key or fallback is used."
         : !permission.granted ? "Grant " + (fileWorkbench ? "transcribe" : "Kol") + " access to " + Theme.provider(provider) + " in Desktop Mods → AI Providers."
@@ -46,7 +46,7 @@ ColumnLayout {
         waiting = true
         const ready = info => {
             waiting = false
-            if (pick === provider && external) state = info
+            if (pick === provider && external) { state = info; if(!fileWorkbench) Theme.discover(info) }
         }
         const fail = () => waiting = false
         if (fileWorkbench) fileWorkbench.action("providers", {}, ready, fail)

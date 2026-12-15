@@ -12,6 +12,20 @@ function temporary(): string { const path = join(tmpdir(), `transcribe-test-${cr
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 
 describe("library", () => {
+  test("reopening a file job preserves opaque Mods IDs and model selection", () => {
+    const root = temporary()
+    const settings = normalizeSettings({
+      access:"mods", provider:"custom-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", model:"vendor/קול",
+      rewriteProvider:"custom-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", rewriteModel:"custom/text",
+    })
+    const initial = new Library(root)
+    const run = initial.createRun(initial.sourceFor("local","media.wav"),"sample",settings)
+    initial.close()
+    const reopened = new Library(root)
+    try {
+      expect(reopened.requireRun(run.id).settings).toEqual(settings)
+    } finally { reopened.close() }
+  })
   test("automatic manifest import runs once; explicit migration can rescan later", () => {
     const library = new Library(temporary())
     const seed = (id:string) => {

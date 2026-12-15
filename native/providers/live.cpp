@@ -35,10 +35,11 @@ void Live::start(QJsonObject request, QString file) {
     request_ = request;
     audio_.setFileName(file);
     timer_.start(20000);
-    if (request["openaiSource"] == "mods") {
+    const auto provider = request["provider"].toString();
+    if (provider.startsWith("mods:") || request[provider + "Source"] == "mods") {
         auto* mods = new ModsRequest(this);
         mods->start({{"op", "transcribe"},
-                     {"provider", "openai"},
+                     {"provider", provider},
                      {"model", request["model"]},
                      {"data", QJsonObject{}}},
                     [this](ModsResult r) {

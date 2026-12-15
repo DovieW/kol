@@ -17,11 +17,36 @@ QtObject {
     readonly property color green: dark ? "#3fb950" : "#18735b"
     readonly property color warn: dark ? "#ffc789" : "#90521c"
     property var custom: []
-    readonly property var rewrites: ["openai","groq"].concat(custom.filter(c=>c.text).map(c=>c.id))
+    property var accounts: ({})
+    property var sources: ({})
+    function discover(data) {
+        const rows={}
+        for (const [id,row] of Object.entries(data.providers || {})) {
+            if(!row.granted || !row.configured || row.base) continue
+            const key=id.startsWith("custom-") ? "mods:"+row.kind+":"+id : id
+            rows[key]=row
+        }
+        accounts=rows
+    }
+    function managed(id) { return id.startsWith("mods:") || sources[id+"Source"]==="mods" }
+    function options(id,task) { return accounts[id]?.models?.[task] || [] }
+    function forTask(task) {
+        return ["openai","groq"].concat(Object.keys(accounts).filter(id=>id.startsWith("mods:")))
+            .filter(id=>!managed(id) || options(id,task).length>0)
+    }
+    readonly property var rewrites: forTask("text").concat(custom.filter(c=>c.text).map(c=>c.id))
     function firstModel(id) {
+        if(id && managed(id)) return options(id,"text")[0] || ""
         return id==="openai" ? "gpt-6-luna" : id==="groq" ? "llama-3.3-70b-versatile" : custom.find(c=>c.id===id)?.text || ""
     }
+    function accountName(rows,id) {
+        const name=rows[id]?.name
+        if(!name) return ""
+        return Object.keys(rows).some(other=>other!==id && rows[other].name===name)
+            ? id.slice(-6)+" · "+name : name
+    }
     function provider(id) {
+        if(id && id.startsWith("mods:")) return accountName(accounts,id) || "Unavailable · reselect in Mods"
         if (id && id.startsWith("custom-")) return custom.find(c=>c.id===id)?.name || "Compatible service"
         return ({openai:"OpenAI",groq:"Groq",fireworks:"Fireworks",microsoft:"Microsoft","youtube-transcript":"YouTube"})[id] || id
     }

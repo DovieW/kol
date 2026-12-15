@@ -17,7 +17,7 @@ const env = { ...process.env, XDG_RUNTIME_DIR: work, XDG_STATE_HOME: work, XDG_C
   QT_QUICK_BACKEND:"software", QT_QPA_PLATFORM:"xcb", WAYLAND_DISPLAY:"", QT_MEDIA_BACKEND:"ffmpeg", PULSE_SERVER:"unix:" + work + "/none" }
 for (const key of Object.keys(env)) if (key.endsWith("_API_KEY") || key.startsWith("AZURE_SPEECH")) delete env[key]
 const settings = {
-  onboarded: false, customProviders:[], timer:true,meter:true,style:"wave", provider:"openai", model:"gpt-transcribe", openaiSource:"local",groqSource:"local", language:"auto", device:"",
+  onboarded: false, customProviders:[], timer:true,meter:true,style:"wave", provider:"openai", model:"gpt-transcribe", openaiSource:"mods",groqSource:"local", language:"auto", device:"",
   preview:true,autoCatalog:false,effort:"auto",serviceTier:"default",cleanup:false, cleanupProvider:"openai", cleanupModel:"gpt-6-luna", cleanupPrompt:"Correct spelling and punctuation.",
   vocabulary:[],keepAudio:true,keepText:true,audioDays:0,textDays:0,toggle:"F3",send:"F4",hold:"",open:"",pasteLast:"",
   theme:"light",overlay:"bottom",scale:100,reduceMotion:false,paste:true,startAtLogin:false
@@ -58,10 +58,18 @@ const server = createServer(client=>{
       ticketUsed = true
     } else assert.ok(ticketUsed)
     if(action === "init") data = init
+    if(action === "mods.status" || action === "workbench.providers") {
+      const row = {configured:true,granted:true,protocol:"chat"}
+      data = {version:2,providers:{
+        openai:{...row,name:"OpenAI",kind:"openai",protocol:"responses",models:{text:["gpt-6-luna"],transcribe:["gpt-transcribe"]}},
+        groq:{...row,name:"Groq",kind:"groq",models:{transcribe:["whisper-large-v3-turbo"]}},
+        ["custom-"+"a".repeat(32)]:{...row,name:"<b>Test</b>",kind:"custom",models:{text:["write-v2"]}}
+      }}
+    }
     const run = {id:"draft", settings:{language:"auto"}, name:"Design review", provider:"groq", model:"whisper-large-v3-turbo",status:"completed"}
     if (action === "workbench.init" || action === "workbench.list") data = {
       jobs:[], models:JSON.parse(readFileSync("src/catalog.json")), runs:[run], sources:[], count:1,
-      settings:{...run,language:"auto",prompt:"",cleanup:false,diarize:false,keepAudio:false,keepChunks:false}
+      settings:{...run,access:"mods",language:"auto",prompt:"",cleanup:false,diarize:false,keepAudio:false,keepChunks:false}
     }
     if (action === "workbench.detail") data = {run, progress:{fraction:1}, source:{title:"Design review.wav"},content:text[0], locked:false}
     if (action === "workbench.completed") data = [run]
@@ -123,6 +131,7 @@ try {
   send({event:"exit"})
   const [code] = await once(child,"exit")
   assert.equal(code,0)
+  assert.ok(events.includes("mods.status") && events.includes("workbench.providers"), events.join(", "))
   assert.doesNotMatch(stderr,/qrc:|TypeError|ReferenceError|QQml|binding loop/i)
   console.log(JSON.stringify({events,ok:true}))
 } finally {

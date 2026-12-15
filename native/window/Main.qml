@@ -27,7 +27,17 @@ ApplicationWindow {
     property var devices: []
     property var keys: ({})
     property var input: ({})
-    property var models: []
+    property var catalog: []
+    readonly property var models: {
+        const out=catalog.filter(m=>!Theme.managed(m.provider))
+        for(const id of Theme.forTask("transcribe").filter(id=>Theme.managed(id))){
+            for(const model of Theme.options(id,"transcribe")){
+                const old=catalog.find(m=>m.provider===Theme.accounts[id].kind && m.id===model)
+                out.push(Object.assign({label:model,prompt:false,live:false},old || {},{provider:id,id:model}))
+            }
+        }
+        return out
+    }
     property var levels: ({})
     property string view: ""
     property string previous: "history"
@@ -58,9 +68,9 @@ ApplicationWindow {
         confirmAction = action
         confirm.open()
     }
-    function call(action, params={}, done=null, failed=null) {
+    function call(action, params={}, done=null, failed=null, quiet=false) {
         const id = seq++
-        if (bridge.request(id, action, params)) pending[id] = {done, failed}
+        if (bridge.request(id, action, params)) pending[id] = {done, failed, quiet}
         else {
             notice = "Could not send this request. Check the input size and connection."
             if (failed) failed(notice)
@@ -71,7 +81,8 @@ ApplicationWindow {
         devices = data.devices
         Theme.writing = data.writing || []
         Theme.custom = data.settings.customProviders || []
-        models = data.models.concat(Theme.custom.filter(c=>c.speech).map(c=>({provider:c.id,id:c.speech,label:c.speech,prompt:false,live:false})))
+        Theme.sources=data.settings
+        catalog = data.models.concat(Theme.custom.filter(c=>c.speech).map(c=>({provider:c.id,id:c.speech,label:c.speech,prompt:false,live:false})))
         keys = data.shortcuts
         input = data.input
         config = data.settings
@@ -130,7 +141,7 @@ ApplicationWindow {
                 delete app.pending[packet.id]
                 if (!cb) return
                 if (!packet.ok) {
-                    app.notice = packet.error
+                    if (!cb.quiet) app.notice = packet.error
                     if (cb.failed) cb.failed(packet.error)
                 } else if (cb.done) cb.done(packet.data)
                 return
