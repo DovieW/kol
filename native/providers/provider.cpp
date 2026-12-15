@@ -32,7 +32,8 @@ QString Submission::source() const {
     return request[provider() + "Source"].toString();
 }
 QString Submission::validate() const {
-    if ((provider() != "openai" && provider() != "groq") || (source() != "mods" && source() != "local"))
+    const bool custom=provider().startsWith("custom-") && customId(request[provider()+"Base"].toString())==provider();
+    if ((!custom && provider() != "openai" && provider() != "groq") || (source() != "mods" && source() != "local"))
         return "This recording has an unavailable provider. Select a new model to re-transcribe.";
     if (cleanup) {
         static const QRegularExpression valid(R"(\A[a-zA-Z0-9_./:-]{1,128}\z)");
@@ -46,13 +47,13 @@ QString Submission::validate() const {
         }
         if (!request["cleanup"].toBool() || !valid.match(model()).hasMatch() || input.isEmpty() ||
             request["cleanupPrompt"].toString().trimmed().isEmpty() ||
-            request["cleanupPrompt"].toString().size() > 8192)
+            request["cleanupPrompt"].toString().size() > 16384)
             return "Check your cleanup model and instructions.";
     } else {
         static const QRegularExpression language(R"(\A(auto|[a-z]{2})\z)");
         if (modelInfo(provider(), model())["live"].toBool())
             return "Choose a file transcription model to transcribe saved audio.";
-        if (modelInfo(provider(), model()).isEmpty() ||
+        if ((!custom && modelInfo(provider(), model()).isEmpty()) || model().isEmpty() ||
             !language.match(request["language"].toString()).hasMatch() ||
             request["hint"].toString().toUtf8().size() > 2048)
             return "Check your transcription model and language.";
@@ -243,7 +244,7 @@ void Provider::start(quint64 token, Submission job) {
 }
 void Provider::submit(quint64 token, const Submission& job, const QByteArray& key) {
     const bool openai = job.provider() == "openai";
-    const QString origin = openai ? "https://api.openai.com/v1/" : "https://api.groq.com/openai/v1/";
+    const QString origin = job.provider().startsWith("custom-") ? job.request[job.provider()+"Base"].toString()+"/" : openai ? "https://api.openai.com/v1/" : "https://api.groq.com/openai/v1/";
     const QString path =
         job.cleanup ? (openai ? "responses" : "chat/completions") : "audio/transcriptions";
     QNetworkRequest request(QUrl(origin + path));

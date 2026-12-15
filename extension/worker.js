@@ -42,12 +42,18 @@ function connect() {
   if (port) return
   const link = chrome.runtime.connectNative("app.kol.rules")
   port = link
+  link.postMessage({ op: "version", version: chrome.runtime.getManifest().version })
   link.onDisconnect.addListener(() => {
     void chrome.runtime.lastError
     port = null
     changed()
   })
-  link.onMessage.addListener(async ({ id, writing }) => {
+  link.onMessage.addListener(async ({ id, writing, compatible }) => {
+    if (typeof compatible === "boolean") {
+      await chrome.action.setBadgeText({ text: compatible ? "" : "!" })
+      await chrome.action.setTitle({ title: compatible ? "Kol" : "Update Kol extension in App rules" })
+      return
+    }
     if (writing) {
       catalogReply?.(writing)
       catalogReply = null

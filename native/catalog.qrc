@@ -3,4 +3,13 @@
     <file alias="catalog.json">../src/catalog.json</file>
     <file alias="writing.json">../src/writing.json</file>
   </qresource>
+  <qresource prefix="/extension">
+    <file alias="manifest.json">../extension/manifest.json</file>
+    <file alias="popup.html">../extension/popup.html</file>
+    <file alias="popup.js">../extension/popup.js</file>
+    <file alias="rules.js">../extension/rules.js</file>
+    <file alias="store.js">../extension/store.js</file>
+    <file alias="style.css">../extension/style.css</file>
+    <file alias="worker.js">../extension/worker.js</file>
+  </qresource>
 </RCC>

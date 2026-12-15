@@ -4,6 +4,8 @@ import QtQuick.Layouts
 Panel {
     id: panel
     title: "App rules"
+    Info { Layout.fillWidth:true; text:"Use the Kol extension alone, or enable Browser Mods sharing in its popup. Save the matching build to Downloads. In chrome://extensions turn on Developer mode, choose Load unpacked and select that folder. Keep the folder in place." }
+    Tap { text:"Download compatible extension"; onClicked:panel.host.call("browser.export",{},()=>panel.host.flash("Saved in Downloads. Load unpacked in Chrome, then connect.")) }
     Tap {
         text:"Connect Chrome / Chromium"
         onClicked:panel.host.ask("Connect browser","Register Kol’s local helper for the Kol extension in this user account?",()=>panel.host.call("browser.install",{},()=>panel.host.flash("Registered. Reconnect in the Kol extension.")))
@@ -19,7 +21,7 @@ Panel {
         enter.currentIndex = r.autoEnter === undefined ? 0 : r.autoEnter ? 2 : 1
         speech.currentIndex = models.findIndex(m=>m.id === r.model && m.provider === r.provider)+1
         cleanup.currentIndex = r.cleanup === undefined ? 0 : r.cleanup ? 2 : 1
-        rewrite.currentIndex = ["","openai","groq"].indexOf(r.cleanupProvider || "")
+        rewrite.currentIndex = [""].concat(Theme.rewrites).indexOf(r.cleanupProvider || "")
         writing.selected = r.cleanupModel || "gpt-6-luna"
         writing.effort = r.effort || "auto"
         writing.tier = r.serviceTier || "default"
@@ -37,7 +39,7 @@ Panel {
         if(cleanup.currentIndex) item.cleanup=cleanup.currentIndex===2
         if(item.cleanup) {
             if(rewrite.currentIndex) {
-                item.cleanupProvider=rewrite.currentIndex===1?"openai":"groq"
+                item.cleanupProvider=Theme.rewrites[rewrite.currentIndex-1]
                 item.cleanupModel=writing.selected
                 item.serviceTier=writing.tier
                 item.effort=writing.effort
@@ -76,12 +78,12 @@ Panel {
         Choice { id:cleanup; model:["Default","Off","On"] }
     }
     Setting { label:"Rewrite provider"; visible:cleanup.currentIndex===2
-        Choice { id:rewrite; onActivated:i=>{writing.selected=i===2?"llama-3.3-70b-versatile":"gpt-6-luna";writing.tier="default";writing.effort="auto"}; model:["Default","OpenAI","Groq"] }
+        Choice { id:rewrite; onActivated:i=>{writing.selected=Theme.firstModel(Theme.rewrites[i-1]);writing.tier="default";writing.effort="auto"}; model:["Default"].concat(Theme.rewrites.map(id=>Theme.provider(id))) }
     }
     RewriteChoices {
         id:writing
         visible:cleanup.currentIndex===2 && rewrite.currentIndex>0
-        provider:rewrite.currentIndex===2?"groq":"openai"
+        provider:Theme.rewrites[rewrite.currentIndex-1] || "openai"
         onPicked:(name,speed,level)=>{selected=name;tier=speed;effort=level}
     }
     Type { text:"Instructions (blank uses default)"; visible:cleanup.currentIndex===2 }

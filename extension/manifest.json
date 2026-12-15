@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Kol · Dictation rules",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAp0onsCx6su8QkzfiRg7IFPUbINg9zIPtgzoHfyBOwBYv8MrVS9E4FVgj3CntNLBHXk70e6Cbe5L8pJfKNxl+oYYLgL14XS1x0c0ByoA2YE3+StrcibxgGgl1/L/LZMgzcTDeUs8EMZq76l7KQydcVtmCZF0DqIGRkbgKs+pjmO/nj757Ct1WdVkaxjrlcDCGY99KNnR1+N2rjblDWNbuqvC+ZD235WTA+0gnfnfIzIVnqu5srdMVEmo/cBf1bWJZnTo3iRAth26NWnIXieQR6U8eEkaB2dxGQMthfJMk9/X9LBwinLrEt/wRuJ5X40lnSPCfxmZAwt1WJMZQ+nKh3QIDAQAB",
   "description": "Choose dictation settings for individual sites in Kol.",
   "permissions": [

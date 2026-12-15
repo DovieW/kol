@@ -70,7 +70,8 @@ ApplicationWindow {
         status = data.state
         devices = data.devices
         Theme.writing = data.writing || []
-        models = data.models
+        Theme.custom = data.settings.customProviders || []
+        models = data.models.concat(Theme.custom.filter(c=>c.speech).map(c=>({provider:c.id,id:c.speech,label:c.speech,prompt:false,live:false})))
         keys = data.shortcuts
         input = data.input
         config = data.settings
@@ -181,7 +182,7 @@ ApplicationWindow {
                     model: app.config.onboarded ? ["history","transcribe"] : []
                     Tap {
                         required property string modelData
-                        text: modelData === "history" ? "History" : "Transcribe"
+                        text: modelData === "history" ? "Dictations" : "Files & YouTube"
                         glyph: modelData === "history" ? "clock" : "file"
                         kind: app.view === modelData ? "active" : "quiet"
                         onClicked: app.switchTo(modelData)

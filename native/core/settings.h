@@ -16,6 +16,7 @@ QString newId();
 bool validId(const QString& id);
 QJsonArray dictationModels();
 QJsonObject modelInfo(const QString& provider, const QString& model);
+QString customId(const QString& base);
 QJsonObject defaults();
 QString validate(const QJsonObject& preferences);
 QString applyOverride(QJsonObject& prefs, bool& enter, const QJsonObject& rule);

@@ -31,7 +31,7 @@ Item {
                 anchors.fill: parent; anchors.margins: 16; spacing: 6
                 Type { text: "Settings"; size: 19; strong: true; Layout.leftMargin: 10; Layout.bottomMargin: 12 }
                 Repeater {
-                    model: ["Dictation","Cleanup","Vocabulary","Shortcuts","Appearance","Data & privacy","App rules"]
+                    model: ["Dictation","Cleanup","Vocabulary","Shortcuts","Appearance","Data & privacy","App rules","AI providers"]
                     delegate: Tap {
                         required property int index
                         required property string modelData
@@ -50,6 +50,21 @@ Item {
             Layout.fillHeight: true; Layout.fillWidth: true; spacing: 0
             ScrollView {
                 id: scroll
+                WheelHandler {
+                    target: null
+                    acceptedDevices: PointerDevice.TouchPad | PointerDevice.Mouse
+                    onWheel: event => {
+                        const dy = event.pixelDelta.y
+                        const view = scroll.contentItem
+                        if (!dy || event.modifiers || Math.abs(event.pixelDelta.x)>Math.abs(dy)) {
+                            event.accepted = false
+                            return
+                        }
+                        view.cancelFlick()
+                        view.contentY = Math.max(0,Math.min(view.contentHeight-view.height,view.contentY-dy*1.8))
+                        event.accepted = true
+                    }
+                }
                 Layout.fillHeight: true; Layout.fillWidth: true
                 clip: true
                 contentWidth: availableWidth
@@ -69,7 +84,7 @@ Item {
                             text: "No account required. Use your provider’s key for dictation, or skip setup for now. Text and audio are saved locally by default."
                         }
                     }
-                    VoiceSetup { host: root.host; visible: root.section === 0 }
+                    VoiceSetup { setup: root.setup; onManage:root.setSection(7); host: root.host; visible: root.section === 0 }
                     AudioSetup { host: root.host; visible: root.section === 0 }
                     Panel {
                         visible: !root.setup && root.section === 0
@@ -89,9 +104,10 @@ Item {
                         }
                     }
                     ShortcutsPanel { host: root.host; setup: root.setup; visible: root.setup || root.section === 3 }
-                    CleanupPanel { id: cleanup; host: root.host; visible: root.section === 1 }
+                    Loader { Layout.fillWidth:true; active:root.section===7; visible:active; sourceComponent:Component { ProviderPanel { host:root.host } } }
+                    CleanupPanel { id: cleanup; onManage:root.setSection(7); host: root.host; visible: root.section === 1 }
                     Panel {
-                        visible:root.section===1
+                        visible:root.section===7
                         title:"Model catalog"
                         Setting {
                             label:"Check on launch"
@@ -123,6 +139,23 @@ Item {
                                 currentIndex: ["top","bottom","off"].indexOf(root.cfg.overlay)
                                 onActivated: index => root.host.save({overlay:model[index].toLowerCase()})
                             }
+                        }
+                        Setting {
+                            label: "Overlay style"
+                            Choice {
+                                readonly property var styles: ["wave","dots","level","studio","line"]
+                                model: ["Waveform","Pulsing dots","Level meter","Studio bars","Dotted line"]
+                                currentIndex: styles.indexOf(root.cfg.style || "wave")
+                                onActivated: i => root.host.save({style:styles[i]})
+                            }
+                        }
+                        Setting {
+                            label:"Recording time"
+                            Toggle {checked:root.cfg.timer !== false;onClicked:root.host.save({timer:checked})}
+                        }
+                        Setting {
+                            label:"Audio activity"
+                            Toggle {checked:root.cfg.meter !== false;onClicked:root.host.save({meter:checked})}
                         }
                         Setting {
                             label:"Live transcript preview"

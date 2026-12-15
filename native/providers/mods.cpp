@@ -17,7 +17,9 @@ QString program() {
             return {};
         path = base + "/Desktop Mods/Programs/commands/mods.exe";
 #elif defined(Q_OS_LINUX)
-        path = QDir::homePath() + "/.local/bin/mods";
+        path = QDir::homePath() + "/.local/lib/kol-provider-bridge/kol-bridge";
+        if (!QFileInfo::exists(path))
+            path = QDir::homePath() + "/.local/bin/mods";
 #else
         return {};
 #endif
@@ -91,6 +93,13 @@ ModsResult decode(QByteArray bytes, bool status) {
         providers[name] = QJsonObject{{"granted", info["granted"].toBool()},
                                       {"configured", info["configured"].toBool()},
                                       {"models", models}};
+    }
+    const auto entries = data["providers"].toObject();
+    for (const auto &key : entries.keys()) {
+        auto info = entries[key].toObject();
+        if (key.startsWith("custom-") && info["granted"].toBool() && customId(info["base"].toString()) == key)
+            providers[key] = QJsonObject{{"base", info["base"]}, {"models", info["models"]},
+                                         {"configured", info["configured"].toBool()}, {"granted", true}};
     }
     return {QJsonObject{{"providers", providers}, {"defaults", defaults}}, {}};
 }

@@ -4,6 +4,7 @@
 #include "providers/wallet.h"
 #include "providers/mods.h"
 #include <QApplication>
+#include <QDesktopServices>
 #include <QDateTime>
 #include <QClipboard>
 #include <utility>
@@ -56,6 +57,10 @@ QString Desktop::start(bool trayOnly) {
     events_.append(Code::Launch);
     wire();
     setupTray();
+    if(extensionMismatch()){
+        notice_="Update the Kol extension in Settings → App rules. The last connected version does not match this build.";
+        tray_.showMessage("Kol",notice_);
+    }
     if (settings_.values()["autoCatalog"].toBool())
         refreshCatalog(this, {}, true, [this](QString e) {
             if (e.isEmpty())
@@ -66,6 +71,28 @@ QString Desktop::start(bool trayOnly) {
     if (prefs["onboarded"].toBool()) {
         keys_.update(prefs);
         input_.enable(prefs["paste"].toBool());
+    }
+    if (!prefs["onboarded"].toBool() && !prefs["sourceChosen"].toBool()) {
+        auto *check = new ModsRequest(this);
+        check->start({{"op","status"}},[this,check](ModsResult result){
+            check->deleteLater();
+            if (!result.error.isEmpty() || settings_.values()["sourceChosen"].toBool() ||
+                settings_.values()["onboarded"].toBool()) return;
+            QJsonObject patch;
+            for(QString key:{"openai","groq"}){
+                const auto row=result.data["providers"].toObject()[key].toObject();
+                if(row["granted"].toBool() && row["configured"].toBool()) patch[key+"Source"]="mods";
+            }
+            if(!patch.isEmpty() && settings_.update(patch).isEmpty()) server_.notify("settings",snapshot());
+        });
+    }
+    if (!trayOnly || prefs["onboarded"].toBool()) {
+        input_.enable(prefs["paste"].toBool());
+        const auto input=input_.status();
+        if(input["backend"]=="Wayland" && prefs["paste"].toBool() &&
+           !prefs["pasteAsked"].toBool() && !input["pending"].toBool() &&
+           !input["ready"].toBool() && settings_.update({{"pasteAsked",true}}).isEmpty())
+            input_.grant();
     }
     if (!trayOnly)
         show();
@@ -499,6 +526,21 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
              token] { return importKolboo(root, prefs, options, apply, token); }));
         return;
     }
+    if (cmd == "provider.add") {
+        auto rows = settings_.values()["customProviders"].toArray();
+        auto item = args;
+        item["id"]=customId(item["base"].toString());
+        for (int i=0;i<rows.size();++i) {
+            if(rows.at(i).toObject()["id"]==item["id"] && rows.at(i).toObject()["source"]=="mods" && item["source"]=="mods"){
+                rows.removeAt(i);
+                break;
+            }
+        }
+        rows.append(item);
+        const auto error=configure({{"customProviders",rows}});
+        reply(error.isEmpty()?ok(snapshot()):problem(error));
+        return;
+    }
     if (cmd == "mods.status") {
         auto* check = new ModsRequest(this);
         check->start({{"op", "status"}}, [reply, check](ModsResult r) {
@@ -530,6 +572,15 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
     if (cmd == "catalog.refresh") {
         refreshCatalog(this, args["file"].toString(), false,
                        [this, reply](QString e) { reply(e.isEmpty() ? ok(snapshot()) : problem(e)); });
+        return;
+    }
+    if (cmd == "browser.export") {
+        const auto folder=exportExtension();
+        if(folder.isEmpty()) reply(problem("Cannot save the extension in Downloads."));
+        else {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+            reply(ok());
+        }
         return;
     }
     if (cmd == "browser.install") {

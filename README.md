@@ -52,8 +52,8 @@ manual. The old standalone installer only installs the terminal workbench.
 5. Close the window to leave only the tray app running. Use **Quit** in the
    tray menu to exit. The file engine is started only when needed.
 
-On Wayland, approve global shortcuts through your desktop and use **Settings →
-Shortcuts** to give Kol permission to paste. Check the actual assignment shown
+On Wayland, approve the shortcut and keyboard/clipboard prompts on launch.
+Kol asks once for paste access. Retry or revoke in **Settings → Shortcuts**. Check the actual assignment shown
 there; the desktop can decline or change a requested key. Availability of the
 overlay, focus tracking and paste depends on the compositor, portals and target
 application. On macOS, grant Microphone and Accessibility permissions. If
@@ -79,7 +79,7 @@ preserve the original terminal output. `kol settings` shows **file** settings.
 
 ### History and spelling
 
-In **History**, search, play back, copy, edit, retry, start another transcription,
+In **Dictations**, search, play back, copy, edit, retry, start another transcription,
 export or delete a dictation. Text and audio are retained locally by default
 with no time limit. Set each independently in Settings. Disabling retention
 limits recovery. New recordings use the selected input and settings at start;
@@ -87,12 +87,25 @@ recovery never submits interrupted recordings automatically. A provider may
 already have processed an interrupted request. Check before paying to retry.
 
 Use spelling hints for names and terminology across compatible models or only
-the current model. These are hints, not guaranteed replacements. The optional
+the current model. These are hints, not guaranteed replacements. When cleanup is on, matching terms are also sent with the rewrite
+instructions, even for speech models without prompt support. The optional
 cleanup prompt is **off** by default. Enabling it sends the transcript to the
 chosen cleanup model in a separate request. The raw transcript stays available
 when text retention is enabled.
 
+**Settings → AI providers** manages dictation and cleanup access. On first setup
+Kol prefers already authorized Desktop Mods keys. Existing choices are preserved.
+Add a compatible base URL for each trusted endpoint (HTTPS or loopback HTTP),
+plus a transcription and/or chat model ID. Each endpoint has a separate wallet
+entry. Imported Mods endpoints support cleanup only; the key and routing remain
+in Mods. Files & YouTube uses separate job settings and built-in providers.
+
+**Appearance** offers waveform, dots, level, studio and line indicators, with
+independent timer, meter and live preview switches.
+
 ### Live dictation and rewrite
+
+Auto reasoning sends the first effort listed for the selected model.
 
 Choose GPT Live Transcribe or GPT Realtime Whisper for microphone dictation.
 Audio streams to OpenAI during recording. Stopping commits a turn; only the
@@ -131,7 +144,8 @@ To use site rules, install Kol and connect one Chrome or Chromium profile:
 
 1. Click **Connect Chrome / Chromium** in App rules, or run `kol browser install`
    from the installed location. Repeat if you move the executable.
-2. Unzip `kol-extension.zip`. In `chrome://extensions`, enable Developer mode,
+2. Select **Download compatible extension** to extract this build’s bundled
+   copy into Downloads (or unzip the matching `kol-extension.zip`). In `chrome://extensions`, enable Developer mode,
    choose **Load unpacked**, and select the folder containing manifest.json.
    Keep the folder in place. Open **Kol · Dictation rules** and check the connection.
 3. Open the destination site and use Kol's extension to save a rule. The default

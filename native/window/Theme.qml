@@ -4,19 +4,25 @@ import QtQuick
 QtObject {
     property var writing: []
     property bool dark: false
-    readonly property color canvas: dark ? "#151519" : "#f6f6fa"
-    readonly property color paper: dark ? "#1e1e24" : "#ffffff"
-    readonly property color ink: dark ? "#f1f0fa" : "#1c1b29"
-    readonly property color muted: dark ? "#a6a5b6" : "#656477"
-    readonly property color line: dark ? "#34333d" : "#e3e2eb"
-    readonly property color hover: dark ? "#292931" : "#f0f0f6"
-    readonly property color shade: dark ? "#333044" : "#f0edff"
-    readonly property color accent: dark ? "#bcb0ff" : "#5943c6"
-    readonly property color solid: dark ? "#7057db" : "#6449d6"
-    readonly property color red: dark ? "#ff9d9f" : "#af354c"
-    readonly property color green: dark ? "#7cdebc" : "#18735b"
+    readonly property color canvas: dark ? "#0d1117" : "#f6f6fa"
+    readonly property color paper: dark ? "#161b22" : "#ffffff"
+    readonly property color ink: dark ? "#e6edf3" : "#1c1b29"
+    readonly property color muted: dark ? "#8b949e" : "#656477"
+    readonly property color line: dark ? "#30363d" : "#e3e2eb"
+    readonly property color hover: dark ? "#21262d" : "#f0f0f6"
+    readonly property color shade: dark ? "#162d46" : "#ddf4ff"
+    readonly property color accent: dark ? "#58a6ff" : "#0969da"
+    readonly property color solid: dark ? "#1f6feb" : "#0969da"
+    readonly property color red: dark ? "#ff7b72" : "#af354c"
+    readonly property color green: dark ? "#3fb950" : "#18735b"
     readonly property color warn: dark ? "#ffc789" : "#90521c"
+    property var custom: []
+    readonly property var rewrites: ["openai","groq"].concat(custom.filter(c=>c.text).map(c=>c.id))
+    function firstModel(id) {
+        return id==="openai" ? "gpt-6-luna" : id==="groq" ? "llama-3.3-70b-versatile" : custom.find(c=>c.id===id)?.text || ""
+    }
     function provider(id) {
+        if (id && id.startsWith("custom-")) return custom.find(c=>c.id===id)?.name || "Compatible service"
         return ({openai:"OpenAI",groq:"Groq",fireworks:"Fireworks",microsoft:"Microsoft","youtube-transcript":"YouTube"})[id] || id
     }
     function duration(seconds) {

@@ -29,7 +29,7 @@ Button {
     background: Rectangle {
         radius: 9
         color: {
-            if (root.kind === "primary") return root.down ? "#4934a8" : root.hovered ? "#745be1" : Theme.solid
+            if (root.kind === "primary") return root.down ? "#084a9e" : root.hovered ? "#287be6" : Theme.solid
             if (root.kind === "active" || root.down) return Theme.shade
             if (root.hovered) return Theme.hover
             return root.kind === "normal" ? Theme.paper : "transparent"

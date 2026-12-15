@@ -6,14 +6,17 @@ Panel {
     readonly property var cfg: host.config
     readonly property string sourceName: cfg.provider + "Source"
     readonly property var picks: host.models.filter(m => m.provider === cfg.provider)
+    property bool setup: false
+    signal manage()
+    readonly property var ids: ["openai","groq"].concat(Theme.custom.filter(c=>c.speech).map(c=>c.id))
     title: "Dictation"
     Setting {
         label: "Provider"
         Choice {
-            model: ["OpenAI", "Groq"]
-            currentIndex: form.cfg.provider === "openai" ? 0 : 1
+            model: form.ids.map(id=>Theme.provider(id))
+            currentIndex: form.ids.indexOf(form.cfg.provider)
             onActivated: index => {
-                const provider = model[index].toLowerCase()
+                const provider = form.ids[index]
                 if (provider !== form.cfg.provider) form.host.save({provider, model:form.host.models.find(m => m.provider === provider).id})
             }
         }
@@ -27,13 +30,15 @@ Panel {
         }
     }
     Setting {
+        visible: form.setup && !form.cfg.provider.startsWith("custom-")
         label: "Access"
         Choice {
             model: ["My API key","Desktop Mods"]
             currentIndex: form.cfg[form.sourceName] === "mods" ? 1 : 0
-            onActivated: index => form.host.save({[form.sourceName]: index ? "mods" : "local"})
+            onActivated: index => form.host.save({sourceChosen:true,[form.sourceName]: index ? "mods" : "local"})
         }
     }
     Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.line }
-    KeySetup { host: form.host; provider: form.cfg.provider; external: form.cfg[form.sourceName] === "mods" }
+    Tap { visible: !form.setup; text:"Manage AI providers"; onClicked: form.manage() }
+    KeySetup { visible:form.setup; host: form.host; provider: form.cfg.provider; external: form.cfg[form.sourceName] === "mods" }
 }

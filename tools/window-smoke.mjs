@@ -17,7 +17,7 @@ const env = { ...process.env, XDG_RUNTIME_DIR: work, XDG_STATE_HOME: work, XDG_C
   QT_QUICK_BACKEND:"software", QT_QPA_PLATFORM:"xcb", WAYLAND_DISPLAY:"", QT_MEDIA_BACKEND:"ffmpeg", PULSE_SERVER:"unix:" + work + "/none" }
 for (const key of Object.keys(env)) if (key.endsWith("_API_KEY") || key.startsWith("AZURE_SPEECH")) delete env[key]
 const settings = {
-  onboarded: false, provider:"openai", model:"gpt-transcribe", openaiSource:"local",groqSource:"local", language:"auto", device:"",
+  onboarded: false, customProviders:[], timer:true,meter:true,style:"wave", provider:"openai", model:"gpt-transcribe", openaiSource:"local",groqSource:"local", language:"auto", device:"",
   preview:true,autoCatalog:false,effort:"auto",serviceTier:"default",cleanup:false, cleanupProvider:"openai", cleanupModel:"gpt-6-luna", cleanupPrompt:"Correct spelling and punctuation.",
   vocabulary:[],keepAudio:true,keepText:true,audioDays:0,textDays:0,toggle:"F3",send:"F4",hold:"",open:"",pasteLast:"",
   theme:"light",overlay:"bottom",scale:100,reduceMotion:false,paste:true,startAtLogin:false
@@ -106,7 +106,7 @@ try {
   await shot("history")
   await click(1019,34)
   await shot("dictation")
-  for (const [i,name] of ["cleanup","vocabulary","shortcuts","appearance","data","rules"].entries()) {
+  for (const [i,name] of ["cleanup","vocabulary","shortcuts","appearance","data","rules","providers"].entries()) {
     await click(88,193+i*44)
     await shot(name)
   }

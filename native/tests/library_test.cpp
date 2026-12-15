@@ -60,6 +60,30 @@ class LibraryTest final : public QObject {
         prefs["appRules"] = rows;
         QVERIFY(!validate(prefs).isEmpty());
     }
+    void compatible() {
+        QVERIFY(customId("http://example.com").isEmpty());
+        QVERIFY(customId("https://a:b@example.org").isEmpty());
+        const QString base="http://127.0.0.1:8000/v1";
+        auto id=customId(base);
+        QVERIFY(!id.isEmpty() && id!=customId(base+"2"));
+        auto p=defaults();
+        QJsonObject row{{"id",id},{"base",base},{"source","local"},{"name","Local"},{"speech","whisper-1"},{"text","small"}};
+        p["customProviders"]=QJsonArray{row};
+        p["provider"]=id;
+        p["model"]="whisper-1";
+        p["cleanup"]=true;
+        p["cleanupProvider"]=id;
+        p["cleanupModel"]="small";
+        p["vocabulary"]=QJsonArray{QJsonObject{{"word","Kol"},{"model",""}}};
+        QCOMPARE(validate(p),QString{});
+        auto request=requestSnapshot(p);
+        QCOMPARE(request[id+"Base"].toString(),base);
+        QVERIFY(request["cleanupPrompt"].toString().contains("Kol"));
+        QVERIFY(request["hint"].toString().isEmpty());
+        row["base"]="https://other.example";
+        p["customProviders"]=QJsonArray{row};
+        QVERIFY(!validate(p).isEmpty());
+    }
     void settings() {
         QTemporaryDir dir;
         Settings s(dir.path());

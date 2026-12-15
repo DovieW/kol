@@ -17,7 +17,7 @@ ColumnLayout {
     readonly property string modsHelp: !permission ? fileWorkbench ? "Grant transcribe in Desktop Mods → AI Providers for file requests." : "Grant this build in Desktop Mods → AI Providers. No local key or fallback is used."
         : !permission.granted ? "Grant " + (fileWorkbench ? "transcribe" : "Kol") + " access to " + Theme.provider(provider) + " in Desktop Mods → AI Providers."
         : !permission.configured ? "Save your " + Theme.provider(provider) + " key in Desktop Mods."
-        : !permission.models[task].includes(selectedModel) ? "This model is not available through Desktop Mods."
+        : !permission.models[task]?.includes(selectedModel) ? "This model is not available through Desktop Mods."
         : "Access granted. Key saved in Desktop Mods."
     property bool waiting: false
     property string feedback: ""
@@ -68,6 +68,12 @@ ColumnLayout {
             text: "Remove"; compact: true; kind: "delete"
             onClicked: root.host.ask("Remove key", "This removes the " + Theme.provider(root.provider) + " key from the shared Transcribe wallet, including terminal access.", () => root.run("remove"),true)
         }
+    }
+    Tap {
+        visible: !root.external && !root.state.ready && ["openai","groq"].includes(root.provider)
+        kind:"quiet"
+        text:"Create key ↗ · paste it below"
+        onClicked:Qt.openUrlExternally(root.provider==="groq"?"https://console.groq.com/keys":"https://platform.openai.com/api-keys")
     }
     Field {
         id: endpoint

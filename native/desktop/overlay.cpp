@@ -19,7 +19,7 @@
 namespace kol {
 namespace {
 constexpr int baseWidth = 242, baseHeight = 62;
-const QColor ink("#f8f8fc"), muted("#a4a6ba"), accent("#afa1ff"), coral("#ff756f");
+const QColor ink("#f8f8fc"), muted("#a4a6ba"), accent("#58a6ff"), coral("#ff756f");
 constexpr QPointF stopAt{31, 31}, cancelAt{214, 31};
 void circle(QPainter& p, QPointF center, qreal radius, QColor color) {
     p.setPen(Qt::NoPen);
@@ -37,8 +37,8 @@ QIcon appIcon() {
         p.scale(size / 64., size / 64.);
         p.setPen(Qt::NoPen);
         QLinearGradient gradient(0, 0, 64, 64);
-        gradient.setColorAt(0, "#a394ff");
-        gradient.setColorAt(1, "#604add");
+        gradient.setColorAt(0, "#58a6ff");
+        gradient.setColorAt(1, "#1f6feb");
         p.setBrush(gradient);
         p.drawRoundedRect(QRectF(2, 2, 60, 60), 18, 18);
         p.setPen(QPen(Qt::white, 5.5, Qt::SolidLine, Qt::RoundCap));
@@ -68,6 +68,9 @@ Overlay::Overlay() {
 void Overlay::configure(const QJsonObject& preferences) {
     scale_ = preferences["scale"].toDouble(100) / 100.;
     placement_ = preferences["overlay"].toString("bottom");
+    style_ = preferences["style"].toString("wave");
+    timer_ = preferences["timer"].toBool(true);
+    meter_ = preferences["meter"].toBool(true);
     previewEnabled_ = preferences["preview"].toBool(true);
     reduced_ = preferences["reduceMotion"].toBool();
     resize(qRound(baseWidth * scale_), qRound(baseHeight * scale_));
@@ -215,7 +218,7 @@ void Overlay::paint(QPainter& p) const {
         p.save();
         const int y = placement_ == "top" ? 61 : 4;
         p.setPen(QColor(255, 255, 255, 36));
-        p.setBrush(QColor(26, 26, 34, 244));
+        p.setBrush(QColor(13, 17, 23, 244));
         p.drawRoundedRect(QRectF(5, y, 420, 54), 16, 16);
         auto f = QGuiApplication::font();
         f.setPixelSize(15);
@@ -242,17 +245,18 @@ void Overlay::paint(QPainter& p) const {
         p.translate(94, placement_ == "top" ? 0 : 58);
     }
     const QRectF pill(6, 5, 230, 50);
+    const int radius = style_ == "studio" ? 6 : style_=="level" ? 14 : 25;
     p.setPen(Qt::NoPen);
     for (int i = 5; i > 0; --i) {
         p.setBrush(QColor(0, 0, 0, 11));
-        p.drawRoundedRect(pill.adjusted(-i, -i + 2, i, i + 2), 25 + i, 25 + i);
+        p.drawRoundedRect(pill.adjusted(-i, -i + 2, i, i + 2), radius + i, radius + i);
     }
     QLinearGradient glass(0, 5, 0, 55);
-    glass.setColorAt(0, QColor("#292934"));
-    glass.setColorAt(1, QColor("#191921"));
+    glass.setColorAt(0, QColor("#21262d"));
+    glass.setColorAt(1, QColor("#0d1117"));
     p.setBrush(glass);
     p.setPen(QPen(QColor(255, 255, 255, 50), 1));
-    p.drawRoundedRect(pill, 25, 25);
+    p.drawRoundedRect(pill, radius, radius);
     QFont label = QGuiApplication::font();
     label.setPixelSize(14);
     label.setWeight(QFont::DemiBold);
@@ -269,20 +273,32 @@ void Overlay::paint(QPainter& p) const {
             const auto minutes = QString::number(sec / 60).rightJustified(2, '0');
             const auto seconds = QString::number(sec % 60).rightJustified(2, '0');
             p.setPen(ink);
-            p.drawText(QRectF(139, 5, 55, 50), Qt::AlignCenter, minutes + ":" + seconds);
+            if(timer_) p.drawText(QRectF(meter_?139:94, 5, 55, 50), Qt::AlignCenter, minutes + ":" + seconds);
+            else if(!meter_) p.drawText(QRectF(51,5,141,50),Qt::AlignCenter,"Recording");
             p.setPen(Qt::NoPen);
-            for (int i = 0; i < 20; ++i) {
+            if(meter_) for (int i = 0; i < 20; ++i) {
                 const float peak = sample_.bars.value(i * sample_.bars.size() / 20, 0.f);
                 const auto h = reduced_ ? 4. : 3. + peak * 22.;
                 auto color = accent;
                 color.setAlphaF(0.52 + 0.48 * peak);
                 p.setBrush(color);
-                p.drawRoundedRect(QRectF(55 + 4 * i, 30.5 - h / 2, 2.6, h), 1.3, 1.3);
+                const qreal x=(timer_?55:82)+4*i;
+                if(style_=="dots"){
+                    if(i%2==0) circle(p,{x+2,31},1.6+h*.08,color);
+                } else if(style_=="line") {
+                    circle(p,{x+1,31+(i%2?1:-1)*(h-3)*.32},1.6,color);
+                } else if(style_=="level") {
+                    if(i>=int(sample_.bars.value(0)*20)) p.setBrush(QColor("#30363d"));
+                    p.drawRect(QRectF(x,25,3,12));
+                } else if(style_=="studio"){
+                    p.setBrush(QColor("#3fb950"));
+                    p.drawRect(QRectF(x,43-h,3,h));
+                } else p.drawRoundedRect(QRectF(x,30.5-h/2,2.6,h),1.3,1.3);
             }
         }
     } else {
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(QColor(183, 169, 255, 60), 2.4));
+        p.setPen(QPen(QColor(88, 166, 255, 60), 2.4));
         p.drawEllipse(QRectF(21, 21, 19, 19));
         p.setPen(QPen(accent, 2.4, Qt::SolidLine, Qt::RoundCap));
         p.drawArc(QRectF(21, 21, 19, 19), reduced_ ? 0 : -int(clock_.elapsed() % 980) * 360 * 16 / 980,

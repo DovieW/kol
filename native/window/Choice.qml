@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 ComboBox {
     id: root
+    wheelEnabled: false
     implicitWidth: 200
     implicitHeight: 38
     leftPadding: 12

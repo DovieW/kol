@@ -11,6 +11,7 @@
 #include <QStandardPaths>
 #include <QElapsedTimer>
 #include <QTimer>
+#include <QTemporaryDir>
 #include <cstdio>
 #ifdef Q_OS_WIN
 #include <fcntl.h>
@@ -27,6 +28,27 @@ bool chromiumApp(const QString& name) {
                                  "google-chrome", "google-chrome-stable", "com.google.chrome",
                                  "chromium",      "chromium-browser",     "org.chromium.chromium"};
     return ids.contains(name, Qt::CaseInsensitive);
+}
+static QString extensionVersion() {
+    QFile manifest(":/extension/manifest.json");
+    if (!manifest.open(QIODevice::ReadOnly)) return {};
+    return QJsonDocument::fromJson(manifest.readAll()).object()["version"].toString();
+}
+bool extensionMismatch() {
+    QFile marker(dataRoot()+"/browser-version");
+    return marker.open(QIODevice::ReadOnly) && marker.read(64)!=extensionVersion().toUtf8();
+}
+QString exportExtension() {
+    const auto downloads=QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    if(downloads.isEmpty() || !QDir().mkpath(downloads) || extensionVersion().isEmpty()) return {};
+    QTemporaryDir folder(downloads+"/Kol-"+extensionVersion()+"-XXXXXX");
+    if(!folder.isValid()) return {};
+    const QDir resources(":/extension");
+    for(const auto &name:resources.entryList(QDir::Files)){
+        if(!QFile::copy(resources.filePath(name),folder.filePath(name))) return {};
+    }
+    folder.setAutoRemove(false);
+    return folder.path();
 }
 QString installBrowser() {
     const auto root = dataRoot();
@@ -148,6 +170,15 @@ int browserHost() {
             QMetaObject::invokeMethod(
                 &server,
                 [&, msg] {
+                    if (msg["op"] == "version") {
+                        const auto v=msg["version"].toString().left(32);
+                        QSaveFile marker(root+"/browser-version");
+                        if(marker.open(QIODevice::WriteOnly) && marker.write(v.toUtf8())==v.toUtf8().size()) marker.commit();
+                        const auto payload=frame({{"compatible",v==extensionVersion()}});
+                        quint32 size=payload.size();
+                        if(fwrite(&size,4,1,stdout)==1 && fwrite(payload.constData(),1,size,stdout)==size) fflush(stdout);
+                        return;
+                    }
                     if (msg["op"] == "catalog") {
                         const auto payload = frame({{"writing", diskModels()}});
                         quint32 length = payload.size();

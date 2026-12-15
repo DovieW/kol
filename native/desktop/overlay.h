@@ -33,6 +33,8 @@ class Overlay final : public QRasterWindow {
     bool recording() const;
     Dictation::State status_ = Dictation::State::Idle;
     QString text_;
+    QString style_;
+    bool timer_ = true, meter_ = true;
     bool previewEnabled_ = true;
     bool reduced_ = false;
     QString placement_ = "bottom";

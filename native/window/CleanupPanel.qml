@@ -10,6 +10,7 @@ Panel {
         dirty = false
     }
     Component.onCompleted: reset()
+    signal manage()
     title: "Cleanup"
     Setting {
         label: "Clean up after dictation"
@@ -22,12 +23,12 @@ Panel {
     Setting {
         label: "Provider"
         Choice {
-            model: ["OpenAI", "Groq"]
-            currentIndex: panel.cfg.cleanupProvider === "openai" ? 0 : 1
+            model: Theme.rewrites.map(id=>Theme.provider(id))
+            currentIndex: Theme.rewrites.indexOf(panel.cfg.cleanupProvider)
             onActivated: index => {
-                const provider = model[index].toLowerCase()
+                const provider = Theme.rewrites[index]
                 if (provider !== panel.cfg.cleanupProvider) {
-                    const value = index ? "llama-3.3-70b-versatile" : "gpt-6-luna"
+                    const value = Theme.firstModel(provider)
                     panel.host.save({cleanupProvider:provider, cleanupModel:value,serviceTier:"default",effort:"auto"})
                 }
             }
@@ -55,14 +56,5 @@ Panel {
             onClicked: panel.host.save({cleanupPrompt:prompt.text.trim()}, () => panel.reset())
         }
     }
-    Setting {
-        label: "Access"
-        help: "Shared with the " + Theme.provider(panel.cfg.cleanupProvider) + " dictation setting."
-        Choice {
-            model: ["My API key","Desktop Mods"]
-            currentIndex: panel.cfg[panel.cfg.cleanupProvider + "Source"] === "mods" ? 1 : 0
-            onActivated: index => panel.host.save({[panel.cfg.cleanupProvider + "Source"]: index ? "mods" : "local"})
-        }
-    }
-    KeySetup { task: "text"; canAdopt: !panel.dirty; onAdopted: panel.reset(); host: panel.host; provider: panel.cfg.cleanupProvider; external: panel.cfg[panel.cfg.cleanupProvider + "Source"] === "mods" }
+    Tap { text:"Manage AI providers"; onClicked:panel.manage() }
 }

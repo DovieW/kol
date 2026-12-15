@@ -61,7 +61,7 @@ QString Dictation::start(const QJsonObject& prefs, Mode mode, bool autoEnter) {
         });
     }
     emit beginCapture(token_, prefs["device"].toString(), history_.audioPath(id_));
-    if (mode != Mode::Test && modelInfo("openai", request_["model"].toString())["live"].toBool()) {
+    if (mode != Mode::Test && modelInfo(request_["provider"].toString(), request_["model"].toString())["live"].toBool()) {
         live_ = new Live(this);
         connect(live_, &Live::preview, this, &Dictation::preview);
         connect(live_, &Live::finished, this, [this, tag = token_](QString text, QString error) {
@@ -165,7 +165,7 @@ QString Dictation::retry(const QString& id) {
     if (bytes <= 0 || bytes != row["bytes"].toInteger() || !snapshot["keepText"].toBool() ||
         !snapshot["keepAudio"].toBool() || !snapshot.contains("hint"))
         return "No saved retry state. Re-transcribe with current settings if audio is available.";
-    if (modelInfo("openai", snapshot["model"].toString())["live"].toBool())
+    if (modelInfo(snapshot["provider"].toString(), snapshot["model"].toString())["live"].toBool())
         return "Select GPT Transcribe and re-transcribe the saved recording.";
     const auto parts = history_.parts(id);
     if (parts.size() > (bytes + ChunkBytes - 1) / ChunkBytes || !history_.retry(id))
@@ -184,7 +184,7 @@ QString Dictation::retranscribe(const QString& id, const QJsonObject& preference
         return problem;
     if (!preferences["keepText"].toBool())
         return "Enable saving text before creating another history version.";
-    if (modelInfo("openai", preferences["model"].toString())["live"].toBool())
+    if (modelInfo(preferences["provider"].toString(), preferences["model"].toString())["live"].toBool())
         return "Choose a non-live model for saved audio.";
     const auto from = history_.audioPath(id);
     if (!history_.get(id)["hasAudio"].toBool())

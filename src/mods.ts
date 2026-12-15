@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs"
 import { isAbsolute, join } from "node:path"
 import { homedir } from "node:os"
 
@@ -8,8 +9,9 @@ const uncertain = "No confirmed result from Desktop Mods. The provider may have 
 const unavailable = "Desktop Mods is unavailable. Check the installed launcher and AI Providers permission."
 
 function launcher() {
+  const companion = join(homedir(), ".local/lib/kol-provider-bridge/kol-bridge")
   const path = process.env.DESKTOP_MODS_BIN || (process.platform === "linux"
-    ? join(homedir(), ".local/bin/mods") : process.platform === "win32" && process.env.LOCALAPPDATA
+    ? (existsSync(companion) ? companion : join(homedir(), ".local/bin/mods")) : process.platform === "win32" && process.env.LOCALAPPDATA
       ? join(process.env.LOCALAPPDATA, "Desktop Mods", "Programs", "commands", "mods.exe") : "")
   if (!isAbsolute(path)) throw new Error(unavailable)
   return path

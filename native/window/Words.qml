@@ -7,12 +7,12 @@ Panel {
     required property var host
     readonly property var cfg: host.config
     readonly property var current: host.models.find(m => m.id === cfg.model)
-    readonly property bool supports: !!current?.prompt
+    readonly property bool supports: !!current?.prompt || cfg.cleanup
     opacity: supports ? 1 : .55
     title: "Vocabulary"
     Info {
         Layout.fillWidth: true
-        text: words.supports ? "Give your model spelling hints for names and uncommon terms. These are sent to the provider with each matching dictation, not applied as replacements." : "This model doesn’t accept spelling hints."
+        text: (words.current?.prompt ? "Speech models such as Whisper get a spelling hint, not a dictionary. They can ignore it." : "This speech model doesn’t take a prompt.") + (words.cfg.cleanup ? " Cleanup also gets matching terms to correct likely misspellings. It won’t force exact replacements." : " Enable Cleanup to pass these spellings to the rewrite model too.")
     }
     function add() {
         const word = field.text.trim()

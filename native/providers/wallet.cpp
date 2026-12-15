@@ -1,4 +1,5 @@
 #include "wallet.h"
+#include <QRegularExpression>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QUrl>
@@ -175,6 +176,8 @@ bool validKey(const QByteArray& key) {
 }
 } // namespace
 QString environmentKey(const QString& provider) {
+    if (QRegularExpression(R"(^custom-[a-f0-9]{32}$)").match(provider).hasMatch())
+        return "KOL_CUSTOM_" + provider.mid(7).toUpper() + "_KEY";
     if (provider == "openai")
         return "OPENAI_API_KEY";
     if (provider == "groq")

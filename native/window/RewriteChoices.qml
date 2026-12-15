@@ -9,12 +9,12 @@ ColumnLayout {
     property string effort:"auto"
     signal picked(string name, string speed,string level)
     readonly property var info: Theme.writing.find(m=>m.id===selected)
-    readonly property var ids: provider === "groq" ? ["llama-3.3-70b-versatile","openai/gpt-oss-20b"] : Theme.writing.map(m=>m.id)
+    readonly property var ids: provider.startsWith("custom-") ? [Theme.firstModel(provider)] : provider === "groq" ? ["llama-3.3-70b-versatile","openai/gpt-oss-20b"] : Theme.writing.map(m=>m.id)
     readonly property var speeds: info?.tiers || []
     Setting {
         label: "Rewrite model"
         Choice {
-            model: root.provider==="groq" ? ["Llama 3.3 70B","GPT OSS 20B"] : Theme.writing.map(m=>m.label)
+            model: root.provider.startsWith("custom-") ? root.ids : root.provider==="groq" ? ["Llama 3.3 70B","GPT OSS 20B"] : Theme.writing.map(m=>m.label)
             currentIndex: root.ids.indexOf(root.selected)
             onActivated: i => root.picked(root.ids[i],"default","auto")
         }
@@ -22,10 +22,11 @@ ColumnLayout {
     Setting {
         visible:root.provider==="openai"
         label:"Reasoning"
+        help: "Auto uses the first supported level: " + (root.info?.efforts[0] || "—") + "."
         Choice {
-            model:["Auto"].concat(root.info?.efforts || [])
-            currentIndex:root.effort==="auto"?0:model.indexOf(root.effort)
-            onActivated:i=>root.picked(root.selected,root.tier,i?model[i]:"auto")
+            model:["Auto"].concat((root.info?.efforts || []).map(e=>e==="xhigh"?"Extra high":e[0].toUpperCase()+e.slice(1)))
+            currentIndex:root.effort==="auto"?0:(root.info?.efforts || []).indexOf(root.effort)+1
+            onActivated:i=>root.picked(root.selected,root.tier,i?root.info.efforts[i-1]:"auto")
         }
     }
     Setting {
