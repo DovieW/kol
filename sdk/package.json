@@ -1,0 +1,22 @@
+{
+  "name": "@doview/kol-speech",
+  "version": "1.0.0",
+  "description": "Portable Kol transcription, audio and routing primitives",
+  "type": "module",
+  "license": "MIT",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist/index.js",
+    "dist/index.d.ts"
+  ],
+  "scripts": {
+    "build": "tsc --strict --noUncheckedIndexedAccess --target ES2022 --module esnext --moduleResolution bundler --skipLibCheck --declaration --outDir dist index.ts",
+    "test": "node --test test.mjs"
+  }
+}
