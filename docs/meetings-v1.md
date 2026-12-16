@@ -61,3 +61,34 @@ and clear the draft. Both events contain `text`. A batch may include
 `at`, its estimated start in Unix milliseconds. Wait for `done` on normal
 shutdown. Treat `error` or disconnection before `done` as an interruption.
 The host never asks the client to send credentials.
+
+## Shared transcripts
+
+Build Kol and its companion from the same checkout. In Browser Mods, go
+to Meetings → Transcription accounts and history and select Kol for each
+workflow you want to share. This is independent of the provider. Desktop
+Mods can issue approved live sessions for the three streaming models above
+with the `mods:` prefix and supports `mods:gpt-transcribe` for batches.
+Review the Kol grant when you replace an executable.
+
+Open **Library** in Kol to browse shared records or run `kol library UUID`.
+A browser profile sees only the collection it created. The local desktop
+user can search the collections together. Older dictation and file history
+remain on their original tabs. There is no automatic import or cloud sync.
+Deleting a shared record also deletes its attachments.
+
+Publishing to the library is a separate operation from transcribing.
+The same Chrome host supports a protocol 2 library session on a new port.
+Begin with `{"action":"library","protocol":2,"scope":"…"}`, using a private
+random 64-character lowercase hexadecimal collection ID. Wait for the
+protocol acknowledgement. Use list, search, get, read, open or delete to
+access a record. Send begin and sequential base64 chunks of up to 144 KiB
+for the document and each attachment. Commit with the expected revision,
+zero for a new record. Verify the resulting SHA-256 and revision before
+removing a recovery copy. The document limit is 16 MiB and the whole
+transfer limit is 128 MiB. A disconnect before commit leaves the previous
+revision intact. After a conflict, reload and review the newer version.
+
+For native clients, `transcribe meetings records` accepts one JSON request on
+stdin. Keep this local interface separate from Chrome. It can access all
+collections. Use a private temporary `TRANSCRIBE_STATE_DIR` for tests.
