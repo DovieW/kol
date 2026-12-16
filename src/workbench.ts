@@ -122,6 +122,21 @@ export class Workbench {
     const id = text(args.id)
     const name = text(args.name).trim()
     switch (action) {
+      case "libraryFiles": {
+        const search = text(args.search).trim().toLowerCase()
+        const offset = Math.max(0, Math.floor(Number(args.offset) || 0))
+        // Search original checkpoint text in place. Opening a hit reads the latest
+        // editable TXT from its owner without indexing another copy of the audio.
+        return this.library.db.query(`
+          SELECT r.id, substr(s.title,1,200) || ' · ' || substr(r.name,1,100) AS title,
+                 cast(round((julianday(r.created_at)-2440587.5)*86400000) AS integer) AS started
+          FROM runs r JOIN sources s ON s.id=r.source_id
+          WHERE r.status='completed' AND
+            (?='' OR instr(lower(s.title || ' ' || r.name || ' ' || r.model),?)
+             OR EXISTS (SELECT 1 FROM chunks c WHERE c.run_id=r.id AND instr(lower(c.text),?)))
+          ORDER BY r.created_at DESC,r.id LIMIT 50 OFFSET ?
+        `).all(search,search,search,offset)
+      }
       case "library": return (await import("./transcript-library")).libraryAction(args)
       case "shutdown": await this.close(); return true
       case "init": return { settings:loadSettings(), models:MODELS, ...this.listing(args) }

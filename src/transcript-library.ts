@@ -295,10 +295,11 @@ export function libraryAction(args: Request) {
           `SELECT scope,id,revision,json_extract(body,'$.record.title') AS title,
         started,coalesce(json_extract(body,'$.record.workflow'),'meeting') AS workflow
         FROM transcripts WHERE ?='' OR instr(lower(json_extract(body,'$.record.title')),?) OR
+        instr(lower(json_extract(body,'$.record.notes')),?) OR
         EXISTS(SELECT 1 FROM json_each(body,'$.parts') WHERE instr(lower(json_extract(value,'$.text')),?))
-        ORDER BY started DESC,id LIMIT 50 OFFSET ?`,
+        ORDER BY started DESC,id,scope LIMIT 50 OFFSET ?`,
         )
-        .all(query, query, query, start)
+        .all(query, query, query, query, start)
     }
     if (!uuid(id)) throw Error("Invalid record")
     if (args.action === "create") {

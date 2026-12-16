@@ -8,6 +8,7 @@ Item {
     implicitWidth: 18
     implicitHeight: width
     readonly property var paths: ({
+        library: "M4 4H8V20H4Z M8 4H12V20H8 M14 5L18 4L22 19L18 20Z",
         clock: "M4 6 A10 10 0 1 1 2 13 M2 3 V8 H7 M12 6 V12 L16 14",
         file: "M5 3H14 L19 8V21H5Z M14 3V8H19 M8 14V16 M11 11V19 M14 12V18 M17 14V16",
         mic: "M8 6 A4 4 0 0 1 16 6 V11 A4 4 0 0 1 8 11Z M4 10V11 A8 8 0 0 0 20 11 V10 M12 19V22",

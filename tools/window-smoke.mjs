@@ -46,6 +46,7 @@ items[2].error = "Audio input was interrupted."
 const socket = join(work,"ui.sock")
 let conn, child, stderr = "", ticketUsed = false
 const events = []
+const opened = []
 const send = msg => conn.write(JSON.stringify(msg)+"\n")
 const server = createServer(client=>{
   conn = client
@@ -73,6 +74,13 @@ const server = createServer(client=>{
     }
     if (action === "workbench.detail") data = {run, progress:{fraction:1}, source:{title:"Design review.wav"},content:text[0], locked:false}
     if (action === "workbench.completed") data = [run]
+    if (action === "workbench.libraryFiles") data = [{id:run.id,title:"Design review",started:items[0].created+500}]
+    if (action === "workbench.library") {
+      const record = {id:"test-shared",scope:"local",title:"Design sync",started:items[0].created+1000,workflow:"meeting",
+        notes:{summary:"Discussed next week’s design review.",decisions:["Move the review to Thursday."],actions:["Send the new invitation."]}}
+      data = params.action==="list" ? [record] : {record,scope:record.scope,revision:1,parts:[{seq:1,at:2000,text:"Decisions from today."}]}
+    }
+    if (action==="history.get" || action==="workbench.detail" || action==="workbench.library" && params.action==="get") opened.push(params.id)
     if(action === "settings.save") { Object.assign(settings,params); data = init }
     if(action === "history.page") data = items.filter(x=>x.text.includes(params.search))
     if(action === "history.get") data = items.find(x=>x.id === params.id)
@@ -128,6 +136,21 @@ try {
   await shot("run")
   await click(164,101)
   await shot("compare")
+  send({event:"show", data:"library"})
+  await until(()=>events.includes("workbench.libraryFiles"),"combined library")
+  await delay(150)
+  await shot("library")
+  opened.length=0
+  await click(90,151)
+  await until(()=>opened.at(-1)==="test-shared","shared meeting")
+  await shot("library-entry")
+  await click(90,215)
+  await until(()=>opened.at(-1)==="draft","matching file editor")
+  send({event:"show",data:"library"})
+  await until(()=>events.filter(action=>action==="workbench.libraryFiles").length===2,"return to library")
+  await delay(150)
+  await click(90,340)
+  await until(()=>opened.at(-1)==="example-1","matching dictation editor")
   send({event:"exit"})
   const [code] = await once(child,"exit")
   assert.equal(code,0)

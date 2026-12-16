@@ -72,9 +72,12 @@ with the `mods:` prefix and supports `mods:gpt-transcribe` for batches.
 Review the Kol grant when you replace an executable.
 
 Open **Library** in Kol to browse shared records or run `kol library UUID`.
-A browser profile sees only the collection it created. The local desktop
-user can search the collections together. Older dictation and file history
-remain on their original tabs. There is no automatic import or cloud sync.
+A browser profile sees only the collection it created. Kol also searches native dictations
+and completed file jobs in place. A native result opens its original editor,
+which keeps its existing audio, retry and deletion controls. File search
+matches the source, run name, model and original chunk text. Opening the
+result shows the current edited transcript. Native histories stay private
+to Kol. There is no automatic import or cloud sync.
 Deleting a shared record also deletes its attachments.
 
 Publishing to the library is a separate operation from transcribing.

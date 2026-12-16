@@ -10,6 +10,7 @@
     <file>Field.qml</file>
     <file>Glyph.qml</file>
     <file>SpeechLibrary.qml</file>
+    <file>LibraryPage.mjs</file>
     <file>History.qml</file>
     <file>ImportPanel.qml</file>
     <file>Info.qml</file>
