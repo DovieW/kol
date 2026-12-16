@@ -3,11 +3,11 @@ import { homedir } from "node:os"
 import { basename, join } from "node:path"
 import { connect, realtime, type Events, type Session } from "./meeting-services"
 import { batches, viaMods } from "./meeting-chunks"
-import { modsStatus } from "./mods"
+import { mods, modsStatus } from "./mods"
 
 export const origin = "chrome-extension://heohbljjdnlklnheaohejlgkakcbfdhe/"
 const host = "app.kol.meetings"
-const models = [...Object.keys(realtime), ...viaMods]
+const models = [...Object.keys(realtime), ...Object.keys(realtime).map((id) => "mods:" + id), ...viaMods]
 function register() {
   const exe = process.execPath
   if (!/^transcribe(\.exe)?$/i.test(basename(exe))) throw Error("Register the installed executable")
@@ -16,7 +16,10 @@ function register() {
       ? join(process.env.LOCALAPPDATA!, "Kol", "NativeMessagingHosts")
       : process.platform === "darwin"
         ? join(homedir(), "Library/Application Support/Google/Chrome/NativeMessagingHosts")
-        : join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "google-chrome/NativeMessagingHosts")
+        : join(
+            process.env.XDG_CONFIG_HOME || join(homedir(), ".config"),
+            "google-chrome/NativeMessagingHosts",
+          )
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const path = join(dir, host + ".json"),
     temp = path + "." + crypto.randomUUID()
@@ -61,14 +64,25 @@ function write(value: Record<string, unknown>, native: boolean) {
 
 export async function* frames(input: AsyncIterable<Uint8Array>) {
   let bytes: Buffer = Buffer.alloc(0)
+  let maximum = 16384,
+    first = true
   for await (const block of input) {
     bytes = Buffer.concat([bytes, block])
     while (bytes.length >= 4) {
       const n = bytes.readUInt32LE()
-      if (!n || n > 16384) throw Error("Frame too large")
+      if (!n || n > maximum) throw Error("Frame too large")
       if (bytes.length < n + 4) break
       const frame: unknown = JSON.parse(bytes.toString("utf8", 4, 4 + n))
       if (!frame || typeof frame !== "object" || Array.isArray(frame)) throw Error("Invalid frame")
+      if (
+        first &&
+        "action" in frame &&
+        frame.action === "library" &&
+        "protocol" in frame &&
+        frame.protocol === 2
+      )
+        maximum = 220000
+      first = false
       yield frame as Record<string, unknown>
       bytes = bytes.subarray(4 + n)
     }
@@ -91,9 +105,19 @@ export async function* raw(model: string, input: AsyncIterable<Uint8Array>) {
 }
 async function start(model: string, seconds: number, overlap: number, events: Events, signal: AbortSignal) {
   if (Object.hasOwn(realtime, model)) return connect(model as keyof typeof realtime, events, signal)
-  const account = (await modsStatus()).providers.groq
-  if (!account?.configured || !account.granted || !account.models.transcribe?.includes(model.slice(5)))
+  const id = model.slice(5)
+  const managed = await modsStatus()
+  const live = Object.hasOwn(realtime, id) ? (id as keyof typeof realtime) : undefined
+  const kind = live ? realtime[live] : id === "gpt-transcribe" ? "openai" : "groq"
+  const account = managed.providers[kind]
+  if (!account?.configured || !account.granted || !account.models.transcribe?.includes(id))
     throw Error("Grant required")
+  if (live) {
+    const { session } = await mods({ op: "transcribe", provider: kind, model: id, data: {} }, signal)
+    if (typeof session !== "string" || !session) throw Error("No session credential")
+    signal.throwIfAborted()
+    return connect(live, events, signal, session)
+  }
   return batches(model, seconds, overlap, events, signal)
 }
 export async function serve(
@@ -101,6 +125,8 @@ export async function serve(
   emit: (msg: Record<string, unknown>) => void,
   open = start,
 ) {
+  let library: import("./transcript-library").TranscriptLibrary | undefined
+  let handle: ((msg: Record<string, unknown>) => Record<string, unknown>) | undefined
   const controller = new AbortController()
   let session: Session | undefined
   const failure = Promise.withResolvers<never>()
@@ -116,6 +142,36 @@ export async function serve(
   async function run() {
     for await (const msg of input) {
       if (controller.signal.aborted) return
+      if (handle) {
+        try {
+          emit({ ok: true, ...handle(msg) })
+        } catch (e) {
+          emit({
+            ok: false,
+            code:
+              e instanceof Error && e.message === "Conflict"
+                ? "conflict"
+                : e instanceof Error && e.message === "Missing"
+                  ? "missing"
+                  : "library_failed",
+          })
+          return
+        }
+        continue
+      }
+      if (!session && msg.action === "library" && msg.protocol === 2 && typeof msg.scope === "string") {
+        const { TranscriptLibrary, openInKol } = await import("./transcript-library")
+        library = new TranscriptLibrary()
+        // Never allow the browser transport to enter the local Desktop collection.
+        if (
+          msg.scope ===
+          (await import("node:crypto")).createHash("sha256").update("desktop-mods").digest("hex")
+        )
+          throw Error("Invalid scope")
+        handle = library.session(msg.scope, openInKol)
+        emit({ ok: true, protocol: 2 })
+        continue
+      }
       if (!session) {
         const { model, chunkSeconds: n, overlapSeconds: k } = msg
         if (
@@ -158,13 +214,14 @@ export async function serve(
         return
       } else throw Error("Unknown operation")
     }
-    throw Error("Missing stop")
+    if (!handle) throw Error("Missing stop")
   }
   try {
     await Promise.race([run(), failure.promise])
   } finally {
     controller.abort()
     session?.close()
+    library?.close()
   }
 }
 export async function runMeetings(args: string[]) {
@@ -172,6 +229,23 @@ export async function runMeetings(args: string[]) {
   if (native && process.stdin.isTTY) throw Error()
   if (!native) {
     if (args[0] !== "meetings") throw Error()
+    if (args[1] === "records" && !process.stdin.isTTY) {
+      const { libraryAction } = await import("./transcript-library")
+      let length = 0
+      const chunks: Uint8Array[] = []
+      for await (const data of Bun.stdin.stream()) {
+        length += data.length
+        if (length > 40 * 1024 * 1024) throw Error("Input too large")
+        chunks.push(data)
+      }
+      const result = libraryAction(JSON.parse(Buffer.concat(chunks).toString("utf8")))
+      await Bun.write(Bun.stdout, JSON.stringify(result))
+      return
+    }
+    if (args[1] === "library") {
+      await serve(frames(Bun.stdin.stream()), (value) => write(value, true))
+      return
+    }
     if (args[1] === "models") {
       console.log(JSON.stringify(models))
       return

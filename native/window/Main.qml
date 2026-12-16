@@ -105,8 +105,11 @@ ApplicationWindow {
         if (page === view || !page) return
         const leaving = currentPage
         function go() {
-            if (app.view === "history" || app.view === "transcribe") app.previous = app.view
-            app.view = page
+            if (app.view === "history" || app.view === "transcribe" || app.view === "library") app.previous = app.view
+            if (page.startsWith("library:")) {
+                app.view = "library"
+                app.currentPage?.load(page.substring(8))
+            } else app.view = page
         }
         if (leaving && leaving.dirty) ask("Discard edits", "Leave without saving your changes?", go, true)
         else go()
@@ -190,10 +193,10 @@ ApplicationWindow {
                 Type { text: "Kol"; size: 22; strong: true; font.letterSpacing: -0.7 }
                 Item { Layout.preferredWidth: 16 }
                 Repeater {
-                    model: app.config.onboarded ? ["history","transcribe"] : []
+                    model: app.config.onboarded ? ["history","transcribe","library"] : []
                     Tap {
                         required property string modelData
-                        text: modelData === "history" ? "Dictations" : "Files & YouTube"
+                        text: modelData === "history" ? "Dictations" : modelData === "library" ? "Library" : "Files & YouTube"
                         glyph: modelData === "history" ? "clock" : "file"
                         kind: app.view === modelData ? "active" : "quiet"
                         onClicked: app.switchTo(modelData)
@@ -245,9 +248,10 @@ ApplicationWindow {
             id: body
             Layout.fillHeight: true
             Layout.fillWidth: true
-            sourceComponent: app.view === "history" ? history : app.view === "transcribe" ? workbench : app.view ? settings : null
+            sourceComponent: app.view === "history" ? history : app.view === "transcribe" ? workbench : app.view === "library" ? speechLibrary : app.view ? settings : null
         }
     }
+    Component { id: speechLibrary; SpeechLibrary { host: app } }
     Component { id: history; History { host: app } }
     Component { id: settings; Preferences { host: app; setup: app.view === "setup" } }
     Component { id: workbench; Transcribe { host: app } }

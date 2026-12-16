@@ -92,10 +92,10 @@ export async function modsStatus() {
   const output: Record<string, { name:string, kind:string, protocol:string, configured:boolean, granted:boolean, models:Record<string,string[]> }> = {}
   const choices: Record<string, {provider:string, model:string}> = {}
   for (const [key,info] of Object.entries(providers)) {
-    const builtin = key==="groq" || key==="openai"
+    const builtin = ["openai","groq","deepgram","assemblyai","elevenlabs"].includes(key)
     if (!builtin && (version!==2 || !/^custom-[a-f0-9]{32}$/.test(key) || info?.granted!==true)) continue
     const kind = info?.kind ?? key
-    if (!["openai","groq","custom"].includes(kind) || (builtin && kind!==key)) continue
+    if (!["openai","groq","custom","deepgram","assemblyai","elevenlabs"].includes(kind) || (builtin && kind!==key)) continue
     const models: Record<string,string[]> = {}
     for (const task of ["transcribe","text"]) {
       const ids = info?.models?.[task]

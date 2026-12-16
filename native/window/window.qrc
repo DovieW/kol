@@ -9,6 +9,7 @@
     <file>DataPanel.qml</file>
     <file>Field.qml</file>
     <file>Glyph.qml</file>
+    <file>SpeechLibrary.qml</file>
     <file>History.qml</file>
     <file>ImportPanel.qml</file>
     <file>Info.qml</file>

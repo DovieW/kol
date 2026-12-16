@@ -148,7 +148,7 @@ QJsonObject dispatch(const QString& root, const QString& command, const QJsonObj
         row.remove("request");
         return ok(row);
     }
-    if (command != "history.retry" && action != "start" && action != "test" && action != "toggle")
+    if (command != "show" && command != "history.retry" && action != "start" && action != "test" && action != "toggle")
         return result;
     QProcess child;
     child.setProgram(desktopProgram());
@@ -178,6 +178,8 @@ int terminal(QStringList args) {
         std::cout << "Registered Kol. Open the Kol extension and reconnect.\n";
         return 0;
     }
+    if (command == "library" && args.size() == 2 && validId(QString(args[1]).remove('-')))
+        return report(dispatch(dataRoot(), "show", {{"page", "library:" + args[1]}}), true);
     if (command == "schema") {
         std::cout << frame(schema()).constData();
         return 0;

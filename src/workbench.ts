@@ -122,6 +122,7 @@ export class Workbench {
     const id = text(args.id)
     const name = text(args.name).trim()
     switch (action) {
+      case "library": return (await import("./transcript-library")).libraryAction(args)
       case "shutdown": await this.close(); return true
       case "init": return { settings:loadSettings(), models:MODELS, ...this.listing(args) }
       case "list": return this.listing(args)
