@@ -15,6 +15,9 @@ export const VERSION = "3.0.0"
 
 export const HELP = `Usage:
   transcribe
+  transcribe meetings models
+  transcribe meetings register
+  transcribe meetings live MODEL  (24 kHz mono PCM16LE on stdin, JSON lines out)
   transcribe run INPUT [--name NAME] [settings]
   transcribe resume RUN
   transcribe restart RUN

@@ -16,6 +16,9 @@ This is the next version of Transcribe CLI. Use the native app or keep your
 terminal workflow. Both file interfaces use the same resumable job engine,
 settings and local SQLite library. Dictation has its own preferences and history.
 
+For optional live transcription in Browser Mods or from an audio pipe, see
+[Kol Meetings setup and protocol](docs/meetings-v1.md).
+
 ## Quick start
 
 The Linux build targets x86-64 Ubuntu/Kubuntu 26.04. Choose **one** package

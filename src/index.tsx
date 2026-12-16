@@ -14,6 +14,12 @@ if (["help", "--help", "-h"].includes(argv[0] || "")) {
   process.exit(0)
 }
 
+if (argv[0] === "meetings" || argv[0]?.startsWith("chrome-extension://")) {
+  const { runMeetings } = await import("./meetings")
+  try { await runMeetings(argv) }
+  catch { if(argv[0]==="meetings") console.error("Meetings failed. Check your model, provider access, and input.");process.exit(1) }
+  process.exit(0)
+}
 let library: Library | undefined
 try {
   library = new Library()
