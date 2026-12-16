@@ -15,8 +15,9 @@ export async function connect(
   model: keyof typeof realtime,
   events: Events,
   signal: AbortSignal,
+  token?: string,
 ): Promise<Session> {
-  const key = await authentication.key(realtime[model])
+  const key = token ? undefined : await authentication.key(realtime[model])
   let ending = false
   const finished = Promise.withResolvers<void>()
   const fail = () => {
@@ -28,10 +29,13 @@ export async function connect(
     else finished.resolve()
   }
   if (model === "assemblyai-stt-3-7-realtime") {
-    const { AssemblyAI } = await import("assemblyai")
+    const { StreamingTranscriber } = await import("assemblyai/streaming")
     signal.throwIfAborted()
-    const client = new AssemblyAI({ apiKey: key })
-    const stream = client.streaming.transcriber({ sampleRate: 24000, speechModel: model })
+    const stream = new StreamingTranscriber({
+      ...(token ? { token } : { apiKey: key! }),
+      sampleRate: 24000,
+      speechModel: model,
+    })
     const close = () => {
       ending = true
       void stream.close(false).catch(() => {})
@@ -63,7 +67,7 @@ export async function connect(
   if (model === "nova-3") {
     const { DeepgramClient } = await import("@deepgram/sdk")
     signal.throwIfAborted()
-    const client = new DeepgramClient({ apiKey: key })
+    const client = new DeepgramClient(token ? { accessToken: token } : { apiKey: key! })
     const stream = await client.listen.v1.connect({
       model,
       encoding: "linear16",
@@ -109,9 +113,10 @@ export async function connect(
   }
   const { ElevenLabsClient, AudioFormat, RealtimeEvents, CommitStrategy } =
     await import("@elevenlabs/elevenlabs-js")
-  const client = new ElevenLabsClient({ apiKey: key })
+  const client = new ElevenLabsClient(token ? {} : { apiKey: key! })
   const ready = Promise.withResolvers<void>()
   const stream = await client.speechToText.realtime.connect({
+    ...(token ? { token } : {}),
     modelId: model,
     audioFormat: AudioFormat.PCM_24000,
     sampleRate: 24000,
