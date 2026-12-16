@@ -101,7 +101,8 @@ ApplicationWindow {
         exportDialog.currentFile = name
         exportDialog.open()
     }
-    function switchTo(page) {
+    property string openingId: ""
+    function switchTo(page, recordId="") {
         if (page === view || !page) return
         const leaving = currentPage
         function go() {
@@ -109,7 +110,13 @@ ApplicationWindow {
             if (page.startsWith("library:")) {
                 app.view = "library"
                 app.currentPage?.load(page.substring(8))
-            } else app.view = page
+            } else {
+                // Loader creates the destination synchronously. Let its first
+                // list request select the requested item, even on a later page.
+                app.openingId = recordId
+                app.view = page
+                app.openingId = ""
+            }
         }
         if (leaving && leaving.dirty) ask("Discard edits", "Leave without saving your changes?", go, true)
         else go()
@@ -197,7 +204,7 @@ ApplicationWindow {
                     Tap {
                         required property string modelData
                         text: modelData === "history" ? "Dictations" : modelData === "library" ? "Library" : "Files & YouTube"
-                        glyph: modelData === "history" ? "clock" : "file"
+                        glyph: modelData === "history" ? "clock" : modelData === "library" ? "library" : "file"
                         kind: app.view === modelData ? "active" : "quiet"
                         onClicked: app.switchTo(modelData)
                     }

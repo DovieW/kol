@@ -57,3 +57,28 @@ test("scoped commits verify media, reject interrupted writes and preserve concur
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test("desktop search finds notes without granting another browser access", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kol-notes-"))
+  const before = process.env.TRANSCRIBE_STATE_DIR
+  const db = new TranscriptLibrary(root)
+  try {
+    process.env.TRANSCRIBE_STATE_DIR = root
+    const { libraryAction } = await import("../src/transcript-library")
+    const id = crypto.randomUUID()
+    const record = {
+      id, started: 1, ended: 2, profile: "p", title: "Review", archived: false,
+      groups: [], count: 0, notes: { summary: "", decisions: ["Move to Thursday"], actions: [] },
+    }
+    db.save("a".repeat(64), id, 0, JSON.stringify({ record, parts: [] }), new Map())
+    expect(libraryAction({ action: "list", search: "THURSDAY" })).toMatchObject([{ id }])
+    expect(libraryAction({ action: "list", search: "Monday" })).toEqual([])
+    const other = db.session("b".repeat(64), () => {})
+    expect(other({ action: "search", offset: 0, query: "Thursday" }).matches).toEqual([])
+  } finally {
+    if (before === undefined) delete process.env.TRANSCRIBE_STATE_DIR
+    else process.env.TRANSCRIBE_STATE_DIR = before
+    db.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})

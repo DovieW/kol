@@ -28,13 +28,14 @@ Item {
             entry = data
         })
     }
-    function reload(keep=false) {
+    function reload(keep=false, openingId="") {
         const token = ++queryId
         host.call("history.page", {offset,limit: 41,search: search.text}, items => {
             if (token !== queryId) return
             if (!items.length && offset) { offset = Math.max(0,offset - 40); reload(); return }
             rows = items
             if (editing) return
+            if (openingId) { choose(openingId); return }
             if (!items.length) { detailId++; entry = {}; return }
             const selected = keep && items.slice(0,40).some(x => x.id === entry.id) ? entry.id : items[0].id
             choose(selected)
@@ -51,7 +52,7 @@ Item {
             })
         })
     }
-    Component.onCompleted: reload()
+    Component.onCompleted: reload(false,host.openingId || "")
     Connections {
         target: root.host
         function onRefreshHistory() { root.reload(root.offset > 0 || search.text.length > 0) }

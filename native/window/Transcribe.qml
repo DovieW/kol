@@ -33,7 +33,7 @@ Item {
             if (!detached && fail) fail(err)
         })
     }
-    function list(initial=false) {
+    function list(initial=false, openingId="") {
         const token = ++requestId
         action(initial ? "init" : "list", {offset,search:search.text,sourceId:filter}, data => {
             if (token !== requestId) return
@@ -45,6 +45,7 @@ Item {
                 defaults = data.settings
                 models = data.models
                 mode = "new"
+                if (openingId) show(openingId)
             } else if (!runs.length && offset) { offset = 0; list() }
         })
     }
@@ -80,7 +81,7 @@ Item {
             action(restart ? "restart" : "start",{id,confirmed:true},() => { list(); show(id) })
         },restart)
     }
-    Component.onCompleted: list(true)
+    Component.onCompleted: list(true,host.openingId || "")
     Component.onDestruction: {
         detached = true
         if (host) host.call("workbench.detach")
