@@ -1,10 +1,13 @@
 import type { Provider } from "./types"
 
-export type AuthProvider = Exclude<Provider, "youtube-transcript">
+export type AuthProvider = Exclude<Provider, "youtube-transcript"> | "assemblyai" | "deepgram" | "elevenlabs"
 export const AUTH_PROVIDERS: Array<{ id: AuthProvider, label: string, env: string }> = [
   { id: "openai", label: "OpenAI", env: "OPENAI_API_KEY" },
   { id: "microsoft", label: "Microsoft MAI", env: "AZURE_SPEECH_KEY" },
   { id: "groq", label: "Groq", env: "GROQ_API_KEY" },
+  { id: "assemblyai", label: "AssemblyAI · Meetings", env: "ASSEMBLYAI_API_KEY" },
+  { id: "deepgram", label: "Deepgram · Meetings", env: "DEEPGRAM_API_KEY" },
+  { id: "elevenlabs", label: "ElevenLabs · Meetings", env: "ELEVENLABS_API_KEY" },
   { id: "fireworks", label: "Fireworks", env: "FIREWORKS_API_KEY" },
 ]
 export interface SavedAuth { key?: string, endpoint?: string }
@@ -130,7 +133,7 @@ export class Authentication {
     const endpoint = provider === "microsoft" ? process.env.AZURE_SPEECH_ENDPOINT || saved.endpoint : undefined
     return { savedKey: Boolean(saved.key), savedEndpoint: Boolean(saved.endpoint), key: process.env[env] ? "environment" : saved.key ? "system wallet" : "not configured", ...(provider === "microsoft" ? { endpoint: endpoint ? validateEndpoint(endpoint) : undefined, endpointSource: process.env.AZURE_SPEECH_ENDPOINT ? "environment" : saved.endpoint ? "system wallet" : "not configured" } : {}) }
   }
-  async key(provider: Provider): Promise<string> {
+  async key(provider: Provider | AuthProvider): Promise<string> {
     if (provider === "youtube-transcript") throw new Error("YouTube subtitles do not require an API key.")
     const env = AUTH_PROVIDERS.find((item) => item.id === provider)?.env
     if (!env) throw new Error(`Unsupported provider: ${provider}`)

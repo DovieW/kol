@@ -19,8 +19,11 @@
     "test": "bun test --preload @opentui/solid/preload"
   },
   "dependencies": {
+    "@deepgram/sdk": "5.23.0",
+    "@elevenlabs/elevenlabs-js": "2.84.0",
     "@opentui/core": "0.5.1",
     "@opentui/solid": "0.5.1",
+    "assemblyai": "4.44.1",
     "solid-js": "1.9.12"
   },
   "devDependencies": {
