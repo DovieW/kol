@@ -5,6 +5,7 @@ ColumnLayout {
     id: root
     required property var host
     readonly property var cfg: host.config
+    property var access: ({})
     property var imports: []
     spacing: 16
     function add(row) {
@@ -20,15 +21,17 @@ ColumnLayout {
         Tap {
             text:"Check Desktop Mods"
             onClicked:root.host.call("mods.status",{},data=>{
+                root.access=data
                 Theme.discover(data)
                 const rows=data.providers
                 root.imports=Object.values(rows).filter(r=>r.base && r.configured && r.granted)
                 const ready=["openai","groq"].filter(id=>rows[id]?.configured && rows[id]?.granted)
-                if(ready.length) {
+                if(ready.some(id=>root.cfg[id+"Source"]!=="mods")) {
                     const patch={sourceChosen:true}
                     for(const id of ready) patch[id+"Source"]="mods"
                     root.host.ask("Use shared keys","Use Desktop Mods for "+ready.map(id=>Theme.provider(id)).join(" and ")+" in Dictation and Cleanup?",()=>root.host.save(patch))
-                } else root.host.flash("Connected. Only granted providers with saved keys can be used.")
+                } else if(ready.length) root.host.flash("Desktop Mods access refreshed.")
+                else root.host.flash("Connected. Only granted providers with saved keys can be used.")
             })
         }
         Repeater {
@@ -71,8 +74,9 @@ ColumnLayout {
                 host:root.host
                 provider:row.key
                 external:(row.modelData.source || root.cfg[row.sourceKey])==="mods"
-                task:row.modelData.text || (root.cfg.cleanupProvider===row.key && root.cfg.provider!==row.key) ? "text":"transcribe"
-                selectedModel:row.modelData.text || (task==="text"?root.cfg.cleanupModel:root.cfg.model)
+                overview:root
+                task:row.modelData.text ? "text":"transcribe"
+                selectedModel:row.modelData.text || (root.cfg.provider===row.key ? root.cfg.model : "")
                 canAdopt:!row.modelData.base
             }
             Tap {

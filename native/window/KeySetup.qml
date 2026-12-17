@@ -12,12 +12,25 @@ ColumnLayout {
     signal fileDefault(string providerId, string modelId)
     property bool canAdopt: true
     signal adopted()
-    readonly property var suggestion: external && state.defaults && (fileWorkbench || !state.defaults[task]?.provider?.startsWith("custom-")) ? state.defaults[task] || null : null
-    readonly property var permission: external && state.providers ? state.providers[provider] || null : null
-    readonly property string modsHelp: !permission ? fileWorkbench ? "Grant transcribe in Desktop Mods → AI Providers for file requests." : "Grant this build in Desktop Mods → AI Providers. No local key or fallback is used."
+    property var overview: null
+    readonly property var access: overview ? overview.access : state
+    readonly property var permission: external ? access.providers?.[provider] || null : null
+    readonly property var suggestion: {
+        const pick = access.defaults?.[task]
+        if (!external || !pick || (overview && pick.provider !== provider)) return null
+        if (!fileWorkbench && pick.provider.startsWith("custom-")) return null
+        const account = access.providers?.[pick.provider]
+        return account?.granted && account.configured && account.models?.[task]?.includes(pick.model) ? pick : null
+    }
+    readonly property string modsHelp: overview && !access.providers ? "Check access to see available models."
+        : !permission ? fileWorkbench ? "Grant transcribe in Desktop Mods → AI Providers for file requests." : "Grant this build in Desktop Mods → AI Providers. No local key or fallback is used."
         : !permission.granted ? "Grant " + (fileWorkbench ? "transcribe" : "Kol") + " access to " + Theme.provider(provider) + " in Desktop Mods → AI Providers."
         : !permission.configured ? "Save your " + Theme.provider(provider) + " key in Desktop Mods."
-        : !permission.models[task]?.includes(selectedModel) ? "This model is not available through Desktop Mods."
+        : overview && host.config.cleanup && host.config.cleanupProvider === provider && !permission.models?.text?.includes(host.config.cleanupModel)
+            ? "The selected cleanup model is not available through Desktop Mods."
+        : overview && !selectedModel && permission.models?.transcribe?.length ? "Access granted. Available for dictation."
+        : overview && !selectedModel && permission.models?.text?.length ? "Cleanup access only. Grant dictation access in Desktop Mods."
+        : !permission.models?.[task]?.includes(selectedModel) ? "This model is not available through Desktop Mods."
         : "Access granted. Key saved in Desktop Mods."
     property bool waiting: false
     property string feedback: ""
@@ -46,7 +59,10 @@ ColumnLayout {
         waiting = true
         const ready = info => {
             waiting = false
-            if (pick === provider && external) { state = info; if(!fileWorkbench) Theme.discover(info) }
+            if (pick !== provider || !external) return
+            if (overview) overview.access = info
+            else state = info
+            if (!fileWorkbench) Theme.discover(info)
         }
         const fail = () => waiting = false
         if (fileWorkbench) fileWorkbench.action("providers", {}, ready, fail)
@@ -115,7 +131,7 @@ ColumnLayout {
         help: root.suggestion ? Theme.provider(root.suggestion.provider) + " · " + root.suggestion.model : ""
         Tap {
             text: "Use default"; compact: true
-            enabled: !!root.suggestion && root.state.providers[root.suggestion.provider].granted && root.state.providers[root.suggestion.provider].configured
+            enabled: !!root.suggestion
             onClicked: {
                 const s = root.suggestion
                 if (root.fileWorkbench) { root.fileDefault(s.provider,s.model); return }
