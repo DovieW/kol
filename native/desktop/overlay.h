@@ -40,7 +40,7 @@ class Overlay final : public QRasterWindow {
     bool hoverControls_ = true, inside_ = false;
     bool statusWords_ = false;
     bool previewEnabled_ = false;
-    bool colorful_ = false;
+    QString recordingColor_, loadingColor_;
     float envelope_ = 0;
     qint64 lastFrame_ = 0;
     bool reduced_ = false;
@@ -51,6 +51,6 @@ class Overlay final : public QRasterWindow {
     QElapsedTimer clock_;
     int hover_ = 0, pressed_ = 0;
 };
-void drawIndicator(QPainter&, const QString&, QRectF, qint64, const Levels*, bool colorful);
+void drawIndicator(QPainter&, const QString&, QRectF, qint64, const Levels*, const QString& palette);
 QIcon appIcon();
 } // namespace kol

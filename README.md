@@ -109,7 +109,9 @@ and stores its own selections. Legacy v1 imported endpoints are cleanup-only.
 Recording defaults to Waveform and loading defaults to Sine wave.
 The pill shows the visual alone until you hover to finish or cancel. You can
 enable recording time or disable hover controls in Appearance.
-Turn on **Colorful indicators** to add color to both. **Show status words**
+Choose **App accent** to set a shared color for Kol and both visuals.
+Each visual can also use its own solid color or gradient. Click a swatch to edit
+it or select **App accent** to follow the theme again. **Show status words**
 adds labels like “Pasting…” while **Show dictated words** displays up to two lines
 of your speech. Both start off. Reduce motion keeps the indicators still.
 

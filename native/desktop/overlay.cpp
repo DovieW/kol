@@ -19,14 +19,14 @@
 namespace kol {
 namespace {
 constexpr int baseWidth = 242, baseHeight = 62;
-const QColor ink("#f8f8fc"), accent("#58a6ff");
+const QColor ink("#f8f8fc");
 constexpr QRectF pill(6, 5, 230, 50);
 constexpr QRectF finishRect(15, 12, 102, 36);
 QRectF cancelRect(bool recording) {
     return {recording ? 125. : 70., 12, 102, 36};
 }
 } // namespace
-void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, const Levels* audio, bool colorful) {
+void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, const Levels* audio, const QString& palette) {
     constexpr auto tau = 6.283185307179586;
     const auto phase = tau * (ms % 3000) / 3000.;
     const auto center = box.center().y();
@@ -38,11 +38,14 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
     };
     p.save();
     p.setPen(Qt::NoPen);
-    QLinearGradient colors(box.topLeft(), box.topRight());
-    colors.setColorAt(0, QColor("#77d9eb"));
-    colors.setColorAt(.52, accent);
-    colors.setColorAt(1, QColor("#aa9aff"));
-    const QBrush brush = colorful ? QBrush(colors) : QBrush(QColor("#d8dce3"));
+    const auto stops = palette.split(',');
+    QBrush brush{QColor(stops.first())};
+    if (stops.size() > 1) {
+        QLinearGradient colors(box.topLeft(), box.topRight());
+        for (int i = 0; i < stops.size(); ++i)
+            colors.setColorAt(double(i) / (stops.size() - 1), QColor(stops[i]));
+        brush = QBrush(colors);
+    }
     p.setBrush(brush);
     if (style == "sine" || style == "line") {
         const double amplitude = audio ? 2 + 9 * peak(.5) : 7;
@@ -81,8 +84,7 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
             const auto x = xAt(t);
             if (style == "level") {
                 const bool lit = audio ? t < level : value > .38;
-                p.setBrush(!lit ? QColor("#333d47") : !colorful ? QColor("#d8dce3")
-                                          : t > .85 ? QColor("#ffba64") : QColor("#56dabb"));
+                p.setBrush(lit ? brush : QBrush(QColor("#333d47")));
                 p.drawRoundedRect(QRectF(x, center - 7, pitch - 1.6, 14), 1.8, 1.8);
             } else if (style == "studio") {
                 for (int j = 0; j < 6; ++j) {
@@ -141,7 +143,11 @@ void Overlay::configure(const QJsonObject& preferences) {
     placement_ = preferences["overlay"].toString("bottom");
     style_ = preferences["style"].toString("wave");
     loadingStyle_ = preferences["loadingStyle"].toString("sine");
-    colorful_ = preferences["colorfulIndicators"].toBool();
+    const auto accent = preferences["accentColor"].toString("#58a6ff");
+    recordingColor_ = preferences["recordingColor"].toString();
+    loadingColor_ = preferences["loadingColor"].toString();
+    if (recordingColor_.isEmpty()) recordingColor_ = accent;
+    if (loadingColor_.isEmpty()) loadingColor_ = accent;
     timer_ = preferences["timer"].toBool();
     hoverControls_ = preferences["hoverControls"].toBool(true);
     setFlag(Qt::WindowTransparentForInput, !hoverControls_);
@@ -403,13 +409,13 @@ void Overlay::paint(QPainter& p) const {
                 Levels meter;
                 if (!reduced_)
                     meter = style_ == "sine" ? Levels{{envelope_}, 0} : sample_;
-                drawIndicator(p, style_, box, elapsed, &meter, colorful_);
+                drawIndicator(p, style_, box, elapsed, &meter, recordingColor_);
             }
         }
     } else {
         const auto box = statusWords_ ? QRectF(30, 18, 54, 25)
                                      : QRectF(39, 18, 164, 25);
-        drawIndicator(p, loadingStyle_, box, elapsed, nullptr, colorful_);
+        drawIndicator(p, loadingStyle_, box, elapsed, nullptr, loadingColor_);
         p.setPen(ink);
         const auto message = status_ == Dictation::State::Cleaning     ? "Cleaning up…"
                              : status_ == Dictation::State::Inserting  ? "Pasting…"

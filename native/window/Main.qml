@@ -55,6 +55,7 @@ ApplicationWindow {
         if (active && input.backend === "macOS")
             call("paste.status",{},state => input = state)
     }
+    Binding { target: Theme; property: "baseAccent"; value: app.config.accentColor || "#58a6ff" }
     Binding { target: Theme; property: "dark"; value: app.config.theme === "dark" || (app.config.theme !== "light" && app.bridge.systemDark) }
     function flash(message) {
         hint = message

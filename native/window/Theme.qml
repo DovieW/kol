@@ -10,9 +10,23 @@ QtObject {
     readonly property color muted: dark ? "#8b949e" : "#656477"
     readonly property color line: dark ? "#30363d" : "#e3e2eb"
     readonly property color hover: dark ? "#21262d" : "#f0f0f6"
-    readonly property color shade: dark ? "#162d46" : "#ddf4ff"
-    readonly property color accent: dark ? "#58a6ff" : "#0969da"
-    readonly property color solid: dark ? "#1f6feb" : "#0969da"
+    property color baseAccent: "#58a6ff"
+    function mix(c, target, amount) {
+        return Qt.rgba(c.r*(1-amount)+target*amount, c.g*(1-amount)+target*amount, c.b*(1-amount)+target*amount, 1)
+    }
+    function readable(c, onDark) {
+        function linear(x) { return x <= .04045 ? x/12.92 : Math.pow((x+.055)/1.055, 2.4) }
+        for (let i=0; i<24; ++i) {
+            const lum = .2126*linear(c.r) + .7152*linear(c.g) + .0722*linear(c.b)
+            if (onDark ? lum >= .36 : lum <= .15) break
+            c = mix(c, onDark ? 1 : 0, .06)
+        }
+        return c
+    }
+    readonly property bool blue: baseAccent.toString() === "#58a6ff"
+    readonly property color accent: blue ? (dark ? "#58a6ff" : "#0969da") : readable(baseAccent, dark)
+    readonly property color solid: blue ? (dark ? "#1f6feb" : "#0969da") : readable(baseAccent, false)
+    readonly property color shade: blue ? (dark ? "#162d46" : "#ddf4ff") : Qt.tint(paper, Qt.rgba(accent.r,accent.g,accent.b,.12))
     readonly property color red: dark ? "#ff7b72" : "#af354c"
     readonly property color green: dark ? "#3fb950" : "#18735b"
     readonly property color warn: dark ? "#ffc789" : "#90521c"

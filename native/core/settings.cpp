@@ -124,7 +124,9 @@ QJsonObject defaults() {
             {"preview", false},
             {"statusWords", false},
             {"loadingStyle", "sine"},
-            {"colorfulIndicators", false},
+            {"accentColor", "#58a6ff"},
+            {"recordingColor", ""},
+            {"loadingColor", ""},
             {"pasteAsked", false}, {"style","wave"}, {"timer",false}, {"hoverControls", true}, {"meter",true},
             {"customProviders", QJsonArray{}},
             {"autoCatalog", false},
@@ -284,6 +286,17 @@ QString validate(const QJsonObject& p) {
     };
     if (!between("audioDays", 0, 36500) || !between("textDays", 0, 36500))
         return "Choose a retention period between 0 and 36500 days.";
+    static const QRegularExpression color(R"(\A#[0-9a-fA-F]{6}\z)");
+    if (!color.match(p["accentColor"].toString()).hasMatch())
+        return "Choose a valid accent color.";
+    for (const auto* key : {"recordingColor", "loadingColor"}) {
+        const auto value = p[key].toString();
+        if (value.isEmpty()) continue;
+        const auto stops = value.split(',');
+        if (stops.size() > 3) return "Too many gradient colors.";
+        for (const auto& stop : stops)
+            if (!color.match(stop).hasMatch()) return "Choose a valid indicator color.";
+    }
     const QStringList styles{"wave","dots","level","studio","line","sine"};
     if (!choice("style", styles) || !choice("loadingStyle", styles) || !choice("theme", {"system", "dark", "light"}) || !choice("overlay", {"top", "bottom", "off"}) ||
         !between("scale", 75, 200))
@@ -384,6 +397,10 @@ QString Settings::load() {
     const auto saved = json.object();
     for (auto it = saved.begin(); it != saved.end(); ++it)
         next.insert(it.key(), it.value());
+    if (next.take("colorfulIndicators").toBool()) {
+        for (const auto* key : {"recordingColor", "loadingColor"})
+            if (!saved.contains(key)) next[key] = "#77d9eb,#58a6ff,#aa9aff";
+    }
     const bool managedOpenAI = next.value("openaiSource") == "mods";
     auto migrate = [managedOpenAI](QJsonObject obj) {
         if (!managedOpenAI && modsKind(obj.value("provider").toString()).isEmpty() &&

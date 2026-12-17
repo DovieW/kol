@@ -80,6 +80,23 @@ class OverlayTest final : public QObject {
         pill.preview("draft");
         QCOMPARE(pill.size(), QSize(242, 62));
     }
+    void accentSettings() {
+        QTemporaryDir root;
+        QFile file(root.filePath("settings.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(R"({"colorfulIndicators":true})");
+        file.close();
+        Settings prefs(root.path());
+        QCOMPARE(prefs.load(), QString{});
+        QCOMPARE(prefs.values()["recordingColor"].toString(), QString("#77d9eb,#58a6ff,#aa9aff"));
+        QCOMPARE(prefs.update({{"accentColor", "#129864"}, {"recordingColor", ""},
+                               {"loadingColor", "#ffffff,#aa00ff"}}), QString{});
+        QVERIFY(!prefs.update({{"accentColor", "invalid"}}).isEmpty());
+        QVERIFY(!prefs.update({{"loadingColor", "#abcdef,"}}).isEmpty());
+        Settings saved(root.path());
+        QCOMPARE(saved.load(), QString{});
+        QCOMPARE(saved.values(), prefs.values());
+    }
     void indicators() {
         auto prefs = defaults();
         QCOMPARE(prefs["loadingStyle"].toString(), QString("sine"));
@@ -91,7 +108,7 @@ class OverlayTest final : public QObject {
                 QImage image(144, 32, QImage::Format_ARGB32_Premultiplied);
                 image.fill(Qt::transparent);
                 QPainter painter(&image);
-                drawIndicator(painter, style, {2, 2, 140, 28}, time, nullptr, colorful);
+                drawIndicator(painter, style, {2, 2, 140, 28}, time, nullptr, colorful ? "#77d9eb,#58a6ff,#aa9aff" : "#58a6ff");
                 painter.end();
                 return image;
             };
