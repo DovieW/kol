@@ -21,6 +21,7 @@ Item {
         else action()
     }
     function choose(id) {
+        if (id !== retryId) retryId = ""
         const token = ++detailId
         host.call("history.get", {id}, data => {
             if (token !== detailId || editing) return
@@ -41,21 +42,33 @@ Item {
             choose(selected)
         })
     }
+    property bool requesting: false
+    property string retryId: ""
+    function openRecording(id) {
+        editing = false
+        offset = 0
+        search.clear()
+        debounce.stop()
+        reload(false, id)
+    }
     function retry(newVersion) {
+        if (requesting || host.status.busy) return
+        requesting = true
         const id = entry.id
-        const detail = newVersion ? "Send the audio to " + Theme.provider(host.config.provider) + " with current settings. The original stays in History." : "Resume with the original model and language. Completed parts are reused, but an unconfirmed upload might be billed again."
-        host.ask(newVersion ? "Transcribe again" : "Retry", detail + " Provider charges may apply.", () => {
-            host.call(newVersion ? "history.retranscribe" : "history.retry", {id}, () => {
-                offset = 0
-                search.clear()
-                reload()
-            })
-        })
+        const params = {id, provider:host.config.provider, model:host.config.model}
+        host.call(newVersion ? "history.retranscribe" : "history.retryCurrent", params, result => {
+            requesting = false
+            retryId = typeof result === "string" ? result : ""
+            openRecording(retryId)
+        }, () => requesting = false)
     }
     Component.onCompleted: reload(false,host.openingId || "")
     Connections {
         target: root.host
-        function onRefreshHistory() { root.reload(root.offset > 0 || search.text.length > 0) }
+        function onRefreshHistory() {
+            root.reload(root.offset > 0 || search.text.length > 0, root.retryId)
+            if (!root.host.status.busy) root.retryId = ""
+        }
     }
     Timer { id: debounce; interval: 140; onTriggered: { root.offset = 0; root.reload() } }
     RowLayout {
@@ -196,9 +209,9 @@ Item {
                 }
                 Info {
                     Layout.fillWidth: true
-                    visible: root.needsRetry || !!root.entry.error
+                    visible: root.needsRetry || !!root.entry.error || !!root.retryId
                     color: root.needsRetry ? Theme.red : Theme.warn
-                    text: root.entry.error || "This recording was interrupted."
+                    text: root.retryId ? "Transcribing with " + Theme.provider(root.host.config.provider) + "…" : root.entry.error || "This recording was interrupted."
                 }
                 Rectangle {
                     Layout.fillWidth: true; Layout.fillHeight: true
@@ -257,14 +270,18 @@ Item {
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    enabled: !root.editing && !root.host.status.busy
+                    enabled: !root.editing && !root.host.status.busy && !root.requesting
                     Tap {
-                        visible: root.needsRetry && !!root.entry.audio && !!root.entry.keepText
-                        text: "Retry"; glyph: "retry"; kind: "primary"; onClicked: root.retry(false)
+                        visible: root.needsRetry && !!root.entry.audio
+                        text: "Retry with " + Theme.provider(root.host.config.provider)
+                        tip: "Use " + root.host.config.model + " with current settings. Provider charges may apply."
+                        glyph: "retry"; kind: "primary"; onClicked: root.retry(false)
                     }
                     Tap {
-                        visible: !!root.entry.audio
-                        text: "Transcribe again"; kind: "normal"; onClicked: root.retry(true)
+                        visible: !!root.entry.audio && !root.needsRetry
+                        text: "Transcribe again with " + Theme.provider(root.host.config.provider)
+                        tip: "Use " + Theme.provider(root.host.config.provider) + " · " + root.host.config.model + " and keep the original."
+                        kind: "normal"; onClicked: root.retry(true)
                     }
                     Item { Layout.fillWidth: true }
                     Tap {

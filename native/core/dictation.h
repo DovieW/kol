@@ -32,6 +32,7 @@ class Dictation final : public QObject {
     QString stop(bool send = false);
     QString cancel();
     QString retry(const QString& id);
+    QString retryCurrent(const QString& id, const QJsonObject& preferences);
     QString retranscribe(const QString& id, const QJsonObject& preferences);
   public slots:
     void received(quint64 token, const kol::Levels& levels);

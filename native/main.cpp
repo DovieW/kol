@@ -22,7 +22,7 @@ constexpr auto help = R"(Kol — dictation and transcription
   kol desktop [--tray]             Open the native app or start in the tray
   kol dictate                      Start or stop a toggled dictation
   kol recording start|stop|send|cancel|status|test
-  kol history [list [SEARCH]|show ID|retry ID]
+  kol history [list [SEARCH]|show ID|retry ID [--current]]
   kol import [DIR] --settings|--shortcuts|--words|--history|--audio
                                  Preview any combination. Add --apply to copy.
   kol diagnostics                  Export content-free events to stdout
@@ -148,7 +148,7 @@ QJsonObject dispatch(const QString& root, const QString& command, const QJsonObj
         row.remove("request");
         return ok(row);
     }
-    if (command != "show" && command != "history.retry" && action != "start" && action != "test" && action != "toggle")
+    if (command != "show" && command != "history.retry" && command != "history.retryCurrent" && action != "start" && action != "test" && action != "toggle")
         return result;
     QProcess child;
     child.setProgram(desktopProgram());
@@ -258,6 +258,8 @@ int terminal(QStringList args) {
     if (command == "history") {
         if (args.isEmpty() || (sub == "list" && args.size() <= 2))
             return report(dispatch(root, "history.page", {{"search", args.value(1)}}), json);
+        if (args.size() == 3 && sub == "retry" && validId(args[1]) && args[2] == "--current")
+            return report(dispatch(root, "history.retryCurrent", {{"id", args[1]}}), json);
         if (args.size() == 2 && (sub == "show" || sub == "retry") && validId(args[1]))
             return report(
                 dispatch(root, sub == "show" ? "history.get" : "history.retry", {{"id", args[1]}}), json);

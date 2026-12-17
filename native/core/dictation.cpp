@@ -161,6 +161,18 @@ void Dictation::captured(quint64 token, qint64 bytes, const QString& error) {
     }
     upload();
 }
+QString Dictation::retryCurrent(const QString& id, const QJsonObject& preferences) {
+    if (busy())
+        return active;
+    const auto row = history_.get(id);
+    if (row["status"] != "failed" && row["status"] != "interrupted")
+        return "Only interrupted or failed recordings can be retried.";
+    // Never mix checkpoints from different accounts, models or languages.
+    const auto previous = row["request"].toObject();
+    if (previous == requestSnapshot(preferences) && previous["keepText"].toBool())
+        return retry(id);
+    return retranscribe(id, preferences);
+}
 QString Dictation::retry(const QString& id) {
     if (busy())
         return active;

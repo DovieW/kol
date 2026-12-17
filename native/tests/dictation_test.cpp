@@ -168,6 +168,30 @@ class DictationTest final : public QObject {
         QVERIFY(f.api.sent.isEmpty());
         QVERIFY(!f.d.busy());
     }
+    void retryAfterSwitch() {
+        Fixture f;
+        QVERIFY(f.history.open());
+        auto prefs = defaults();
+        prefs["provider"] = "groq";
+        prefs["model"] = "whisper-large-v3-turbo";
+        QVERIFY(f.d.start(prefs).isEmpty());
+        const auto id = f.d.id();
+        QVERIFY(f.d.stop().isEmpty());
+        f.audio();
+        f.api.done({}, "Rate limit");
+        QVERIFY(f.d.retryCurrent(id, prefs).isEmpty());
+        QCOMPARE(f.d.id(), id);
+        f.api.done({}, "Rate limit");
+        QVERIFY(f.d.retryCurrent(id, defaults()).isEmpty());
+        QVERIFY(f.d.id() != id);
+        QTRY_COMPARE(f.api.sent.size(), 3);
+        QCOMPARE(f.api.sent.last().request["provider"].toString(), "openai");
+        QCOMPARE(f.api.sent.last().request["model"].toString(), "gpt-transcribe");
+        f.api.done("recovered");
+        QCOMPARE(f.history.lastText(), "recovered");
+        QVERIFY(f.history.get(id)["hasAudio"].toBool());
+        QVERIFY(f.insert.isEmpty());
+    }
     void checkpointAndVersions() {
         Fixture f;
         QVERIFY(f.history.open());

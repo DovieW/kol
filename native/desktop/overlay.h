@@ -16,10 +16,12 @@ class Overlay final : public QRasterWindow {
     Overlay();
     void configure(const QJsonObject& preferences);
     void state(Dictation::State status);
+    bool problem(const QString& message, const QString& id, bool saved);
     void preview(const QString& text);
     void levels(const Levels& sample);
     void paint(QPainter& painter) const;
   signals:
+    void review(QString id);
     void stop();
     void cancel();
 
@@ -52,6 +54,9 @@ class Overlay final : public QRasterWindow {
     QString placement_ = "bottom";
     qreal scale_ = 1;
     Levels sample_, waveform_;
+    QTimer problemTimeout_;
+    QString problem_, reviewId_;
+    bool saved_ = false;
     QTimer tick_;
     QElapsedTimer clock_;
     int hover_ = 0, pressed_ = 0;

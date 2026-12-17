@@ -208,6 +208,8 @@ Overlay::Overlay() {
     setFormat(format);
     setTitle("Kol dictation");
     resize(baseWidth, baseHeight);
+    problemTimeout_.setSingleShot(true);
+    connect(&problemTimeout_, &QTimer::timeout, this, [this] { state(Dictation::State::Idle); });
     tick_.setTimerType(Qt::PreciseTimer);
     connect(&tick_, &QTimer::timeout, this, [this] { update(); });
     connect(this, &QWindow::screenChanged, this, [this] {
@@ -216,6 +218,8 @@ Overlay::Overlay() {
     });
 }
 void Overlay::configure(const QJsonObject& preferences) {
+    if (!problem_.isEmpty())
+        state(Dictation::State::Idle);
     scale_ = preferences["scale"].toDouble(100) / 100.;
     placement_ = preferences["overlay"].toString("bottom");
     style_ = preferences["style"].toString("wave");
@@ -305,7 +309,35 @@ void Overlay::preview(const QString& value) {
     }
     update();
 }
+bool Overlay::problem(const QString& message, const QString& id, bool saved) {
+    if (placement_ == "off" || message.isEmpty())
+        return false;
+    tick_.stop();
+    status_ = Dictation::State::Idle;
+    text_.clear();
+    pressed_ = hover_ = 0;
+    inside_ = false;
+    problem_ = message.simplified();
+    reviewId_ = id;
+    saved_ = saved;
+    resize(qRound(420 * scale_), qRound(72 * scale_));
+    position();
+    show();
+    update();
+    problemTimeout_.start(7000);
+    return true;
+}
 void Overlay::state(Dictation::State next) {
+    if (!problem_.isEmpty()) {
+        problemTimeout_.stop();
+        problem_.clear();
+        reviewId_.clear();
+        pressed_ = hover_ = 0;
+        inside_ = false;
+        unsetCursor();
+        resize(qRound(baseWidth * scale_), qRound(baseHeight * scale_));
+        if (isVisible()) position();
+    }
     const auto old = status_;
     status_ = next;
     if (old != next) {
@@ -341,6 +373,8 @@ void Overlay::state(Dictation::State next) {
     update();
 }
 int Overlay::button(QPointF point) const {
+    if (!problem_.isEmpty())
+        return hoverControls_ && !reviewId_.isEmpty() && QRectF(0, 0, width(), height()).contains(point) ? 3 : 0;
     point /= scale_;
     if (!text_.isEmpty())
         point -= QPointF(94, placement_ == "top" ? 0 : 58);
@@ -359,7 +393,11 @@ void Overlay::mousePressEvent(QMouseEvent* event) {
 void Overlay::mouseReleaseEvent(QMouseEvent* event) {
     const auto clicked = std::exchange(pressed_, 0);
     if (clicked && event->button() == Qt::LeftButton && clicked == button(event->position())) {
-        if (clicked == 1)
+        if (clicked == 3) {
+            const auto id = reviewId_;
+            state(Dictation::State::Idle);
+            emit review(id);
+        } else if (clicked == 1)
             emit stop();
         else
             emit cancel();
@@ -413,6 +451,26 @@ void Overlay::paint(QPainter& p) const {
     p.setCompositionMode(QPainter::CompositionMode_SourceOver);
     p.setRenderHint(QPainter::Antialiasing);
     p.scale(scale_, scale_);
+    if (!problem_.isEmpty()) {
+        p.setPen(QColor("#bb5359"));
+        p.setBrush(QColor(29, 24, 30, 250));
+        p.drawRoundedRect(QRectF(4, 4, 412, 64), 16, 16);
+        auto font = QGuiApplication::font();
+        font.setPixelSize(14);
+        font.setWeight(QFont::DemiBold);
+        p.setFont(font);
+        p.setPen(QColor("#ff9898"));
+        p.drawText(QRectF(14, 10, 392, 24), Qt::AlignCenter,
+                   p.fontMetrics().elidedText(problem_, Qt::ElideRight, 390));
+        font.setWeight(QFont::Normal);
+        font.setPixelSize(13);
+        p.setFont(font);
+        p.setPen(ink);
+        QString detail = hoverControls_ && !reviewId_.isEmpty() ? "Click to open dictation" : "Check Kol for details";
+        if (saved_) detail.prepend("Audio saved · ");
+        p.drawText(QRectF(14, 35, 392, 24), Qt::AlignCenter, detail);
+        return;
+    }
     if (!text_.isEmpty()) {
         p.save();
         const int y = placement_ == "top" ? 61 : 4;

@@ -72,7 +72,8 @@ kol dictate                   # toggle
 kol recording status --json   # also: start, stop, send, cancel, test
 kol history list
 kol history show ID           # prints private content
-kol history retry ID          # explicit retry, can incur charges
+kol history retry ID          # resume with original settings
+kol history retry ID --current # use current dictation settings
 kol diagnostics               # bounded, content-free events
 kol schema                    # versioned native operations and dictation models
 kol workbench --help          # file engine options
@@ -88,7 +89,11 @@ export or delete a dictation. Text and audio are retained locally by default
 with no time limit. Set each independently in Settings. Disabling retention
 limits recovery. New recordings use the selected input and settings at start;
 recovery never submits interrupted recordings automatically. A provider may
-already have processed an interrupted request. Check before paying to retry.
+already have processed an interrupted request. **Retry with** runs immediately
+using current settings. Matching settings reuse completed chunks. Changing
+providers or models starts a new version and keeps the original. Both Retry
+and Transcribe again can incur charges. The error pill opens the recording
+without resending it.
 
 Use spelling hints for names and terminology across compatible models or only
 the current model. These are hints, not guaranteed replacements. When cleanup is on, matching terms are also sent with the rewrite

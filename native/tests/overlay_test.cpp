@@ -7,6 +7,32 @@ using namespace kol;
 class OverlayTest final : public QObject {
     Q_OBJECT
   private slots:
+    void failureNotice() {
+        Overlay pill;
+        auto prefs = defaults();
+        pill.configure(prefs);
+        QSignalSpy review(&pill, &Overlay::review);
+        pill.state(Dictation::State::Transcribing);
+        QVERIFY(pill.problem("Groq rate or quota limit reached", "failed-id", true));
+        QVERIFY(pill.isVisible());
+        QImage frame(pill.size(), QImage::Format_ARGB32_Premultiplied);
+        QPainter painter(&frame);
+        pill.paint(painter);
+        painter.end();
+        QVERIFY(frame.pixelColor(210, 35).alpha() > 240);
+        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(210, 35));
+        QCOMPARE(review.size(), 1);
+        QCOMPARE(review.first().first().toString(), "failed-id");
+        QVERIFY(!pill.isVisible());
+        QVERIFY(pill.problem("Error", "second", false));
+        pill.state(Dictation::State::Starting);
+        QCOMPARE(pill.size(), QSize(242, 62));
+        pill.state(Dictation::State::Idle);
+        prefs["overlay"] = "off";
+        pill.configure(prefs);
+        QVERIFY(!pill.problem("Error", "test", false));
+        QVERIFY(!pill.isVisible());
+    }
     void controls() {
         Overlay pill;
         QVERIFY(pill.flags() & Qt::WindowDoesNotAcceptFocus);

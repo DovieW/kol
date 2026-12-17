@@ -234,10 +234,15 @@ void Desktop::wire() {
             dictation_.inserted(tag, message);
     });
     connect(&dictation_, &Dictation::changed, this, [this](State state) {
+        if (state == State::Starting || state == State::Transcribing || state == State::Copying) {
+            if (!notice_.isEmpty()) {
+                notice_.clear();
+                server_.notify("notice", QString{});
+            }
+        }
         switch (state) {
         case State::Starting:
             clock_.start();
-            notice_.clear();
             events_.append(Code::CaptureStart);
             return;
         case State::Recording:
@@ -262,17 +267,37 @@ void Desktop::wire() {
             break;
         }
         keys_.recording(dictation_.capturing());
-        overlay_.state(state);
+        // ended decides whether to dismiss the pill or keep the failure visible.
+        if (state != State::Idle)
+            overlay_.state(state);
         publish();
     });
-    connect(&dictation_, &Dictation::ended, this, [this](const QString&, const QString& message, bool cancelled) {
+    connect(&dictation_, &Dictation::ended, this, [this](const QString& id, const QString& message, bool cancelled) {
         if (!cancelled || !message.isEmpty())
             events_.append(message.isEmpty() ? Code::Completed : Code::Problem);
         history_.prune(settings_.values(), QDateTime::currentMSecsSinceEpoch());
-        if (!message.isEmpty())
+        bool displayed = false;
+        if (!cancelled && !message.isEmpty() && !message.startsWith("Microphone test complete.")) {
+            const auto row = history_.get(id);
+            auto summary = message;
+            if (summary.startsWith("Provider rate or quota limit reached")) {
+                const auto provider = row["provider"].toString();
+                const auto name = provider == "groq" ? "Groq" : provider == "openai" ? "OpenAI" : "Provider";
+                summary = QString("%1 rate or quota limit reached").arg(name);
+            }
+            displayed = overlay_.problem(summary, row.isEmpty() ? QString{} : id, row["hasAudio"].toBool());
+        }
+        if (!displayed)
+            overlay_.state(State::Idle);
+        if (displayed) {
+            notice_ = message;
+            server_.notify("notice", message);
+        } else if (!message.isEmpty()) {
             notify(message);
+        }
         server_.notify("history");
     });
+    connect(&overlay_, &Overlay::review, this, [this](const QString& id) { show("history:" + id); });
     connect(&overlay_, &Overlay::stop, this, [this] { dictation_.stop(); });
     connect(&overlay_, &Overlay::cancel, this, [this] { dictation_.cancel(); });
     connect(&keys_, &Shortcuts::pressed, this, [this](const QString& id) {
@@ -550,6 +575,16 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         reply(problem("Wait for the local import to finish."));
         return;
     }
+    if (cmd == "history.retryCurrent") {
+        const auto prefs = settings_.values();
+        if (window && (args["provider"] != prefs["provider"] || args["model"] != prefs["model"])) {
+            reply(problem("Dictation settings changed. Check the selected provider and try again."));
+            return;
+        }
+        const auto error = dictation_.retryCurrent(key, prefs);
+        reply(error.isEmpty() ? ok(dictation_.id()) : problem(error));
+        return;
+    }
     if (cmd == "history.retry") {
         reply(checked(dictation_.retry(key)));
         return;
@@ -734,7 +769,13 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         return;
     }
     if (cmd == "history.retranscribe") {
-        reply(checked(dictation_.retranscribe(key, settings_.values())));
+        const auto prefs = settings_.values();
+        if (args["provider"] != prefs["provider"] || args["model"] != prefs["model"]) {
+            reply(problem("Dictation settings changed. Check the selected provider and try again."));
+            return;
+        }
+        const auto error = dictation_.retranscribe(key, prefs);
+        reply(error.isEmpty() ? ok(dictation_.id()) : problem(error));
         return;
     }
     if (cmd == "history.delete" || cmd == "history.edit") {

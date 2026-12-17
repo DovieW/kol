@@ -104,11 +104,17 @@ ApplicationWindow {
     }
     property string openingId: ""
     function switchTo(page, recordId="") {
-        if (page === view || !page) return
+        if (page?.startsWith("history:")) {
+            recordId = page.substring(8)
+            page = "history"
+        }
+        if (!page || (page === view && !recordId)) return
         const leaving = currentPage
         function go() {
             if (app.view === "history" || app.view === "transcribe" || app.view === "library") app.previous = app.view
-            if (page.startsWith("library:")) {
+            if (page === "history" && app.view === page) {
+                app.currentPage.openRecording(recordId)
+            } else if (page.startsWith("library:")) {
                 app.view = "library"
                 app.currentPage?.load(page.substring(8))
             } else {
