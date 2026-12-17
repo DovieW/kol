@@ -73,6 +73,7 @@ QString Desktop::start(bool trayOnly) {
     overlay_.configure(prefs);
     if (prefs["onboarded"].toBool()) {
         keys_.update(prefs);
+        input_.mode(prefs["paste"].toBool() ? prefs["plasmaPaste"].toString() : "standard");
         input_.enable(prefs["paste"].toBool());
     }
     if (!prefs["onboarded"].toBool() && !prefs["sourceChosen"].toBool()) {
@@ -90,6 +91,7 @@ QString Desktop::start(bool trayOnly) {
         });
     }
     if (!trayOnly || prefs["onboarded"].toBool()) {
+        input_.mode(prefs["paste"].toBool() ? prefs["plasmaPaste"].toString() : "standard");
         input_.enable(prefs["paste"].toBool());
         const auto input=input_.status();
         if(input["backend"]=="Wayland" && prefs["paste"].toBool() &&
@@ -185,6 +187,22 @@ void Desktop::wire() {
                 publish();
             });
     connect(&dictation_, &Dictation::endCapture, &audio_, &Capture::stop);
+    // Simple mode chooses the destination at Stop. Provider and cleanup
+    // settings still belong to the recording that started earlier.
+    connect(&dictation_, &Dictation::endCapture, this, [this] {
+        if (input_.pasteMode != "simple" || dictation_.state() != Dictation::State::Stopping ||
+            dictation_.mode() == Dictation::Mode::Test)
+            return;
+        input_.mark();
+        lastApp_ = input_.application();
+        if (chromiumApp(lastApp_)) {
+            const auto context = siteContext(root_);
+            if (context["error"].toBool())
+                input_.contextValid = [] { return false; };
+            else if (!context["token"].toString().isEmpty())
+                input_.contextValid = [this, context] { return siteContext(root_) == context; };
+        }
+    });
     connect(&audio_, &Capture::received, &dictation_, &Dictation::received);
     connect(&audio_, &Capture::finished, &dictation_, &Dictation::captured);
     connect(&dictation_, &Dictation::preview, &overlay_, &Overlay::preview);
@@ -204,6 +222,11 @@ void Desktop::wire() {
     connect(&dictation_, &Dictation::insert, &input_, &Insertion::paste);
     connect(&dictation_, &Dictation::cancelInsertion, &input_, &Insertion::cancel);
     connect(&input_, &Insertion::finished, this, [this](quint64 tag, const QString& message) {
+        if (!message.isEmpty() && input_.pasteMode == "simple") {
+            lastPasteFailure_ = input_.status()["lastResult"].toString();
+            if (lastPasteFailure_ == "shortcut sent")
+                lastPasteFailure_ = "destination changed before Enter";
+        }
         if (tag == lastPaste) {
             if (!message.isEmpty())
                 notify(message);
@@ -242,8 +265,9 @@ void Desktop::wire() {
         overlay_.state(state);
         publish();
     });
-    connect(&dictation_, &Dictation::ended, this, [this](const QString&, const QString& message) {
-        events_.append(message.isEmpty() ? Code::Completed : Code::Problem);
+    connect(&dictation_, &Dictation::ended, this, [this](const QString&, const QString& message, bool cancelled) {
+        if (!cancelled || !message.isEmpty())
+            events_.append(message.isEmpty() ? Code::Completed : Code::Problem);
         history_.prune(settings_.values(), QDateTime::currentMSecsSinceEpoch());
         if (!message.isEmpty())
             notify(message);
@@ -350,6 +374,9 @@ QJsonObject Desktop::status() const {
             {"recording", dictation_.capturing()},
             {"test", dictation_.mode() == Dictation::Mode::Test},
             {"lastApp", lastApp_},
+            {"pasteMode", settings_.values()["plasmaPaste"]},
+            {"pasteStatus", input_.status()},
+            {"lastPasteFailure", lastPasteFailure_},
             {"canSend", send_ && send_->isEnabled()},
             {"id", dictation_.id()},
             {"version", KOL_VERSION}};
@@ -447,7 +474,7 @@ QString Desktop::action(const QString& command) {
         }
     }
     return dictation_.start(prefs, command == "hold" ? Dictation::Mode::Hold : Dictation::Mode::Toggle,
-                            enter);
+                            enter && input_.pasteMode != "simple" && input_.pasteMode != "copy");
 }
 QString Desktop::configure(const QJsonObject& patch) {
     if (dictation_.busy())
@@ -465,6 +492,7 @@ QString Desktop::configure(const QJsonObject& patch) {
     overlay_.configure(prefs);
     if (prefs["onboarded"].toBool()) {
         keys_.update(prefs);
+        input_.mode(prefs["paste"].toBool() ? prefs["plasmaPaste"].toString() : "standard");
         input_.enable(prefs["paste"].toBool());
     }
     if (!history_.prune(prefs, QDateTime::currentMSecsSinceEpoch()))

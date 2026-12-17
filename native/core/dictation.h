@@ -45,7 +45,7 @@ class Dictation final : public QObject {
     void endCapture(quint64 token);
     void insert(quint64 token, const QString& text, bool send);
     void cancelInsertion();
-    void ended(const QString& id, const QString& message);
+    void ended(const QString& id, const QString& message, bool cancelled);
 
   private:
     void set(State state);

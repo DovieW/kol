@@ -6,6 +6,13 @@ class TestInput final : public DesktopInput {
   public:
     bool target = true;
     int enters = 0;
+    bool copied = false;
+    bool simplePaste(const QString& text, bool only) override {
+        copied = only || !target;
+        value = text;
+        emit pasted(true, {});
+        return true;
+    }
     QString value;
     void mark() override { target = true; }
     bool sameTarget() const override { return target; }
@@ -20,6 +27,34 @@ class TestInput final : public DesktopInput {
 class InsertionTest final : public QObject {
     Q_OBJECT
   private slots:
+    void simpleSendRequiresStableTarget() {
+        auto* platform = new TestInput;
+        Insertion input{std::unique_ptr<DesktopInput>(platform)};
+        QSignalSpy done(&input, &Insertion::finished);
+        input.mode("simple");
+        input.mark();
+        input.paste(1, "terminal", false);
+        QCOMPARE(platform->enters, 0);
+        input.mark();
+        input.paste(5, "terminal", true);
+        QCOMPARE(platform->enters, 1);
+        QCOMPARE(platform->value, "terminal");
+        QVERIFY(!platform->copied);
+        input.mark();
+        input.contextValid = [] { return false; };
+        input.paste(2, "changed tab", true);
+        QVERIFY(platform->copied);
+        input.mark();
+        platform->target = false;
+        input.paste(3, "changed window", true);
+        QVERIFY(platform->copied);
+        input.mode("copy");
+        input.mark();
+        input.paste(4, "manual", true);
+        QVERIFY(platform->copied);
+        QCOMPARE(platform->enters, 1);
+        QCOMPARE(done.size(), 5);
+    }
     void changedTab() {
         auto* platform = new TestInput;
         Insertion input{std::unique_ptr<DesktopInput>(platform)};

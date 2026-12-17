@@ -9,6 +9,7 @@ class Focus {
     void listen();
     void mark();
     bool unchanged() const;
+    bool sameEditor() const;
     bool valid() const;
     bool password() const;
     bool terminal() const;

@@ -33,8 +33,9 @@ void Dictation::reset(const QString& message) {
     send_ = paste_ = false;
     bytes_ = 0;
     mode_ = Mode::Toggle;
+    const bool cancelled = state_ == State::Cancelling;
     set(State::Idle);
-    emit ended(finished, message);
+    emit ended(finished, message, cancelled);
 }
 QString Dictation::start(const QJsonObject& prefs, Mode mode, bool autoEnter) {
     if (busy())
@@ -108,11 +109,15 @@ QString Dictation::cancel() {
         if (stop)
             emit endCapture(token_);
     } else if (state_ == State::Inserting) {
+        set(State::Cancelling);
         emit cancelInsertion();
-        reset("Insertion stopped. Any text already pasted is unchanged.");
+        reset();
     } else {
+        set(State::Cancelling);
         provider_.cancel();
-        fail("Stopped locally. A request already received by the provider may still be charged.");
+        const auto saved = history_.transition(id_, "failed", bytes_,
+            "Stopped locally. A request already received by the provider may still be charged.");
+        reset(saved ? QString{} : storage);
     }
     return {};
 }
@@ -132,7 +137,7 @@ void Dictation::captured(quint64 token, qint64 bytes, const QString& error) {
         return;
     bytes_ = bytes;
     if (state_ == State::Cancelling || mode_ == Mode::Test) {
-        const auto message = state_ == State::Cancelling ? QString("Cancelled.")
+        const auto message = state_ == State::Cancelling ? QString{}
                              : error.isEmpty() ? QString("Microphone test complete. No audio was sent.")
                                                : error;
         reset(history_.erase(id_) ? message : storage);
@@ -206,7 +211,7 @@ QString Dictation::retranscribe(const QString& id, const QJsonObject& preference
         const auto size = audioBytes(to);
         if (state_ == State::Cancelling || !watcher->result() || size < 1) {
             const bool cancelled = state_ == State::Cancelling;
-            reset(history_.erase(id_) && cancelled ? "Cancelled." : storage);
+            reset(history_.erase(id_) && cancelled ? QString{} : storage);
             return;
         }
         bytes_ = size;

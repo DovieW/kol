@@ -45,7 +45,7 @@ manual. The old standalone installer only installs the terminal workbench.
    submitting or adding a history item. No microphone stays open when idle.
 3. Put your cursor in a text field. **F3** starts and stops a dictation.
    To submit as well, use **F4 instead of the second F3**. Kol sends Enter
-   only for a toggled recording after verifying insertion at the same target.
+   only for a toggled recording. Standard mode verifies insertion at the same target.
    Some apps do not expose enough information to verify a paste. Check the
    target and copy from History if needed. F4 never starts a recording.
 4. Use the recording pill's × or `kol recording cancel` to cancel. Outside
@@ -137,6 +137,22 @@ choices or a trusted JSON file. No endpoints, keys or code are loaded.
 Restart running terminal jobs' UI to pick up new choices. Existing Jobs retain
 their settings. Desktop Mods only allows its verified IDs and tiers. New
 speech protocols still require a Kol update.
+
+### Plasma paste modes
+
+On KDE Wayland, open **Settings → Shortcuts → Plasma paste mode**.
+Standard uses the desktop portal or accessible insertion. Simple uses
+KWin to select the active window when you stop dictating. Switch windows
+freely while speaking. Kol copies via Klipper and asks the installed
+`/usr/bin/ydotool` and its running daemon to press Ctrl+Shift+V in terminals
+including Ghostty, or Ctrl+V elsewhere. It leaves the text on the clipboard
+for manual paste if the window changes or cannot be confirmed. The window
+check cannot distinguish panes inside one terminal. Copy only skips the
+shortcut. Both modes can leave the result in clipboard history. In Simple mode,
+F4 waits for the paste shortcut to finish, rechecks focus and presses Enter once.
+Kol cannot confirm whether the terminal accepted the text. Use F3 to review
+before sending. Copy only never sends Enter. Use Standard for automatic
+submission by rule or clipboard restoration.
 
 ### App and site rules
 

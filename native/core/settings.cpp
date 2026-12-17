@@ -143,6 +143,7 @@ QJsonObject defaults() {
             {"scale", 100},
             {"reduceMotion", false},
             {"paste", true},
+            {"plasmaPaste", "standard"},
             {"startAtLogin", false}};
 }
 QString spellingHint(const QJsonObject& prefs) {
@@ -205,6 +206,8 @@ QString validate(const QJsonObject& p) {
     }
     if (spec.size() != p.size() || p["version"] != 1)
         return "Settings format not supported.";
+    if (!QStringList{"standard", "simple", "copy"}.contains(p["plasmaPaste"].toString()))
+        return "Choose a valid paste mode.";
     QJsonObject speech, text;
     static const QRegularExpression customModel(R"(\A[a-zA-Z0-9_./:-]{1,128}\z)");
     const auto custom = p["customProviders"].toArray();

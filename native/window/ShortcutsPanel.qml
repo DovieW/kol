@@ -24,7 +24,7 @@ Panel {
             property string actual: panel.host.keys.assigned?.[key] || ""
             visible: !panel.setup || index < 2
             label: modelData[1]
-            help: !panel.setup && requested && requested !== actual ? (actual ? "Requested: " + requested : "Not assigned by your system") : key === "send" ? "Press Enter only after a verified paste." : ""
+            help: !panel.setup && requested && requested !== actual ? (actual ? "Requested: " + requested : "Not assigned by your system") : key === "send" ? (panel.host.config.plasmaPaste === "simple" ? "Press Enter after the paste shortcut if focus stays put. The app may ignore the paste." : panel.host.config.plasmaPaste === "copy" ? "Copy only never presses Enter." : "Press Enter only after a verified paste.") : ""
             Tap {
                 id: capture
                 property bool listening: false
@@ -72,6 +72,16 @@ Panel {
         label: "Paste after dictation"
         help: panel.host.input.error || "Requires focus to stay on your destination."
         Toggle { checked: panel.host.config.paste; onClicked: panel.host.save({paste:checked}) }
+    }
+    Setting {
+        visible: panel.host.input.backend === "Wayland" && panel.host.config.paste && panel.host.input.plasma === true
+        label: "Plasma paste mode"
+        help: "Simple pastes into the window active when you stop. Switch freely while speaking. Keep focus there until paste finishes. Terminals use Ctrl+Shift+V. Clipboard history may keep a copy."
+        Choice {
+            model: ["Standard", "Simple", "Copy only"]
+            currentIndex: Math.max(0,["standard","simple","copy"].indexOf(panel.host.config.plasmaPaste))
+            onActivated:i=>panel.host.save({plasmaPaste:["standard","simple","copy"][i]})
+        }
     }
     Setting {
         visible: panel.host.input.backend === "Wayland" && (panel.host.config.paste || !!panel.host.input.ready)

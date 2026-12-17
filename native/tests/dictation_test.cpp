@@ -124,6 +124,14 @@ class DictationTest final : public QObject {
         QVERIFY(f.d.cancel().isEmpty());
         f.d.inserted(f.insert.first()[0].toULongLong(), {});
         QVERIFY(!f.d.busy());
+        int cancelled = 0;
+        for (const auto& result : f.ended) {
+            if (result[2].toBool()) {
+                ++cancelled;
+                QVERIFY(result[1].toString().isEmpty());
+            }
+        }
+        QCOMPARE(cancelled, 3);
     }
     void cleanupFailureDoesNotSend() {
         Fixture f;

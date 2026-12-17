@@ -24,6 +24,15 @@ void Insertion::cancel() {
     input_->cancel();
 }
 void Insertion::paste(quint64 token, const QString& text, bool send) {
+    if (token && !token_ && !text.trimmed().isEmpty() &&
+        (pasteMode == "simple" || pasteMode == "copy")) {
+        token_ = token;
+        const bool copyOnly = pasteMode == "copy" || (contextValid && !contextValid());
+        send_ = send && !copyOnly;
+        if (input_->simplePaste(text, copyOnly))
+            return;
+        token_ = 0;
+    }
     if (!token || token_ || text.trimmed().isEmpty() || (contextValid && !contextValid()) ||
         !input_->sameTarget()) {
         emit finished(token, "No paste. Focus changed or the destination could not be verified.");

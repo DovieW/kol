@@ -62,6 +62,9 @@ void Focus::mark() {
 bool Focus::unchanged() const {
     return p_->marked == p_->serial && p_->current == p_->saved;
 }
+bool Focus::sameEditor() const {
+    return p_->saved && p_->current == p_->saved && !password();
+}
 bool Focus::valid() const {
     if (!unchanged() || !p_->saved)
         return false;

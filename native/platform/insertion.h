@@ -15,6 +15,8 @@ class DesktopInput : public QObject {
     virtual void paste(const QString& text, bool verify) = 0;
     virtual bool enter() = 0;
     virtual void cancel() = 0;
+    virtual bool simplePaste(const QString&, bool) { return false; }
+    virtual void simpleMode(bool) {}
     virtual void grant() {}
     virtual void enable(bool) {}
     virtual void revoke() {}
@@ -31,6 +33,11 @@ class Insertion final : public QObject {
     void mark();
     QString application() const { return input_->application(); }
     std::function<bool()> contextValid;
+    void mode(const QString& value) {
+        pasteMode = value;
+        input_->simpleMode(value == "simple");
+    }
+    QString pasteMode;
     void paste(quint64 token, const QString& text, bool send);
     void cancel();
     void grant() { input_->grant(); }

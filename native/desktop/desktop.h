@@ -56,7 +56,7 @@ class Desktop final : public QObject {
     Overlay overlay_;
     QElapsedTimer clock_;
     QString root_, page_, notice_;
-    QString lastApp_;
+    QString lastApp_, lastPasteFailure_;
     QAction* toggle_ = nullptr;
     QAction* send_ = nullptr;
     QAction* cancel_ = nullptr;
