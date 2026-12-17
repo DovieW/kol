@@ -27,7 +27,7 @@ entry and all three executables. The AppImage bundles Qt but relies on modern
 system media and desktop libraries; it isn't a build for older distributions.
 
 ```sh
-sudo apt install ./kol-3.0.0-linux-x86_64.deb
+sudo apt install ./kol-3.0.1-linux-x86_64.deb
 kol desktop
 ```
 
