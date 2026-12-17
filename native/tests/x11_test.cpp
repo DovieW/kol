@@ -84,6 +84,9 @@ class X11Test final : public QObject {
                 [&] { events += editor.readAllStandardOutput(); });
         editor.start(QCoreApplication::applicationFilePath(), {"--editor"});
         QTRY_VERIFY_WITH_TIMEOUT(events.contains("READY"), 4000);
+        // The editor reports X focus before AT-SPI delivers its focus event.
+        // Drain the independent accessibility bus before marking the test target.
+        QTest::qWait(500);
         auto* clipboard = QGuiApplication::clipboard();
         clipboard->setText("retain");
         input.mark();

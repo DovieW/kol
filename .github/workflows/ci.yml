@@ -38,7 +38,7 @@ jobs:
             qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-templates \
             qml6-module-qtquick-window qml6-module-qtquick-shapes qml6-module-qtquick-dialogs qml6-module-qtmultimedia \
             qml6-module-qtnetwork xvfb xauth x11-utils x11-xserver-utils xdotool dbus-daemon at-spi2-core \
-            pulseaudio fonts-dejavu-core squashfs-tools patchelf dpkg-dev ffmpeg
+            pulseaudio desktop-file-utils fonts-dejavu-core squashfs-tools patchelf dpkg-dev ffmpeg
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         if: runner.os == 'Windows'
       - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0

@@ -13,7 +13,7 @@ ditto "$build/Kol.app" "$app"
 install -m 755 "$dist/transcribe" "$bin/transcribe"
 cp LICENSE "$app/Contents/Resources/"
 node tools/notices.mjs "$app/Contents/Resources/notices"
-macdeployqt "$app" -qmldir="$(pwd)/native/window" -executable="$bin/kol-cli" -executable="$bin/kol-window" -no-strip -no-codesign
+macdeployqt "$app" -qmldir="$(pwd)/native/window" -executable="$bin/kol-cli" -executable="$bin/kol-window" -no-strip
 test -f "$app/Contents/PlugIns/sqldrivers/libqsqlite.dylib"
 test -f "$app/Contents/PlugIns/platforms/libqcocoa.dylib"
 plutil -lint "$app/Contents/Info.plist"
