@@ -25,6 +25,17 @@ ApplicationWindow {
     property var config: ({})
     property var status: ({})
     property var devices: []
+    readonly property var defaultMic: devices.find(d => d.default)
+    readonly property var selectedMic: config.device ? devices.find(d => d.id === config.device) : defaultMic
+    readonly property string micLabel: selectedMic ? selectedMic.name : config.device ? "Disconnected" : "No microphone"
+    readonly property var micOptions: ["System default" + (defaultMic ? " · " + defaultMic.name : "")].concat(devices.map(d => d.name))
+    readonly property int micIndex: config.device ? devices.findIndex(d => d.id === config.device) : -1
+    function selectMic(index) {
+        if (index < 0 || index > devices.length) return
+        save({device: index ? devices[index - 1].id : ""}, () => {
+            flash(status.busy ? "Next recording · " + micLabel : "Microphone · " + micLabel)
+        })
+    }
     property var keys: ({})
     property var input: ({})
     property var catalog: []
@@ -217,6 +228,24 @@ ApplicationWindow {
                     }
                 }
                 Item { Layout.fillWidth: true }
+                Choice {
+                    id: micPicker
+                    visible: app.config.onboarded === true
+                    Layout.preferredWidth: Math.max(42, Math.min(200, app.width - (app.status.busy ? 920 : 800)))
+                    Layout.minimumWidth: 42
+                    Accessible.name: "Microphone · " + app.micLabel
+                    model: app.micOptions
+                    currentIndex: !app.config.device ? 0 : app.micIndex < 0 ? -1 : app.micIndex + 1
+                    leftPadding: 32
+                    displayText: width < 100 ? "" : app.micLabel
+                    Glyph { name: "mic"; x: 9; anchors.verticalCenter: parent.verticalCenter; width: 17; color: Theme.accent }
+                    popup.width: Math.max(width, 440)
+                    popup.x: width - popup.width
+                    hoverEnabled: true
+                    ToolTip.visible: hovered && !down
+                    ToolTip.text: (app.status.busy ? "Next recording · " : "Microphone · ") + currentText
+                    onActivated: index => app.selectMic(index)
+                }
                 Type {
                     visible: !!app.status.busy
                     color: Theme.accent

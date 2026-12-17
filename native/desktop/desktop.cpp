@@ -502,6 +502,10 @@ QString Desktop::action(const QString& command) {
                             enter && input_.pasteMode != "simple" && input_.pasteMode != "copy");
 }
 QString Desktop::configure(const QJsonObject& patch) {
+    // Capture owns the current device. Save a new preference without touching
+    // shortcuts, insertion or history while the recording is in progress.
+    if (patch.size() == 1 && patch.contains("device"))
+        return settings_.update(patch);
     if (dictation_.busy())
         return "Finish the current operation before changing dictation settings.";
     const auto before = settings_.values();

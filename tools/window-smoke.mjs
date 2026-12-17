@@ -23,7 +23,7 @@ const settings = {
   theme:"light",overlay:"bottom",scale:100,reduceMotion:false,paste:true,startAtLogin:false
 }
 const models = JSON.parse(readFileSync("src/catalog.json")).filter(m=>["groq","openai"].includes(m.provider) && !m.diarization)
-const init = {writing:JSON.parse(readFileSync("src/writing.json")),settings, models, page:"", notice:"",state:{state:"Idle",version:"3.0.1",busy:false,recording:false},devices:[],
+const init = {writing:JSON.parse(readFileSync("src/writing.json")),settings, models, page:"", notice:"",state:{state:"Idle",version:"3.0.1",busy:false,recording:false},devices:[{id:"usb1",name:"Wireless #1",default:true},{id:"usb2",name:"Wireless #2",default:false}],
   shortcuts:{backend:"Wayland portal",assigned:{toggle:"F3",send:"F4"},error:""},input:{backend:"Wayland",ready:false,pending:false,error:""}}
 const text = [
   "We should move the design review to Thursday morning. That gives us a day to check the new shortcuts and make sure the export works on all three platforms.",
@@ -121,6 +121,12 @@ try {
   await until(()=>events.includes("history.get"),"setup and history")
   assert.ok(settings.onboarded)
   await shot("history")
+  await click(840,34)
+  x("key","End","Return")
+  await until(()=>settings.device==="usb2","select microphone from main window")
+  await click(840,34)
+  x("key","Home","Return")
+  await until(()=>settings.device==="","follow system microphone")
   assert.doesNotMatch(stderr,/Input #0, wav/)
   await click(650,198) // Seek before opening the playback backend.
   await click(402,198)

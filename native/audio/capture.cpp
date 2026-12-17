@@ -152,9 +152,33 @@ Capture::~Capture() {
 }
 QJsonArray Capture::devices() {
     QJsonArray devices;
-    for (const auto& device : QMediaDevices::audioInputs())
+    const auto inputs = QMediaDevices::audioInputs();
+    for (const auto& device : inputs) {
+        QString name = device.description();
+        int count = 0;
+        int index = 0;
+        for (const auto& other : inputs) {
+            if (other.description().compare(device.description(), Qt::CaseInsensitive) == 0) {
+                ++count;
+                if (device.id() == other.id())
+                    index = count;
+            }
+        }
+        if (count > 1) {
+            name.prepend(QString("#%1 · ").arg(index));
+#ifdef Q_OS_LINUX
+            // PulseAudio USB source names often include a receiver serial.
+            const auto id = QString::fromUtf8(device.id());
+            if (id.startsWith("alsa_input.usb-")) {
+                const auto serial = id.section("-0", 0, 0).section('_', -1);
+                if (serial.size() >= 5 && serial.at(0).isLetter() && serial.at(1).isDigit())
+                    name += " · …" + serial.right(5);
+            }
+#endif
+        }
         devices.append(QJsonObject{
-            {"id", deviceId(device)}, {"name", device.description()}, {"default", device.isDefault()}});
+            {"id", deviceId(device)}, {"name", name}, {"default", device.isDefault()}});
+    }
     return devices;
 }
 void Capture::start(quint64 generation, const QString& device, const QString& path) {
