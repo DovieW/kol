@@ -29,7 +29,7 @@ CFRange range(AXUIElementRef field) {
     CFRange result{-1, -1};
     auto selected = attribute(field, kAXSelectedTextRangeAttribute);
     if (selected && CFGetTypeID(selected) == AXValueGetTypeID())
-        AXValueGetValue(static_cast<AXValueRef>(const_cast<void*>(selected)), kAXValueCFRangeType,
+        AXValueGetValue(static_cast<AXValueRef>(const_cast<void*>(selected)), kAXValueTypeCFRange,
                         &result);
     release(selected);
     return result;
@@ -119,7 +119,7 @@ class MacInput final : public DesktopInput {
             if (verify && start.location >= 0 && sameTarget() &&
                 range(target_).location == start.location + text.size()) {
                 auto inserted = CFRangeMake(start.location, text.size());
-                auto param = AXValueCreate(kAXValueCFRangeType, &inserted);
+                auto param = AXValueCreate(kAXValueTypeCFRange, &inserted);
                 CFTypeRef data = nullptr;
                 if (AXUIElementCopyParameterizedAttributeValue(target_,
                                                                kAXStringForRangeParameterizedAttribute,

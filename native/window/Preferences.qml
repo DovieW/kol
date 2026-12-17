@@ -56,8 +56,8 @@ Item {
                     acceptedDevices: PointerDevice.TouchPad | PointerDevice.Mouse
                     onWheel: event => {
                         const dy = event.pixelDelta.y
-                        const view = scroll.contentItem
-                        if (!dy || event.modifiers || Math.abs(event.pixelDelta.x)>Math.abs(dy)) {
+                        const view = scroll.contentItem as Flickable
+                        if (!view || !dy || event.modifiers || Math.abs(event.pixelDelta.x)>Math.abs(dy)) {
                             event.accepted = false
                             return
                         }

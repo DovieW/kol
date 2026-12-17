@@ -6,6 +6,8 @@
 #include <QPointer>
 #include <QTimer>
 #include <windows.h>
+#include <objbase.h>
+#include <oleacc.h>
 #include <UIAutomation.h>
 #include <wrl/client.h>
 
