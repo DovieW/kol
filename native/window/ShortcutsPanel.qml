@@ -65,7 +65,7 @@ Panel {
     Info { visible: !!panel.host.keys.error; color: Theme.warn; text: panel.host.keys.error || ""; Layout.fillWidth: true }
     Info {
         Layout.fillWidth: true
-        text: panel.portal ? "Wayland controls global shortcuts. Use the × on the recording pill to cancel." : "Hold Escape for 0.6 seconds during recording to cancel."
+        text: panel.portal ? "Wayland controls global shortcuts. Hover over the pill and choose Cancel, or cancel in Kol." : "Hold Escape for 0.6 seconds during recording to cancel."
     }
     Tap { visible: panel.portal && !panel.setup; text: "System shortcuts"; onClicked: panel.host.call("shortcuts.configure") }
     Setting {

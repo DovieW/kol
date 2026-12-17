@@ -19,15 +19,14 @@
 namespace kol {
 namespace {
 constexpr int baseWidth = 242, baseHeight = 62;
-const QColor ink("#f8f8fc"), muted("#a4a6ba"), accent("#58a6ff"), coral("#ff756f");
-constexpr QPointF stopAt{31, 31}, cancelAt{214, 31};
-void circle(QPainter& p, QPointF center, qreal radius, QColor color) {
-    p.setPen(Qt::NoPen);
-    p.setBrush(color);
-    p.drawEllipse(center, radius, radius);
+const QColor ink("#f8f8fc"), accent("#58a6ff");
+constexpr QRectF pill(6, 5, 230, 50);
+constexpr QRectF finishRect(15, 12, 102, 36);
+QRectF cancelRect(bool recording) {
+    return {recording ? 125. : 70., 12, 102, 36};
 }
 } // namespace
-void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, const Levels* audio) {
+void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, const Levels* audio, bool colorful) {
     constexpr auto tau = 6.283185307179586;
     const auto phase = tau * (ms % 3000) / 3000.;
     const auto center = box.center().y();
@@ -43,14 +42,15 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
     colors.setColorAt(0, QColor("#77d9eb"));
     colors.setColorAt(.52, accent);
     colors.setColorAt(1, QColor("#aa9aff"));
-    p.setBrush(colors);
+    const QBrush brush = colorful ? QBrush(colors) : QBrush(QColor("#d8dce3"));
+    p.setBrush(brush);
     if (style == "sine" || style == "line") {
-        const double amplitude = audio ? 2 + 10 * peak(.5) : 8;
+        const double amplitude = audio ? 2 + 9 * peak(.5) : 7;
         QPainterPath curve;
         const int steps = style == "line" ? qRound(box.width() / 5) : qRound(box.width());
         for (int i = 0; i <= steps; ++i) {
             const double t = double(i) / steps;
-            const auto y = center - amplitude * std::sin(tau * 1.65 * t - phase) * std::sin(tau * .5 * t);
+            const auto y = center - amplitude * std::sin(tau * 1.5 * t - phase) * std::sin(tau * .5 * t);
             if (style == "line")
                 p.drawEllipse(QPointF(xAt(t), y), 1.55, 1.55);
             else if (i == 0)
@@ -59,7 +59,7 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
                 curve.lineTo(xAt(t), y);
         }
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(colors, 2.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setPen(QPen(brush, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.drawPath(curve);
     } else if (style == "dots") {
         for (int i = 0; i < 5; ++i) {
@@ -81,7 +81,8 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
             const auto x = xAt(t);
             if (style == "level") {
                 const bool lit = audio ? t < level : value > .38;
-                p.setBrush(!lit ? QColor("#333d47") : t > .85 ? QColor("#ffba64") : QColor("#56dabb"));
+                p.setBrush(!lit ? QColor("#333d47") : !colorful ? QColor("#d8dce3")
+                                          : t > .85 ? QColor("#ffba64") : QColor("#56dabb"));
                 p.drawRoundedRect(QRectF(x, center - 7, pitch - 1.6, 14), 1.8, 1.8);
             } else if (style == "studio") {
                 for (int j = 0; j < 6; ++j) {
@@ -128,7 +129,7 @@ Overlay::Overlay() {
     setFormat(format);
     setTitle("Kol dictation");
     resize(baseWidth, baseHeight);
-    tick_.setInterval(40);
+    tick_.setTimerType(Qt::PreciseTimer);
     connect(&tick_, &QTimer::timeout, this, [this] { update(); });
     connect(this, &QWindow::screenChanged, this, [this] {
         if (isVisible())
@@ -140,7 +141,10 @@ void Overlay::configure(const QJsonObject& preferences) {
     placement_ = preferences["overlay"].toString("bottom");
     style_ = preferences["style"].toString("wave");
     loadingStyle_ = preferences["loadingStyle"].toString("sine");
-    timer_ = preferences["timer"].toBool(true);
+    colorful_ = preferences["colorfulIndicators"].toBool();
+    timer_ = preferences["timer"].toBool();
+    hoverControls_ = preferences["hoverControls"].toBool(true);
+    setFlag(Qt::WindowTransparentForInput, !hoverControls_);
     meter_ = preferences["meter"].toBool(true);
     statusWords_ = preferences["statusWords"].toBool();
     previewEnabled_ = preferences["preview"].toBool();
@@ -155,15 +159,17 @@ bool Overlay::recording() const {
     return status_ == Dictation::State::Recording || status_ == Dictation::State::Starting;
 }
 void Overlay::animation() {
-    if (isVisible() && !recording() && !reduced_)
-        tick_.start();
-    else
+    if (!isVisible() || reduced_ || (recording() && (!meter_ || style_ != "sine"))) {
         tick_.stop();
+        return;
+    }
+    const auto hz = screen() ? screen()->refreshRate() : 60.;
+    tick_.start(qRound(1000. / qBound(60., double(hz), 120.)));
 }
 void Overlay::levels(const Levels& sample) {
     const auto changed = sample_.milliseconds() / 1000 != sample.milliseconds() / 1000;
     sample_ = sample;
-    if (isVisible() && recording() && (!reduced_ || changed))
+    if (isVisible() && recording() && !tick_.isActive() && (!reduced_ || changed))
         update();
 }
 void Overlay::position() {
@@ -213,16 +219,22 @@ void Overlay::preview(const QString& value) {
 void Overlay::state(Dictation::State next) {
     const auto old = status_;
     status_ = next;
+    if (old != next) {
+        pressed_ = hover_ = 0;
+        unsetCursor();
+    }
     if (next == Dictation::State::Idle || next == Dictation::State::Cancelling)
         preview({});
     if (next == Dictation::State::Idle || placement_ == "off") {
         hide();
         tick_.stop();
-        pressed_ = hover_ = 0;
+        inside_ = false;
         return;
     }
     if (old == Dictation::State::Idle) {
         sample_ = {};
+        envelope_ = 0;
+        lastFrame_ = 0;
         clock_.start();
     }
     if (!isVisible()) {
@@ -242,9 +254,11 @@ int Overlay::button(QPointF point) const {
     point /= scale_;
     if (!text_.isEmpty())
         point -= QPointF(94, placement_ == "top" ? 0 : 58);
-    if (recording() && QLineF(point, stopAt).length() <= 19)
+    if (!hoverControls_ || !inside_ || status_ == Dictation::State::Cancelling)
+        return 0;
+    if (recording() && finishRect.contains(point))
         return 1;
-    if (status_ != Dictation::State::Cancelling && QLineF(point, cancelAt).length() <= 16)
+    if (cancelRect(recording()).contains(point))
         return 2;
     return 0;
 }
@@ -263,22 +277,43 @@ void Overlay::mouseReleaseEvent(QMouseEvent* event) {
     update();
 }
 void Overlay::mouseMoveEvent(QMouseEvent* event) {
-    const auto hit = button(event->position());
-    if (hover_ != hit) {
+    pointer(event->position());
+}
+void Overlay::pointer(QPointF point) {
+    auto local = point / scale_;
+    if (!text_.isEmpty())
+        local -= QPointF(94, placement_ == "top" ? 0 : 58);
+    const bool wasInside = inside_;
+    inside_ = hoverControls_ && pill.contains(local);
+    const auto hit = button(point);
+    if (wasInside != inside_ || hover_ != hit) {
         hover_ = hit;
         setCursor(hit ? Qt::PointingHandCursor : Qt::ArrowCursor);
         update();
     }
 }
 bool Overlay::event(QEvent* event) {
+    if (event->type() == QEvent::Enter)
+        pointer(static_cast<QEnterEvent*>(event)->position());
     if (event->type() == QEvent::Leave) {
-        hover_ = 0;
+        inside_ = false;
+        pressed_ = hover_ = 0;
         unsetCursor();
         update();
     }
     return QRasterWindow::event(event);
 }
 void Overlay::paintEvent(QPaintEvent*) {
+    if (recording() && style_ == "sine" && !reduced_) {
+        const auto now = clock_.elapsed();
+        float target = 0;
+        for (const auto bar : sample_.bars)
+            target = qMax(target, bar);
+        // Smooth loudness independently of the microphone buffer cadence.
+        const auto decay = target > envelope_ ? 90. : 260.;
+        envelope_ += (target - envelope_) * (1 - std::exp(-(now - lastFrame_) / decay));
+        lastFrame_ = now;
+    }
     QPainter painter(this);
     paint(painter);
 }
@@ -318,7 +353,6 @@ void Overlay::paint(QPainter& p) const {
         p.restore();
         p.translate(94, placement_ == "top" ? 0 : 58);
     }
-    const QRectF pill(6, 5, 230, 50);
     const int radius = style_ == "studio" ? 6 : style_=="level" ? 14 : 25;
     p.setPen(Qt::NoPen);
     for (int i = 5; i > 0; --i) {
@@ -336,10 +370,20 @@ void Overlay::paint(QPainter& p) const {
     label.setWeight(QFont::DemiBold);
     p.setFont(label);
     const auto elapsed = reduced_ ? 0 : clock_.elapsed();
+    if (inside_ && hoverControls_ && status_ != Dictation::State::Cancelling) {
+        const auto control = [&](int id, QRectF rect, const QString& title) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(255, 255, 255, pressed_ == id ? 64 : hover_ == id ? 46 : 20));
+            p.drawRoundedRect(rect, 18, 18);
+            p.setPen(ink);
+            p.drawText(rect, Qt::AlignCenter, title);
+        };
+        if (recording())
+            control(1, finishRect, "Finish");
+        control(2, cancelRect(recording()), "Cancel");
+        return;
+    }
     if (recording()) {
-        circle(p, stopAt, 16, QColor(255, 106, 110, hover_ == 1 ? 72 : 32));
-        p.setBrush(coral);
-        p.drawRoundedRect(QRectF(25, 25, 12, 12), 3, 3);
         if (statusWords_ && status_ == Dictation::State::Starting) {
             p.setPen(ink);
             p.drawText(QRectF(50, 5, 143, 50), Qt::AlignCenter, "Opening mic…");
@@ -350,37 +394,29 @@ void Overlay::paint(QPainter& p) const {
             p.setPen(ink);
             if (timer_) {
                 const auto time = minutes + ":" + seconds;
-                const auto rect = meter_ ? QRectF(136, 5, 58, 50) : QRectF(94, 5, 55, 50);
+                const auto rect = meter_ ? QRectF(144, 5, 62, 50) : QRectF(94, 5, 55, 50);
                 p.drawText(rect, Qt::AlignVCenter | (meter_ ? Qt::AlignRight : Qt::AlignHCenter), time);
             }
             else if(statusWords_ && !meter_) p.drawText(QRectF(51,5,141,50),Qt::AlignCenter,"Recording");
             if (meter_) {
-                const QRectF box = timer_ ? QRectF(56, 18, sec < 60 ? 104 : 80, 25) : QRectF(68, 18, 108, 25);
-                const Levels quiet;
-                drawIndicator(p, style_, box, elapsed, reduced_ ? &quiet : &sample_);
+                const QRectF box = timer_ ? QRectF(30, 18, sec < 60 ? 126 : 102, 25) : QRectF(39, 18, 164, 25);
+                Levels meter;
+                if (!reduced_)
+                    meter = style_ == "sine" ? Levels{{envelope_}, 0} : sample_;
+                drawIndicator(p, style_, box, elapsed, &meter, colorful_);
             }
         }
     } else {
-        const auto box = statusWords_ ? QRectF(22, 18, 46, 25)
-                                     : QRectF(status_ == Dictation::State::Cancelling ? 51 : 33, 18, 140, 25);
-        drawIndicator(p, loadingStyle_, box, elapsed, nullptr);
+        const auto box = statusWords_ ? QRectF(30, 18, 54, 25)
+                                     : QRectF(39, 18, 164, 25);
+        drawIndicator(p, loadingStyle_, box, elapsed, nullptr, colorful_);
         p.setPen(ink);
         const auto message = status_ == Dictation::State::Cleaning     ? "Cleaning up…"
                              : status_ == Dictation::State::Inserting  ? "Pasting…"
                              : status_ == Dictation::State::Cancelling ? "Cancelling…"
                              : status_ == Dictation::State::Copying    ? "Preparing…"
                                                                        : "Transcribing…";
-        if (statusWords_) p.drawText(QRectF(70, 5, 129, 50), Qt::AlignCenter, message);
-    }
-    if (status_ != Dictation::State::Cancelling) {
-        const auto center = cancelAt;
-        circle(p, center, 13, hover_ == 2 ? QColor(255, 106, 110, pressed_ == 2 ? 85 : 48)
-                                          : QColor(255, 255, 255, 21));
-        p.setPen(QPen(hover_ == 2 ? coral : ink, 1.8, Qt::SolidLine, Qt::RoundCap));
-        for (int direction : {-1, 1}) {
-            const QPointF offset(4.2, direction * 4.2);
-            p.drawLine(center - offset, center + offset);
-        }
+        if (statusWords_) p.drawText(QRectF(87, 5, 129, 50), Qt::AlignCenter, message);
     }
 }
 } // namespace kol

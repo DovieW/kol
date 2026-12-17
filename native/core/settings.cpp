@@ -124,7 +124,8 @@ QJsonObject defaults() {
             {"preview", false},
             {"statusWords", false},
             {"loadingStyle", "sine"},
-            {"pasteAsked", false}, {"style","wave"}, {"timer",true}, {"meter",true},
+            {"colorfulIndicators", false},
+            {"pasteAsked", false}, {"style","wave"}, {"timer",false}, {"hoverControls", true}, {"meter",true},
             {"customProviders", QJsonArray{}},
             {"autoCatalog", false},
             {"cleanupPrompt", "Correct only spelling, punctuation and obvious dictation errors. Preserve "

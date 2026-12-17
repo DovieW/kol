@@ -146,10 +146,10 @@ Item {
                                         cache: false
                                         property int frame: 0
                                         source: "image://indicator/" + visual.current + (visual.recording ? "/record/" : "/load/") + frame
-                                        Timer {
+                                                + (root.cfg.colorfulIndicators ? "/color" : "/neutral")
+                                        NumberAnimation on frame {
                                             running: demo.visible && !root.cfg.reduceMotion && root.section === 4
-                                            interval: 50; repeat: true
-                                            onTriggered: demo.frame = (demo.frame + 50) % 3000
+                                            from: 0; to: 3000; duration: 3000; loops: Animation.Infinite
                                         }
                                     }
                                 }
@@ -162,8 +162,18 @@ Item {
                             }
                         }
                         Setting {
+                            label:"Colorful indicators"
+                            help:"Use color for recording and loading instead of soft white."
+                            Toggle {checked:!!root.cfg.colorfulIndicators;onClicked:root.host.save({colorfulIndicators:checked})}
+                        }
+                        Setting {
                             label:"Recording time"
-                            Toggle {checked:root.cfg.timer !== false;onClicked:root.host.save({timer:checked})}
+                            Toggle {checked:!!root.cfg.timer;onClicked:root.host.save({timer:checked})}
+                        }
+                        Setting {
+                            label:"Show controls on hover"
+                            help:"Point at the pill to finish or cancel a recording."
+                            Toggle {checked:root.cfg.hoverControls !== false;onClicked:root.host.save({hoverControls:checked})}
                         }
                         Setting {
                             label:"Audio activity"

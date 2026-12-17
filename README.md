@@ -48,7 +48,7 @@ manual. The old standalone installer only installs the terminal workbench.
    only for a toggled recording. Standard mode verifies insertion at the same target.
    Some apps do not expose enough information to verify a paste. Check the
    target and copy from History if needed. F4 never starts a recording.
-4. Use the recording pill's × or `kol recording cancel` to cancel. Outside
+4. Hover over the pill and choose **Cancel**, or run `kol recording cancel`. Outside
    Wayland, holding Esc for 0.6 seconds during a recording works too. Settings
    also offers hold-to-talk, show window, paste last, pill placement, reduced
    motion and optional startup at login.
@@ -106,7 +106,10 @@ Cleanup for the tasks they support. Files & YouTube discovers its own grants
 and stores its own selections. Legacy v1 imported endpoints are cleanup-only.
 
 **Appearance** lets you preview and choose recording and loading styles separately.
-Recording defaults to Waveform and loading defaults to Sine wave. **Show status words**
+Recording defaults to Waveform and loading defaults to Sine wave.
+The pill shows the visual alone until you hover to finish or cancel. You can
+enable recording time or disable hover controls in Appearance.
+Turn on **Colorful indicators** to add color to both. **Show status words**
 adds labels like “Pasting…” while **Show dictated words** displays up to two lines
 of your speech. Both start off. Reduce motion keeps the indicators still.
 

@@ -85,9 +85,10 @@ class IndicatorPreview final : public QQuickImageProvider {
         p.scale(2, 2);
         p.setRenderHint(QPainter::Antialiasing);
         Levels sample;
+        const double phase = ms * 6.283185307179586 / 3000.;
         for (int i = 0; i < 26; ++i)
-            sample.bars.append(float(.48 + .28 * std::sin(i * .8 - ms * .004) + .2 * std::sin(i * 1.6 + ms * .008)));
-        drawIndicator(p, parts.value(0), {6, 2, 92, 28}, ms, parts.value(1) == "record" ? &sample : nullptr);
+            sample.bars.append(float(.48 + .28 * std::sin(i * .8 - phase * 2) + .2 * std::sin(i * 1.6 + phase * 4)));
+        drawIndicator(p, parts.value(0), {6, 2, 92, 28}, ms, parts.value(1) == "record" ? &sample : nullptr, parts.value(3) == "color");
         return image;
     }
 };
