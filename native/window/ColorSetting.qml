@@ -37,7 +37,7 @@ Setting {
     }
     Button {
         id: trigger
-        implicitWidth: 200; implicitHeight: 38
+        implicitWidth: picker.globalAccent ? 200 : 154; implicitHeight: 38
         text: !picker.value ? "App accent" : picker.stops.length > 1 ? "Gradient"
             : picker.presets.find(entry=>entry[1]===picker.value)?.[0] || "Custom"
         Accessible.name: picker.label + " · " + text

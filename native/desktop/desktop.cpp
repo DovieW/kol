@@ -608,6 +608,10 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         reply(error.isEmpty()?ok(snapshot()):problem(error));
         return;
     }
+    if (cmd == "overlay.levels") {
+        reply(ok(history_.lastLevels()));
+        return;
+    }
     if (cmd == "provider.test") {
         if (testingProvider_) {
             reply(problem("A provider test is already running."));

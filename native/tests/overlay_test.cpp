@@ -21,14 +21,14 @@ class OverlayTest final : public QObject {
         QCOMPARE(pill.size(), QSize(363, 93));
         pill.state(Dictation::State::Recording);
         QVERIFY(pill.isVisible());
-        QTest::mouseMove(&pill, QPoint(95, 46));
-        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(95, 46));
+        QTest::mouseMove(&pill, QPoint(242, 45));
+        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(242, 45));
         QCOMPARE(stop.size(), 1);
-        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(265, 46));
+        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(121, 45));
         QCOMPARE(cancel.size(), 1);
         pill.state(Dictation::State::Transcribing);
-        QTest::mouseMove(&pill, QPoint(95, 46));
-        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(95, 46));
+        QTest::mouseMove(&pill, QPoint(242, 45));
+        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(242, 45));
         QCOMPARE(stop.size(), 1);
         QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(181, 46));
         QCOMPARE(cancel.size(), 2);
@@ -37,8 +37,8 @@ class OverlayTest final : public QObject {
         prefs["hoverControls"] = false;
         pill.configure(prefs);
         pill.state(Dictation::State::Recording);
-        QTest::mouseMove(&pill, QPoint(95, 46));
-        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(95, 46));
+        QTest::mouseMove(&pill, QPoint(242, 45));
+        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(242, 45));
         QCOMPARE(stop.size(), 1);
         pill.state(Dictation::State::Idle);
         prefs["overlay"] = "off";
@@ -68,8 +68,8 @@ class OverlayTest final : public QObject {
             painter.end();
             QVERIFY(frame.save(qEnvironmentVariable("KOL_RENDER_DIR") + "/preview.png"));
         }
-        QTest::mouseMove(&pill, QPoint(160, 89));
-        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(160, 89));
+        QTest::mouseMove(&pill, QPoint(255, 88));
+        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(255, 88));
         QCOMPARE(stop.size(), 1);
         pill.state(Dictation::State::Idle);
         QCOMPARE(pill.size(), QSize(242, 62));

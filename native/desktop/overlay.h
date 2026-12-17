@@ -33,6 +33,7 @@ class Overlay final : public QRasterWindow {
     int button(QPointF point) const;
     bool recording() const;
     QString loadingStyle_;
+    int radius_ = 25, sensitivity_ = 100;
     Dictation::State status_ = Dictation::State::Idle;
     QString text_;
     QString style_;
@@ -52,6 +53,8 @@ class Overlay final : public QRasterWindow {
     int hover_ = 0, pressed_ = 0;
 };
 void smoothWaveform(Levels& display, const Levels& input, qint64 elapsed);
-void drawIndicator(QPainter&, const QString&, QRectF, qint64, const Levels*, const QString& palette);
+void drawIndicator(QPainter&, const QString&, QRectF, qint64, const Levels*, const QString& palette,
+                   int sensitivity = 100);
+void drawControls(QPainter&, bool recording, int hover, int pressed);
 QIcon appIcon();
 } // namespace kol

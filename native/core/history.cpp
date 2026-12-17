@@ -298,6 +298,24 @@ QJsonObject History::get(const QString& id) const {
     row["hasAudio"] = row["keepAudio"].toInt() && audioBytes(audioPath(id)) > 0;
     return row;
 }
+QJsonArray History::lastLevels() const {
+    QSqlQuery query(db_);
+    if (!query.exec("SELECT id FROM dictations WHERE status='completed' AND keepAudio "
+                    "ORDER BY created DESC,id DESC LIMIT 32"))
+        return {};
+    while (query.next()) {
+        const auto id = query.value(0).toString();
+        if (!validId(id)) continue;
+        const auto wav = wavePart(audioPath(id), 0, BytesPerSecond * 12);
+        if (wav.size() <= WaveHeaderSize) continue;
+        const auto pcm = QByteArrayView(wav).sliced(WaveHeaderSize);
+        const auto peaks = waveform(pcm, qMax(1, int(pcm.size() * 84 / BytesPerSecond)));
+        QJsonArray result;
+        for (const auto value : peaks) result.append(qRound(255 * value));
+        return result;
+    }
+    return {};
+}
 QString History::lastText() const {
     QSqlQuery query(db_);
     if (!query.exec(R"(SELECT coalesce(edited,cleaned,raw) AS result FROM dictations

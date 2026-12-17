@@ -124,6 +124,8 @@ QJsonObject defaults() {
             {"preview", false},
             {"statusWords", false},
             {"loadingStyle", "sine"},
+            {"pillShape", "capsule"},
+            {"visualSensitivity", 100},
             {"accentColor", "#58a6ff"},
             {"recordingColor", ""},
             {"loadingColor", ""},
@@ -298,6 +300,8 @@ QString validate(const QJsonObject& p) {
             if (!color.match(stop).hasMatch()) return "Choose a valid indicator color.";
     }
     const QStringList styles{"wave","dots","level","studio","line","sine"};
+    if (!choice("pillShape", {"capsule", "rounded", "square"}) || !between("visualSensitivity", 50, 250))
+        return "Choose a valid overlay shape and visual sensitivity.";
     if (!choice("style", styles) || !choice("loadingStyle", styles) || !choice("theme", {"system", "dark", "light"}) || !choice("overlay", {"top", "bottom", "off"}) ||
         !between("scale", 75, 200))
         return "Check the theme, overlay position and scale.";

@@ -92,7 +92,23 @@ class IndicatorPreview final : public QQuickImageProvider {
             const auto bar = .5 + .3 * std::sin(i * .8 - phase * 2) + .2 * std::sin(i * 1.6 - phase * 4);
             sample.bars.append(float(volume * bar));
         }
-        drawIndicator(p, parts.value(0), {6, 2, width - 12., 28}, ms, parts.value(1) == "record" ? &sample : nullptr, parts.value(3).replace('x', '#'));
+        const bool recording = parts.value(1) == "record";
+        const auto levels = parts.value(6);
+        if (recording && levels.size() == 56) {
+            sample.bars.clear();
+            for (const unsigned char bar : QByteArray::fromHex(levels.toLatin1()))
+                sample.bars.append(bar / 255.f);
+        }
+        if (parts.value(0) == "controls") {
+            p.translate(width / 2., 16);
+            p.scale(.74, .74);
+            p.translate(-121, -30);
+            drawControls(p, recording, 0, 0);
+        } else {
+            drawIndicator(p, parts.value(0), {6, 2, width - 12., 28}, ms,
+                          recording ? &sample : nullptr, parts.value(3).replace('x', '#'),
+                          qBound(50, parts.value(5, "100").toInt(), 250));
+        }
         return image;
     }
 };

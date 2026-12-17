@@ -21,11 +21,50 @@ namespace {
 constexpr int baseWidth = 242, baseHeight = 62;
 const QColor ink("#f8f8fc");
 constexpr QRectF pill(6, 5, 230, 50);
-constexpr QRectF finishRect(15, 12, 102, 36);
-QRectF cancelRect(bool recording) {
-    return {recording ? 125. : 70., 12, 102, 36};
+constexpr QPointF finishCenter(161, 30);
+QPointF cancelCenter(bool recording) {
+    return {recording ? 81. : 121., 30};
 }
 } // namespace
+void drawControls(QPainter& p, bool recording, int hover, int pressed) {
+    const auto button = [&](int id, QPointF center, QColor color) {
+        p.save();
+        p.translate(center);
+        p.setPen(Qt::NoPen);
+        auto tint = color;
+        tint.setAlpha(pressed == id ? 95 : hover == id ? 65 : 34);
+        p.setBrush(tint);
+        p.drawEllipse(QPointF(), 19, 19);
+        p.setPen(QPen(color, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        if (id == 2) {
+            p.drawLine(QPointF(-8,-5), QPointF(8,-5));
+            p.drawLine(QPointF(-3,-8), QPointF(3,-8));
+            QPainterPath bin;
+            bin.moveTo(-6,-5);
+            bin.lineTo(-5,6);
+            bin.quadTo(-5,8,-3,8);
+            bin.lineTo(3,8);
+            bin.quadTo(5,8,5,6);
+            bin.lineTo(6,-5);
+            p.drawPath(bin);
+            for (int x : {-2,2}) p.drawLine(QPointF(x,-1.5), QPointF(x,4));
+        } else {
+            QPainterPath plane;
+            plane.moveTo(-9,-1);
+            plane.lineTo(8,-8);
+            plane.lineTo(2,9);
+            plane.lineTo(-1,2);
+            plane.closeSubpath();
+            plane.moveTo(-1,2);
+            plane.lineTo(8,-8);
+            p.drawPath(plane);
+        }
+        p.restore();
+    };
+    button(2, cancelCenter(recording), QColor("#ff737b"));
+    if (recording) button(1, finishCenter, QColor("#55df98"));
+}
 // Each audio update replaces a third of a second of peak data. Ease the display
 // toward those peaks at paint time, independently of buffer size or refresh rate.
 void smoothWaveform(Levels& display, const Levels& input, qint64 elapsed) {
@@ -39,11 +78,13 @@ void smoothWaveform(Levels& display, const Levels& input, qint64 elapsed) {
         bars[i] += (target - bars[i]) * (target > bars[i] ? attack : release);
     }
 }
-void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, const Levels* audio, const QString& palette) {
+void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, const Levels* audio, const QString& palette, int sensitivity) {
     constexpr auto tau = 6.283185307179586;
     const auto phase = tau * (ms % 3000) / 3000.;
     const auto center = box.center().y();
     const auto xAt = [&](double t) { return box.left() + box.width() * t; };
+    // Lift quieter peaks while preserving silence and headroom at full scale.
+    const double gain = sensitivity / 100. * (style == "studio" ? 1.85 : 1.);
     const auto peak = [&](double t) {
         if (!audio)
             return .15 + .85 * std::pow(.5 + .5 * std::cos(t * tau - phase), 2);
@@ -51,7 +92,8 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
         const int left = int(position);
         const auto a = audio->bars.value(left);
         const auto b = audio->bars.value(left + 1, a);
-        return qBound(0., a + (b - a) * (position - left), 1.);
+        const auto raw = qBound(0., a + (b - a) * (position - left), 1.);
+        return gain * raw / (1 + (gain - 1) * raw);
     };
     p.save();
     p.setPen(Qt::NoPen);
@@ -105,7 +147,8 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
                 p.drawRoundedRect(QRectF(x, center - 7, pitch - 1.6, 14), 1.8, 1.8);
             } else if (style == "studio") {
                 for (int j = 0; j < 6; ++j) {
-                    p.setOpacity(j <= value * 5 ? 1 : .13);
+                    const auto lit = qBound(0., 1. + value * 5 - j, 1.);
+                    p.setOpacity(.11 + .89 * lit);
                     p.drawRoundedRect(QRectF(x, center + 9 - j * 4, pitch - 1.4, 2.6), 1, 1);
                 }
             } else {
@@ -159,6 +202,9 @@ void Overlay::configure(const QJsonObject& preferences) {
     scale_ = preferences["scale"].toDouble(100) / 100.;
     placement_ = preferences["overlay"].toString("bottom");
     style_ = preferences["style"].toString("wave");
+    const auto shape = preferences["pillShape"].toString();
+    radius_ = shape == "square" ? 4 : shape == "rounded" ? 14 : 25;
+    sensitivity_ = preferences["visualSensitivity"].toInt(100);
     loadingStyle_ = preferences["loadingStyle"].toString("sine");
     const auto accent = preferences["accentColor"].toString("#58a6ff");
     recordingColor_ = preferences["recordingColor"].toString();
@@ -182,7 +228,7 @@ bool Overlay::recording() const {
     return status_ == Dictation::State::Recording || status_ == Dictation::State::Starting;
 }
 void Overlay::animation() {
-    if (!isVisible() || reduced_ || (recording() && (!meter_ || (style_ != "sine" && style_ != "wave")))) {
+    if (!isVisible() || reduced_ || (recording() && (!meter_ || (style_ != "sine" && style_ != "wave" && style_ != "studio")))) {
         tick_.stop();
         return;
     }
@@ -280,9 +326,9 @@ int Overlay::button(QPointF point) const {
         point -= QPointF(94, placement_ == "top" ? 0 : 58);
     if (!hoverControls_ || !inside_ || status_ == Dictation::State::Cancelling)
         return 0;
-    if (recording() && finishRect.contains(point))
+    if (recording() && QLineF(point, finishCenter).length() <= 22)
         return 1;
-    if (cancelRect(recording()).contains(point))
+    if (QLineF(point, cancelCenter(recording())).length() <= 22)
         return 2;
     return 0;
 }
@@ -328,11 +374,11 @@ bool Overlay::event(QEvent* event) {
     return QRasterWindow::event(event);
 }
 void Overlay::paintEvent(QPaintEvent*) {
-    if (recording() && meter_ && !reduced_ && (style_ == "sine" || style_ == "wave")) {
+    if (recording() && meter_ && !reduced_ && (style_ == "sine" || style_ == "wave" || style_ == "studio")) {
         const auto now = clock_.elapsed();
         const auto elapsed = now - lastFrame_;
         lastFrame_ = now;
-        if (style_ == "wave") {
+        if (style_ != "sine") {
             smoothWaveform(waveform_, sample_, elapsed);
         } else {
             float target = 0;
@@ -381,7 +427,7 @@ void Overlay::paint(QPainter& p) const {
         p.restore();
         p.translate(94, placement_ == "top" ? 0 : 58);
     }
-    const int radius = style_ == "studio" ? 6 : style_=="level" ? 14 : 25;
+    const int radius = radius_;
     p.setPen(Qt::NoPen);
     for (int i = 5; i > 0; --i) {
         p.setBrush(QColor(0, 0, 0, 11));
@@ -399,16 +445,7 @@ void Overlay::paint(QPainter& p) const {
     p.setFont(label);
     const auto elapsed = reduced_ ? 0 : clock_.elapsed();
     if (inside_ && hoverControls_ && status_ != Dictation::State::Cancelling) {
-        const auto control = [&](int id, QRectF rect, const QString& title) {
-            p.setPen(Qt::NoPen);
-            p.setBrush(QColor(255, 255, 255, pressed_ == id ? 64 : hover_ == id ? 46 : 20));
-            p.drawRoundedRect(rect, 18, 18);
-            p.setPen(ink);
-            p.drawText(rect, Qt::AlignCenter, title);
-        };
-        if (recording())
-            control(1, finishRect, "Finish");
-        control(2, cancelRect(recording()), "Cancel");
+        drawControls(p, recording(), hover_, pressed_);
         return;
     }
     if (recording()) {
@@ -431,8 +468,8 @@ void Overlay::paint(QPainter& p) const {
                 Levels meter;
                 if (!reduced_)
                     meter = style_ == "sine" ? Levels{{envelope_}, 0}
-                          : style_ == "wave" && !waveform_.bars.isEmpty() ? waveform_ : sample_;
-                drawIndicator(p, style_, box, elapsed, &meter, recordingColor_);
+                          : (style_ == "wave" || style_ == "studio") && !waveform_.bars.isEmpty() ? waveform_ : sample_;
+                drawIndicator(p, style_, box, elapsed, &meter, recordingColor_, sensitivity_);
             }
         }
     } else {

@@ -77,6 +77,7 @@ class DictationTest final : public QObject {
         f.d.inserted(f.insert.first()[0].toULongLong(), {});
         QVERIFY(!f.d.busy());
         QCOMPARE(f.history.lastText(), "ready");
+        QVERIFY(!f.history.lastLevels().isEmpty());
     }
     void microphoneTestEndsWithoutAnUpload() {
         Fixture f;

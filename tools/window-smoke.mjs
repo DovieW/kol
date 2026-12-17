@@ -82,6 +82,7 @@ const server = createServer(client=>{
     }
     if (action==="history.get" || action==="workbench.detail" || action==="workbench.library" && params.action==="get") opened.push(params.id)
     if(action === "settings.save") { Object.assign(settings,params); data = init }
+    if(action === "overlay.levels") data = [0,42,110,182,64,12,86,124,12,0]
     if(action === "history.page") data = items.filter(x=>x.text.includes(params.search))
     if(action === "history.get") data = items.find(x=>x.id === params.id)
     if(action === "history.edit") Object.assign(items.find(x=>x.id === params.id),{text:params.text,edited:params.text})
@@ -126,20 +127,27 @@ try {
     await click(88,193+i*44)
     await shot(name)
     if (name === "appearance") {
-      await click(806,436)
+      await click(855,285)
+      await shot("styles")
+      await click(924,70)
+      await until(()=>events.includes("overlay.levels"),"sample previous levels")
+      await click(894,210)
       await shot("palette")
       await click(486,310)
-      await until(()=>settings.recordingColor === "#25b5ae","teal preset")
-      await click(805,333)
-      await shot("styles")
-      await click(480,300)
-      await click(674,575)
+      await click(274,396)
+      await click(476,448)
+      await shot("custom")
+      await click(893,650)
       assert.equal(settings.style,"wave")
-      await click(805,333)
-      await click(480,300)
-      await click(690,356)
-      await click(761,575)
-      await until(()=>settings.style === "sine" && settings.loadingStyle === "dots","apply both styles")
+      assert.equal(settings.recordingColor,undefined)
+      await click(855,285)
+      await click(894,210)
+      await click(486,310)
+      await click(274,396)
+      await click(476,448)
+      await click(976,651)
+      await until(()=>settings.style === "sine" && settings.loadingStyle === "dots"
+        && settings.recordingColor === "#25b5ae","apply overlay preferences")
     }
   }
   send({event:"show",data:"history"})

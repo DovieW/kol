@@ -29,6 +29,7 @@ class History final {
     bool prune(const QJsonObject& preferences, qint64 now);
     QJsonArray page(const QString& search = {}, int offset = 0, int limit = 50) const;
     QJsonObject get(const QString& id) const;
+    QJsonArray lastLevels() const;
     QString lastText() const;
 
   private:
