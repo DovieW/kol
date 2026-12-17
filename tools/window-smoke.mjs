@@ -121,6 +121,11 @@ try {
   await until(()=>events.includes("history.get"),"setup and history")
   assert.ok(settings.onboarded)
   await shot("history")
+  assert.doesNotMatch(stderr,/Input #0, wav/)
+  await click(650,198) // Seek before opening the playback backend.
+  await click(402,198)
+  await delay(200)
+  await shot("playback")
   await click(1019,34)
   await shot("dictation")
   for (const [i,name] of ["cleanup","vocabulary","shortcuts","appearance","data","rules","providers"].entries()) {

@@ -97,7 +97,7 @@ Panel {
     Setting {
         visible: panel.host.input.backend === "macOS" && !!panel.host.config.paste
         label: "Accessibility"
-        help: panel.host.input.ready ? "Paste is available." : "Allow Kol under System Settings → Privacy & Security → Accessibility."
+        help: panel.host.input.ready ? "Paste is available." : "In System Settings, open Privacy & Security and allow Kol under Accessibility."
         Tap {
             text: "Grant access"
             visible: !panel.host.input.ready

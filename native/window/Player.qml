@@ -12,7 +12,12 @@ Rectangle {
     radius: 11
     implicitHeight: 66
     function load() {
-        player.stop()
+        if (player) {
+            player.stop()
+            player.destroy()
+            player = null
+        }
+        seekFraction = 0
         bars = []
         if (audio) host.bridge.waveformFor(audio)
     }
@@ -22,27 +27,44 @@ Rectangle {
         target: root.host.bridge
         function onWaveformReady(url, data) { if (url === root.audio) root.bars = data }
     }
-    MediaPlayer {
-        id: player
-        source: root.audio
-        audioOutput: AudioOutput {}
-        onErrorOccurred: root.host.notice = "This recording couldn’t be played. Check your audio output."
+    // Browsing history only needs PCM peaks. Start the multimedia backend
+    // on demand, keeping the playhead usable before the first Play.
+    property MediaPlayer player: null
+    property real seekFraction: 0
+    function seek(fraction) {
+        seekFraction = Math.max(0, Math.min(1, fraction))
+        if (player && player.duration) player.setPosition(seekFraction * player.duration)
+    }
+    function play() {
+        if (!player) player = backend.createObject(root, {source:audio})
+        if (player) player.play()
+    }
+    Component {
+        id: backend
+        MediaPlayer {
+            audioOutput: AudioOutput {}
+            onMediaStatusChanged: {
+                if (mediaStatus === MediaPlayer.LoadedMedia && root.seekFraction > 0)
+                    setPosition(root.seekFraction * duration)
+            }
+            onErrorOccurred: root.host.notice = "This recording couldn’t be played. Check your audio output."
+        }
     }
     RowLayout {
         anchors.fill: parent
         anchors.margins: 12
         spacing: 14
         Tap {
-            readonly property bool playing: player.playbackState === MediaPlayer.PlayingState
+            readonly property bool playing: !!root.player && root.player.playbackState === MediaPlayer.PlayingState
             glyph: playing ? "pause" : "play"
             tip: playing ? "Pause" : "Play"
             kind: "active"
-            onClicked: playing ? player.pause() : player.play()
+            onClicked: playing ? root.player.pause() : root.play()
         }
         Item {
             id: timeline
             Layout.fillWidth: true; Layout.fillHeight: true
-            readonly property real progress: player.duration > 0 ? player.position / player.duration : 0
+            readonly property real progress: root.player && root.player.duration > 0 ? root.player.position / root.player.duration : root.seekFraction
             readonly property int count: Math.max(1, Math.floor(width / 4))
             Repeater {
                 model: timeline.count
@@ -59,13 +81,13 @@ Rectangle {
             MouseArea {
                 anchors.fill: parent
                 cursorShape: Qt.PointingHandCursor
-                onPressed: mouse => player.setPosition(Math.floor(mouse.x / width * player.duration))
-                onPositionChanged: mouse => { if (pressed) player.setPosition(Math.max(0,Math.min(1,mouse.x / width)) * player.duration) }
+                onPressed: mouse => root.seek(mouse.x / width)
+                onPositionChanged: mouse => { if (pressed) root.seek(mouse.x / width) }
             }
         }
         Type {
             size: 12; color: Theme.muted
-            text: Theme.duration(player.position / 1000) + " / " + Theme.duration(root.seconds)
+            text: Theme.duration(timeline.progress * root.seconds) + " / " + Theme.duration(root.seconds)
         }
     }
 }

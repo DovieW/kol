@@ -80,6 +80,20 @@ class OverlayTest final : public QObject {
         pill.preview("draft");
         QCOMPARE(pill.size(), QSize(242, 62));
     }
+    void speechMotion() {
+        WaveEnvelope envelope;
+        Levels loud{{1.f, 1.f, 1.f}, 0};
+        envelope.advance(loud, 16);
+        QVERIFY(envelope.amplitude > 0 && envelope.amplitude < .05f);
+        for (int i = 0; i < 30; ++i)
+            envelope.advance(loud, 16);
+        QVERIFY(envelope.amplitude > .95f);
+        envelope.advance({}, 16);
+        QVERIFY(envelope.amplitude > .9f);
+        for (int i = 0; i < 60; ++i)
+            envelope.advance({}, 16);
+        QVERIFY(envelope.amplitude < .05f);
+    }
     void waveformMotion() {
         Levels fast, slow;
         const Levels peak{{0.f, 1.f, 0.f}, 0};

@@ -8,6 +8,7 @@
 #include <QScreen>
 #include <QTextLayout>
 #include <QStyleHints>
+#include <algorithm>
 #include <cmath>
 #ifdef KOL_LAYERS
 #include <LayerShellQt/Window>
@@ -67,6 +68,22 @@ void drawControls(QPainter& p, bool recording, int hover, int pressed) {
 }
 // Each audio update replaces a third of a second of peak data. Ease the display
 // toward those peaks at paint time, independently of buffer size or refresh rate.
+static bool curved(const QString& style) {
+    return style == "sine" || style == "line";
+}
+
+void WaveEnvelope::advance(const Levels& sample, qint64 elapsed) {
+    // Average energy across the audio block, then damp the motion separately
+    // so a single loud consonant cannot reverse the curve in one frame.
+    double energy = 0;
+    for (const auto bar : sample.bars)
+        energy += bar * bar;
+    const auto target = std::sqrt(energy / qMax(1, int(sample.bars.size())));
+    const auto dt = std::clamp<qint64>(elapsed, 0, 50);
+    level += (target - level) * (1 - std::exp(-dt / (target > level ? 65. : 220.)));
+    amplitude += (level - amplitude) * (1 - std::exp(-dt / 85.));
+}
+
 void smoothWaveform(Levels& display, const Levels& input, qint64 elapsed) {
     auto& bars = display.bars;
     bars.resize(input.bars.size());
@@ -106,7 +123,7 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
         brush = QBrush(colors);
     }
     p.setBrush(brush);
-    if (style == "sine" || style == "line") {
+    if (curved(style)) {
         const double amplitude = audio ? 2 + 9 * peak(.5) : 7;
         QPainterPath curve;
         const int steps = style == "line" ? qRound(box.width() / 5) : qRound(box.width());
@@ -221,14 +238,17 @@ void Overlay::configure(const QJsonObject& preferences) {
         preview({});
     reduced_ = preferences["reduceMotion"].toBool();
     resize(qRound(baseWidth * scale_), qRound(baseHeight * scale_));
-    if (isVisible())
+    if (isVisible()) {
         position();
+        animation();
+        update();
+    }
 }
 bool Overlay::recording() const {
     return status_ == Dictation::State::Recording || status_ == Dictation::State::Starting;
 }
 void Overlay::animation() {
-    if (!isVisible() || reduced_ || (recording() && (!meter_ || (style_ != "sine" && style_ != "wave" && style_ != "studio")))) {
+    if (!isVisible() || reduced_ || (recording() && (!meter_ || (!curved(style_) && style_ != "wave" && style_ != "studio")))) {
         tick_.stop();
         return;
     }
@@ -302,7 +322,7 @@ void Overlay::state(Dictation::State next) {
     }
     if (old == Dictation::State::Idle) {
         sample_ = {};
-        envelope_ = 0;
+        envelope_ = {};
         waveform_.bars.clear();
         lastFrame_ = 0;
         clock_.start();
@@ -374,18 +394,14 @@ bool Overlay::event(QEvent* event) {
     return QRasterWindow::event(event);
 }
 void Overlay::paintEvent(QPaintEvent*) {
-    if (recording() && meter_ && !reduced_ && (style_ == "sine" || style_ == "wave" || style_ == "studio")) {
+    if (recording() && meter_ && !reduced_ && (curved(style_) || style_ == "wave" || style_ == "studio")) {
         const auto now = clock_.elapsed();
         const auto elapsed = now - lastFrame_;
         lastFrame_ = now;
-        if (style_ != "sine") {
+        if (!curved(style_)) {
             smoothWaveform(waveform_, sample_, elapsed);
         } else {
-            float target = 0;
-            for (const auto bar : sample_.bars)
-                target = qMax(target, bar);
-            const auto decay = target > envelope_ ? 90. : 260.;
-            envelope_ += (target - envelope_) * (1 - std::exp(-elapsed / decay));
+            envelope_.advance(sample_, elapsed);
         }
     }
     QPainter painter(this);
@@ -467,7 +483,7 @@ void Overlay::paint(QPainter& p) const {
                 const QRectF box = timer_ ? QRectF(30, 18, sec < 60 ? 126 : 102, 25) : QRectF(39, 18, 164, 25);
                 Levels meter;
                 if (!reduced_)
-                    meter = style_ == "sine" ? Levels{{envelope_}, 0}
+                    meter = curved(style_) ? Levels{{envelope_.amplitude}, 0}
                           : (style_ == "wave" || style_ == "studio") && !waveform_.bars.isEmpty() ? waveform_ : sample_;
                 drawIndicator(p, style_, box, elapsed, &meter, recordingColor_, sensitivity_);
             }

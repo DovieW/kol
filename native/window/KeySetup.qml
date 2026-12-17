@@ -23,8 +23,8 @@ ColumnLayout {
         return account?.granted && account.configured && account.models?.[task]?.includes(pick.model) ? pick : null
     }
     readonly property string modsHelp: overview && !access.providers ? "Check access to see available models."
-        : !permission ? fileWorkbench ? "Grant transcribe in Desktop Mods → AI Providers for file requests." : "Grant this build in Desktop Mods → AI Providers. No local key or fallback is used."
-        : !permission.granted ? "Grant " + (fileWorkbench ? "transcribe" : "Kol") + " access to " + Theme.provider(provider) + " in Desktop Mods → AI Providers."
+        : !permission ? fileWorkbench ? "Grant transcribe under AI Providers in Desktop Mods for file requests." : "Grant this build under AI Providers in Desktop Mods. No local key or fallback is used."
+        : !permission.granted ? "Grant " + (fileWorkbench ? "transcribe" : "Kol") + " access to " + Theme.provider(provider) + " under AI Providers in Desktop Mods."
         : !permission.configured ? "Save your " + Theme.provider(provider) + " key in Desktop Mods."
         : overview && host.config.cleanup && host.config.cleanupProvider === provider && !permission.models?.text?.includes(host.config.cleanupModel)
             ? "The selected cleanup model is not available through Desktop Mods."
@@ -88,7 +88,7 @@ ColumnLayout {
     Tap {
         visible: !root.external && !root.state.ready && ["openai","groq"].includes(root.provider)
         kind:"quiet"
-        text:"Create key ↗ · paste it below"
+        text:"Create a key and paste it below"
         onClicked:Qt.openUrlExternally(root.provider==="groq"?"https://console.groq.com/keys":"https://platform.openai.com/api-keys")
     }
     Field {

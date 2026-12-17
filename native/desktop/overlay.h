@@ -6,6 +6,10 @@
 #include <QTimer>
 
 namespace kol {
+struct WaveEnvelope {
+    float level = 0, amplitude = 0;
+    void advance(const Levels& sample, qint64 elapsed);
+};
 class Overlay final : public QRasterWindow {
     Q_OBJECT
   public:
@@ -42,7 +46,7 @@ class Overlay final : public QRasterWindow {
     bool statusWords_ = false;
     bool previewEnabled_ = false;
     QString recordingColor_, loadingColor_;
-    float envelope_ = 0;
+    WaveEnvelope envelope_;
     qint64 lastFrame_ = 0;
     bool reduced_ = false;
     QString placement_ = "bottom";

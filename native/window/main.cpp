@@ -99,6 +99,14 @@ class IndicatorPreview final : public QQuickImageProvider {
             for (const unsigned char bar : QByteArray::fromHex(levels.toLatin1()))
                 sample.bars.append(bar / 255.f);
         }
+        if (recording && (parts.value(0) == "sine" || parts.value(0) == "line")) {
+            // Each preview is rendered independently. Derive a smooth amplitude
+            // from its rolling window instead of sampling a single peak.
+            double energy = 0;
+            for (const auto bar : sample.bars)
+                energy += bar * bar;
+            sample.bars = {float(std::sqrt(energy / sample.bars.size()))};
+        }
         if (parts.value(0) == "controls") {
             p.translate(width / 2., 16);
             p.scale(.74, .74);

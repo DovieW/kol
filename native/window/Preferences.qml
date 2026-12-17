@@ -15,15 +15,28 @@ Item {
         Theme.discover(data)
     },()=>Theme.discover({}),true)
     readonly property var cfg: host.config
-    readonly property bool dirty: !setup && section === 1 && cleanup.dirty
-    IndicatorComparison { id: comparison; host: root.host }
+    readonly property bool dirty: !setup && section === 1 && (cleanup.item as CleanupPanel)?.dirty === true
+    // Keep visited panels alive for unsaved fields, but defer their first layout.
+    component Section: Loader {
+        required property int page
+        property bool visited: false
+        Layout.fillWidth: true
+        visible: root.section === page
+        active: visible || visited
+        onLoaded: visited = true
+    }
+    Loader {
+        id: comparison
+        active: false
+        sourceComponent: IndicatorComparison { host: root.host }
+    }
     function refresh(file) {
         host.call("catalog.refresh",{file},data=>{host.setSnapshot(data);host.flash("Updated rewrite models.")})
     }
     FileDialog { id:catalogFile; nameFilters:["JSON files (*.json)"]; onAccepted: root.refresh(root.host.bridge.path(selectedFile)) }
     function setSection(next) {
         function go() { root.section = next; scroll.contentItem.contentY = 0 }
-        if (dirty) host.ask("Discard edits", "Leave without saving your cleanup instructions?", () => { cleanup.reset(); go() }, true)
+        if (dirty) host.ask("Discard edits", "Leave without saving your cleanup instructions?", () => { (cleanup.item as CleanupPanel).reset(); go() }, true)
         else go()
     }
     RowLayout {
@@ -94,9 +107,9 @@ Item {
                             }
                         }
                     }
-                    ShortcutsPanel { host: root.host; setup: root.setup; visible: root.setup || root.section === 3 }
+                    Section { page: root.setup ? 0 : 3; sourceComponent: Component { ShortcutsPanel { host: root.host; setup: root.setup } } }
                     Loader { Layout.fillWidth:true; active:root.section===7; visible:active; sourceComponent:Component { ProviderPanel { host:root.host; access:root.providerAccess } } }
-                    CleanupPanel { id: cleanup; onManage:root.setSection(7); host: root.host; visible: root.section === 1 }
+                    Section { id: cleanup; page: 1; sourceComponent: Component { CleanupPanel { onManage:root.setSection(7); host: root.host } } }
                     Panel {
                         visible:root.section===7
                         title:"Model catalog"
@@ -110,8 +123,8 @@ Item {
                             Tap { text:"Import JSON"; onClicked:catalogFile.open() }
                         }
                     }
-                    Words { host: root.host; visible: root.section === 2 }
-                    AppRules { host: root.host; visible: root.section === 6 }
+                    Section { page: 2; sourceComponent: Component { Words { host: root.host } } }
+                    Section { page: 6; sourceComponent: Component { AppRules { host: root.host } } }
                     Panel {
                         visible: root.section === 4
                         title: "Appearance"
@@ -127,7 +140,7 @@ Item {
                         Setting {
                             label: "Recording overlay"
                             help: root.cfg.overlay==="off" ? "Off" : "Compare styles, colors, shape and controls."
-                            Tap { text:"Style overlay"; glyph:"wave"; onClicked:comparison.open() }
+                            Tap { text:"Style overlay"; glyph:"wave"; onClicked:{ comparison.active=true; (comparison.item as IndicatorComparison).open() } }
                         }
                         Setting {
                             label: "Start Kol at login"
@@ -135,8 +148,8 @@ Item {
                             Toggle { checked: root.cfg.startAtLogin; onClicked: root.host.save({startAtLogin:checked}) }
                         }
                     }
-                    DataPanel { host: root.host; visible: root.section === 5 }
-                    ImportPanel { host: root.host; visible: root.setup || root.section === 5 }
+                    Section { page: 5; sourceComponent: Component { DataPanel { host: root.host } } }
+                    Section { page: root.setup ? 0 : 5; sourceComponent: Component { ImportPanel { host: root.host } } }
                 }
             }
             Rectangle {

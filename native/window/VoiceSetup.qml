@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 Panel {
@@ -41,5 +42,12 @@ Panel {
     Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.line }
     Tap { visible: !form.setup; text:"Manage AI providers"; onClicked: form.manage() }
     Info { visible:!form.picks.length; text:"Provider unavailable. Check access or select a different account." }
-    KeySetup { visible:form.setup && !form.cfg.provider.startsWith("mods:"); host: form.host; provider: form.cfg.provider; external: form.cfg[form.sourceName] === "mods" }
+    Loader {
+        Layout.fillWidth: true
+        active: form.setup && !form.cfg.provider.startsWith("mods:")
+        visible: active
+        sourceComponent: Component {
+            KeySetup { host: form.host; provider: form.cfg.provider; external: form.cfg[form.sourceName] === "mods" }
+        }
+    }
 }
