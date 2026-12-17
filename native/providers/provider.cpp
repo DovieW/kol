@@ -4,6 +4,7 @@
 #include "core/settings.h"
 #include "wallet.h"
 
+#include <QFile>
 #include <QFutureWatcher>
 #include <QHttpMultiPart>
 #include <QJsonArray>
@@ -22,6 +23,21 @@ Outcome failure(const QString& message, bool uncertain = false) {
 const QString unknown =
     "No confirmed result. The provider may have charged for this request. Check before retrying.";
 } // namespace
+Submission sampleSubmission(const QJsonObject& settings, const QString& provider, const QString& model) {
+    // Never forward vocabulary, cleanup instructions, recorded audio or clipboard contents.
+    QJsonObject request{{"provider", provider}, {"model", model}, {"language", "en"}};
+    if (provider == "openai" || provider == "groq")
+        request[provider + "Source"] = settings[provider + "Source"];
+    for (const auto& item : settings["customProviders"].toArray()) {
+        const auto row = item.toObject();
+        if (row["id"] == provider && row["speech"] == model && !model.isEmpty()) {
+            request[provider + "Source"] = row["source"];
+            request[provider + "Base"] = row["base"];
+        }
+    }
+    QFile sample(":/hello.wav");
+    return {false, request, sample.open(QIODevice::ReadOnly) ? sample.readAll() : QByteArray{}, {}};
+}
 QString Submission::provider() const {
     return request[cleanup ? "cleanupProvider" : "provider"].toString();
 }

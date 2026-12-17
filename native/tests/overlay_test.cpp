@@ -26,6 +26,8 @@ class OverlayTest final : public QObject {
         pill.state(Dictation::State::Transcribing);
         QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(46, 46));
         QCOMPARE(stop.size(), 1);
+        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(321, 46));
+        QCOMPARE(cancel.size(), 2);
         pill.state(Dictation::State::Idle);
         QVERIFY(!pill.isVisible());
         prefs["overlay"] = "off";
@@ -35,7 +37,14 @@ class OverlayTest final : public QObject {
     }
     void transcript() {
         Overlay pill;
-        pill.configure(defaults());
+        auto prefs = defaults();
+        QVERIFY(!prefs["preview"].toBool());
+        pill.configure(prefs);
+        pill.state(Dictation::State::Transcribing);
+        pill.preview("private");
+        QCOMPARE(pill.size(), QSize(242, 62));
+        prefs["preview"] = true;
+        pill.configure(prefs);
         pill.state(Dictation::State::Recording);
         QSignalSpy stop(&pill, &Overlay::stop);
         pill.preview(QString::fromUtf8("שלום עולם · hello"));
@@ -59,6 +68,25 @@ class OverlayTest final : public QObject {
         pill.preview("draft");
         QCOMPARE(pill.size(), QSize(242, 62));
     }
+    void indicators() {
+        auto prefs = defaults();
+        QCOMPARE(prefs["loadingStyle"].toString(), QString("sine"));
+        QVERIFY(!prefs["statusWords"].toBool());
+        for (const auto* style : {"wave", "sine", "dots", "level", "studio", "line"}) {
+            prefs["style"] = prefs["loadingStyle"] = style;
+            QCOMPARE(validate(prefs), QString{});
+            const auto frame = [style](int time) {
+                QImage image(144, 32, QImage::Format_ARGB32_Premultiplied);
+                image.fill(Qt::transparent);
+                QPainter painter(&image);
+                drawIndicator(painter, style, {2, 2, 140, 28}, time, nullptr);
+                painter.end();
+                return image;
+            };
+            QVERIFY(frame(0) != frame(750));
+            QCOMPARE(frame(0), frame(3000));
+        }
+    }
     void render() {
         Overlay pill;
         auto prefs = defaults();
@@ -79,7 +107,7 @@ class OverlayTest final : public QObject {
             pill.paint(painter);
             painter.restore();
             QCOMPARE(image.pixelColor(0, y).alpha(), 0);
-            QVERIFY(image.pixelColor(100, y + 60).alpha() > 250);
+            QVERIFY(image.pixelColor(242, y + 60).alpha() > 250);
             y += 124;
         }
         painter.end();

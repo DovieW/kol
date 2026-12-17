@@ -10,6 +10,12 @@
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QGuiApplication>
+#include <QQuickWindow>
+#include <QQuickImageProvider>
+#include <QPainter>
+#include <cmath>
+#include <QWheelEvent>
+#include <QScopedValueRollback>
 #include <QJsonDocument>
 #include <QKeySequence>
 #include <QQmlApplicationEngine>
@@ -22,6 +28,31 @@
 
 namespace {
 using namespace kol;
+// Scale once at the window boundary. Qt still owns inertia, hit testing and nested scrolling.
+class ScrollFilter final : public QObject {
+    bool forwarding = false;
+    bool eventFilter(QObject* target, QEvent* event) override {
+        if (forwarding || event->type() != QEvent::Wheel || !qobject_cast<QQuickWindow*>(target))
+            return false;
+        auto* wheel = static_cast<QWheelEvent*>(event);
+        auto pixels = wheel->pixelDelta();
+        auto angles = wheel->angleDelta();
+        const auto delta = pixels.isNull() ? angles : pixels;
+        if (wheel->modifiers() || !delta.y() || qAbs(delta.x()) > qAbs(delta.y()))
+            return false;
+        const int factor = pixels.isNull() ? 2 : 3;
+        pixels.ry() *= factor;
+        angles.ry() *= factor;
+        QWheelEvent scaled(wheel->position(), wheel->globalPosition(), pixels, angles,
+                           wheel->buttons(), wheel->modifiers(), wheel->phase(), wheel->inverted(),
+                           wheel->source(), wheel->pointingDevice());
+        scaled.setTimestamp(wheel->timestamp());
+        QScopedValueRollback guard(forwarding, true);
+        QCoreApplication::sendEvent(target, &scaled);
+        wheel->setAccepted(scaled.isAccepted());
+        return true;
+    }
+};
 // Sample a bounded number of frames even for a multihour item. Playback uses the file itself.
 QVariantList peaks(const QString& path) {
     QFile file(path);
@@ -41,6 +72,25 @@ QVariantList peaks(const QString& path) {
     }
     return out;
 }
+class IndicatorPreview final : public QQuickImageProvider {
+  public:
+    IndicatorPreview() : QQuickImageProvider(Image) {}
+    QImage requestImage(const QString& id, QSize* size, const QSize&) override {
+        const auto parts = id.split('/');
+        const auto ms = parts.value(2).toInt();
+        QImage image(208, 64, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        if (size) *size = image.size();
+        QPainter p(&image);
+        p.scale(2, 2);
+        p.setRenderHint(QPainter::Antialiasing);
+        Levels sample;
+        for (int i = 0; i < 26; ++i)
+            sample.bars.append(float(.48 + .28 * std::sin(i * .8 - ms * .004) + .2 * std::sin(i * 1.6 + ms * .008)));
+        drawIndicator(p, parts.value(0), {6, 2, 92, 28}, ms, parts.value(1) == "record" ? &sample : nullptr);
+        return image;
+    }
+};
 class Bridge final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool systemDark READ systemDark NOTIFY schemeChanged)
@@ -140,6 +190,8 @@ int main(int argc, char** argv) {
     if (argc != 2 || QByteArray(argv[1]) != "--attach")
         return 2;
     QGuiApplication app(argc, argv);
+    ScrollFilter scroll;
+    app.installEventFilter(&scroll);
     app.setApplicationName("Kol");
     app.setDesktopFileName("app.kol.dictation");
     app.setWindowIcon(kol::appIcon());
@@ -148,6 +200,7 @@ int main(int argc, char** argv) {
     if (!bridge.attach())
         return 1;
     QQmlApplicationEngine engine;
+    engine.addImageProvider("indicator", new IndicatorPreview);
     engine.setInitialProperties({{"bridge", QVariant::fromValue(&bridge)}});
     engine.load(QUrl("qrc:/ui/Main.qml"));
     if (engine.rootObjects().isEmpty())

@@ -62,6 +62,7 @@ class Desktop final : public QObject {
     QAction* cancel_ = nullptr;
     bool quitting_ = false;
     bool walletBusy_ = false;
+    bool testingProvider_ = false;
     bool importing_ = false;
 };
 } // namespace kol

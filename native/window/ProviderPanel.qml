@@ -6,6 +6,7 @@ ColumnLayout {
     required property var host
     readonly property var cfg: host.config
     property var access: ({})
+    property bool testing: false
     property var imports: []
     spacing: 16
     function add(row) {
@@ -71,6 +72,7 @@ ColumnLayout {
             }
             Info { visible:!!row.modelData.base; Layout.fillWidth:true; text:row.modelData.base || "" }
             KeySetup {
+                id: setup
                 host:root.host
                 provider:row.key
                 external:(row.modelData.source || root.cfg[row.sourceKey])==="mods"
@@ -78,6 +80,37 @@ ColumnLayout {
                 task:row.modelData.text ? "text":"transcribe"
                 selectedModel:row.modelData.text || (root.cfg.provider===row.key ? root.cfg.model : "")
                 canAdopt:!row.modelData.base
+            }
+            Setting {
+                id: sample
+                readonly property var choices: (root.host.models || []).filter(m=>m.provider===row.key && !m.live)
+                readonly property string modelId: choices.find(m=>m.id===setup.selectedModel)?.id
+                    || choices.find(m=>m.id===setup.suggestion?.model)?.id || choices[0]?.id || ""
+                property string result: ""
+                property bool running: false
+                visible: !row.modelData.base || !!row.modelData.speech
+                label: "Test transcription"
+                help: !modelId ? "Check access to a transcription model first."
+                    : modelId + " · Sends a short “Hello” sample. Charges may apply."
+                      + (result ? "\n" + result : "")
+                function test() {
+                    if (root.testing || !modelId) return
+                    const params = {provider:row.key, model:modelId, source:setup.external ? "mods":"local"}
+                    root.testing = running = true
+                    result = ""
+                    function finish(message) {
+                        root.testing = running = false
+                        if (modelId === params.model && (setup.external ? "mods":"local") === params.source)
+                            result = message
+                    }
+                    root.host.call("provider.test", params, text=>finish("Received “" + text + "”"), finish, true)
+                }
+                onModelIdChanged: result = ""
+                Tap {
+                    text: sample.running ? "Testing…" : "Test provider"
+                    enabled: !root.testing && !!sample.modelId
+                    onClicked: sample.test()
+                }
             }
             Tap {
                 visible:!!row.modelData.base; text:"Remove provider"; kind:"delete"

@@ -608,6 +608,31 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         reply(error.isEmpty()?ok(snapshot()):problem(error));
         return;
     }
+    if (cmd == "provider.test") {
+        if (testingProvider_) {
+            reply(problem("A provider test is already running."));
+            return;
+        }
+        auto job = sampleSubmission(settings_.values(), args["provider"].toString(), args["model"].toString());
+        if (job.source() != args["source"].toString()) {
+            reply(problem("Provider access changed. Check settings and try again."));
+            return;
+        }
+        testingProvider_ = true;
+        auto* test = new Provider(this);
+        connect(test, &Provider::completed, this, [this, test, reply](quint64, const Outcome& result) {
+            testingProvider_ = false;
+            test->deleteLater();
+            if (!result.error.isEmpty())
+                reply(problem(result.error));
+            else if (result.text.trimmed().isEmpty())
+                reply(problem("No words were returned for the sample."));
+            else
+                reply(ok(result.text.simplified().left(100)));
+        });
+        test->start(1, std::move(job));
+        return;
+    }
     if (cmd == "mods.status") {
         auto* check = new ModsRequest(this);
         check->start({{"op", "status"}}, [reply, check](ModsResult r) {

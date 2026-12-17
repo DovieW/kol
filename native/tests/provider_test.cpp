@@ -68,6 +68,20 @@ class TestProvider : public Provider {
 class ProviderTest final : public QObject {
     Q_OBJECT
   private slots:
+    void sample() {
+        auto cfg = defaults();
+        cfg["groqSource"] = "mods";
+        cfg["cleanupPrompt"] = "private";
+        auto job = sampleSubmission(cfg, "groq", "whisper-large-v3-turbo");
+        QCOMPARE(job.source(), "mods");
+        QCOMPARE(job.validate(), QString{});
+        QVERIFY(!job.request.contains("hint"));
+        QVERIFY(!job.request.contains("cleanupPrompt"));
+        QVERIFY(!job.cleanup);
+        QVERIFY(job.audio.size() < 2 * BytesPerSecond);
+        cfg["openaiSource"] = "local";
+        QCOMPARE(sampleSubmission(cfg, "openai", "gpt-transcribe").validate(), QString{});
+    }
     void initTestCase() {
         qputenv("OPENAI_API_KEY", "offline-open");
         qputenv("GROQ_API_KEY", "offline-groq");

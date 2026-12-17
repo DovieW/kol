@@ -5,11 +5,18 @@ import "../window"
 TestCase {
     id: fixture
     name: "ProviderPanel"
+    property var models: [{provider:"groq", id:"whisper-large-v3-turbo"}]
+    property var tested: null
     property var config: ({
         provider: "openai", model: "gpt-transcribe", openaiSource: "mods", groqSource: "mods",
         cleanup: false, cleanupProvider: "groq", cleanupModel: "unused"
     })
     function call(method, args, done) {
+        if (method === "provider.test") {
+            tested = args
+            done("Hello")
+            return
+        }
         compare(method, "mods.status")
         done({
             defaults: {transcribe: {provider: "groq", model: "whisper-large-v3-turbo"}},
@@ -36,6 +43,10 @@ TestCase {
         compare(groq.suggestion.model, "whisper-large-v3-turbo")
         compare(openai.suggestion, null)
         verify(openai.modsHelp.includes("Access granted"))
+        const sample = groq.parent.children.find(item=>item.label==="Test transcription")
+        sample.test()
+        compare(tested, {provider:"groq", model:"whisper-large-v3-turbo", source:"mods"})
+        verify(sample.result.includes("Hello"))
         compare(config.provider, "openai")
         config = Object.assign({}, config, {cleanup: true})
         verify(findCard(panel, "groq").modsHelp.includes("cleanup model"))

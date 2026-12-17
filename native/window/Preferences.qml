@@ -9,7 +9,11 @@ Item {
     required property var host
     property bool setup: false
     property int section: 0
-    Component.onCompleted: host.call("mods.status",{},data=>Theme.discover(data),()=>Theme.discover({}),true)
+    property var providerAccess: ({})
+    Component.onCompleted: host.call("mods.status",{},data=>{
+        providerAccess = data
+        Theme.discover(data)
+    },()=>Theme.discover({}),true)
     readonly property var cfg: host.config
     readonly property bool dirty: !setup && section === 1 && cleanup.dirty
     function refresh(file) {
@@ -51,21 +55,6 @@ Item {
             Layout.fillHeight: true; Layout.fillWidth: true; spacing: 0
             ScrollView {
                 id: scroll
-                WheelHandler {
-                    target: null
-                    acceptedDevices: PointerDevice.TouchPad | PointerDevice.Mouse
-                    onWheel: event => {
-                        const dy = event.pixelDelta.y
-                        const view = scroll.contentItem as Flickable
-                        if (!view || !dy || event.modifiers || Math.abs(event.pixelDelta.x)>Math.abs(dy)) {
-                            event.accepted = false
-                            return
-                        }
-                        view.cancelFlick()
-                        view.contentY = Math.max(0,Math.min(view.contentHeight-view.height,view.contentY-dy*1.8))
-                        event.accepted = true
-                    }
-                }
                 Layout.fillHeight: true; Layout.fillWidth: true
                 clip: true
                 contentWidth: availableWidth
@@ -105,7 +94,7 @@ Item {
                         }
                     }
                     ShortcutsPanel { host: root.host; setup: root.setup; visible: root.setup || root.section === 3 }
-                    Loader { Layout.fillWidth:true; active:root.section===7; visible:active; sourceComponent:Component { ProviderPanel { host:root.host } } }
+                    Loader { Layout.fillWidth:true; active:root.section===7; visible:active; sourceComponent:Component { ProviderPanel { host:root.host; access:root.providerAccess } } }
                     CleanupPanel { id: cleanup; onManage:root.setSection(7); host: root.host; visible: root.section === 1 }
                     Panel {
                         visible:root.section===7
@@ -141,13 +130,35 @@ Item {
                                 onActivated: index => root.host.save({overlay:model[index].toLowerCase()})
                             }
                         }
-                        Setting {
-                            label: "Overlay style"
-                            Choice {
-                                readonly property var styles: ["wave","dots","level","studio","line"]
-                                model: ["Waveform","Pulsing dots","Level meter","Studio bars","Dotted line"]
-                                currentIndex: styles.indexOf(root.cfg.style || "wave")
-                                onActivated: i => root.host.save({style:styles[i]})
+                        Repeater {
+                            model: ["style", "loadingStyle"]
+                            delegate: Setting {
+                                id: visual
+                                required property string modelData
+                                readonly property bool recording: modelData === "style"
+                                readonly property string current: root.cfg[modelData] || (recording ? "wave" : "sine")
+                                label: recording ? "Recording style" : "Loading indicator"
+                                Rectangle {
+                                    implicitWidth: 104; implicitHeight: 32; radius: 16; color: "#161b22"
+                                    Image {
+                                        id: demo
+                                        anchors.fill: parent
+                                        cache: false
+                                        property int frame: 0
+                                        source: "image://indicator/" + visual.current + (visual.recording ? "/record/" : "/load/") + frame
+                                        Timer {
+                                            running: demo.visible && !root.cfg.reduceMotion && root.section === 4
+                                            interval: 50; repeat: true
+                                            onTriggered: demo.frame = (demo.frame + 50) % 3000
+                                        }
+                                    }
+                                }
+                                Choice {
+                                    readonly property var styles: ["wave","sine","dots","level","studio","line"]
+                                    model: ["Waveform","Sine wave","Pulsing dots","Level meter","Studio bars","Dotted line"]
+                                    currentIndex: styles.indexOf(visual.current)
+                                    onActivated: i => root.host.save({[visual.modelData]:styles[i]})
+                                }
                             }
                         }
                         Setting {
@@ -159,7 +170,13 @@ Item {
                             Toggle {checked:root.cfg.meter !== false;onClicked:root.host.save({meter:checked})}
                         }
                         Setting {
-                            label:"Live transcript preview"
+                            label:"Show status words"
+                            help:"Show “Transcribing…” and “Pasting…” beside the loading indicator."
+                            Toggle {checked:!!root.cfg.statusWords;onClicked:root.host.save({statusWords:checked})}
+                        }
+                        Setting {
+                            label:"Show dictated words"
+                            help:"Show up to two lines of what you say as text becomes available."
                             Toggle {checked:root.cfg.preview;onClicked:root.host.save({preview:checked})}
                         }
                         Setting {

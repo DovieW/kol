@@ -121,7 +121,9 @@ QJsonObject defaults() {
             {"cleanupModel", "gpt-6-luna"},
             {"serviceTier", "default"},
             {"effort", "auto"},
-            {"preview", true},
+            {"preview", false},
+            {"statusWords", false},
+            {"loadingStyle", "sine"},
             {"pasteAsked", false}, {"style","wave"}, {"timer",true}, {"meter",true},
             {"customProviders", QJsonArray{}},
             {"autoCatalog", false},
@@ -281,7 +283,8 @@ QString validate(const QJsonObject& p) {
     };
     if (!between("audioDays", 0, 36500) || !between("textDays", 0, 36500))
         return "Choose a retention period between 0 and 36500 days.";
-    if (!choice("style", {"wave","dots","level","studio","line"}) || !choice("theme", {"system", "dark", "light"}) || !choice("overlay", {"top", "bottom", "off"}) ||
+    const QStringList styles{"wave","dots","level","studio","line","sine"};
+    if (!choice("style", styles) || !choice("loadingStyle", styles) || !choice("theme", {"system", "dark", "light"}) || !choice("overlay", {"top", "bottom", "off"}) ||
         !between("scale", 75, 200))
         return "Check the theme, overlay position and scale.";
     if (p["device"].toString().size() > 2048 || p["vocabulary"].toArray().size() > 1000)

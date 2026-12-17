@@ -105,8 +105,15 @@ entry. Granted Desktop Mods v2 accounts appear directly in Dictation and
 Cleanup for the tasks they support. Files & YouTube discovers its own grants
 and stores its own selections. Legacy v1 imported endpoints are cleanup-only.
 
-**Appearance** offers waveform, dots, level, studio and line indicators, with
-independent timer, meter and live preview switches.
+**Appearance** lets you preview and choose recording and loading styles separately.
+Recording defaults to Waveform and loading defaults to Sine wave. **Show status words**
+adds labels like “Pasting…” while **Show dictated words** displays up to two lines
+of your speech. Both start off. Reduce motion keeps the indicators still.
+
+**AI providers → Test provider** sends a synthetic “Hello” through the displayed
+model and account. Provider charges may apply. The test uses no microphone,
+personal vocabulary, cleanup, clipboard or history. The bundled sample was
+generated with FFmpeg's Flite filter and the SLT voice.
 
 ### Live dictation and rewrite
 
@@ -115,7 +122,7 @@ Auto reasoning sends the first effort listed for the selected model.
 Choose GPT Live Transcribe or GPT Realtime Whisper for microphone dictation.
 Audio streams to OpenAI during recording. Stopping commits a turn; only the
 final transcript goes to optional cleanup and only the final result is pasted.
-Turn off the two-line preview in Appearance without changing transport.
+Turning off **Show dictated words** leaves audio streaming unchanged.
 Cancel stops local work, not charges for audio already sent. A disconnected
 session does not upload again. For retained audio select GPT Transcribe
 and re-transcribe. Desktop Mods requires a compatible helper and a new

@@ -16,6 +16,7 @@ struct Submission {
     QString validate() const;
     QJsonObject parameters() const;
 };
+Submission sampleSubmission(const QJsonObject& settings, const QString& provider, const QString& model);
 struct Outcome {
     QString text;
     QString error;

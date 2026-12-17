@@ -31,11 +31,13 @@ class Overlay final : public QRasterWindow {
     void animation();
     int button(QPointF point) const;
     bool recording() const;
+    QString loadingStyle_;
     Dictation::State status_ = Dictation::State::Idle;
     QString text_;
     QString style_;
     bool timer_ = true, meter_ = true;
-    bool previewEnabled_ = true;
+    bool statusWords_ = false;
+    bool previewEnabled_ = false;
     bool reduced_ = false;
     QString placement_ = "bottom";
     qreal scale_ = 1;
@@ -44,5 +46,6 @@ class Overlay final : public QRasterWindow {
     QElapsedTimer clock_;
     int hover_ = 0, pressed_ = 0;
 };
+void drawIndicator(QPainter&, const QString&, QRectF, qint64, const Levels*);
 QIcon appIcon();
 } // namespace kol
