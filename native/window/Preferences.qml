@@ -16,71 +16,7 @@ Item {
     },()=>Theme.discover({}),true)
     readonly property var cfg: host.config
     readonly property bool dirty: !setup && section === 1 && cleanup.dirty
-    component ColorSetting: Setting {
-        id: picker
-        required property string key
-        readonly property bool globalAccent: key === "accentColor"
-        readonly property string value: root.cfg[key] || ""
-        readonly property var stops: (value || Theme.baseAccent.toString()).split(",")
-        function choose(index) {
-            dialog.index = index
-            dialog.selectedColor = stops[index]
-            dialog.open()
-        }
-        ColorDialog {
-            id: dialog
-            property int index: 0
-            title: picker.label
-            onAccepted: {
-                const colors = picker.stops.slice()
-                colors[index] = selectedColor.toString()
-                root.host.save({[picker.key]:colors.join(",")})
-            }
-        }
-        Repeater {
-            model: picker.stops
-            delegate: Button {
-                id: swatch
-                required property int index
-                required property string modelData
-                implicitWidth: 32; implicitHeight: 32
-                Accessible.name: "Choose " + picker.label.toLowerCase() + " " + modelData
-                ToolTip.visible: hovered
-                ToolTip.text: "Choose color · " + modelData
-                background: Rectangle {
-                    radius: 16; color: swatch.modelData
-                    border.width: swatch.visualFocus || swatch.hovered ? 3 : 1
-                    border.color: swatch.visualFocus || swatch.hovered ? Theme.ink : Theme.line
-                }
-                onClicked: picker.choose(index)
-            }
-        }
-        Tap {
-            visible: picker.globalAccent
-            text: "Choose color"
-            onClicked: picker.choose(0)
-        }
-        Tap {
-            visible: picker.globalAccent && !Theme.blue
-            text: "Reset"
-            onClicked: root.host.save({accentColor:"#58a6ff"})
-        }
-        Choice {
-            visible: !picker.globalAccent
-            implicitWidth: 150
-            model: ["App accent","Solid color","Gradient"]
-            currentIndex: !picker.value ? 0 : picker.stops.length > 1 ? 2 : 1
-            onActivated: i => {
-                if (i === 1) {
-                    currentIndex = Qt.binding(() => !picker.value ? 0 : picker.stops.length > 1 ? 2 : 1)
-                    picker.choose(0)
-                }
-                else if (i === 0) root.host.save({[picker.key]:""})
-                else if (picker.stops.length === 1)
-                    root.host.save({[picker.key]:picker.stops[0] + ",#aa9aff"})
-            }
-        }
-    }
+    IndicatorComparison { id: comparison; host: root.host }
     function refresh(file) {
         host.call("catalog.refresh",{file},data=>{host.setSnapshot(data);host.flash("Updated rewrite models.")})
     }
@@ -187,7 +123,7 @@ Item {
                                 onActivated: index => root.host.save({theme:model[index].toLowerCase()})
                             }
                         }
-                        ColorSetting { key: "accentColor"; label: "App accent" }
+                        ColorSetting { host:root.host; key: "accentColor"; label: "App accent" }
                         Setting {
                             label: "Recording pill"
                             Choice {
@@ -195,6 +131,12 @@ Item {
                                 currentIndex: ["top","bottom","off"].indexOf(root.cfg.overlay)
                                 onActivated: index => root.host.save({overlay:model[index].toLowerCase()})
                             }
+                        }
+                        Tap {
+                            text: "Compare styles"
+                            glyph: "wave"
+                            Layout.alignment: Qt.AlignRight
+                            onClicked: comparison.open()
                         }
                         Repeater {
                             model: ["style", "loadingStyle"]
@@ -219,19 +161,20 @@ Item {
                                             source: "image://indicator/" + visual.current + (visual.recording ? "/record/" : "/load/") + frame
                                                     + "/" + visual.paletteValue.replace(/#/g,"x")
                                             NumberAnimation on frame {
-                                                running: demo.visible && !root.cfg.reduceMotion && root.section === 4
+                                                running: demo.visible && !comparison.visible && !root.cfg.reduceMotion && root.section === 4
                                                 from: 0; to: 3000; duration: 3000; loops: Animation.Infinite
                                             }
                                         }
                                     }
                                     Choice {
-                                        readonly property var styles: ["wave","sine","dots","level","studio","line"]
-                                        model: ["Waveform","Sine wave","Pulsing dots","Level meter","Studio bars","Dotted line"]
+                                        readonly property var styles: comparison.styles
+                                        model: comparison.names
                                         currentIndex: styles.indexOf(visual.current)
                                         onActivated: i => root.host.save({[visual.modelData]:styles[i]})
                                     }
                                 }
                                 ColorSetting {
+                                    host: root.host
                                     key: visual.colorKey
                                     label: visual.recording ? "Recording color" : "Loading color"
                                 }

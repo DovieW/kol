@@ -80,6 +80,17 @@ class OverlayTest final : public QObject {
         pill.preview("draft");
         QCOMPARE(pill.size(), QSize(242, 62));
     }
+    void waveformMotion() {
+        Levels fast, slow;
+        const Levels peak{{0.f, 1.f, 0.f}, 0};
+        smoothWaveform(fast, peak, 16);
+        QVERIFY(fast.bars[1] > fast.bars[0] && fast.bars[1] < .3f);
+        smoothWaveform(fast, peak, 16);
+        smoothWaveform(slow, peak, 32);
+        QVERIFY(qAbs(fast.bars[1] - slow.bars[1]) < .00001f);
+        smoothWaveform(fast, Levels{{0.f, 0.f, 0.f}, 0}, 16);
+        QVERIFY(fast.bars[1] < slow.bars[1] && fast.bars[1] > slow.bars[1] * .8f);
+    }
     void accentSettings() {
         QTemporaryDir root;
         QFile file(root.filePath("settings.json"));

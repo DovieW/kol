@@ -125,6 +125,22 @@ try {
   for (const [i,name] of ["cleanup","vocabulary","shortcuts","appearance","data","rules","providers"].entries()) {
     await click(88,193+i*44)
     await shot(name)
+    if (name === "appearance") {
+      await click(806,436)
+      await shot("palette")
+      await click(486,310)
+      await until(()=>settings.recordingColor === "#25b5ae","teal preset")
+      await click(805,333)
+      await shot("styles")
+      await click(480,300)
+      await click(674,575)
+      assert.equal(settings.style,"wave")
+      await click(805,333)
+      await click(480,300)
+      await click(690,356)
+      await click(761,575)
+      await until(()=>settings.style === "sine" && settings.loadingStyle === "dots","apply both styles")
+    }
   }
   send({event:"show",data:"history"})
   await delay(100)

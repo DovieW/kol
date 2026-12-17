@@ -46,11 +46,12 @@ class Overlay final : public QRasterWindow {
     bool reduced_ = false;
     QString placement_ = "bottom";
     qreal scale_ = 1;
-    Levels sample_;
+    Levels sample_, waveform_;
     QTimer tick_;
     QElapsedTimer clock_;
     int hover_ = 0, pressed_ = 0;
 };
+void smoothWaveform(Levels& display, const Levels& input, qint64 elapsed);
 void drawIndicator(QPainter&, const QString&, QRectF, qint64, const Levels*, const QString& palette);
 QIcon appIcon();
 } // namespace kol

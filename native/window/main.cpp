@@ -78,7 +78,8 @@ class IndicatorPreview final : public QQuickImageProvider {
     QImage requestImage(const QString& id, QSize* size, const QSize&) override {
         const auto parts = id.split('/');
         const auto ms = parts.value(2).toInt();
-        QImage image(208, 64, QImage::Format_ARGB32_Premultiplied);
+        const int width = parts.value(4) == "wide" ? 146 : 104;
+        QImage image(width * 2, 64, QImage::Format_ARGB32_Premultiplied);
         image.fill(Qt::transparent);
         if (size) *size = image.size();
         QPainter p(&image);
@@ -86,9 +87,12 @@ class IndicatorPreview final : public QQuickImageProvider {
         p.setRenderHint(QPainter::Antialiasing);
         Levels sample;
         const double phase = ms * 6.283185307179586 / 3000.;
-        for (int i = 0; i < 26; ++i)
-            sample.bars.append(float(.48 + .28 * std::sin(i * .8 - phase * 2) + .2 * std::sin(i * 1.6 + phase * 4)));
-        drawIndicator(p, parts.value(0), {6, 2, 92, 28}, ms, parts.value(1) == "record" ? &sample : nullptr, parts.value(3).replace('x', '#'));
+        const auto volume = .67 + .23 * std::sin(phase * 2) + .1 * std::cos(phase * 5);
+        for (int i = 0; i < 28; ++i) {
+            const auto bar = .5 + .3 * std::sin(i * .8 - phase * 2) + .2 * std::sin(i * 1.6 - phase * 4);
+            sample.bars.append(float(volume * bar));
+        }
+        drawIndicator(p, parts.value(0), {6, 2, width - 12., 28}, ms, parts.value(1) == "record" ? &sample : nullptr, parts.value(3).replace('x', '#'));
         return image;
     }
 };

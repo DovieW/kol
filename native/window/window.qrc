@@ -5,6 +5,8 @@
     <file>AudioSetup.qml</file>
     <file>Choice.qml</file>
     <file>CleanupPanel.qml</file>
+    <file>ColorSetting.qml</file>
+    <file>IndicatorComparison.qml</file>
     <file>Compare.qml</file>
     <file>DataPanel.qml</file>
     <file>Field.qml</file>

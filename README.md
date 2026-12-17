@@ -110,8 +110,10 @@ Recording defaults to Waveform and loading defaults to Sine wave.
 The pill shows the visual alone until you hover to finish or cancel. You can
 enable recording time or disable hover controls in Appearance.
 Choose **App accent** to set a shared color for Kol and both visuals.
-Each visual can also use its own solid color or gradient. Click a swatch to edit
-it or select **App accent** to follow the theme again. **Show status words**
+Choose from eight presets or open **Custom** for a color picker. The pill also
+offers three editable gradients and **Follow app accent**. **Compare styles**
+shows all six recording and loading options using simulated audio. Select one
+in each column and choose **Apply styles**. **Show status words**
 adds labels like “Pasting…” while **Show dictated words** displays up to two lines
 of your speech. Both start off. Reduce motion keeps the indicators still.
 

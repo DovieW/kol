@@ -26,6 +26,19 @@ QRectF cancelRect(bool recording) {
     return {recording ? 125. : 70., 12, 102, 36};
 }
 } // namespace
+// Each audio update replaces a third of a second of peak data. Ease the display
+// toward those peaks at paint time, independently of buffer size or refresh rate.
+void smoothWaveform(Levels& display, const Levels& input, qint64 elapsed) {
+    auto& bars = display.bars;
+    bars.resize(input.bars.size());
+    const auto attack = 1 - std::exp(-elapsed / 50.);
+    const auto release = 1 - std::exp(-elapsed / 125.);
+    for (int i = 0; i < bars.size(); ++i) {
+        const auto peak = input.bars[i];
+        const auto target = .7 * peak + .15 * (input.bars.value(i - 1, peak) + input.bars.value(i + 1, peak));
+        bars[i] += (target - bars[i]) * (target > bars[i] ? attack : release);
+    }
+}
 void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, const Levels* audio, const QString& palette) {
     constexpr auto tau = 6.283185307179586;
     const auto phase = tau * (ms % 3000) / 3000.;
@@ -34,7 +47,11 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
     const auto peak = [&](double t) {
         if (!audio)
             return .15 + .85 * std::pow(.5 + .5 * std::cos(t * tau - phase), 2);
-        return double(qBound(0.f, audio->bars.value(qRound(t * (audio->bars.size() - 1))), 1.f));
+        const double position = t * qMax(0, int(audio->bars.size()) - 1);
+        const int left = int(position);
+        const auto a = audio->bars.value(left);
+        const auto b = audio->bars.value(left + 1, a);
+        return qBound(0., a + (b - a) * (position - left), 1.);
     };
     p.save();
     p.setPen(Qt::NoPen);
@@ -165,7 +182,7 @@ bool Overlay::recording() const {
     return status_ == Dictation::State::Recording || status_ == Dictation::State::Starting;
 }
 void Overlay::animation() {
-    if (!isVisible() || reduced_ || (recording() && (!meter_ || style_ != "sine"))) {
+    if (!isVisible() || reduced_ || (recording() && (!meter_ || (style_ != "sine" && style_ != "wave")))) {
         tick_.stop();
         return;
     }
@@ -240,6 +257,7 @@ void Overlay::state(Dictation::State next) {
     if (old == Dictation::State::Idle) {
         sample_ = {};
         envelope_ = 0;
+        waveform_.bars.clear();
         lastFrame_ = 0;
         clock_.start();
     }
@@ -310,15 +328,19 @@ bool Overlay::event(QEvent* event) {
     return QRasterWindow::event(event);
 }
 void Overlay::paintEvent(QPaintEvent*) {
-    if (recording() && style_ == "sine" && !reduced_) {
+    if (recording() && meter_ && !reduced_ && (style_ == "sine" || style_ == "wave")) {
         const auto now = clock_.elapsed();
-        float target = 0;
-        for (const auto bar : sample_.bars)
-            target = qMax(target, bar);
-        // Smooth loudness independently of the microphone buffer cadence.
-        const auto decay = target > envelope_ ? 90. : 260.;
-        envelope_ += (target - envelope_) * (1 - std::exp(-(now - lastFrame_) / decay));
+        const auto elapsed = now - lastFrame_;
         lastFrame_ = now;
+        if (style_ == "wave") {
+            smoothWaveform(waveform_, sample_, elapsed);
+        } else {
+            float target = 0;
+            for (const auto bar : sample_.bars)
+                target = qMax(target, bar);
+            const auto decay = target > envelope_ ? 90. : 260.;
+            envelope_ += (target - envelope_) * (1 - std::exp(-elapsed / decay));
+        }
     }
     QPainter painter(this);
     paint(painter);
@@ -408,7 +430,8 @@ void Overlay::paint(QPainter& p) const {
                 const QRectF box = timer_ ? QRectF(30, 18, sec < 60 ? 126 : 102, 25) : QRectF(39, 18, 164, 25);
                 Levels meter;
                 if (!reduced_)
-                    meter = style_ == "sine" ? Levels{{envelope_}, 0} : sample_;
+                    meter = style_ == "sine" ? Levels{{envelope_}, 0}
+                          : style_ == "wave" && !waveform_.bars.isEmpty() ? waveform_ : sample_;
                 drawIndicator(p, style_, box, elapsed, &meter, recordingColor_);
             }
         }
