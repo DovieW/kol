@@ -21,6 +21,15 @@ class WorkbenchTest final : public QObject {
         QSignalSpy errors(&engine, &Workbench::failed);
         QList<QJsonObject> results;
         auto receive = [&results](const QJsonObject& data) { results << data; };
+        engine.request("libraryFiles", {{"kind", "file"}}, receive);
+        engine.request("library", {{"action", "list"}}, receive);
+        QCOMPARE(results.size(), 2);
+        for (const auto& result : std::as_const(results)) {
+            QVERIFY(result["ok"].toBool());
+            QCOMPARE(result["data"], QJsonValue(QJsonArray{}));
+        }
+        QVERIFY(!QFileInfo::exists(root.path() + "/library.sqlite3"));
+        results.clear();
         engine.request("init", {}, receive);
         QTRY_COMPARE_WITH_TIMEOUT(results.size(), 1, 5000);
         QVERIFY(results[0]["ok"].toBool());

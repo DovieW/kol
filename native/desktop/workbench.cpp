@@ -1,10 +1,28 @@
 #include "workbench.h"
-#include "runtime.h"
 #include "ipc/channel.h"
+#include "runtime.h"
 #include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <utility>
 namespace kol {
+namespace {
+// Match stateRoot() in src/config.ts. A dictation-only profile should not
+// start Bun, create two empty databases, or pay for a legacy scan on launch.
+QString libraryRoot() {
+    const auto overridePath = qEnvironmentVariable("TRANSCRIBE_STATE_DIR");
+    if (!overridePath.isEmpty())
+        return QDir(overridePath).absolutePath();
+    auto state = qEnvironmentVariable("XDG_STATE_HOME");
+    if (state.isEmpty())
+        state = QDir::homePath() + "/.local/state";
+    const auto preferred = state + "/transcribe";
+    const auto legacy = state + "/dotfiles/transcribe";
+    return QFileInfo::exists(preferred) || !QFileInfo::exists(legacy) ? preferred : legacy;
+}
+} // namespace
 Workbench::Workbench() {
     process_.setStandardErrorFile(QProcess::nullDevice());
     connect(&process_, &QProcess::readyReadStandardOutput, this, &Workbench::read);
@@ -48,7 +66,20 @@ void Workbench::launch() {
     }
 }
 void Workbench::request(QString action, const QJsonObject& args, Reply reply) {
-    attached_ = true;
+    const bool sharedList = action == "library" && args["action"] == "list";
+    if (sharedList || action == "libraryFiles") {
+        if (process_.state() == QProcess::NotRunning && !busy()) {
+            const auto root = libraryRoot();
+            if (sharedList ? !QFileInfo::exists(root + "/speech/library.sqlite")
+                           : !QFileInfo::exists(root + "/library.sqlite3") &&
+                                 !QFileInfo::exists(root + "/sources")) {
+                reply(ok(QJsonArray{}));
+                return;
+            }
+        }
+    } else {
+        attached_ = true;
+    }
     if (pending_.size() >= 32 || queued_.size() + process_.bytesToWrite() > requestLimit * 2) {
         reply(problem("Wait for the file engine to catch up."));
         return;
@@ -84,6 +115,7 @@ void Workbench::read() {
         if (obj["event"] == "workbench") {
             const auto data = obj["data"].toObject();
             active_ = data["active"].toInt();
+            jobs_ = data["jobs"].toArray();
             emit update(data);
         } else {
             auto cb = pending_.take(obj["id"].toInt());
@@ -129,10 +161,13 @@ void Workbench::failAll() {
     const auto notify = active_ > 0;
     queued_.clear();
     active_ = 0;
+    jobs_ = {};
     for (const auto& cb : pending)
         cb(problem(message));
-    if (notify)
+    if (notify) {
+        emit update({{"active", 0}, {"jobs", jobs_}});
         emit failed(message);
+    }
     closeIfIdle();
 }
 } // namespace kol

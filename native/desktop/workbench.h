@@ -1,5 +1,6 @@
 #pragma once
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QProcess>
 #include <functional>
@@ -12,6 +13,7 @@ class Workbench final : public QObject {
     ~Workbench() override;
     void request(QString action, const QJsonObject& args, Reply reply);
     void detach();
+    QJsonArray jobs() const { return jobs_; }
     bool busy() const { return active_ > 0 || !pending_.isEmpty(); }
     void pauseAll();
     void drain();
@@ -26,6 +28,7 @@ class Workbench final : public QObject {
     void failAll();
     void closeIfIdle();
     QProcess process_;
+    QJsonArray jobs_;
     QHash<int, Reply> pending_;
     QByteArray queued_, buffer_;
     int sequence_ = 0;

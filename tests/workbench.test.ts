@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { DEFAULT_SETTINGS } from "../src/config"
+import { DEFAULT_SETTINGS, loadSettings, saveSettings } from "../src/config"
 import { Library } from "../src/storage"
 import { Workbench } from "../src/workbench"
 import type { RunRecord } from "../src/types"
@@ -21,6 +21,31 @@ afterEach(async () => {
   if (original) process.env.TRANSCRIBE_CONFIG_DIR = original
   else delete process.env.TRANSCRIBE_CONFIG_DIR
   rmSync(work,{recursive:true,force:true})
+})
+test("local comparison needs no provider and marks exact edits", async () => {
+  const firstPath=join(work,"a.txt"), secondPath=join(work,"b.txt")
+  writeFileSync(firstPath,"one red fox")
+  writeFileSync(secondPath,"one blue fox")
+  expect(await ui.dispatch("compare",{firstPath,secondPath,confirmed:true,local:true})).toBe("one [-red-]{+blue+} fox")
+  await expect(ui.dispatch("create",{input:"https://example.test",settings:DEFAULT_SETTINGS,token:"expired"})).rejects.toThrow("Preview")
+})
+test("File and YouTube remember separate settings and reject the other form's input", async () => {
+  saveSettings({...DEFAULT_SETTINGS,language:"en"})
+  const initial = async (kind:string) => (await ui.dispatch("init",{detailOnly:true,kind}) as {settings:typeof DEFAULT_SETTINGS}).settings
+  expect((await initial("file")).language).toBe("en")
+  await ui.dispatch("settings",{kind:"youtube",settings:{...DEFAULT_SETTINGS,language:"he"}})
+  const input = join(work,"http-voice-note.wav")
+  writeFileSync(input,"media")
+  await ui.dispatch("create",{kind:"file",input,settings:{...DEFAULT_SETTINGS,language:"es"}})
+  expect((await initial("file")).language).toBe("es")
+  expect((await initial("youtube")).language).toBe("he")
+  expect(loadSettings().language).toBe("en")
+  const id=db.listRuns()[0]!.id
+  await expect(ui.dispatch("start",{id,confirmed:true,files:false})).rejects.toThrow("Features")
+  await expect(ui.dispatch("preview",{input:"https://youtube.com.example.invalid/watch?v=1"})).rejects.toThrow("YouTube")
+  await expect(ui.dispatch("create",{input,kind:"youtube"})).rejects.toThrow("source")
+  await expect(ui.dispatch("create",{input:"https://youtu.be/a",kind:"file"})).rejects.toThrow("source")
+  await expect(ui.dispatch("create",{input:"https://youtu.be/a",kind:"youtube"})).rejects.toThrow("Preview")
 })
 test("desktop drafts, alternate runs, original JSON, TXT edits, stale edits and explicit deletion", async () => {
   const input = join(work,"media.wav")
@@ -67,6 +92,7 @@ test("limiting queued uploads, stopping and shutting down preserve unstarted dra
   })
   for (const run of runs) await ui.dispatch("start",{id:run.id,confirmed:true})
   expect(ui.active).toBe(4)
+  expect(ui.jobs().map(j=>j.kind)).toEqual(["file","file","file","file"])
   expect(started).toHaveLength(2)
   await ui.dispatch("pauseAll",{})
   await ui.close()
@@ -75,19 +101,25 @@ test("limiting queued uploads, stopping and shutting down preserve unstarted dra
   await expect(ui.dispatch("list",{})).rejects.toThrow("closing")
 })
 
-test("Library searches completed files without copying their transcript or disclosing paths",async()=>{
+test("Library separates drafts and finished files from YouTube before paging, without exposing paths",async()=>{
   const source=db.sourceFor("local",join(work,"example.wav"))
   const run=db.createRun(source,"Public speaking",DEFAULT_SETTINGS)
   db.createRun(source,"Draft",DEFAULT_SETTINGS)
   db.setChunks(run.id,[{position:0,startSeconds:0,durationSeconds:2,status:"completed",path:"private"}])
   db.db.run("UPDATE chunks SET text=? WHERE run_id=?",["A beautiful evening",run.id])
-  expect(await ui.dispatch("libraryFiles",{})).toEqual([])
+  const youtube=db.sourceFor("youtube","https://www.youtube.com/watch?v=example","Example")
+  const clip=db.createRun(youtube,"Example video",DEFAULT_SETTINGS)
+  const files = (search="",offset=0) => ui.dispatch("libraryFiles",{kind:"file",search,offset})
+  expect(await files()).toHaveLength(2)
+  expect(await ui.dispatch("libraryFiles",{kind:"youtube"})).toEqual([expect.objectContaining({id:clip.id,status:"draft"})])
+  await expect(ui.dispatch("libraryFiles",{})).rejects.toThrow("Files or YouTube")
   db.updateRun(run.id,{status:"completed"})
-  const found=await ui.dispatch("libraryFiles",{search:"BEAUTIFUL"})
-  expect(found).toEqual([{id:run.id,title:expect.stringContaining("Public speaking"),started:Date.parse(run.createdAt)}])
+  const found=await files("BEAUTIFUL")
+  expect(found).toEqual([{id:run.id,status:"completed",title:expect.stringContaining("Public speaking"),started:Date.parse(run.createdAt)}])
   expect(JSON.stringify(found)).not.toContain(work)
-  expect(await ui.dispatch("libraryFiles",{search:"example",offset:1})).toEqual([])
-  expect(await ui.dispatch("libraryFiles",{search:"speaking"})).toEqual(found)
-  expect(await ui.dispatch("libraryFiles",{search:"example"})).toEqual(found)
-  expect(await ui.dispatch("libraryFiles",{search:"missing"})).toEqual([])
+  expect(await files("example",1)).toHaveLength(1)
+  expect(await files("speaking")).toEqual(found)
+  expect(await files("example")).toHaveLength(2)
+  expect(await files("missing")).toEqual([])
+  expect(await ui.dispatch("completed",{files:false})).toEqual([])
 })

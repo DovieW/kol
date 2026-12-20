@@ -8,7 +8,9 @@ import { JobController, type Runner } from "./jobs"
 import { MODELS, validateSettings } from "./models"
 import { runProgress } from "./progress"
 import { modsStatus, providerAccess } from "./mods"
+import { diffWordsWithSpace } from "diff"
 import { compareTranscripts } from "./providers"
+import { inspectInput, type InputInfo } from "./media"
 import { createRuns, nextAvailableRunName } from "./service"
 import type { Library } from "./storage"
 import type { RunRecord, Settings } from "./types"
@@ -41,6 +43,7 @@ function savedFile(run: RunRecord) {
   const file = join(run.artifactDir,"transcript.txt")
   return existsSync(file) ? file : file + ".completed"
 }
+const youtubeLink = /^https?:\/\/(?:[a-z0-9-]+\.)*(?:youtube\.com|youtu\.be|youtube-nocookie\.com)\//i
 function summary(run: RunRecord) {
   const { id, name, sourceId, provider, model, status, updatedAt } = run
   return { id, name, sourceId, provider, model, status, updatedAt }
@@ -49,10 +52,12 @@ function summary(run: RunRecord) {
 // The native tray owns the pipe. Jobs survive a closed GUI; losing the tray
 // stops scheduling new uploads and waits for in-flight requests to checkpoint.
 export class Workbench {
+  private preview?: {input:string, info:InputInfo, token:string}
   private controller: JobController
   private changeQueued = false
   private notice?:string
   private baseline = new Map<string, number>()
+  private jobKinds = new Map<string, "file" | "youtube">()
   private closing = false
 
   constructor(private library: Library, private emit: (event: Event) => void,
@@ -63,7 +68,8 @@ export class Workbench {
   get active() { return this.controller.active.length }
   jobs() {
     return this.controller.active.map(entry => {
-      const base = {id:entry.run.id,name:entry.run.name,message:entry.event.message,pausing:entry.pausing}
+      const base = {id:entry.run.id,kind:this.jobKinds.get(entry.run.id),name:entry.run.name,
+        message:entry.event.message,pausing:entry.pausing}
       if (!entry.runner) return {...base,fraction:0}
       const chunks = this.library.progressGroups(entry.run.id)
       const progress = runProgress(chunks,(Date.now()-entry.startedAt)/1000,this.baseline.get(entry.run.id))
@@ -88,6 +94,7 @@ export class Workbench {
     if (this.closing) throw new Error("Kol is closing.")
     for (const run of runs) this.ensureIdle(run)
     for (const run of runs) {
+      this.jobKinds.set(run.id, this.library.requireSource(run.sourceId).kind === "local" ? "file" : "youtube")
       this.baseline.set(run.id,restart || run.status === "draft" ? 0 : this.library.progressGroups(run.id)
         .filter(c=>c.status === "completed").reduce((sum,c)=>sum+c.durationSeconds,0))
       const task = this.controller.start(run,restart)
@@ -98,6 +105,7 @@ export class Workbench {
       }).finally(()=>{
         if (this.controller.entries.get(run.id)?.settled !== task) return
         this.baseline.delete(run.id)
+        this.jobKinds.delete(run.id)
         this.controller.entries.delete(run.id)
       })
     }
@@ -121,40 +129,71 @@ export class Workbench {
     if (this.closing) throw new Error("Kol is closing.")
     const id = text(args.id)
     const name = text(args.name).trim()
+    const kind = args.kind === "file" || args.kind === "youtube" ? args.kind : undefined
     switch (action) {
       case "libraryFiles": {
+        if (args.kind !== "file" && args.kind !== "youtube") throw new Error("Choose Files or YouTube.")
         const search = text(args.search).trim().toLowerCase()
         const offset = Math.max(0, Math.floor(Number(args.offset) || 0))
         // Search original checkpoint text in place. Opening a hit reads the latest
         // editable TXT from its owner without indexing another copy of the audio.
         return this.library.db.query(`
-          SELECT r.id, substr(s.title,1,200) || ' · ' || substr(r.name,1,100) AS title,
+          SELECT r.id, r.status, substr(s.title,1,200) || ' · ' || substr(r.name,1,100) AS title,
                  cast(round((julianday(r.created_at)-2440587.5)*86400000) AS integer) AS started
           FROM runs r JOIN sources s ON s.id=r.source_id
-          WHERE r.status='completed' AND
+          WHERE (s.kind = 'local') = ? AND
             (?='' OR instr(lower(s.title || ' ' || r.name || ' ' || r.model),?)
              OR EXISTS (SELECT 1 FROM chunks c WHERE c.run_id=r.id AND instr(lower(c.text),?)))
           ORDER BY r.created_at DESC,r.id LIMIT 50 OFFSET ?
-        `).all(search,search,search,offset)
+        `).all(args.kind === "file" ? 1 : 0,search,search,search,offset)
       }
       case "library": return (await import("./transcript-library")).libraryAction(args)
       case "shutdown": await this.close(); return true
-      case "init": return { settings:loadSettings(), models:MODELS, ...this.listing(args) }
+      case "init": return { settings:loadSettings(kind), models:MODELS,
+        ...(args.detailOnly ? { jobs:this.jobs() } : this.listing(args)) }
       case "list": return this.listing(args)
-      case "completed": return this.library.listRuns().filter(r => r.status === "completed").map(summary)
+      case "completed": {
+        const allowed = new Set(this.library.listSources().filter(source =>
+          source.kind === "local" ? args.files !== false : args.youtube !== false).map(source => source.id))
+        return this.library.listRuns().filter(r => r.status === "completed" && allowed.has(r.sourceId)).map(summary)
+      }
       case "settings": {
         const settings = settingsFor(args)
-        saveSettings(settings)
+        saveSettings(settings, kind)
         return settings
+      }
+      case "preview": {
+        const input = text(args.input).trim()
+        if (!youtubeLink.test(input)) throw new Error("Choose a YouTube video or playlist URL.")
+        const info = await inspectInput(input)
+        const token = crypto.randomUUID()
+        this.preview = {input,info,token}
+        return {token,count:info.entries?.length ?? 1,title:info.title.slice(0,120)}
       }
       case "create": {
         const input = text(args.input).trim()
         if (!input) throw new Error("Choose audio, video or a YouTube URL.")
+        if ((kind === "file" && /^[a-z]+:\/\//i.test(input)) ||
+            (kind === "youtube" && !youtubeLink.test(input)))
+          throw new Error("Check the source. Choose a local file or a YouTube link in its own form.")
+        if (kind === "youtube" && !args.token) throw new Error("Preview the link again.")
         if (args.start) confirmed(args)
         const settings = settingsFor(args)
         if (settings.provider === "youtube-transcript" && !/^https?:\/\//i.test(input))
           throw new Error("Subtitle extraction requires a YouTube URL.")
-        const runs = await createRuns(this.library,input,name,settings,true)
+        let inspected: InputInfo | undefined
+        if (args.token) {
+          const preview=this.preview
+          if (!preview || preview.input!==input || preview.token!==args.token) throw new Error("Preview the link again.")
+          inspected=preview.info
+          if (inspected.entries) {
+            const first=Number(args.first), last=Number(args.last)
+            if (!Number.isInteger(first) || !Number.isInteger(last) || first<1 || last<first || last>inspected.entries.length)
+              throw new Error("Choose a valid playlist range.")
+            inspected={...inspected,entries:inspected.entries.slice(first-1,last)}
+          }
+        }
+        const runs = await createRuns(this.library,input,name,settings,{uniqueName:true,inspected,kind})
         return args.start ? this.schedule(runs) : runs.map(summary)
       }
       case "pause":
@@ -177,6 +216,11 @@ export class Workbench {
         const a = file(text(args.left),text(args.firstPath))
         const b = file(text(args.right),text(args.secondPath))
         if (a === b) throw new Error("Choose two different transcripts.")
+        if (args.local === true) {
+          const changes = diffWordsWithSpace(transcript(a).content, transcript(b).content, {timeout:1500, maxEditLength:4000})
+          if (!changes) throw new Error("Too many differences. Compare smaller excerpts.")
+          return changes.map(c => c.added ? "{+" + c.value + "+}" : c.removed ? "[-" + c.value + "-]" : c.value).join("")
+        }
         return compareTranscripts(basename(a),transcript(a).content,basename(b),transcript(b).content,providerAccess(args.access),{effort:String(args.effort??"auto"),rewriteModel:String(args.rewriteModel??"gpt-6-luna"),serviceTier:String(args.serviceTier??"default")})
       }
     }
@@ -196,6 +240,10 @@ export class Workbench {
       case "start":
       case "restart":
         confirmed(args)
+        if (this.library.requireSource(run.sourceId).kind === "local" ? args.files === false : args.youtube === false)
+          throw new Error("Enable this source in Features first.")
+        if (args.allowCleanup === false && run.settings.cleanup)
+          throw new Error("This job requires cleanup. Enable it in Features or create a new job without cleanup.")
         return this.schedule([run],action === "restart")
       case "duplicate": {
         const desired = name || run.name + " copy"

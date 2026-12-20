@@ -1,7 +1,7 @@
 import { basename } from "node:path"
-import { loadSettings, saveSettings } from "./config"
+import { loadSettings, saveSettings, type FormKind } from "./config"
 import { JobRunner, type JobEvent } from "./job"
-import { inspectInput } from "./media"
+import { inspectInput, type InputInfo } from "./media"
 import { Library } from "./storage"
 import type { RunRecord, Settings } from "./types"
 
@@ -14,9 +14,12 @@ export function nextAvailableRunName(desired: string, existing: string[]): strin
   }
 }
 
-export async function createRuns(library: Library, input: string, name: string | undefined, settings: Settings, uniqueName = false): Promise<RunRecord[]> {
-  const info = await inspectInput(input)
-  saveSettings(settings)
+export async function createRuns(library: Library, input: string, name: string | undefined, settings: Settings,
+  {uniqueName=false, inspected, kind}: {uniqueName?: boolean, inspected?: InputInfo, kind?: FormKind} = {}): Promise<RunRecord[]> {
+  const info = inspected ?? await inspectInput(input)
+  if (kind && (info.kind === "local") !== (kind === "file"))
+    throw new Error("Check the selected source type.")
+  saveSettings(settings, kind)
   if (info.kind !== "playlist") {
     const source = library.sourceFor(info.kind, info.locator, info.title, info.fingerprint)
     let suggested = name || `${source.title.replace(/\.[^.]+$/, "")} — ${settings.model || settings.provider}`

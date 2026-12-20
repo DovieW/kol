@@ -85,21 +85,29 @@ export function normalizeSettings(raw: Record<string, unknown> = {}): Settings {
   return settings
 }
 
-export function loadSettings(): Settings {
+export type FormKind = "file" | "youtube"
+
+// Read the existing terminal defaults until a form saves its own choices.
+function formPath(kind: FormKind): string {
+  return join(dirname(configPath()), kind === "file" ? "file.json" : "youtube.json")
+}
+
+export function loadSettings(kind?: FormKind): Settings {
   const preferred = configPath()
-  const target = [preferred, ...legacyConfigPaths()].find(existsSync) || preferred
+  const paths = kind ? [formPath(kind),preferred,...legacyConfigPaths()] : [preferred,...legacyConfigPaths()]
+  const target = paths.find(existsSync) || preferred
   if (!existsSync(target)) return { ...DEFAULT_SETTINGS }
   try {
     const settings = normalizeSettings(JSON.parse(readFileSync(target, "utf8")))
-    if (target !== preferred && !existsSync(preferred)) saveSettings(settings)
+    if (legacyConfigPaths().includes(target) && !existsSync(preferred)) saveSettings(settings)
     return settings
   } catch { throw new Error("The saved settings could not be read. Check the config file before proceeding; no provider was selected.") }
 }
 
-export function saveSettings(settings: Settings): void {
+export function saveSettings(settings: Settings, kind?: FormKind): void {
   const errors = validateSettings(settings)
   if (errors.length) throw new Error(errors.join(" "))
-  const target = configPath()
+  const target = kind ? formPath(kind) : configPath()
   mkdirSync(dirname(target), { recursive: true, mode: 0o700 })
   const temporary = `${target}.tmp-${crypto.randomUUID()}`
   writeFileSync(temporary, JSON.stringify(settings, null, 2) + "\n", { mode: 0o600, flag:"wx" })

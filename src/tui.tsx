@@ -312,7 +312,7 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
           if (chosenSettings.access !== "mods") await requireCredentialFor(chosenSettings.provider)
           if (shuttingDown()) return
           if (navigationVersion === requestedAt) { go("active"); progressAt = navigationVersion }
-          const created = await createRunsFor(library, chosenInput, chosenName || undefined, chosenSettings, uniqueName)
+          const created = await createRunsFor(library, chosenInput, chosenName || undefined, chosenSettings, {uniqueName})
           const stillHere = screen() === "active" && navigationVersion === progressAt
           for (const run of created) {
             if (stillHere) setSelectedRun(run)
