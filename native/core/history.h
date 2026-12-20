@@ -26,6 +26,7 @@ class History final {
     bool edit(const QString& id, const QString& text);
     bool retry(const QString& id);
     bool erase(const QString& id);
+    QJsonObject usage(int days, qint64 now) const;
     bool prune(const QJsonObject& preferences, qint64 now);
     QJsonArray page(const QString& search = {}, int offset = 0, int limit = 50) const;
     QJsonObject get(const QString& id) const;

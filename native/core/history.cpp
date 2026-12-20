@@ -239,6 +239,16 @@ bool History::recover() {
     }
     return true;
 }
+QJsonObject History::usage(int days, qint64 now) const {
+    QSqlQuery query(db_);
+    const auto cutoff = days>0 ? now - 86400000LL*days : 0;
+    if (!bind(query,R"(SELECT sum(CASE WHEN keepAudio THEN bytes ELSE 0 END),
+        sum(status='completed' AND keepAudio AND created<?),
+        sum(status='completed' AND keepText AND created<?) FROM dictations)",
+              {cutoff,cutoff}) || !query.next()) return {};
+    return {{"bytes",query.value(0).toLongLong()}, {"audioDays",query.value(1).toInt()},
+            {"textDays",query.value(2).toInt()}};
+}
 bool History::prune(const QJsonObject& prefs, qint64 now) {
     const auto text = prefs["textDays"].toInt();
     const auto audio = prefs["audioDays"].toInt();

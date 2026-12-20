@@ -1,0 +1,169 @@
+#include "dictation_queue.h"
+#include <QMetaEnum>
+#include <QTimer>
+#include <utility>
+
+namespace kol {
+DictationQueue::DictationQueue(History& history, Factory factory)
+    : history_(history), factory_(std::move(factory)) {
+}
+DictationQueue::~DictationQueue() {
+    for (auto* job : jobs_)
+        job->disconnect(this);
+}
+bool DictationQueue::canStart(bool parallel) const {
+    return !busy() || (parallel && !exclusive_ && !recording_ && jobs_.size() < 5);
+}
+Dictation* DictationQueue::current() const {
+    return recording_ ? recording_ : front();
+}
+Dictation* DictationQueue::find(const QString& id) const {
+    for (auto* job : jobs_)
+        if (!id.isEmpty() && job->id() == id)
+            return job;
+    return nullptr;
+}
+QJsonArray DictationQueue::status() const {
+    QJsonArray result;
+    for (const auto* job : jobs_) {
+        result.append(
+            QJsonObject{{"id", job->id()},
+                        {"active", job == current()},
+                        {"state", QMetaEnum::fromType<State>().valueToKey(int(job->state()))},
+                        {"issue", QMetaEnum::fromType<Dictation::Issue>().valueToKey(int(job->issue()))},
+                        {"message", job->message()},
+                        {"wantsImage", job->wantsImage()},
+                        {"hasImage", job->hasImage()}});
+    }
+    return result;
+}
+QString DictationQueue::begin(bool record, bool parallel,
+                              const std::function<QString(Dictation*)>& start) {
+    if (!canStart(parallel))
+        return jobs_.size() >= 5 ? "Five dictations pending" : "Another operation is still in progress.";
+    auto* provider = factory_();
+    auto* job = new Dictation(history_, *provider, this);
+    provider->setParent(job);
+    jobs_.append(job);
+    if (record) {
+        recording_ = job;
+        job->queueDelivery();
+    } else {
+        exclusive_ = true;
+    }
+    connect(job, &Dictation::beginCapture, this,
+            [this](quint64 tag, const QString& mic, const QString& path) {
+                captureTag_ = tag;
+                emit beginCapture(++captureEpoch_, mic, path);
+            });
+    connect(job, &Dictation::endCapture, this, [this, job] {
+        if (job == recording_)
+            emit endCapture(captureEpoch_);
+    });
+    connect(job, &Dictation::levels, this, &DictationQueue::levels);
+    auto showPreview = [this, job](const QString& text) {
+        if (job == current())
+            emit preview(text);
+    };
+    connect(job, &Dictation::preview, this, showPreview);
+    connect(provider, &Provider::preview, this, showPreview);
+    connect(job, &Dictation::changed, this, [this, job](State s) {
+        if (s == State::Idle)
+            return; // ended removes the job before exposing the next one.
+        emit stage(s);
+        emit changed(state());
+        if (job == front() && s == State::Waiting)
+            advance();
+    });
+    connect(job, &Dictation::insert, this, [this, job](quint64 tag, const QString& text, bool send) {
+        Q_ASSERT(job == front() && !delivering_);
+        delivering_ = job;
+        deliveryTag_ = tag;
+        emit insert(++deliveryEpoch_, text, send);
+    });
+    connect(job, &Dictation::cancelInsertion, this, [this, job] {
+        if (job == delivering_) {
+            delivering_ = nullptr;
+            emit cancelInsertion();
+        }
+    });
+    connect(job, &Dictation::retryImage, this, [this, job] { emit retryImage(job->id()); });
+    connect(job, &Dictation::retryEnter, this, [this, job] { emit retryEnter(job->id()); });
+    connect(job, &Dictation::ended, this,
+            [this, job](const QString& id, const QString& error, bool cancelled) {
+                jobs_.removeOne(job);
+                if (recording_ == job)
+                    recording_ = nullptr;
+                if (jobs_.isEmpty())
+                    exclusive_ = false;
+                job->deleteLater();
+                emit ended(id, error, cancelled);
+                emit changed(state());
+                advance();
+            });
+    const auto error = start(job);
+    if (!error.isEmpty()) {
+        jobs_.removeOne(job);
+        if (job == recording_)
+            recording_ = nullptr;
+        if (jobs_.isEmpty())
+            exclusive_ = false;
+        delete job;
+    }
+    return error;
+}
+void DictationQueue::advance() {
+    // Never reenter a platform clipboard callback during the previous delivery.
+    QTimer::singleShot(0, this, [this] {
+        if (!blocked_ && !delivering_ && front() && front()->state() == State::Waiting)
+            front()->deliver();
+    });
+}
+void DictationQueue::blockDelivery(bool blocked) {
+    blocked_ = blocked;
+    if (!blocked)
+        advance();
+}
+QString DictationQueue::start(const QJsonObject& prefs, Mode mode, bool send) {
+    return begin(true, mode != Mode::Test && prefs["allowQueue"].toBool(true),
+                 [&](Dictation* job) { return job->start(prefs, mode, send); });
+}
+QString DictationQueue::stop(bool send) {
+    return recording_ ? recording_->stop(send) : "No active recording.";
+}
+QString DictationQueue::cancel(const QString& id) {
+    auto* job = id.isEmpty() ? current() : find(id);
+    return job ? job->cancel() : "No active dictation.";
+}
+QString DictationQueue::resolve(const QString& id, const QString& action) {
+    auto* job = find(id);
+    if (!job || job != front())
+        return "This dictation is not first in line.";
+    if (blocked_ && action == "retry" && job->issue() == Dictation::Issue::Enter)
+        return "Finish selecting the screenshot before sending Enter.";
+    return job->resolve(action);
+}
+QString DictationQueue::retry(const QString& id) {
+    return begin(false, false, [&](Dictation* job) { return job->retry(id); });
+}
+QString DictationQueue::retryCurrent(const QString& id, const QJsonObject& prefs) {
+    return begin(false, false, [&](Dictation* job) { return job->retryCurrent(id, prefs); });
+}
+QString DictationQueue::retranscribe(const QString& id, const QJsonObject& prefs) {
+    return begin(false, false, [&](Dictation* job) { return job->retranscribe(id, prefs); });
+}
+void DictationQueue::received(quint64 token, const Levels& sample) {
+    if (token == captureEpoch_ && recording_)
+        recording_->received(captureTag_, sample);
+}
+void DictationQueue::captured(quint64 token, qint64 bytes, const QString& error) {
+    if (token == captureEpoch_ && recording_) {
+        auto* job = std::exchange(recording_, nullptr);
+        job->captured(captureTag_, bytes, error);
+    }
+}
+void DictationQueue::inserted(quint64 token, const QString& message, bool enterOnly) {
+    if (token == deliveryEpoch_ && delivering_)
+        std::exchange(delivering_, nullptr)->inserted(deliveryTag_, message, enterOnly);
+}
+} // namespace kol

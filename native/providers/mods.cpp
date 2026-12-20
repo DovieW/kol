@@ -105,7 +105,13 @@ ModsResult decode(QByteArray bytes, bool status, int version) {
             if (choice["provider"] == name && items.contains(choice["model"]))
                 defaults[task] = QJsonObject{{"provider", name}, {"model", choice["model"]}};
         }
+        QJsonArray vision;
+        if (version == 2)
+            for (const auto& id : info["imageInputModels"].toArray())
+                if (models["text"].toArray().contains(id) && !vision.contains(id))
+                    vision.append(id);
         QJsonObject row{{"granted", info["granted"].toBool()},
+                        {"imageInputModels", vision},
                         {"configured", info["configured"].toBool()},
                         {"models", models},
                         {"kind", kind},
@@ -157,6 +163,12 @@ void ModsRequest::discover(int version) {
             done(
                 {{},
                  "Check this account, model and feature grant in Desktop Mods. Reselect if it changed."});
+            return;
+        }
+        if (pending_["data"].toObject().contains("image") &&
+            (version != 2 || pending_["op"] != "text" ||
+             !info["imageInputModels"].toArray().contains(pending_["model"]))) {
+            done({{}, "Desktop Mods does not support screenshot context with this model."});
             return;
         }
         pending_["provider"] = id;

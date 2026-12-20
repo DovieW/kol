@@ -32,6 +32,7 @@ add_library(kol_core STATIC
   native/core/history.cpp
   native/core/catalog.cpp
   native/core/dictation.cpp
+  native/core/dictation_queue.cpp
   native/providers/wallet.cpp
   native/providers/mods.cpp
   native/providers/live.cpp

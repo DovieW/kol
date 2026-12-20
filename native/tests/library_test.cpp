@@ -8,6 +8,60 @@ using namespace kol;
 class LibraryTest final : public QObject {
     Q_OBJECT
   private slots:
+    void appearanceMigrationAndFeatures() {
+        QTemporaryDir dir;
+        Settings fresh(dir.path());
+        QVERIFY(fresh.load().isEmpty());
+        QCOMPARE(fresh.values()["theme"].toString(), "dark");
+        QCOMPARE(fresh.values()["style"].toString(), "studio");
+        QCOMPARE(fresh.values()["loadingStyle"].toString(), "studio");
+        QCOMPARE(fresh.values()["accentColor"].toString(), "#48bc78");
+        QCOMPARE(fresh.values()["recordingColor"].toString(), "#ffae52,#ee629c");
+        QCOMPARE(fresh.values()["loadingColor"].toString(), "#77d9eb,#58a6ff,#aa9aff");
+        QVERIFY(fresh.values()["allowQueue"].toBool());
+        QVERIFY(!fresh.values()["screenEnabled"].toBool());
+        QVERIFY(!fresh.values()["showDictate"].toBool());
+        QVERIFY(fresh.update({{"featureYouTube", false}}).isEmpty());
+        Settings reopened(dir.path());
+        QVERIFY(reopened.load().isEmpty());
+        QCOMPARE(reopened.values(), fresh.values());
+        QVERIFY(reopened.values()["featureFiles"].toBool());
+        QVERIFY(!reopened.values()["featureYouTube"].toBool());
+        QFile old(dir.filePath("settings.json"));
+        QVERIFY(old.open(QIODevice::WriteOnly));
+        old.write(R"({"version":1,"style":"dots","recordingColor":""})");
+        old.close();
+        Settings existing(dir.path());
+        QVERIFY(existing.load().isEmpty());
+        QCOMPARE(existing.values()["theme"].toString(), "system");
+        QCOMPARE(existing.values()["style"].toString(), "dots");
+        QCOMPARE(existing.values()["loadingStyle"].toString(), "sine");
+        QCOMPARE(existing.values()["accentColor"].toString(), "#58a6ff");
+        QVERIFY(existing.values()["recordingColor"].toString().isEmpty());
+        QVERIFY(existing.values()["loadingColor"].toString().isEmpty());
+        QVERIFY(existing
+                    .update({{"screenMode", "areaAfter"},
+                             {"featureFiles", false},
+                             {"microphones", QJsonArray{QJsonObject{
+                                                 {"id", "usb"}, {"name", "Desk"}, {"enabled", true}}}}})
+                    .isEmpty());
+        QVERIFY(!existing.update({{"screenMode", "invalid"}}).isEmpty());
+        QVERIFY(!existing.update({{"microphones", QJsonArray{QJsonObject{}}}}).isEmpty());
+        Settings loaded(dir.path());
+        QVERIFY(loaded.load().isEmpty());
+        QCOMPARE(loaded.values(), existing.values());
+    }
+    void replacements() {
+        auto p=defaults();
+        QJsonArray rules{QJsonObject{{"from","new"},{"to","old"}},
+                         QJsonObject{{"from","new york"},{"to","new city"}}};
+        p["replacements"]=rules;
+        QCOMPARE(validate(p),QString{});
+        QCOMPARE(replaceTerms("new york, newer New new!", rules),QString("new city, newer New old!"));
+        rules.append(rules.at(0));
+        p["replacements"]=rules;
+        QVERIFY(!validate(p).isEmpty());
+    }
     void loadFileCatalog() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -38,6 +92,26 @@ class LibraryTest final : public QObject {
         loadFile();
         QVERIFY(!result.isEmpty());
         QCOMPARE(diskModels(), saved);
+    }
+    void siteRulesCannotActivateOrRedirectScreenshots() {
+        auto prefs = defaults();
+        bool enter = false;
+        prefs["screenEnabled"] = true;
+        prefs["screenMode"] = "window";
+        QVERIFY(
+            applySiteOverride(prefs, enter, {{"cleanup", true}, {"screenMode", "display"}}).isEmpty());
+        QVERIFY(prefs["cleanup"].toBool());
+        QCOMPARE(prefs["screenMode"].toString(), "off");
+        prefs["screenMode"] = "areaDuring";
+        QVERIFY(
+            applySiteOverride(prefs, enter, {{"autoEnter", true}, {"screenMode", "display"}}).isEmpty());
+        QVERIFY(enter);
+        QCOMPARE(prefs["screenMode"].toString(), "areaDuring");
+        QVERIFY(applySiteOverride(prefs, enter,
+                                  {{"cleanupProvider", "openai"}, {"cleanupModel", "gpt-6.3-astra"}})
+                    .isEmpty());
+        QCOMPARE(prefs["screenMode"].toString(), "off");
+        QCOMPARE(prefs["cleanupModel"].toString(), "gpt-6.3-astra");
     }
     void rules() {
         auto prefs = defaults();
@@ -159,6 +233,11 @@ class LibraryTest final : public QObject {
         QVERIFY(h.finish(id, "Cleaned"));
         QVERIFY(!h.finish(id, "stale"));
         QCOMPARE(h.lastText(), "Cleaned");
+        const auto usage=h.usage(1,86400002LL);
+        QCOMPARE(usage["bytes"].toInteger(),200);
+        QCOMPARE(usage["textDays"].toInt(),1);
+        QCOMPARE(usage["audioDays"].toInt(),1);
+        QCOMPARE(h.usage(0,86400002LL)["textDays"].toInt(),0);
         QVERIFY(h.edit(id, "Edited 100%"));
         QCOMPARE(h.parts(id).size(), 0);
         QCOMPARE(h.get(id)["raw"].toString(), "original");

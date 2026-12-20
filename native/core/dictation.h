@@ -18,10 +18,15 @@ class Dictation final : public QObject {
         Copying,
         Transcribing,
         Cleaning,
-        Inserting
+        Inserting,
+        Waiting,
+        Selecting,
+        NeedsAttention
     };
     Q_ENUM(State)
     enum class Mode { Toggle, Hold, Test };
+    enum class Issue { None, Transcription, Cleanup, Screenshot, Paste, Enter };
+    Q_ENUM(Issue)
     Dictation(History& history, Provider& provider, QObject* parent = nullptr);
     State state() const { return state_; }
     Mode mode() const { return mode_; }
@@ -34,10 +39,23 @@ class Dictation final : public QObject {
     QString retry(const QString& id);
     QString retryCurrent(const QString& id, const QJsonObject& preferences);
     QString retranscribe(const QString& id, const QJsonObject& preferences);
+    // A queued job owns its provider and transient data until final delivery.
+    void queueDelivery() { queued_ = true; }
+    void deliver();
+    Issue issue() const { return issue_; }
+    QString message() const { return notice_; }
+    QString resolve(const QString& action);
+    bool wantsImage() const { return imageRequested_; }
+    bool hasImage() const { return !image_.isEmpty(); }
+    bool automaticEnter() const { return automaticEnter_; }
+    void screenshot(QByteArray image, const QString& error = {});
+    void omitScreenshot();
+    void disableCleanup();
+    void enterResult(bool ok);
   public slots:
     void received(quint64 token, const kol::Levels& levels);
     void captured(quint64 token, qint64 bytes, const QString& error);
-    void inserted(quint64 token, const QString& message);
+    void inserted(quint64 token, const QString& message, bool enterOnly = false);
   signals:
     void changed(kol::Dictation::State state);
     void preview(QString text);
@@ -46,15 +64,20 @@ class Dictation final : public QObject {
     void endCapture(quint64 token);
     void insert(quint64 token, const QString& text, bool send);
     void cancelInsertion();
+    void retryImage();
+    void retryEnter();
     void ended(const QString& id, const QString& message, bool cancelled);
 
   private:
     void set(State state);
     void upload();
+    void startLive();
+    void clean();
+    void pause(Issue issue, const QString& message);
     void result(quint64 token, const Outcome& outcome);
     void fail(const QString& error);
     void complete(const QString& cleaned = {}, const QString& error = {});
-    void reset(const QString& message = {});
+    void reset(QString message = {});
     Live* live_ = nullptr;
     QString liveError_;
     void finalizeTranscript();
@@ -69,6 +92,14 @@ class Dictation final : public QObject {
     QStringList parts_;
     qint64 bytes_ = 0;
     bool send_ = false;
+    bool automaticEnter_ = false;
     bool paste_ = false;
+    bool queued_ = false;
+    bool imageRequested_ = false;
+    bool manualImage_ = false;
+    bool retryingImage_ = false;
+    Issue issue_ = Issue::None;
+    QByteArray image_;
+    QString imageError_, delivery_;
 };
 } // namespace kol

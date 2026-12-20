@@ -13,8 +13,9 @@ An empty, oversized, late, malformed or incomplete operation response is an
 **unknown outcome**; never turn it into an automatic paid resubmission.
 
 The helper determines the actual calling binary from its OS process and
-matches the client family. Provider grants are local to a verified executable
-name and SHA-256. A user selects every build to approve in AI Providers.
+matches the client family. Recent Desktop Mods releases recognize a user-approved
+installation as well as older build-specific grants. Moving the executable or
+using a build-specific grant can require another approval in AI Providers.
 A source interpreter, arbitrary script or unrecognized executable does not
 qualify. This prevents accidental delegation; it isn't a sandbox against
 a malicious user controlling the account or installation.
@@ -38,7 +39,19 @@ In v2, a granted row includes a plain-text display name, kind
 ID (`openai`, `groq`, or `custom-` plus 32 lowercase hex digits), not the name,
 protocol or endpoint. Native snapshots tag additional IDs with their kind;
 the wire uses only the ID. File jobs omit live models. Unknown models get no
-OpenAI-specific options. Custom text requests contain only instructions and input.
+OpenAI-specific options. Custom text requests normally contain only instructions and input.
+
+Optional v2 image input for Kol cleanup: the broker must explicitly return
+`providers[id].imageInputModels` as an array of model IDs. Kol intersects
+this with the account's granted `models.text`, checks before capturing, and
+rechecks at dispatch. Missing lists, v1 and unrecognized models are text-only.
+On an unsupported selection Kol pauses for a decision, never downgrades to a
+different provider or credential. The original Desktop Mods 0.3.6 build lacks
+this field. Check the capability list at runtime instead of testing a version
+number. Custom models must explicitly support both text and vision. The
+[OpenAI image input formats](https://developers.openai.com/api/docs/guides/images-vision)
+and [Groq vision guide](https://console.groq.com/docs/vision) describe the
+provider request formats.
 
 Only discovery may retry v1. Legacy imported endpoint hashes use v1 where the
 broker only maps unique aliases. Missing or ambiguous grants require reselection.
@@ -68,7 +81,10 @@ redirect or arbitrary HTTP options. Supported operations:
   lines prefixed by @ followed by a JSON object with a `delta` string.
   These are previews only. An incomplete response must not be sent.
 - Kol → OpenAI or Groq: `text` with `{instructions,input}`. Instructions up to
-  16 KiB, text input up to 2 MiB. Result: `{text,usage}`.
+  16 KiB, text input up to 2 MiB. With the above v2 capability, `data.image`
+  may contain one standard-base64 PNG or JPEG, up to 4 MiB decoded. No paths,
+  URLs or data URI prefixes. This is a text operation, not an ImageGen request.
+  Result: `{text,usage}`.
 - ImageGen → OpenAI: `image` with
   `{prompt,settings,references,mask,markup}`. References are a list of up to
   16 encoded PNG/JPEG/WebP files; omit neither edit field, use null when

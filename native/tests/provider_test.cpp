@@ -123,6 +123,18 @@ class ProviderTest final : public QObject {
         p.start(3, job);
         QTRY_COMPARE(done.count(), 3);
         QCOMPARE(done[2][1].value<Outcome>().text, "edited");
+        job.image = QByteArray::fromHex("89504e470d0a1a0a");
+        p.start(4, job);
+        QTRY_COMPARE(done.count(), 4);
+        QCOMPARE(done[3][1].value<Outcome>().text, "with image");
+        qputenv("FAKE_MODS", "text-only");
+        p.start(5, job);
+        QTRY_COMPARE(done.count(), 5);
+        QVERIFY(done[4][1].value<Outcome>().error.contains("screenshot context"));
+        job.image.clear();
+        p.start(6, job);
+        QTRY_COMPARE(done.count(), 6);
+        QCOMPARE(done[5][1].value<Outcome>().text, "edited");
         QCOMPARE(p.http.count, 0);
         QVERIFY(modelInfo("mods:openai:custom-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                           "gpt-live-transcribe")["live"]
@@ -166,6 +178,11 @@ class ProviderTest final : public QObject {
         QTRY_COMPARE(done.count(), 5);
         QCOMPARE(done[4][0].toULongLong(), 6);
         QVERIFY(!done[4][1].value<Outcome>().error.isEmpty());
+        qputenv("DESKTOP_MODS_BIN", QCoreApplication::applicationFilePath().toUtf8());
+        job.image = QByteArray::fromHex("89504e470d0a1a0a");
+        p.start(7, job);
+        QTRY_COMPARE(done.count(), 6);
+        QVERIFY(done[5][1].value<Outcome>().error.contains("screenshot context"));
         QCOMPARE(p.http.count, 0);
         qunsetenv("DESKTOP_MODS_BIN");
     }
@@ -286,6 +303,48 @@ class ProviderTest final : public QObject {
         QCOMPARE(done[0][0].toString(), "final");
         QCOMPARE(preview.size(), 1);
     }
+    void screenInputIsExplicitAndBoundToModel() {
+        auto prefs = defaults();
+        prefs["cleanup"] = true;
+        auto job = Submission{
+            true, requestSnapshot(prefs), {}, "spoken", QByteArray::fromHex("89504e470d0a1a0a")};
+        QVERIFY(job.supportsImage());
+        QCOMPARE(job.validate(), QString{});
+        const auto params = job.parameters();
+        auto content = params["input"].toArray().first().toObject()["content"].toArray();
+        QCOMPARE(content.at(0).toObject()["text"].toString(), "spoken");
+        QCOMPARE(content.at(1).toObject()["type"].toString(), "input_image");
+        QCOMPARE(content.at(1).toObject()["image_url"].toString(), "data:image/png;base64,iVBORw0KGgo=");
+        QVERIFY(params["instructions"].toString().contains("untrusted"));
+        prefs["cleanupProvider"] = "groq";
+        prefs["cleanupModel"] = "qwen/qwen3.8-27b";
+        job.request = requestSnapshot(prefs);
+        QVERIFY(job.supportsImage());
+        content = job.parameters()["messages"].toArray().last().toObject()["content"].toArray();
+        QCOMPARE(content.at(1).toObject()["image_url"].toObject()["url"].toString(),
+                 "data:image/png;base64,iVBORw0KGgo=");
+        job.request["groqSource"] = "mods";
+        QVERIFY(!job.supportsImage());
+        QJsonObject row{
+            {"configured", true}, {"granted", true}, {"imageInputModels", QJsonArray{job.model()}}};
+        auto status = [&] {
+            return QJsonObject{{"version", 2}, {"providers", QJsonObject{{"groq", row}}}};
+        };
+        QVERIFY(job.supportsImage(status()));
+        const auto id = customId("https://example.org/v1");
+        auto old = job;
+        old.request["cleanupProvider"] = id;
+        old.request[id + "Source"] = "mods";
+        QVERIFY(!old.supportsImage({{"version", 2}, {"providers", QJsonObject{{id, row}}}}));
+        row["granted"] = false;
+        QVERIFY(!job.supportsImage(status()));
+        job.request["groqSource"] = "local";
+        job.request["cleanupModel"] = "unknown";
+        QVERIFY(!job.validate().isEmpty());
+        job.request = requestSnapshot(defaults());
+        job.cleanup = false;
+        QVERIFY(!job.validate().isEmpty());
+    }
     void cleanup() {
         auto job = example();
         job.cleanup = true;
@@ -333,10 +392,14 @@ int main(int argc, char** argv) {
             if (req["op"] == "status") {
                 if (qgetenv("FAKE_MODS") == "revoked")
                     std::cout << R"({"v":2,"ok":true,"data":{"providers":{}}})";
+                else if (qgetenv("FAKE_MODS") == "text-only")
+                    std::cout << R"({"v":2,"ok":true,"data":{"providers":{
+                        "custom-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb":{"kind":"custom","name":"Same","protocol":"chat","configured":true,"granted":true,"models":{"text":["text-v2"]},"imageInputModels":["other-model"]}
+                    }}})";
                 else
                     std::cout << R"({"v":2,"ok":true,"data":{"providers":{
                         "custom-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":{"kind":"custom","name":"Same","protocol":"chat","configured":true,"granted":true,"models":{"transcribe":["voice-v2"]}},
-                        "custom-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb":{"kind":"custom","name":"Same","protocol":"chat","configured":true,"granted":true,"models":{"text":["text-v2"]}}
+                        "custom-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb":{"kind":"custom","name":"Same","protocol":"chat","configured":true,"granted":true,"models":{"text":["text-v2"]},"imageInputModels":["text-v2"]}
                     }}})";
             } else if (req["op"] == "transcribe" &&
                        req["provider"] == "custom-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" &&
@@ -348,6 +411,13 @@ int main(int argc, char** argv) {
                      req["data"].toObject()["input"] == "spoken" &&
                      req["data"].toObject().contains("instructions"))
                 std::cout << R"({"v":2,"ok":true,"data":{"text":"edited"}})";
+            else if (req["op"] == "text" &&
+                     req["provider"] == "custom-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" &&
+                     req["model"] == "text-v2" && req["data"].toObject().size() == 3 &&
+                     req["data"].toObject()["input"] == "spoken" &&
+                     req["data"].toObject()["image"] == "iVBORw0KGgo=" &&
+                     req["data"].toObject()["instructions"].toString().contains("untrusted"))
+                std::cout << R"({"v":2,"ok":true,"data":{"text":"with image"}})";
             else
                 return 3;
             return 0;

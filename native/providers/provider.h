@@ -10,10 +10,13 @@ struct Submission {
     QJsonObject request;
     QByteArray audio;
     QString input;
+    QByteArray image = {};
     QString provider() const;
     QString model() const;
     QString source() const;
     QString validate() const;
+    bool supportsImage(const QJsonObject& modsStatus = {}) const;
+    QString instructions() const;
     QJsonObject parameters() const;
 };
 Submission sampleSubmission(const QJsonObject& settings, const QString& provider, const QString& model);

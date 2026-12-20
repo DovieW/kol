@@ -20,7 +20,7 @@ void Dictation::set(State state) {
     state_ = state;
     emit changed(state);
 }
-void Dictation::reset(const QString& message) {
+void Dictation::reset(QString message) {
     if (live_)
         live_->cancel();
     live_ = nullptr;
@@ -28,9 +28,17 @@ void Dictation::reset(const QString& message) {
     ++token_;
     const auto finished = id_;
     id_.clear();
+    image_.clear();
+    imageError_.clear();
+    imageRequested_ = false;
+    manualImage_ = false;
+    retryingImage_ = false;
+    issue_ = Issue::None;
+    notice_.clear();
+    delivery_.clear();
     parts_.clear();
     request_ = {};
-    send_ = paste_ = false;
+    automaticEnter_ = send_ = paste_ = false;
     bytes_ = 0;
     mode_ = Mode::Toggle;
     const bool cancelled = state_ == State::Cancelling;
@@ -51,8 +59,11 @@ QString Dictation::start(const QJsonObject& prefs, Mode mode, bool autoEnter) {
     id_ = key;
     mode_ = mode;
     request_ = snapshot;
+    imageRequested_ = mode != Mode::Test && snapshot["cleanup"].toBool() &&
+                      prefs["screenEnabled"].toBool() && prefs["screenMode"] != "off";
+    manualImage_ = imageRequested_ && prefs["screenMode"].toString().startsWith("area");
     paste_ = prefs["paste"].toBool() && mode != Mode::Test;
-    send_ = autoEnter && paste_ && mode == Mode::Toggle;
+    automaticEnter_ = send_ = autoEnter && paste_ && mode == Mode::Toggle;
     ++token_;
     set(State::Starting);
     if (mode == Mode::Test) {
@@ -62,34 +73,40 @@ QString Dictation::start(const QJsonObject& prefs, Mode mode, bool autoEnter) {
         });
     }
     emit beginCapture(token_, prefs["device"].toString(), history_.audioPath(id_));
-    if (mode != Mode::Test && modelInfo(request_["provider"].toString(), request_["model"].toString())["live"].toBool()) {
-        live_ = new Live(this);
-        connect(live_, &Live::preview, this, &Dictation::preview);
-        connect(live_, &Live::finished, this, [this, tag = token_](QString text, QString error) {
-            if (tag != token_ || !live_)
-                return;
-            live_ = nullptr;
-            if (state_ != State::Transcribing) {
-                liveError_ = error;
-                if (capturing())
-                    stop();
-                return;
-            }
-            if (!error.isEmpty())
-                return fail(error);
-            parts_.append(text);
-            finalizeTranscript();
-        });
-        live_->start(request_, history_.audioPath(id_));
-    }
+    if (mode != Mode::Test &&
+        modelInfo(request_["provider"].toString(), request_["model"].toString())["live"].toBool())
+        startLive();
     return {};
+}
+void Dictation::startLive() {
+    live_ = new Live(this);
+    connect(live_, &Live::preview, this, &Dictation::preview);
+    connect(live_, &Live::finished, this, [this, tag = token_](QString text, QString error) {
+        if (tag != token_ || !live_)
+            return;
+        live_ = nullptr;
+        if (state_ != State::Transcribing) {
+            liveError_ = error;
+            if (capturing())
+                stop();
+            return;
+        }
+        if (!error.isEmpty())
+            return queued_ ? pause(Issue::Transcription, error) : fail(error);
+        parts_.append(text);
+        finalizeTranscript();
+    });
+    live_->start(request_, history_.audioPath(id_));
 }
 QString Dictation::stop(bool send) {
     if (!capturing())
         return "No active recording.";
     if (send && (mode_ != Mode::Toggle || !paste_))
         return "Stop and Send requires a toggled recording and automatic paste.";
-    send_ = send_ || send;
+    if (send) {
+        automaticEnter_ = false;
+        send_ = true;
+    }
     set(State::Stopping);
     emit endCapture(token_);
     return {};
@@ -108,15 +125,27 @@ QString Dictation::cancel() {
         set(State::Cancelling);
         if (stop)
             emit endCapture(token_);
-    } else if (state_ == State::Inserting) {
+    } else if (state_ == State::Inserting || state_ == State::Waiting || issue_ == Issue::Paste ||
+               issue_ == Issue::Enter) {
+        const auto inserting = state_ == State::Inserting;
         set(State::Cancelling);
-        emit cancelInsertion();
+        if (inserting)
+            emit cancelInsertion();
         reset();
     } else {
+        const auto issue = issue_;
+        const bool selecting = state_ == State::Selecting;
         set(State::Cancelling);
+        if (live_)
+            live_->cancel();
         provider_.cancel();
-        const auto saved = history_.transition(id_, "failed", bytes_,
-            "Stopped locally. A request already received by the provider may still be charged.");
+        const auto saved = issue == Issue::Cleanup || issue == Issue::Screenshot || selecting
+                               ? history_.finish(id_, {}, "Cleanup skipped.")
+                               : history_.transition(id_, "failed", bytes_,
+                                                     issue == Issue::Transcription
+                                                         ? notice_
+                                                         : "Stopped locally. A request already received "
+                                                           "by the provider may still be charged.");
         reset(saved ? QString{} : storage);
     }
     return {};
@@ -153,7 +182,7 @@ void Dictation::captured(quint64 token, qint64 bytes, const QString& error) {
         return;
     }
     if (!liveError_.isEmpty())
-        return fail(liveError_);
+        return queued_ ? pause(Issue::Transcription, liveError_) : fail(liveError_);
     if (live_) {
         set(State::Transcribing);
         live_->pump(bytes);
@@ -250,8 +279,15 @@ void Dictation::finalizeTranscript() {
         fail(storage);
         return;
     }
+    clean();
+}
+void Dictation::clean() {
+    if (imageRequested_ && manualImage_ && image_.isEmpty() && imageError_.isEmpty())
+        return set(State::Selecting);
+    if (imageRequested_ && image_.isEmpty())
+        return pause(Issue::Screenshot, imageError_.isEmpty() ? "Screenshot not ready" : imageError_);
     set(State::Cleaning);
-    provider_.start(++token_, {true, request_, {}, raw});
+    provider_.start(++token_, {true, request_, {}, parts_.join("\n"), image_});
 }
 void Dictation::upload() {
     const auto offset = parts_.size() * ChunkBytes;
@@ -274,6 +310,9 @@ void Dictation::result(quint64 token, const Outcome& response) {
     if (token != token_)
         return;
     if (state_ == State::Cleaning) {
+        if (queued_ && (!response.error.isEmpty() || response.text.trimmed().isEmpty()))
+            return pause(Issue::Cleanup,
+                         response.error.isEmpty() ? "Empty cleanup result." : response.error);
         complete(response.text,
                  response.error.isEmpty() ? QString() : "Cleanup failed. " + response.error);
         return;
@@ -281,7 +320,10 @@ void Dictation::result(quint64 token, const Outcome& response) {
     if (state_ != State::Transcribing)
         return;
     if (!response.error.isEmpty() || response.text.isEmpty()) {
-        fail(response.error.isEmpty() ? "Empty result." : response.error);
+        const auto message = response.error.isEmpty() ? "Empty result." : response.error;
+        if (queued_)
+            return pause(Issue::Transcription, message);
+        fail(message);
         return;
     }
     if (request_["keepText"].toBool() && !history_.checkpoint(id_, parts_.size(), response.text)) {
@@ -296,7 +338,9 @@ void Dictation::fail(const QString& error) {
     reset(saved ? error : storage);
 }
 void Dictation::complete(const QString& cleaned, const QString& error) {
-    if (!history_.finish(id_, cleaned, error)) {
+    const auto base = cleaned.isEmpty() ? parts_.join("\n") : cleaned;
+    const auto text = replaceTerms(base,request_["replacements"].toArray());
+    if (!history_.finish(id_, text == base ? cleaned : text, error)) {
         reset(storage);
         return;
     }
@@ -304,24 +348,156 @@ void Dictation::complete(const QString& cleaned, const QString& error) {
         reset(error);
         return;
     }
-    const auto text = cleaned.isEmpty() ? parts_.join("\n") : cleaned;
     if (text.trimmed().isEmpty()) {
         reset("Nothing to paste.");
         return;
     }
+    image_.clear();
+    imageRequested_ = false;
     notice_ = error;
+    delivery_ = text;
+    if (queued_)
+        return set(State::Waiting);
+    deliver();
+}
+void Dictation::deliver() {
+    if (queued_ && state_ != State::Waiting)
+        return;
     set(State::Inserting);
     const auto tag = ++token_;
-    emit insert(tag, text, send_ && error.isEmpty());
+    emit insert(tag, delivery_, send_ && notice_.isEmpty());
     QTimer::singleShot(6000, this, [this, tag] {
         if (tag != token_ || state_ != State::Inserting)
             return;
         emit cancelInsertion();
-        reset("Could not verify insertion. Check the destination before pasting again.");
+        const auto message = "Could not verify insertion. Check the destination before pasting again.";
+        if (queued_)
+            pause(Issue::Paste, message);
+        else
+            reset(message);
     });
 }
-void Dictation::inserted(quint64 token, const QString& message) {
+void Dictation::inserted(quint64 token, const QString& message, bool enterOnly) {
+    if (state_ == State::Inserting && token == token_ && queued_ && !message.isEmpty())
+        return pause(enterOnly ? Issue::Enter : Issue::Paste, message);
     if (state_ == State::Inserting && token == token_)
         reset(notice_.isEmpty() ? message : message.isEmpty() ? notice_ : notice_ + " " + message);
+}
+void Dictation::pause(Issue issue, const QString& message) {
+    ++token_;
+    issue_ = issue;
+    notice_ = message;
+    set(State::NeedsAttention);
+}
+void Dictation::screenshot(QByteArray image, const QString& error) {
+    if (!imageRequested_ || state_ == State::Cleaning || issue_ == Issue::Cleanup)
+        return;
+    image_ = std::move(image);
+    imageError_ = image_.isEmpty() && error.isEmpty() ? QString("Screenshot unavailable") : error;
+    if (state_ == State::Selecting || (issue_ == Issue::Screenshot && retryingImage_)) {
+        retryingImage_ = false;
+        issue_ = Issue::None;
+        notice_.clear();
+        clean();
+    } else if (issue_ == Issue::Screenshot) {
+        // The capture finished after we asked for a choice. Keep the gate
+        // closed, but report the actual outcome in the recovery banner.
+        notice_ = image_.isEmpty() ? imageError_ : QString("Screenshot ready. Use it for cleanup?");
+    }
+}
+void Dictation::omitScreenshot() {
+    if (!imageRequested_)
+        return;
+    image_.clear();
+    imageError_.clear();
+    imageRequested_ = false;
+    retryingImage_ = false;
+    if (state_ == State::Cleaning) {
+        // This may still be waiting on a wallet or a broker capability probe.
+        // Do not silently submit a second request if dispatch already happened.
+        ++token_;
+        provider_.cancel();
+        return pause(Issue::Cleanup, "Screenshot disabled. Retry without it or use the original. The "
+                                     "previous request may have been sent.");
+    }
+    if (issue_ == Issue::Screenshot || state_ == State::Selecting) {
+        issue_ = Issue::None;
+        notice_.clear();
+        clean();
+    }
+}
+void Dictation::disableCleanup() {
+    if (!request_["cleanup"].toBool())
+        return;
+    request_["cleanup"] = false;
+    const auto finishRaw = state_ == State::Cleaning || state_ == State::Selecting ||
+                           issue_ == Issue::Screenshot || issue_ == Issue::Cleanup;
+    if (state_ == State::Cleaning) {
+        ++token_;
+        provider_.cancel();
+    }
+    image_.clear();
+    imageError_.clear();
+    imageRequested_ = retryingImage_ = false;
+    if (finishRaw) {
+        issue_ = Issue::None;
+        notice_.clear();
+        complete();
+    }
+}
+void Dictation::enterResult(bool ok) {
+    if (issue_ != Issue::Enter)
+        return;
+    if (ok)
+        reset();
+    else
+        pause(Issue::Enter, "Enter was not sent. Check the destination.");
+}
+QString Dictation::resolve(const QString& action) {
+    if (state_ != State::NeedsAttention)
+        return "This dictation is no longer paused.";
+    if (action == "skip")
+        return cancel();
+    if (action == "omit" && issue_ == Issue::Screenshot) {
+        omitScreenshot();
+        return {};
+    }
+    if (action == "raw" && issue_ == Issue::Cleanup) {
+        issue_ = Issue::None;
+        complete();
+        return {};
+    }
+    if (action != "retry" || issue_ == Issue::None)
+        return "Choose an available recovery action.";
+    if (issue_ == Issue::Enter) {
+        emit retryEnter();
+        return {};
+    }
+    if (issue_ == Issue::Screenshot && image_.isEmpty()) {
+        retryingImage_ = true;
+        if (manualImage_) {
+            issue_ = Issue::None;
+            notice_.clear();
+            set(State::Selecting);
+        }
+        emit retryImage();
+        return {};
+    }
+    auto stage = issue_;
+    issue_ = Issue::None;
+    notice_.clear();
+    if (stage == Issue::Paste)
+        set(State::Waiting);
+    else if (stage == Issue::Cleanup || stage == Issue::Screenshot)
+        clean();
+    else if (modelInfo(request_["provider"].toString(), request_["model"].toString())["live"].toBool()) {
+        set(State::Transcribing);
+        startLive();
+        if (live_)
+            live_->pump(bytes_);
+    } else {
+        upload();
+    }
+    return {};
 }
 } // namespace kol

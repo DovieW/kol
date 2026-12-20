@@ -1,6 +1,7 @@
 #include "core/dictation.h"
-#include "core/settings.h"
+#include "core/dictation_queue.h"
 #include "core/history.h"
+#include "core/settings.h"
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -37,20 +38,323 @@ struct Fixture {
         d.captured(tag(), n, {});
     }
 };
+struct QueueFixture {
+    QTemporaryDir dir;
+    History history{dir.path()};
+    QList<FakeProvider*> providers;
+    DictationQueue q{history, [this] {
+                         providers.append(new FakeProvider);
+                         return providers.last();
+                     }};
+    QSignalSpy capture{&q, &DictationQueue::beginCapture};
+    QSignalSpy insert{&q, &DictationQueue::insert};
+    void record(QJsonObject prefs = defaults(), bool send = false) {
+        QVERIFY(q.start(prefs).isEmpty());
+        QVERIFY(!q.canStart(true));
+        const auto tag = capture.last()[0].toULongLong();
+        q.captured(tag - 1, 0, "Stale");
+        QVERIFY(q.capturing());
+        QVERIFY(q.stop(send).isEmpty());
+        WaveWriter w;
+        QVERIFY(w.open(capture.last()[2].toString()));
+        QVERIFY(w.append(QByteArray(8192, 'x')));
+        QVERIFY(w.finish());
+        q.captured(tag, 8192, {});
+    }
+    void delivered(int index, const QString& expected, const QString& problem = {},
+                   bool enterOnly = false) {
+        QTRY_COMPARE(insert.size(), index + 1);
+        QCOMPARE(insert.at(index)[1].toString(), expected);
+        const auto tag = insert.at(index)[0].toULongLong();
+        q.inserted(tag - 1, "Stale");
+        QCOMPARE(q.front()->state(), Dictation::State::Inserting);
+        q.inserted(tag, problem, enterOnly);
+    }
+};
 class DictationTest final : public QObject {
     Q_OBJECT
   private slots:
+    void queueOwnership() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        auto invalid = defaults();
+        invalid["provider"] = "no-such-provider";
+        QVERIFY(!f.q.start(invalid).isEmpty());
+        QVERIFY(!f.q.busy());
+        QVERIFY(!f.q.retry("missing").isEmpty());
+        QVERIFY(f.q.canStart(true));
+        f.record();
+        auto* first = f.providers.last();
+        QSignalSpy preview(&f.q, &DictationQueue::preview);
+        emit first->preview("first");
+        QCOMPARE(preview.size(), 1);
+        QVERIFY(f.q.start(defaults()).isEmpty());
+        const auto active = f.q.id();
+        emit first->preview("stale");
+        emit f.providers.last()->preview("next");
+        QCOMPARE(preview.size(), 2);
+        QCOMPARE(preview.last()[0].toString(), "next");
+        QVERIFY(!f.q.resolve(active, "skip").isEmpty());
+        QVERIFY(!f.q.cancel("missing").isEmpty());
+        QVERIFY(f.q.cancel(active).isEmpty());
+        f.q.captured(f.capture.last()[0].toULongLong(), 0, {});
+        QVERIFY(!f.q.find(active));
+        QVERIFY(f.q.front());
+        const auto id = f.q.id();
+        first->done({}, "Offline");
+        QVERIFY(f.q.resolve(id, "skip").isEmpty());
+        QVERIFY(f.q.retryCurrent(id, defaults()).isEmpty());
+        QVERIFY(!f.q.canStart(true));
+        f.providers.last()->done("recovered");
+        QVERIFY(!f.q.busy());
+        QVERIFY(f.insert.isEmpty());
+        QVERIFY(f.q.retranscribe(id, defaults()).isEmpty());
+        QVERIFY(!f.q.canStart(true));
+        QTRY_COMPARE(f.q.state(), Dictation::State::Transcribing);
+        f.providers.last()->done("new version");
+        QVERIFY(!f.q.busy());
+        QVERIFY(f.insert.isEmpty());
+    }
+    void cancelDeliveryDoesNotBreakOrder() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        QSignalSpy cancelled(&f.q, &DictationQueue::cancelInsertion);
+        f.record();
+        f.record();
+        f.providers[1]->done("second");
+        f.providers[0]->done("first");
+        QTRY_COMPARE(f.insert.size(), 1);
+        QVERIFY(f.q.cancel().isEmpty());
+        QCOMPARE(cancelled.size(), 1);
+        f.delivered(1, "second");
+        QVERIFY(!f.q.busy());
+    }
+    void outOfOrder() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        for (int i = 0; i < 5; ++i) {
+            f.record(defaults(), i == 2);
+            QVERIFY(!f.q.canStart(false));
+        }
+        QVERIFY(!f.q.start(defaults()).isEmpty());
+        QCOMPARE(f.q.status().size(), 5);
+        for (int i = 4; i > 0; --i)
+            f.providers[i]->done(QString::number(i));
+        QVERIFY(f.insert.isEmpty());
+        f.providers[0]->done({}, "Rate limit");
+        const auto id = f.q.front()->id();
+        QCOMPARE(f.q.front()->issue(), Dictation::Issue::Transcription);
+        QVERIFY(f.q.resolve(id, "retry").isEmpty());
+        QCOMPARE(f.providers[0]->sent.size(), 2);
+        f.providers[0]->done("0");
+        for (int i = 0; i < 5; ++i) {
+            f.delivered(i, QString::number(i));
+            QCOMPARE(f.insert[i][2].toBool(), i == 2);
+        }
+        QVERIFY(!f.q.busy());
+    }
+    void retryOnlyFailedStage() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        auto prefs = defaults();
+        prefs["cleanup"] = true;
+        f.record(prefs, true);
+        auto* first = f.q.front();
+        f.record();
+        f.providers[0]->done("original");
+        f.providers[0]->done({}, "Unavailable");
+        QCOMPARE(first->issue(), Dictation::Issue::Cleanup);
+        QVERIFY(f.q.resolve(first->id(), "retry").isEmpty());
+        QCOMPARE(f.providers[0]->sent.size(), 3);
+        QVERIFY(f.providers[0]->sent.last().cleanup);
+        f.providers[0]->done("clean");
+        f.delivered(0, "clean", "Paste blocked");
+        QVERIFY(f.q.resolve(first->id(), "retry").isEmpty());
+        f.delivered(1, "clean", "Keyboard unavailable", true);
+        QSignalSpy enter(&f.q, &DictationQueue::retryEnter);
+        f.q.blockDelivery(true);
+        QVERIFY(!f.q.resolve(first->id(), "retry").isEmpty());
+        QCOMPARE(enter.size(), 0);
+        f.q.blockDelivery(false);
+        QVERIFY(f.q.resolve(first->id(), "retry").isEmpty());
+        QCOMPARE(enter.size(), 1);
+        first->enterResult(true);
+        f.providers[1]->done("next");
+        f.delivered(2, "next");
+        QVERIFY(!f.q.busy());
+    }
+    void skippingFailedClipPreservesDiagnosis() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        f.record();
+        f.record();
+        auto id = f.q.id();
+        f.providers[1]->done("next");
+        f.providers[0]->done({}, "Rate limit");
+        QVERIFY(f.q.resolve(id, "skip").isEmpty());
+        QCOMPARE(f.history.get(id)["error"].toString(), "Rate limit");
+        f.delivered(0, "next");
+        QVERIFY(!f.q.busy());
+    }
+    void screenGateAndCancellation() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        auto prefs = defaults();
+        prefs["cleanup"] = true;
+        prefs["screenEnabled"] = true;
+        prefs["screenMode"] = "areaAfter";
+        f.record(prefs);
+        f.providers[0]->done("original");
+        auto* first = f.q.front();
+        QCOMPARE(first->state(), Dictation::State::Selecting);
+        QCOMPARE(first->issue(), Dictation::Issue::None);
+        first->screenshot({}, "Access denied");
+        QCOMPARE(first->issue(), Dictation::Issue::Screenshot);
+        QCOMPARE(f.providers[0]->sent.size(), 1);
+        QSignalSpy again(&f.q, &DictationQueue::retryImage);
+        QVERIFY(f.q.resolve(first->id(), "retry").isEmpty());
+        QCOMPARE(first->state(), Dictation::State::Selecting);
+        QCOMPARE(again.size(), 1);
+        first->screenshot("crop");
+        QCOMPARE(f.providers[0]->sent.last().image, "crop");
+        f.providers[0]->done({}, "bad");
+        QCOMPARE(first->issue(), Dictation::Issue::Cleanup);
+        f.q.blockDelivery(true);
+        QVERIFY(f.q.resolve(first->id(), "raw").isEmpty());
+        QCoreApplication::processEvents();
+        QVERIFY(f.insert.isEmpty());
+        f.q.blockDelivery(false);
+        f.delivered(0, "original");
+        f.record(prefs);
+        f.providers[1]->done("two");
+        QCOMPARE(f.q.state(), Dictation::State::Selecting);
+        f.q.front()->omitScreenshot();
+        QVERIFY(f.providers[1]->sent.last().image.isEmpty());
+        f.record();
+        f.providers[2]->done("three");
+        QVERIFY(f.q.cancel().isEmpty());
+        f.delivered(1, "three");
+        QVERIFY(!f.q.busy());
+    }
+    void lateAutomaticCaptureWaitsForChoice() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        auto prefs = defaults();
+        prefs["cleanup"] = prefs["screenEnabled"] = true;
+        prefs["screenMode"] = "display";
+        f.record(prefs);
+        f.providers[0]->done("fast transcript");
+        auto* job = f.q.front();
+        QCOMPARE(job->issue(), Dictation::Issue::Screenshot);
+        job->screenshot("late");
+        QCOMPARE(f.providers[0]->sent.size(), 1);
+        QVERIFY(job->hasImage());
+        QCOMPARE(job->message(), "Screenshot ready. Use it for cleanup?");
+        QCOMPARE(job->state(), Dictation::State::NeedsAttention);
+        QVERIFY(f.q.resolve(job->id(), "retry").isEmpty());
+        QCOMPARE(f.providers[0]->sent.last().image, "late");
+        f.providers[0]->done("cleanup");
+        f.delivered(0, "cleanup");
+        f.record(prefs);
+        f.providers[1]->done("fast again");
+        job = f.q.front();
+        job->screenshot({}, "Display disconnected");
+        QCOMPARE(job->message(), "Display disconnected");
+        QVERIFY(f.q.resolve(job->id(), "omit").isEmpty());
+        QVERIFY(f.providers[1]->sent.last().image.isEmpty());
+        f.providers[1]->done("no screenshot");
+        f.delivered(1, "no screenshot");
+    }
+    void disableCleanupWhileQueued() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        auto prefs = defaults();
+        prefs["cleanup"] = true;
+        prefs["screenEnabled"] = true;
+        prefs["screenMode"] = "display";
+        f.record(prefs);
+        f.providers[0]->done("one");
+        auto* first = f.q.front();
+        QCOMPARE(first->issue(), Dictation::Issue::Screenshot);
+        f.record(prefs);
+        auto* second = f.q.find(f.q.status()[1].toObject()["id"].toString());
+        QVERIFY(second);
+        second->screenshot("pending");
+        f.record(prefs);
+        auto* third = f.q.find(f.q.status()[2].toObject()["id"].toString());
+        QVERIFY(third);
+        third->screenshot("sent");
+        f.providers[2]->done("three");
+        QCOMPARE(third->state(), Dictation::State::Cleaning);
+        for (auto* job : {first, second, third}) {
+            job->disableCleanup();
+            job->screenshot("stale");
+            QVERIFY(!job->wantsImage());
+            QVERIFY(!job->hasImage());
+        }
+        QVERIFY(f.providers[2]->stopped);
+        f.providers[2]->done("late");
+        f.providers[1]->done("two");
+        QCOMPARE(f.providers[0]->sent.size(), 1);
+        QCOMPARE(f.providers[1]->sent.size(), 1);
+        f.delivered(0, "one");
+        f.delivered(1, "two");
+        f.delivered(2, "three");
+        QVERIFY(!f.q.busy());
+    }
+    void revokeImageDuringCleanup() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        auto prefs = defaults();
+        prefs["cleanup"] = prefs["screenEnabled"] = true;
+        prefs["screenMode"] = "window";
+        f.record(prefs);
+        auto* job = f.q.front();
+        job->screenshot("window");
+        f.providers[0]->done("raw");
+        QCOMPARE(f.providers[0]->sent.last().image, "window");
+        job->omitScreenshot();
+        QVERIFY(f.providers[0]->stopped);
+        f.providers[0]->done("late");
+        QCOMPARE(job->issue(), Dictation::Issue::Cleanup);
+        QCOMPARE(f.providers[0]->sent.size(), 2);
+        QVERIFY(f.q.resolve(job->id(), "retry").isEmpty());
+        QVERIFY(f.providers[0]->sent.last().image.isEmpty());
+        f.providers[0]->done("clean");
+        f.delivered(0, "clean");
+    }
+    void localReplacementsKeepOriginal() {
+        Fixture f;
+        QVERIFY(f.history.open());
+        auto prefs=defaults();
+        prefs["replacements"]=QJsonArray{QJsonObject{{"from","coal"},{"to","Kol"}}};
+        QVERIFY(f.d.start(prefs).isEmpty());
+        const auto id=f.d.id();
+        QVERIFY(f.d.stop().isEmpty());
+        f.audio();
+        f.api.done("coal notes");
+        QCOMPARE(f.insert.size(),1);
+        QCOMPARE(f.insert.first()[1].toString(),"Kol notes");
+        QCOMPARE(f.history.get(id)["raw"].toString(),"coal notes");
+        QCOMPARE(f.history.get(id)["text"].toString(),"Kol notes");
+    }
     void automaticEnter() {
         for (auto mode : {Dictation::Mode::Toggle, Dictation::Mode::Hold}) {
             Fixture f;
             QVERIFY(f.history.open());
             QVERIFY(f.d.start(defaults(), mode, true).isEmpty());
             QVERIFY(f.d.stop().isEmpty());
+            QCOMPARE(f.d.automaticEnter(), mode == Dictation::Mode::Toggle);
             f.audio();
             f.api.done("ok");
             QCOMPARE(f.insert.size(), 1);
             QCOMPARE(f.insert.first()[2].toBool(), mode == Dictation::Mode::Toggle);
         }
+        Fixture explicitSend;
+        QVERIFY(explicitSend.history.open());
+        QVERIFY(explicitSend.d.start(defaults(), Dictation::Mode::Toggle, true).isEmpty());
+        QVERIFY(explicitSend.d.stop(true).isEmpty());
+        QVERIFY(!explicitSend.d.automaticEnter());
     }
     void toggle() {
         Fixture f;

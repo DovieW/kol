@@ -23,7 +23,9 @@ QString customId(const QString& base);
 QJsonObject defaults();
 QString validate(const QJsonObject& preferences);
 QString applyOverride(QJsonObject& prefs, bool& enter, const QJsonObject& rule);
+QString applySiteOverride(QJsonObject& prefs, bool& enter, QJsonObject rule);
 QJsonObject requestSnapshot(const QJsonObject& preferences);
+QString replaceTerms(const QString& text, const QJsonArray& rules);
 QString spellingHint(const QJsonObject& preferences);
 
 class Settings {
