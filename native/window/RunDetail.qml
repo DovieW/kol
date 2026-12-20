@@ -130,7 +130,7 @@ Item {
             Item { visible: !root.editing; Layout.fillWidth:true }
             Tap { visible: !root.editing; text: "Compare"; enabled:root.editable; onClicked:root.work.choose("compare",root.run.id) }
             Info { Layout.fillWidth:true; visible:root.editing; text:"Only TXT changes. Original JSON is preserved." }
-            Tap { visible: root.editing; text: "Cancel"; onClicked: { root.editing = false; editor.text = root.info.content } }
+            Tap { visible: root.editing; text: "Cancel"; onClicked: { root.editing = false; editor.text = Qt.binding(()=>root.info.content || "") } }
             Tap {
                 id:saveEdit; visible: root.editing; text: "Save"; kind: "primary"
                 enabled: root.dirty && !!editor.text.trim()

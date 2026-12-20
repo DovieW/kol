@@ -12,6 +12,7 @@ Item {
     property var detail: ({})
     property string mode: ""
     property int selection: 0
+    property int fileRevision: 0
     property bool loading: false
     property bool detached: false
     property string compareResult: ""
@@ -28,6 +29,28 @@ Item {
         })
     }
     function list() { workspace.refresh() }
+    readonly property bool canRefresh: mode==="detail" && !dirty && !job && !currentPage?.editing && !currentPage?.more
+    onCanRefreshChanged: {
+        if (canRefresh && !detached && detail.run && fileRevision!==workspace.fileRevision)
+            refreshRow({id:detail.run.id})
+    }
+    function refreshRow(row) {
+        if (!canRefresh || row.id!==detail.run?.id ||
+            (fileRevision===workspace.fileRevision && (!row.status || row.status===detail.run.status))) return
+        const token=selection
+        const revision=workspace.fileRevision
+        action("detail",{id:row.id},data=>{
+            // Recheck edits and navigation after the asynchronous read. A
+            // different run may have changed in the same database.
+            if (token!==bench.selection || !bench.canRefresh || revision!==bench.workspace.fileRevision) return
+            bench.fileRevision=revision
+            const old=bench.detail
+            if (data.revision!==old.revision || data.run.updatedAt!==old.run.updatedAt ||
+                data.run.status!==old.run.status || data.locked!==old.locked ||
+                data.source.title!==old.source.title || JSON.stringify(data.progress)!==JSON.stringify(old.progress))
+                bench.detail=data
+        })
+    }
     function init() {
         action("init", {detailOnly:true, kind:youtube ? "youtube" : "file"}, data => {
             jobs = data.jobs
@@ -40,6 +63,7 @@ Item {
     }
     function show(id) {
         const token = ++selection
+        const revision=workspace.fileRevision
         action("detail", {id}, data => {
             if (token !== selection) return
             if (!workspace.allowed(data.source.kind==="local" ? "file" : "youtube")) {
@@ -48,6 +72,7 @@ Item {
             }
             workspace.selected={source:data.source.kind==="local"?"file":"youtube",id}
             mode = ""
+            fileRevision=revision
             detail = data
             mode = "detail"
         })

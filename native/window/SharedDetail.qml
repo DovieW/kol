@@ -33,6 +33,22 @@ Item {
         part=p
         editor.text=p?.text || ""
     }
+    function refreshRow(row) {
+        if (!current || !row.revision || row.revision===current.revision || dirty || saving) return
+        const token=++selection
+        request("get",{id:row.id,scope:row.scope},data=>{
+            // An edit may have started while the updated record was in flight.
+            if (token!==panel.selection || panel.dirty || panel.saving) return
+            const seq=panel.part?.seq
+            const y=passages.contentY
+            panel.current=data
+            heading.text=data.record.title
+            panel.choose(data.parts.find(p=>p.seq===seq) || null)
+            passages.forceLayout()
+            passages.contentY=y
+            passages.returnToBounds()
+        })
+    }
     function load(id, scope) {
         function open(){
             const token=++panel.selection
@@ -71,6 +87,7 @@ Item {
         enabled: !panel.saving
         Field { id:heading; Layout.fillWidth:true; maximumLength:500; Accessible.name:"Transcript title" }
         ListView {
+            id:passages
             Layout.fillWidth:true
             Layout.fillHeight:true
             clip:true

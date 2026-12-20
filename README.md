@@ -91,8 +91,10 @@ preserve the original terminal output. `kol settings` shows **file** settings.
 ### Your workspace
 
 The main window lists transcripts next to the selected item. Search in place
-with Ctrl/Cmd+F. The arrows next to search change pages. New results refresh
-automatically. The source filter appears only when multiple sources have items.
+with Ctrl/Cmd+F. The arrows next to search change pages. The list updates
+automatically, including when another app adds or edits a shared transcript.
+Kol keeps unsaved edits in place. The source filter appears only when
+multiple sources have items.
 **Settings → Features** hides Files, YouTube, Meetings & shared, Cleanup and
 App rules independently without deleting saved data. These are desktop settings;
 they don't restrict the terminal. Use **New** to transcribe a file or a YouTube

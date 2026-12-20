@@ -1,5 +1,6 @@
 #include "audio/wave.h"
 #include "desktop/overlay.h"
+#include "desktop/workbench.h"
 #include "ipc/channel.h"
 #include <QClipboard>
 #ifdef KOL_KDE_TRAY
@@ -101,8 +102,11 @@ class Bridge final : public QObject {
     QPointer<QWindow> window;
 #endif
     ScrollFilter scroll;
+    LibraryMonitor library;
+    Q_INVOKABLE void watchLibrary(bool files, bool shared) { library.observe(files, shared); }
     Q_INVOKABLE void setScrollSpeed(int value) { scroll.setSpeed(value); }
     Bridge() {
+        connect(&library, &LibraryMonitor::changed, this, &Bridge::libraryChanged);
         connect(qApp->styleHints(), &QStyleHints::colorSchemeChanged, this, &Bridge::schemeChanged);
         socket_.setReadBufferSize(responseLimit + 1);
         connect(&socket_, &QLocalSocket::disconnected, qApp, &QCoreApplication::quit);
@@ -182,6 +186,7 @@ class Bridge final : public QObject {
             .toString(QKeySequence::PortableText);
     }
   signals:
+    void libraryChanged(bool filesChanged);
     void message(const QVariantMap& packet);
     void waveformReady(const QString& url, const QVariantList& bars);
     void schemeChanged();

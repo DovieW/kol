@@ -1,10 +1,29 @@
 #pragma once
+#include <QFileSystemWatcher>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QProcess>
+#include <QTimer>
 #include <functional>
 namespace kol {
+// Owned by the library window. Observe external writers without keeping a
+// terminal process or SQLite connection open in the tray.
+class LibraryMonitor final : public QObject {
+    Q_OBJECT
+  public:
+    LibraryMonitor();
+    void observe(bool files, bool shared);
+  signals:
+    void changed(bool filesChanged);
+
+  private:
+    void scan(bool notify);
+    bool files_ = false, shared_ = false;
+    QFileSystemWatcher watcher_;
+    QTimer pending_;
+    QList<qint64> stamp_;
+};
 class Workbench final : public QObject {
     Q_OBJECT
   public:

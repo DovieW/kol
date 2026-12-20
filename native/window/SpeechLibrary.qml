@@ -15,6 +15,8 @@ Item {
     property bool loading: false
     property bool detached: false
     property int version: 0
+    property int fileRevision: 0
+    property bool deferred: false
     property string filter: ""
     property var present: ({})
     readonly property var sources: Pages.sources(host.config)
@@ -22,6 +24,12 @@ Item {
     readonly property string query: search.text.trim()
     readonly property bool dirty: !!detail.item?.dirty
     readonly property bool locked: !!detail.item?.saving || !!detail.item?.loading
+    onDirtyChanged: {
+        if (deferred && !dirty && !detached) {
+            deferred=false
+            if (!locked) updateList.restart()
+        }
+    }
 
     function same(a,b) {
         return !!a && !!b && a.source===b.source && a.id===b.id && a.scope===b.scope
@@ -87,9 +95,13 @@ Item {
             const index=result.rows.findIndex(r=>panel.same(r,panel.selected))
             const retain=keep && panel.selected && (!panel.selected.id || index>=0 ||
                          restore || incomplete || panel.pages.length>1)
+            panel.deferred=panel.dirty
             if (!panel.dirty && !panel.locked && !retain) {
                 const first=result.rows[0] || null
                 if (!panel.same(first,panel.selected) || !detail.active) panel.open(first)
+            } else if (retain && index>=0 && !panel.dirty && !panel.locked &&
+                       panel.selected.source!=="history" && detail.item) {
+                detail.item.refreshRow(result.rows[index])
             }
             resultList.currentIndex=panel.rows.findIndex(row=>panel.same(row,panel.selected))
             resultList.forceLayout()
@@ -118,6 +130,7 @@ Item {
         })
     }
     Component.onCompleted: {
+        host.bridge.watchLibrary(!!host.config.featureFiles || !!host.config.featureYouTube, !!host.config.featureShared)
         const saved=host.libraryState
         const match=saved.sources===sources.map(s=>s.id).join(":")
         if (match) {
@@ -130,7 +143,20 @@ Item {
         if (initial && allowed(initial.source)) open(initial)
         refresh(true,!!initial)
     }
-    Component.onDestruction: { detached=true; if (host) host.call("workbench.detach") }
+    Component.onDestruction: {
+        detached=true
+        if (host) {
+            if (host.bridge) host.bridge.watchLibrary(false,false)
+            host.call("workbench.detach")
+        }
+    }
+    Connections {
+        target:panel.host.bridge
+        function onLibraryChanged(filesChanged) {
+            if (filesChanged) panel.fileRevision++
+            if (!updateList.running) updateList.start()
+        }
+    }
     Connections {
         target:panel.host
         function onRefreshHistory() { updateList.restart() }

@@ -2,10 +2,12 @@
 #include "ipc/channel.h"
 #include "runtime.h"
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSet>
 #include <utility>
 namespace kol {
 namespace {
@@ -23,6 +25,63 @@ QString libraryRoot() {
     return QFileInfo::exists(preferred) || !QFileInfo::exists(legacy) ? preferred : legacy;
 }
 } // namespace
+LibraryMonitor::LibraryMonitor() {
+    pending_.setSingleShot(true);
+    const auto schedule = [this] {
+        if (!pending_.isActive())
+            pending_.start(120);
+    };
+    connect(&watcher_, &QFileSystemWatcher::fileChanged, this, schedule);
+    connect(&watcher_, &QFileSystemWatcher::directoryChanged, this, schedule);
+    connect(&pending_, &QTimer::timeout, this, [this] { scan(true); });
+}
+void LibraryMonitor::observe(bool files, bool shared) {
+    pending_.stop();
+    files_ = files;
+    shared_ = shared;
+    scan(false);
+}
+void LibraryMonitor::scan(bool notify) {
+    QSet<QString> wanted;
+    QList<qint64> next;
+    const auto database = [&](const QString& path) {
+        // The first external entry can create both the directory and database.
+        // Watch their nearest existing parent and follow atomic replacements.
+        auto parent = QFileInfo(path).absolutePath();
+        while (!QFileInfo(parent).isDir()) {
+            const auto up = QFileInfo(parent).absolutePath();
+            if (up == parent)
+                break;
+            parent = up;
+        }
+        wanted.insert(parent);
+        for (const auto& file : {path, path + "-wal"}) {
+            const QFileInfo info(file);
+            if (info.isFile() && !info.isSymLink())
+                wanted.insert(file);
+            if (!wanted.contains(file) || info.size() == 0) {
+                // A read-only listing can create and remove an empty WAL.
+                next << 0 << 0;
+                continue;
+            }
+            next << info.size() << info.lastModified().toMSecsSinceEpoch();
+        }
+    };
+    const auto root = libraryRoot();
+    if (files_)
+        database(root + "/library.sqlite3");
+    const bool filesChanged = files_ && next != stamp_.mid(0, next.size());
+    if (shared_)
+        database(root + "/speech/library.sqlite");
+    const auto paths = watcher_.files() + watcher_.directories();
+    const QSet<QString> current(paths.begin(), paths.end());
+    for (const auto& path : current - wanted)
+        watcher_.removePath(path);
+    for (const auto& path : wanted - current)
+        watcher_.addPath(path);
+    if (std::exchange(stamp_, next) != next && notify)
+        emit changed(filesChanged);
+}
 Workbench::Workbench() {
     process_.setStandardErrorFile(QProcess::nullDevice());
     connect(&process_, &QProcess::readyReadStandardOutput, this, &Workbench::read);

@@ -1,6 +1,6 @@
 // Isolated Qt window test. The mock socket deliberately has no recording, provider or wallet access.
 import { spawn, execFileSync } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
@@ -13,7 +13,9 @@ assert.equal(process.env.KOL_TEST_WINDOW, "xvfb")
 assert.match(process.env.DISPLAY, /^:\d{2,}$/)
 const screenshots = process.env.KOL_WINDOW_SHOTS
 const work = mkdtempSync(join(tmpdir(), "kol-ui-"))
+let sharedRevision = 1, fileRevision = 1
 const env = { ...process.env, XDG_RUNTIME_DIR: work, XDG_STATE_HOME: work, XDG_CACHE_HOME: work, XDG_CONFIG_HOME: work,
+  TRANSCRIBE_STATE_DIR: join(work, "transcribe"),
   QT_QUICK_BACKEND:"software", QT_QPA_PLATFORM:"xcb", WAYLAND_DISPLAY:"", QT_MEDIA_BACKEND:"ffmpeg", PULSE_SERVER:"unix:" + work + "/none" }
 for (const key of Object.keys(env)) if (key.endsWith("_API_KEY") || key.startsWith("AZURE_SPEECH")) delete env[key]
 const settings = {
@@ -76,13 +78,13 @@ const server = createServer(client=>{
       jobs:[], models:JSON.parse(readFileSync("src/catalog.json")), runs:[run], sources:[], count:1,
       settings:{...run,access:"mods",language:"auto",prompt:"",cleanup:false,diarize:false,keepAudio:false,keepChunks:false}
     }
-    if (action === "workbench.detail") data = {run, progress:{fraction:1}, source:{kind:"local",title:"Design review.wav"},content:text[0], locked:false}
+    if (action === "workbench.detail") data = {run, progress:{fraction:1}, source:{kind:"local",title:"Design review.wav"},content:text[0]+" (v"+fileRevision+")", revision:fileRevision, locked:false}
     if (action === "workbench.completed") data = [run]
-    if (action === "workbench.libraryFiles") data = params.kind === "file" ? [{id:run.id,title:"Design review",started:items[0].created-500}] : []
+    if (action === "workbench.libraryFiles") data = params.kind === "file" ? [{id:run.id,title:"Design review",status:run.status,started:items[0].created-500}] : []
     if (action === "workbench.library") {
       const record = {id:"test-shared",scope:"local",title:"Design sync",started:items[0].created-1000,workflow:"meeting",
         notes:{summary:"Discussed next week’s design review.",decisions:["Move the review to Thursday."],actions:["Send the new invitation."]}}
-      data = params.action==="list" ? [record] : {record,scope:record.scope,revision:1,parts:[{seq:1,at:2000,text:"Decisions from today."}]}
+      data = params.action==="list" ? [{...record,revision:sharedRevision}] : {record,scope:record.scope,revision:sharedRevision,parts:[{seq:1,at:2000,text:"Decisions from today."}]}
     }
     if (action==="history.get" || action==="workbench.detail" || action==="workbench.library" && params.action==="get") opened.push(params.id)
     if (action === "settings.save" && holdSave) {
@@ -199,9 +201,42 @@ try {
   await click(92,332)
   await until(()=>opened.at(-1)==="test-shared","shared meeting")
   await shot("library-entry")
+  // Emulate a separate writer, with no window activation or refresh message.
+  const sharedDir = join(env.TRANSCRIBE_STATE_DIR, "speech")
+  mkdirSync(sharedDir, {recursive:true})
+  const updateMeeting = () => {
+    ++sharedRevision
+    writeFileSync(join(sharedDir, "library.sqlite"), "fixture".repeat(sharedRevision))
+  }
+  const initialOpens = opened.length
+  updateMeeting()
+  await until(()=>opened.length===initialOpens+1 && opened.at(-1)==="test-shared","external revision")
+  await delay(100)
+  await click(560,98)
+  x("key","End","x")
+  const beforeExternal = events.length
+  updateMeeting()
+  await until(()=>events.slice(beforeExternal).includes("history.page"),"refresh list during edit")
+  await delay(180)
+  assert.equal(opened.length, initialOpens+1, "do not replace an unsaved edit")
+  x("key","BackSpace")
+  await until(()=>opened.length===initialOpens+2,"resume external updates after undo")
   await click(92,261)
   await until(()=>opened.at(-1)==="draft","matching file editor")
   await shot("run")
+  const updateFile = () => writeFileSync(join(env.TRANSCRIBE_STATE_DIR,"library.sqlite3"),"run".repeat(++fileRevision))
+  const fileOpens = opened.length
+  updateFile()
+  await until(()=>opened.length===fileOpens+1,"file changed without a status change")
+  await click(1015,181)
+  x("key","End","x")
+  const beforeWrite = events.length
+  updateFile()
+  await until(()=>events.slice(beforeWrite).includes("history.page"),"refresh file list during edit")
+  await delay(180)
+  assert.equal(opened.length, fileOpens+1, "do not replace an unsaved file")
+  await click(914,675)
+  await until(()=>opened.length===fileOpens+2,"apply file changes once editing ends")
   await click(981,677)
   await until(()=>events.includes("workbench.completed"),"compare transcripts")
   await shot("compare")

@@ -7,6 +7,72 @@ using namespace kol;
 class WorkbenchTest final : public QObject {
     Q_OBJECT
   private slots:
+    void externalLibraryChanges() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto root = temp.path() + "/transcribe";
+        qputenv("TRANSCRIBE_STATE_DIR", root.toUtf8());
+        LibraryMonitor monitor;
+        QSignalSpy changed(&monitor, &LibraryMonitor::changed);
+        monitor.observe(false, true);
+        QVERIFY(!QFileInfo::exists(root));
+        QVERIFY(QDir().mkpath(root + "/speech"));
+        QFile shared(root + "/speech/library.sqlite");
+        QVERIFY(shared.open(QFile::WriteOnly));
+        QCOMPARE(shared.write("test"), 4);
+        shared.close();
+        QTRY_COMPARE(changed.size(), 1);
+        QVERIFY(!changed.last().first().toBool());
+        QFile files(root + "/library.sqlite3");
+        QVERIFY(files.open(QFile::WriteOnly));
+        QCOMPARE(files.write("disabled"), 8);
+        files.close();
+        QFile journal(shared.fileName() + "-wal");
+        QVERIFY(journal.open(QFile::WriteOnly));
+        QTest::qWait(400);
+        QCOMPARE(changed.size(), 1); // Ignore unrelated files and an empty WAL.
+        QCOMPARE(journal.write("update"), 6);
+        QVERIFY(journal.flush());
+        QTRY_COMPARE(changed.size(), 2);
+        journal.close();
+        QVERIFY(journal.remove());
+        QTRY_COMPARE(changed.size(), 3);
+        monitor.observe(true, false);
+        QVERIFY(files.open(QFile::Append));
+        QCOMPARE(files.write("new run"), 7);
+        files.close();
+        QTRY_COMPARE(changed.size(), 4);
+        QVERIFY(changed.last().first().toBool());
+        monitor.observe(false, false);
+        QVERIFY(files.remove());
+        QTest::qWait(350);
+        QCOMPARE(changed.size(), 4);
+    }
+    void readingLibrariesDoesNotTriggerRefresh() {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        for (const auto* key :
+             {"TRANSCRIBE_STATE_DIR", "TRANSCRIBE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME"})
+            qputenv(key, root.path().toUtf8());
+        Workbench engine;
+        QList<QJsonObject> results;
+        auto receive = [&results](const QJsonObject& data) { results << data; };
+        engine.request("init", {}, receive);
+        engine.request("library", {{"action", "list"}}, receive);
+        QTRY_COMPARE_WITH_TIMEOUT(results.size(), 2, 5000);
+        QVERIFY(QFileInfo::exists(root.path() + "/library.sqlite3"));
+        QVERIFY(QFileInfo::exists(root.path() + "/speech/library.sqlite"));
+        LibraryMonitor monitor;
+        QSignalSpy changed(&monitor, &LibraryMonitor::changed);
+        monitor.observe(true, true);
+        engine.request("libraryFiles", {{"kind", "file"}}, receive);
+        engine.request("library", {{"action", "list"}}, receive);
+        QTRY_COMPARE_WITH_TIMEOUT(results.size(), 4, 5000);
+        for (const auto& result : std::as_const(results))
+            QVERIFY(result["ok"].toBool());
+        QTest::qWait(400);
+        QCOMPARE(changed.size(), 0);
+    }
     void startsAndStopsRealTerminal() {
         QTemporaryDir root;
         QVERIFY(root.isValid());
