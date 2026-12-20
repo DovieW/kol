@@ -7,214 +7,240 @@ import "LibraryPage.mjs" as Pages
 Item {
     id: panel
     required property var host
+    property bool partial: false
     property var rows: []
-    property var current: null
-    property var part: null
-    property var pages: [{shared:0, history:0, transcribe:0}]
+    property var selected: null
+    property var pages: [Pages.offsets()]
     property var nextPage: null
     property bool loading: false
     property bool detached: false
-    property int selection: 0
     property int version: 0
-    property bool saving: false
-    readonly property string notes: {
-        const data=current?.record.notes
-        if (!data) return ""
-        const sections=[]
-        if (typeof data.summary==="string" && data.summary) sections.push(data.summary)
-        for (const key of ["decisions","actions"]) {
-            if (data[key]?.length && typeof data[key] !== "string")
-                sections.push((key==="decisions" ? "Decisions" : "Action items") + "\n• " + Array.from(data[key]).join("\n• "))
-        }
-        return sections.join("\n\n")
+    property string filter: ""
+    property var present: ({})
+    readonly property var sources: Pages.sources(host.config)
+    readonly property var filters: sources.filter(s => present[s.id] || s.id === filter)
+    readonly property string query: search.text.trim()
+    readonly property bool dirty: !!detail.item?.dirty
+    readonly property bool locked: !!detail.item?.saving || !!detail.item?.loading
+
+    function same(a,b) {
+        return !!a && !!b && a.source===b.source && a.id===b.id && a.scope===b.scope
     }
-    readonly property bool dirty: !!current && (heading.text !== current.record.title || (!!part && editor.text !== part.text))
-    function request(action, args, done) {
-        host.call("workbench.library", Object.assign({action},args), data => {
-            if (!detached) done(data)
-        }, () => { if (!detached) saving=false })
+    function allowed(source) {
+        return sources.some(s=>s.id===source)
     }
-    function list(reset=false) {
-        if (reset) pages=[{shared:0, history:0, transcribe:0}]
-        const offsets=pages[pages.length-1]
-        const token=++version
-        const query=search.text.trim()
-        loading=true
-        nextPage=null
-        const results={}
-        function read(key, action, args) {
-            function receive(items) {
-                if (panel.detached || token!==panel.version) return
-                results[key]=items
-                if (Object.keys(results).length!==3) return
-                const result=Pages.mergePage(offsets,results.shared,results.history,results.transcribe)
-                panel.rows=result.rows
-                panel.nextPage=result.next
-                panel.loading=false
-            }
-            panel.host.call(action,Object.assign({offset:offsets[key],search:query},args),
-                            receive,()=>receive([]))
-        }
-        read("shared","workbench.library",{action:"list"})
-        read("history","history.page",{limit:50})
-        read("transcribe","workbench.libraryFiles",{})
+    function remember() {
+        host.libraryState = {query:search.text, filter, pages, pos:resultList.contentY, selected,
+                             present, sources:sources.map(s=>s.id).join(":")}
+    }
+    function open(item) {
+        if (selected && selected.source!=="history" && (!item || item.source==="history"))
+            host.call("workbench.detach")
+        detail.active=false
+        selected=item
+        detail.active=true
+        resultList.currentIndex=rows.findIndex(row=>same(row,item))
+    }
+    function navigate(action) {
+        if (locked) return
+        if (dirty) host.ask("Discard edits","Leave without saving your changes?",action,true)
+        else action()
     }
     function activate(item) {
-        if (item.source==="shared") load(item.id,item.scope)
-        else host.switchTo(item.source,item.id)
+        if (item && !same(item,selected)) navigate(()=>open(item))
     }
-    function choose(p) {
-        part=p
-        editor.text=p?.text || ""
+    function create(source) {
+        if (allowed(source)) navigate(()=>open({source,id:""}))
     }
-    function load(id, scope) {
-        function open(){
-            const token=++panel.selection
-            panel.request("get",{id,scope}, data=>{
-                if (token!==panel.selection) return
-                panel.current=data
-                heading.text=data.record.title
-                panel.choose(null)
-            })
+    function dismissForm() { navigate(()=>panel.open(panel.rows[0] || null)) }
+    function refresh(keep=true, restore=false) {
+        const start=pages[pages.length-1]
+        const token=++version
+        const keys=sources.filter(s=>!filter || s.id===filter)
+        const results={}
+        const found=Object.assign({},present)
+        let incomplete=false
+        loading=true
+        function receive(source,items) {
+            if (panel.detached || token!==panel.version) return
+            results[source]=items
+            if (!query && !start[source] && !incomplete) found[source]=items.length>0
+            if (Object.keys(results).length!==keys.length) return
+            const result=Pages.mergePage(start,results)
+            if (!incomplete) panel.present=found
+            if (!incomplete && !result.rows.length && panel.pages.length>1) {
+                panel.pages=panel.pages.slice(0,-1)
+                panel.refresh(keep)
+                return
+            }
+            if (!incomplete && !query && filter && !found[filter]) {
+                panel.filter=""
+                panel.pages=[Pages.offsets()]
+                panel.refresh(keep)
+                return
+            }
+            const oldPos=restore ? panel.host.libraryState.pos || 0 : keep ? resultList.contentY : 0
+            panel.partial=incomplete
+            if (JSON.stringify(panel.rows)!==JSON.stringify(result.rows)) panel.rows=result.rows
+            panel.nextPage=result.next
+            panel.loading=false
+            const index=result.rows.findIndex(r=>panel.same(r,panel.selected))
+            const retain=keep && panel.selected && (!panel.selected.id || index>=0 ||
+                         restore || incomplete || panel.pages.length>1)
+            if (!panel.dirty && !panel.locked && !retain) {
+                const first=result.rows[0] || null
+                if (!panel.same(first,panel.selected) || !detail.active) panel.open(first)
+            }
+            resultList.currentIndex=panel.rows.findIndex(row=>panel.same(row,panel.selected))
+            resultList.forceLayout()
+            resultList.contentY=keep ? oldPos : resultList.originY
+            resultList.returnToBounds()
         }
-        if(dirty) host.ask("Discard edits","Open another transcript without saving?",open,true)
-        else open()
+        for (const {id} of keys) {
+            const args={offset:start[id],search:query}
+            const action=id==="shared" ? "workbench.library" : id==="history" ? "history.page" : "workbench.libraryFiles"
+            if (id==="shared") args.action="list"
+            else if (id==="history") args.limit=50
+            else args.kind=id
+            host.call(action,args,items=>receive(id,items),()=>{incomplete=true;receive(id,[])},true)
+        }
     }
-    function save(remove) {
-        const {record,revision,scope}=current
-        const args={id:record.id,revision,scope,title:heading.text,confirmed:remove}
-        if(part){ args.seq=part.seq; args.text=editor.text }
-        selection++
-        saving=true
-        request(remove?"delete":"edit",args, data=>{
-            panel.saving=false
-            panel.current=null
-            panel.choose(null)
-            panel.list(remove)
-            if(!remove) panel.load(record.id,scope)
+    function reset() {
+        delay.stop()
+        pages=[Pages.offsets()]
+        refresh(false)
+    }
+    function page(back) {
+        if (loading || locked) return
+        navigate(()=>{
+            panel.pages=back ? panel.pages.slice(0,-1) : panel.pages.concat([panel.nextPage])
+            panel.refresh(false)
         })
     }
-    Component.onCompleted: list()
-    Component.onDestruction: { detached=true; if(host)host.call("workbench.detach") }
-    Timer { id: delay; interval: 200; onTriggered: panel.list(true) }
+    Component.onCompleted: {
+        const saved=host.libraryState
+        const match=saved.sources===sources.map(s=>s.id).join(":")
+        if (match) {
+            pages=saved.pages
+            filter=saved.filter
+            present=saved.present
+        }
+        search.text=saved.query || ""
+        const initial=host.opening || saved.selected
+        if (initial && allowed(initial.source)) open(initial)
+        refresh(true,!!initial)
+    }
+    Component.onDestruction: { detached=true; if (host) host.call("workbench.detach") }
+    Connections {
+        target:panel.host
+        function onRefreshHistory() { updateList.restart() }
+        function onJobUpdate(data) { if (!updateList.running) updateList.start() }
+        function onActiveChanged() { if (panel.host.active) updateList.restart() }
+    }
+    Timer { id: delay; interval: 155; onTriggered: panel.reset() }
+    Timer { id: updateList; interval: 180; onTriggered: if (!delay.running) panel.refresh() }
+    Shortcut { sequences:[StandardKey.Find]; onActivated:{search.forceActiveFocus();search.selectAll()} }
     RowLayout {
         anchors.fill: parent
-        anchors.margins: 18
-        spacing: 18
-        ColumnLayout {
-            Layout.preferredWidth: 275
-            Layout.maximumWidth: 310
+        spacing: 0
+        Rectangle {
+            color: Theme.paper
+            Layout.preferredWidth: Math.min(336,Math.max(255,panel.width*.31))
             Layout.fillHeight: true
-            Field {
-                id: search
-                Layout.fillWidth: true
-                placeholderText: "Search transcripts"
-                maximumLength: 256
-                onTextEdited: { panel.version++; panel.loading=true; delay.restart() }
-                Keys.onReturnPressed: if(!panel.loading && !panel.saving && panel.rows.length) panel.activate(panel.rows[0])
-            }
-            ListView {
-                Layout.fillHeight: true
-                Layout.fillWidth: true
-                clip: true
-                model: panel.rows
-                delegate: ItemDelegate {
-                    required property var modelData
-                    width: ListView.view.width
-                    id: result
-                    highlighted: modelData.source==="shared" && panel.current?.record.id===modelData.id && panel.current?.scope===modelData.scope
-                    readonly property string category: ({meeting:"Meeting",voice:"Voice message",file:"File",dictation:"Dictation"})[modelData.workflow] || modelData.workflow
-                    readonly property string title: modelData.title.replace(/\s+/g," ")
-                    Accessible.name: title + ", " + category
-                    height: 62
-                    padding: 10
-                    hoverEnabled: true
-                    background: Rectangle {
-                        radius: 9
-                        color: result.highlighted ? Theme.shade : result.hovered ? Theme.hover : "transparent"
-                        border.width: result.visualFocus ? 2 : 0
-                        border.color: Theme.accent
-                    }
-                    contentItem: ColumnLayout {
-                        spacing: 4
-                        Type {
-                            Layout.fillWidth: true
-                            text: result.title
-                            strong: true
-                            color: result.highlighted ? Theme.accent : Theme.ink
-                        }
-                        Type {
-                            Layout.fillWidth: true
-                            text: result.category + " · " + Qt.formatDateTime(new Date(result.modelData.started), "MMM d, yyyy  h:mm AP")
-                            size: 12
-                            color: Theme.muted
+            Rectangle { anchors.right: parent.right; height: parent.height; width: 1; color: Theme.line }
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 13
+                spacing: 8
+                RowLayout {
+                    spacing: 2
+                    Layout.fillWidth:true
+                    Field {
+                        id: search
+                        Layout.fillWidth:true
+                        Layout.minimumWidth:100
+                        leftPadding:32; rightPadding:28
+                        placeholderText: "Search"
+                        Accessible.name: "Search transcripts"
+                        maximumLength: 256
+                        enabled: !panel.locked && !panel.dirty
+                        onTextEdited: { panel.version++; panel.loading=true; delay.restart() }
+                        Keys.onReturnPressed: if (!panel.loading && panel.rows.length) panel.activate(panel.rows[Math.max(0,resultList.currentIndex)])
+                        Keys.onDownPressed:resultList.forceActiveFocus()
+                        Glyph { name:"search"; width:16; x:9; anchors.verticalCenter:parent.verticalCenter }
+                        Tap {
+                            visible: !!search.text; compact:true; tip:"Clear search"; glyph:"close"
+                            anchors.right:parent.right; anchors.verticalCenter:parent.verticalCenter
+                            kind:"quiet"; onClicked:{search.clear();panel.reset()}
                         }
                     }
-                    enabled: !panel.saving && !panel.loading
-                    onClicked: panel.activate(modelData)
+                    Tap { compact:true; kind:"quiet"; glyph:"back"; tip:"Previous page"; enabled:!panel.loading && panel.pages.length>1; onClicked:panel.page(true) }
+                    Tap { compact:true; kind:"quiet"; glyph:"next"; tip:"Next page"; enabled:!panel.loading && !!panel.nextPage; onClicked:panel.page(false) }
                 }
-            }
-            RowLayout {
-                enabled: !panel.loading && !panel.saving
-                Tap { compact: true; Layout.fillWidth: true; text: "Previous"; enabled:panel.pages.length>1; onClicked:{panel.pages=panel.pages.slice(0,-1);panel.list()} }
-                Tap { compact: true; Layout.fillWidth: true; text: "Next"; enabled:!!panel.nextPage; onClicked:{panel.pages=panel.pages.concat([panel.nextPage]);panel.list()} }
-                Tap { compact: true; Layout.fillWidth: true; text: "Refresh"; onClicked: panel.list() }
-            }
-        }
-        Label {
-            visible: !panel.current
-            color: Theme.muted
-            Layout.fillWidth: true
-            horizontalAlignment: Text.AlignHCenter
-            text: panel.loading ? "Searching…" : panel.rows.length ? "Select a saved transcript" : "No saved transcripts found"
-        }
-        ColumnLayout {
-            Layout.fillHeight: true
-            Layout.fillWidth: true
-            visible: !!panel.current
-            enabled: !panel.saving
-            Field { id:heading; Layout.fillWidth:true; maximumLength:500; Accessible.name:"Transcript title" }
-            ListView {
-                Layout.fillWidth:true
-                Layout.fillHeight:true
-                clip:true
-                model:panel.current?.parts || []
-                header: Column {
-                    width: ListView.view.width
-                    visible: panel.notes.length>0
-                    height: visible ? implicitHeight : 0
-                    spacing: 8
-                    Type { text:"Meeting notes"; strong:true; color:Theme.accent }
-                    Label { width:parent.width; text:panel.notes; textFormat:Text.PlainText; color:Theme.ink; wrapMode:Text.Wrap }
-                    Tap { text:"Copy notes"; compact:true; onClicked:panel.host.copy(panel.notes) }
-                    Item { width:1; height:5 }
+                Choice {
+                    Layout.fillWidth:true
+                    visible:panel.filters.length>1 || !!panel.filter
+                    model:["All transcripts"].concat(panel.filters.map(s=>s.label))
+                    currentIndex:panel.filters.findIndex(s=>s.id===panel.filter)+1
+                    enabled:!panel.dirty && !panel.locked
+                    onActivated:i=>{ panel.filter=i?panel.filters[i-1].id:""; panel.reset() }
                 }
-                delegate:ItemDelegate {
-                    id: passage
-                    required property var modelData
-                    width:ListView.view.width
-                    highlighted:panel.part?.seq===modelData.seq
-                    contentItem:Label {
-                        text: Theme.duration(passage.modelData.at/1000)+"  "+passage.modelData.text
-                        textFormat: Text.PlainText
-                        wrapMode: Text.Wrap
+                Info { visible:panel.partial; Layout.fillWidth:true; color:Theme.warn; text:"Some sources are unavailable." }
+                ListView {
+                    id:resultList
+                    Layout.fillHeight:true
+                    Layout.fillWidth:true
+                    clip:true
+                    model:panel.rows
+                    spacing:3
+                    Keys.onReturnPressed:if (currentItem && !panel.loading) panel.activate(panel.rows[currentIndex])
+                    ScrollIndicator.vertical:ScrollIndicator{}
+                    delegate:ItemDelegate {
+                        id:cell
+                        required property var modelData
+                        width:resultList.width
+                        height:69
+                        padding:10
+                        hoverEnabled:true
+                        highlighted:panel.same(panel.selected,modelData)
+                        readonly property string category: ({meeting:"Meeting",voice:"Voice message",file:"File",dictation:"Dictation"})[modelData.workflow] || modelData.workflow || "Shared"
+                        readonly property string title:(modelData.title || "Untitled").replace(/\s+/g," ")
+                        readonly property string stateText: modelData.status && modelData.status!=="completed" ? modelData.status : ""
+                        Accessible.name:title + ", " + category
+                        background:Rectangle {
+                            radius:9
+                            color:cell.highlighted ? Theme.shade : cell.hovered ? Theme.hover : "transparent"
+                            border.width:cell.visualFocus || (resultList.activeFocus && cell.ListView.isCurrentItem) ? 2 : 0
+                            border.color:Theme.accent
+                        }
+                        contentItem:ColumnLayout {
+                            spacing:4
+                            Type { Layout.fillWidth:true; text:cell.title; strong:true; color:cell.highlighted ? Theme.accent : Theme.ink }
+                            RowLayout {
+                                Type { Layout.fillWidth:true; size:12; color:Theme.muted
+                                    text:(panel.filters.length>1 ? cell.category+" · " : "") + Theme.date(cell.modelData.started) }
+                                Type { text:cell.stateText; color:cell.stateText==="failed" ? Theme.red : Theme.warn; size:12 }
+                            }
+                        }
+                        enabled:!panel.locked && !panel.loading
+                        onClicked:panel.activate(modelData)
                     }
-                    enabled: !panel.dirty
-                    onClicked:panel.choose(modelData)
+                    Info {
+                        anchors.centerIn:parent; visible:!resultList.count
+                        text:panel.loading ? "Loading…" : panel.query ? "No matches" : "No transcripts yet"
+                    }
                 }
             }
-            ScrollView {
-                Layout.fillWidth:true
-                Layout.preferredHeight:120
-                visible:!!panel.part
-                Area { id:editor; wrapMode: TextEdit.Wrap; Accessible.name:"Edit passage" }
-            }
-            RowLayout {
-                Tap { kind:"primary"; text:"Save";enabled:panel.dirty && !!heading.text.trim(); onClicked:panel.save(false) }
-                Tap { text:"Reload";onClicked:panel.load(panel.current.record.id,panel.current.scope) }
-                Item { Layout.fillWidth:true }
-                Tap { kind:"delete"; text:"Delete";onClicked:panel.host.ask("Delete","Delete the transcript and its attachments?",()=>panel.save(true),true) }
-            }
+        }
+        Loader {
+            id:detail
+            Layout.fillWidth:true
+            Layout.fillHeight:true
+            active:false
+            sourceComponent:panel.selected?.source==="shared" ? shared : !panel.selected || panel.selected.source==="history" ? dictation : job
         }
     }
+    Component { id:dictation; History { host:panel.host; workspace:panel } }
+    Component { id:job; Transcribe { host:panel.host; workspace:panel } }
+    Component { id:shared; SharedDetail { host:panel.host; workspace:panel } }
 }

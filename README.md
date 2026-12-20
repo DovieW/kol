@@ -8,13 +8,15 @@
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **Press F3, speak, press F3 again.** Kol records on demand, transcribes with
-your choice of OpenAI or Groq, then pastes at the original destination. No
+your chosen speech model, then pastes at the current cursor by default. No
 Kol account, cloud library, telemetry or always-on microphone. You will need
 a provider key and network access to transcribe. Your provider may charge you.
 
 This is the next version of Transcribe CLI. Use the native app or keep your
 terminal workflow. Both file interfaces use the same resumable job engine,
-settings and local SQLite library. Dictation has its own preferences and history.
+and local SQLite library. The desktop File and YouTube forms each start
+with your terminal defaults, then save their choices independently.
+Dictation has its own preferences and history.
 
 For optional live transcription in Browser Mods or from an audio pipe, see
 [Kol Meetings setup and protocol](docs/meetings-v1.md).
@@ -45,9 +47,9 @@ manual. The old standalone installer only installs the terminal workbench.
    submitting or adding a history item. No microphone stays open when idle.
 3. Put your cursor in a text field. **F3** starts and stops a dictation.
    To submit as well, use **F4 instead of the second F3**. Kol sends Enter
-   only for a toggled recording. Standard mode verifies insertion at the same target.
-   Some apps do not expose enough information to verify a paste. Check the
-   target and copy from History if needed. F4 never starts a recording.
+   only for a toggled recording. Focus checks are optional.
+   Some apps cannot accept automatic paste. Copy from your saved transcript
+   if needed. F4 never starts a recording.
 4. Hover over the pill and click the red trash can, or run `kol recording cancel`. Outside
    Wayland, holding Esc for 0.6 seconds during a recording works too. Settings
    also offers hold-to-talk, show window, paste last, pill placement, reduced
@@ -70,6 +72,10 @@ kol                           # terminal workbench (same as transcribe)
 kol desktop --tray            # stay in the tray
 kol dictate                   # toggle
 kol recording status --json   # also: start, stop, send, cancel, test
+kol recording retry ID        # retry the paused stage (may incur charges)
+kol recording use-original ID # after cleanup failure
+kol recording omit-image ID   # continue without the screenshot
+kol recording skip ID         # skip a paused dictation and unblock later ones
 kol history list
 kol history show ID           # prints private content
 kol history retry ID          # resume with original settings
@@ -82,18 +88,61 @@ kol workbench --help          # file engine options
 Native operations support a JSON envelope with `--json`; file commands
 preserve the original terminal output. `kol settings` shows **file** settings.
 
+### Your workspace
+
+The main window lists transcripts next to the selected item. Search in place
+with Ctrl/Cmd+F. The arrows next to search change pages. New results refresh
+automatically. The source filter appears only when multiple sources have items.
+**Settings → Features** hides Files, YouTube, Meetings & shared, Cleanup and
+App rules independently without deleting saved data. These are desktop settings;
+they don't restrict the terminal. Use **New** to transcribe a file or a YouTube
+link. The mic menu is always available. Enable the optional Dictate button in
+**Appearance**. Settings save automatically. Creating a rule or provider and
+editing a transcript still require a deliberate action. Close the window to
+leave shortcuts running. To quit the tray app too, use **Quit Kol** in its
+menu, or Ctrl+Q on Linux while the window is open.
+
+In **Dictation → Microphone**, choose **Automatic** or pin a device. Expand
+**Names & priority** to give mics local nicknames, reorder backups or exclude
+devices. With fallback enabled, Kol tries a pinned input first, then saved
+priorities, then the system default and remaining enabled inputs. On loss of
+input the same recording continues if a backup opens; speech during the
+switch may be lost. With fallback disabled, Kol only tries the pinned input
+or system default. Changing a preference affects the next recording.
+
+**Record while processing** is on by default. Once you stop, press F3
+again even while earlier messages are processing. Up to five dictations can be
+pending (including the one recording). Paste runs in recording order, at the
+cursor when each is ready. If the first item fails, later results wait until
+you choose **Retry** or **Skip** on the pill or in Kol. Retrying a provider call
+may cost money. A failed paste retries only delivery; if only Enter failed,
+retry sends just Enter. Check the destination before retrying an uncertain
+paste. **Use original** skips a failed cleanup. Turn off **Record while
+processing** to wait for each dictation to finish before starting another.
+Use `kol recording status --json` to see `capacity`, `canStart` and `jobs`
+in delivery order. Each job reports its ID, stage, issue and image status.
+The pending paste queue is discarded on exit and never replayed on startup.
+
 ### History and spelling
 
-In **Dictations**, search, play back, copy, edit, retry, start another transcription,
+In the dictation editor, search, play back, copy, edit, retry, start another transcription,
 export or delete a dictation. Text and audio are retained locally by default
 with no time limit. Set each independently in Settings. Disabling retention
 limits recovery. New recordings use the selected input and settings at start;
 recovery never submits interrupted recordings automatically. A provider may
-already have processed an interrupted request. **Retry with** runs immediately
-using current settings. Matching settings reuse completed chunks. Changing
+already have processed an interrupted request. **Retry with** uses current settings and asks before switching
+providers or models. **Model…** lets you choose a non-live model for a new copy
+without changing the default. Matching settings reuse completed chunks. Changing
 providers or models starts a new version and keeps the original. Both Retry
-and Transcribe again can incur charges. The error pill opens the recording
-without resending it.
+and Transcribe again can incur charges. Click a notice to open the saved
+dictation without resending it, or click × to dismiss it immediately.
+
+Select text to add a spelling hint, or use **Clean up again** to send the chosen
+text version with your cleanup instructions and matching vocabulary, without
+uploading audio. Review and save the edit or cancel. Exact replacements under
+**Dictation → Names & spelling** are local, case-sensitive whole phrases applied after dictation and
+optional cleanup. Longest match wins, without cascading. Retention settings
+show recorded audio size and preview affected completed items before pruning.
 
 Use spelling hints for names and terminology across compatible models or only
 the current model. These are hints, not guaranteed replacements. When cleanup is on, matching terms are also sent with the rewrite
@@ -111,16 +160,22 @@ Cleanup for the tasks they support. Files & YouTube discovers its own grants
 and stores its own selections. Legacy v1 imported endpoints are cleanup-only.
 
 **Appearance** lets you preview and choose recording and loading styles separately.
-Recording defaults to Waveform and loading defaults to Sine wave.
-The pill shows the visual alone until you hover to finish or cancel. You can
-finish with the green send icon or discard with the red trash can.
-Choose **App accent** to set a shared color for Kol and both visuals.
-Choose from eight presets or open **Custom** for a color picker. The pill also
-offers three editable gradients and **Follow app accent**. In **Appearance → Style overlay**,
-choose a shape, position, size, timer and hover controls. Compare all six styles
+Fresh profiles use GitHub Dark with a green accent (`#48BC78`) and Studio Bars
+for both states, with Sunset for recording and Aurora for loading. Updates
+preserve your appearance, including old defaults. To switch to the new look,
+choose **Restore theme and overlay styles**. **Scrolling speed** adjusts
+touchpad and wheel motion inside Kol. At 100% it follows the system.
+If the pill appears underneath the cursor, move away and back to reveal
+the controls. They fade in quickly, and the entire pill fades out together
+when dictation ends. Reduce Motion skips both fades. You can
+finish with the green Stop square or discard with the red trash can.
+In **Appearance → Style overlay**, choose shape, position, size, timer and
+hover controls. For each state, choose **App accent**, one of eight
+colors or six gradients, or **Mix colors…** to combine two or three colors
+with a picker or hex values. Compare all eleven styles
 for recording and loading independently. Sensitivity changes only the visual.
 **Use last recording** previews up to 12 seconds of local volume levels from
-a saved dictation without playing or sending audio. Choose **Apply** to save. **Show status words**
+a saved dictation without playing or sending audio. Changes save automatically. **Show status words**
 adds labels like “Pasting…” while **Show dictated words** displays up to two lines
 of your speech. Both start off. Reduce motion keeps the indicators still.
 
@@ -128,6 +183,37 @@ of your speech. Both start off. Reduce motion keeps the indicators still.
 model and account. Provider charges may apply. The test uses no microphone,
 personal vocabulary, cleanup, clipboard or history. The bundled sample was
 generated with FFmpeg's Flite filter and the SLT voice.
+
+### Screenshot context
+
+**Settings → Cleanup → Screenshot context** is **off** by default. Off overrides
+all app rules. With it on, keep **Default capture → Off** to opt in individual
+apps under **App rules**, or pick a default and override it per app. Only
+dictations using cleanup can include a screenshot. Browser rules cannot enable
+capture. A site rule that switches on cleanup or changes the locally selected
+cleanup account or model gets text only. Enabling screenshot context sends
+one image alongside the text; check the provider and what’s on screen first.
+
+- **Active window** targets the window active at recording start. Kol does
+  not substitute the whole screen if this fails.
+- **Full display** captures the display active at recording start, including anything
+  visible on it. It may include the pill.
+- **Select while recording** and **Select after recording** freeze and dim
+  the display active at start or stop respectively. Drag over what you want to send. Only the
+  selection is used, without the pill. Press Esc, right-click or use the
+  crossed-out image control on the pill to skip the image, not the audio.
+
+Kol keeps the image in memory, not in the clipboard or history. The cleanup
+provider's own policies apply. If automatic capture fails or isn't ready,
+choose **Retry** or continue without the image. A late automatic image won't
+be sent until you choose. A completed manual selection confirms that crop.
+Reprocessing a saved dictation does not recapture the screen.
+
+Use an image-capable cleanup model. Managed accounts require Desktop Mods
+to report support for that model. Kol won't switch sources. On Plasma
+Wayland use the installed launcher; other Wayland compositors may not offer
+capture. On macOS allow Screen Recording. On X11, window capture needs a
+compositor. Unsupported capture always offers a text-only path.
 
 ### Live dictation and rewrite
 
@@ -139,8 +225,8 @@ final transcript goes to optional cleanup and only the final result is pasted.
 Turning off **Show dictated words** leaves audio streaming unchanged.
 Cancel stops local work, not charges for audio already sent. A disconnected
 session does not upload again. For retained audio select GPT Transcribe
-and re-transcribe. Desktop Mods requires a compatible helper and a new
-executable grant. It issues a short-lived session credential; the permanent
+and re-transcribe. Desktop Mods requires a compatible helper and permission
+for the installed app. It issues a short-lived session credential; the permanent
 key stays in Mods. Local keys work independently.
 
 OpenAI cleanup defaults to GPT-6 Luna, Standard, and the lowest supported
@@ -149,7 +235,7 @@ reasoning effort. Fast costs extra. Ultrafast is offered for 6.2 Sol and
 `kol compare a.txt b.txt --rewrite-model gpt-6.2-astra --service-tier ultrafast --effort low`.
 Groq cleanup uses its own models and no OpenAI options.
 
-**Settings → Cleanup → Model catalog**: Update now retrieves the public
+**Settings → AI providers → Model catalog**: Update now retrieves the public
 models.dev index. Check on launch is optional (once per day). Import JSON
 reads a local models.dev snapshot or an array like [writing.json](src/writing.json).
 No file is uploaded. The catalog extends the bundled GPT-6 rewrite families
@@ -159,21 +245,20 @@ Restart running terminal jobs' UI to pick up new choices. Existing Jobs retain
 their settings. Desktop Mods only allows its verified IDs and tiers. New
 speech protocols still require a Kol update.
 
-### Plasma paste modes
+### After dictation
 
-On KDE Wayland, open **Settings → Shortcuts → Plasma paste mode**.
-Standard uses the desktop portal or accessible insertion. Simple uses
-KWin to select the active window when you stop dictating. Switch windows
-freely while speaking. Kol copies via Klipper and asks the installed
-`/usr/bin/ydotool` and its running daemon to press Ctrl+Shift+V in terminals
-including Ghostty, or Ctrl+V elsewhere. It leaves the text on the clipboard
-for manual paste if the window changes or cannot be confirmed. The window
-check cannot distinguish panes inside one terminal. Copy only skips the
-shortcut. Both modes can leave the result in clipboard history. In Simple mode,
-F4 waits for the paste shortcut to finish, rechecks focus and presses Enter once.
-Kol cannot confirm whether the terminal accepted the text. Use F3 to review
-before sending. Copy only never sends Enter. Use Standard for automatic
-submission by rule or clipboard restoration.
+Choose **Paste at cursor**, **Copy to clipboard** or **Save to history only** under **Settings →
+Shortcuts**. F3 and F4 use the same paste settings. Copy and save modes never
+send Enter. Turn on text retention to keep a readable transcript in history.
+**Check focus before pasting** is off by default. Turn it on to stop delivery
+if the app or supported browser context changes before paste or Enter. It may
+not distinguish panes in one terminal. Clipboard history can retain text.
+
+Kol selects the platform integration. On Plasma Wayland, an available ydotool
+user socket and Klipper can handle paste (Ctrl+Shift+V in terminals, Ctrl+V
+elsewhere); otherwise Kol uses desktop permissions. Old saved delivery modes
+are respected. A sent keystroke does not prove a particular app accepted it.
+Use F3 instead of F4 when you want to review before submitting.
 
 ### App and site rules
 
@@ -207,9 +292,10 @@ no page scripts are injected. The helper receives matched overrides and an opaqu
 target token, not URLs, titles, page contents or credentials.
 
 Auto-enter is opt-in for toggled dictation and requires confirmed insertion.
-F4 still explicitly requests send. Kol checks the original target before paste
-and send. Switching tabs or navigating can cancel insertion; recover the result
-from History. Without the helper, Chrome uses desktop settings and app rules
+F4 explicitly requests send. With focus checks off, F4 follows F3 and does
+not require the editor to expose its text. With checks on, switching tabs
+or navigating can cancel insertion; recover the result from the main window.
+Without the helper, Chrome uses desktop settings and app rules
 with automatic Enter suppressed. If the helper reports a rule error, reconnect
 or change storage before dictating. File jobs and retries do not use live rules.
 
@@ -233,11 +319,14 @@ step.
 
 ## File transcription
 
-The **Transcribe** tab and terminal workbench handle local audio/video,
+The **New** menu has separate File and YouTube forms. These and the terminal workbench handle local audio/video,
 YouTube and playlists. They support OpenAI, Groq, Fireworks AI, Microsoft MAI
 and available English YouTube captions. Create named alternative runs, pause
 or resume, compare results, edit text and export TXT or JSON. File model choices
-do not switch your global dictation model.
+do not switch your global dictation model. Drop a file in the source field, or
+review a YouTube link to select a playlist range. Compare defaults to a local
+word diff ([-removed-] and {+added+}); opt into OpenAI analysis to send both
+texts after confirmation.
 
 - `ffmpeg` and `ffprobe` for local media and audio preparation
 - `yt-dlp` for YouTube URLs and subtitles
@@ -383,8 +472,10 @@ Optional, local integration. Leave access on **Local** unless you use Desktop
 Mods. In Desktop Mods → AI Providers, configure the OpenAI or Groq key once.
 Approve the exact installed executable for that provider: `kol` (on Windows
 `kol-desktop.exe`) for dictation and `transcribe` for file jobs, including
-the graphical Transcribe tab. Grant both if using both interfaces. Trust
-only verified builds. Changed binaries require approval again. An AppImage
+the File and YouTube forms. Grant both if using both interfaces. Trust
+only verified installations. Updated Desktop Mods retains approval for Kol
+updates in place; moving installations or upgrading from build-specific
+grants may require renewing access once. An AppImage
 must be mounted or extracted to select the internal executables; the DEB is
 simpler for persistent desktop integration.
 
@@ -441,13 +532,14 @@ There is no Kol server. The native library on Linux is in
 data directory). Use `KOL_HOME` for an isolated native profile. Keep it
 private. Local WAVs, settings, the spelling list, and SQLite databases are
 not encrypted by Kol. Protect them with your OS account and disk encryption.
-Clipboard managers and target applications may retain pasted text. Prefer
-History and disable automatic paste when this is a concern. Never share
+Clipboard managers and target applications may retain pasted text. Choose
+**Save to history only** when this is a concern. Never share
 private history output as diagnostic logs.
 
 New terminal and file workbench installations use:
 
 - Configuration: `${XDG_CONFIG_HOME:-~/.config}/transcribe/config.json`
+- Desktop defaults: `file.json` and `youtube.json` in that configuration directory
 - Library: `${XDG_STATE_HOME:-~/.local/state}/transcribe`
 
 Override these with `TRANSCRIBE_CONFIG_DIR` and `TRANSCRIBE_STATE_DIR`.

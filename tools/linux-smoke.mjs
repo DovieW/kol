@@ -1,6 +1,6 @@
 // Run via xvfb-run -a dbus-run-session -- node tools/linux-smoke.mjs build/kol
 // Uses an explicit virtual device, private profile and the no-upload mic test.
-import { spawn, execFileSync } from "node:child_process"
+import { spawn, spawnSync, execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { tmpdir } from "node:os"
@@ -45,9 +45,20 @@ try {
   assert.ok(/^:\d{2,}$/.test(env.DISPLAY) && env.DBUS_SESSION_BUS_ADDRESS && env.KOL_ISOLATED_X11 === "1",
     "Use xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs")
   mkdirSync(profile, { mode: 0o700 })
+  const queue = env.KOL_TEST_QUEUE_EDITOR
+  if (queue) {
+    env.KOL_QUEUE_TEST = work
+    env.DESKTOP_MODS_BIN = join(work, "bridge.mjs")
+    writeFileSync(env.DESKTOP_MODS_BIN, readFileSync(new URL("./fixture-bridge.mjs", import.meta.url)), { mode: 0o700 })
+  }
   writeFileSync(join(profile, "settings.json"), JSON.stringify({
     onboarded: true, device: Buffer.from("kol_virtual_input0").toString("base64url"),
-    appRules:[{app:"xmessage",provider:"groq",model:"whisper-large-v3",cleanup:true,cleanupPrompt:"Synthetic rewrite",autoEnter:true}],
+    ...(queue && { sourceChosen:true, openaiSource:"mods", groqSource:"mods", cleanup:true,
+      microphones:[1,2].map(i=>({id:Buffer.from("kol_virtual_input"+i).toString("base64url"),
+        name:"Studio "+i,enabled:i===2})),
+      screenEnabled:true, screenMode:"display" }),
+    appRules:[{app:"xmessage",provider:"groq",model:"whisper-large-v3",cleanup:true,cleanupPrompt:"Synthetic rewrite",autoEnter:true},
+      {app:"KolCrop",screenMode:"areaAfter"}, {app:"KolEsc",screenMode:"areaDuring"}, {app:"KolNoImage",screenMode:"off"}],
   }))
   sound = run("pulseaudio", ["-n", ...(process.env.KOL_PULSE_MODULES ? ["--dl-search-path="+process.env.KOL_PULSE_MODULES] : []), "--daemonize=no", "--exit-idle-time=-1",
     "-L", "module-native-protocol-unix socket=" + join(work, "sound") + " auth-anonymous=1",
@@ -94,10 +105,16 @@ try {
       execFileSync(executable, ["desktop"], {env,timeout:4000})
       let window
       await until(() => {
-        try { window = x("search","--onlyvisible","--name","^Kol$").split("\n")[0]; return !!window }
+        try {
+          const pid = children().match(/(\d+)\s+kol-window/)?.[1]
+          if (!pid) return false
+          window = x("search","--all","--onlyvisible","--pid",pid,"--name","^Kol$").split("\n")[0]
+          return !!window
+        }
         catch { return false }
       },"window open")
-      x("windowfocus",window)
+      x("windowfocus","--sync",window)
+      assert.equal(x("getwindowfocus"),window)
       return window
     }
     const close = async () => {
@@ -109,7 +126,8 @@ try {
     const click = (a,b)=>x("mousemove","--window",id,a,b,"click",1)
     assert.doesNotMatch(children(), /transcribe/)
     click(1020,90) // Dismiss the completed microphone test notice.
-    click(306,34)
+    click(153,30) // New → Transcribe a file.
+    click(171,80)
     const dbPath = join(work,"library","library.sqlite3")
     await until(()=>existsSync(dbPath),"workbench database")
     const db = new DatabaseSync(dbPath,{readOnly:true})
@@ -120,7 +138,7 @@ try {
       writeFileSync(fixture, "test draft; not a recording")
       click(450,178)
       x("type","--delay",1,fixture)
-      click(887,669) // Save draft; never start a paid run.
+      click(901,685) // Save draft; never start a paid run.
       if (env.KOL_WINDOW_SHOTS) {
         await delay(250)
         execFileSync("import",["-window",id,join(env.KOL_WINDOW_SHOTS,"draft.png")],{env})
@@ -128,8 +146,8 @@ try {
       await until(()=>db.prepare("SELECT 1 FROM runs WHERE status='draft'").get(),"persist local GUI draft")
       assert.equal(db.prepare("SELECT locator FROM sources").get().locator,fixture)
       await delay(200)
-      click(182,32)
-      await until(()=>!children().includes("transcribe"),"release engine on leaving Transcribe")
+      click(1024,32)
+      await until(()=>!children().includes("transcribe"),"release engine on opening Settings")
       data.windowMiB = processStats(Number(children().match(/(\d+)\s+kol-window/)[1])).pssMiB
       await close()
       await open()
@@ -168,7 +186,138 @@ try {
       await until(()=>status().state==="Idle","hold to cancel")
       assert.deepEqual(cli("history","list"),[])
       assert.doesNotMatch(children(),/kol-window|transcribe/)
+      if (queue) {
+        await terminate(destination)
+        destination = spawn(resolve(queue), ["--editor"], {
+          env: { ...env, KOL_TEST_X11: "1" }, stdio: ["ignore", "pipe", "inherit"],
+        })
+        let events = ""
+        destination.stdout.on("data", chunk => { events += chunk })
+        await until(() => events.includes("READY"), "queue destination")
+        const editor = x("search","--onlyvisible","--name","^Kol test editor$")
+        x("windowfocus",editor)
+        const f3 = keycode("F3")
+        for (let i = 1; i <= 5; i++) {
+          x("key",f3)
+          await until(() => status().state === "Recording", "recording " + i)
+          await until(() => status().jobs[i-1]?.hasImage, "capture " + i)
+          x("key",f3)
+          await until(() => existsSync(join(work,"start-" + i)), "submit " + i)
+        }
+        await until(() => {
+          const snapshot = status()
+          return snapshot.jobs[0]?.issue === "Transcription" &&
+            snapshot.jobs.slice(1).every(job => job.state === "Waiting")
+        }, "hold completed jobs for first retry", 10000)
+        const blocked = status()
+        assert.equal(blocked.jobs.length, 5)
+        assert.equal(blocked.capacity, 5)
+        assert.equal(blocked.canStart, false)
+        assert.equal(blocked.id, blocked.jobs[0].id)
+        const reject = (...args) => {
+          const result = spawnSync(executable, ["recording", ...args, "--json"], { env, timeout: 4500 })
+          assert.equal(result.status, 1)
+          return JSON.parse(result.stdout).error
+        }
+        assert.match(reject("start"), /Five dictations pending/)
+        assert.match(reject("skip", blocked.jobs[1].id), /not first in line/)
+        assert.match(reject("use-original", blocked.id), /available recovery action/)
+        x("key", f3)
+        await delay(90)
+        assert.deepEqual(status().jobs, blocked.jobs)
+        assert.equal(events.trim(), "READY")
+        const overlay = x("search","--onlyvisible","--pid",app.pid).split("\n").find(window =>
+          /^WIDTH=368$/m.test(x("getwindowgeometry","--shell",window)))
+        assert.ok(overlay, "visible queue prompt")
+        if (env.KOL_WINDOW_SHOTS)
+          execFileSync("import",["-window",overlay,join(env.KOL_WINDOW_SHOTS,"queue.png")],{env})
+        x("mousemove","--window",overlay,164,4*22+22,"click",1)
+        await until(() => status().state === "Idle", "ordered queue drain", 10000)
+        await until(() => events.includes("ORDERED"), "ordered paste into editor")
+        assert.equal(cli("history","list").length, 5)
+        assert.equal(status().jobs.length, 0)
+        const historyDb = new DatabaseSync(join(profile,"dictations.sqlite3"),{readOnly:true})
+        try {
+          for (const row of historyDb.prepare("SELECT request FROM dictations").all())
+            assert.doesNotMatch(Buffer.from(row.request).toString(), /iVBORw0KGgo|\/9j\/|"image"/)
+        } finally { historyDb.close() }
+        data.queue = "5 screenshots, retry, ordered paste"
+        const begin = async className => {
+          x("set_window","--class",className,editor,"windowfocus",editor,"key",f3)
+          await until(() => status().state === "Recording", className + " recording")
+          assert.equal(status().lastApp, className)
+        }
+        const picker = () => {
+          try {
+            const root = x("getdisplaygeometry").split(" ")
+            return x("search","--onlyvisible","--pid",app.pid).split("\n").find(window =>
+              x("getwindowgeometry","--shell",window).includes("WIDTH="+root[0]+"\nHEIGHT="+root[1]))
+          } catch { return null }
+        }
+        const expectClean = async i => {
+          await until(() => existsSync(join(work,"clean-" + i)), "validated cleanup " + i)
+          await until(() => status().state === "Idle", "completed " + i)
+        }
+        await begin("KolCrop")
+        assert.equal(status().jobs[0].hasImage, false)
+        x("key",f3)
+        await until(() => picker() && status().state === "Selecting", "select after recording")
+        assert.equal(status().jobs[0].issue, "None")
+        assert.equal(existsSync(join(work,"clean-7")),false)
+        const prompt = x("search","--onlyvisible","--pid",app.pid).split("\n").find(window =>
+          /^WIDTH=242$/m.test(x("getwindowgeometry","--shell",window)))
+        assert.ok(prompt, "screenshot prompt")
+        x("mousemove","--window",prompt,205,30)
+        assert.ok(x("getmouselocation","--shell").includes("WINDOW="+prompt), "pill above the selector")
+        if (env.KOL_WINDOW_SHOTS)
+          execFileSync("import",["-window","root",join(env.KOL_WINDOW_SHOTS,"area.png")],{env})
+        x("mousemove",100,300,"mousedown",1,"mousemove",200,380,"mouseup",1,"windowfocus",editor)
+        await expectClean(7)
+        await begin("KolEsc")
+        await until(picker,"select during recording")
+        x("windowfocus",picker(),"key","Escape")
+        await until(() => !picker() && status().jobs[0]?.wantsImage === false, "cancel only the image")
+        assert.equal(status().state, "Recording")
+        x("windowfocus",editor,"key",f3)
+        await expectClean(8)
+        await begin("KolNoImage")
+        assert.equal(status().jobs[0].wantsImage, false)
+        x("key",f3)
+        await expectClean(9)
+        data.area = "crop, Esc during capture, per-app exclusion"
+        // Only change the null devices of this test's private PulseAudio server.
+        const pulse = (...args) => execFileSync("pactl", ["--server=" + env.PULSE_SERVER,...args], {env}).toString().trim()
+        const list = what => pulse("list","short",what).split("\n").map(line => line.split("\t"))
+        const primary = list("modules").find(([,name,params]) =>
+          name === "module-null-source" && params.includes("source_name=kol_virtual_input0 "))
+        assert.ok(primary)
+        for (const i of [1,2])
+          pulse("load-module","module-null-source","source_name=kol_virtual_input"+i,"rate=16000","channels=1","max_latency_msec=10")
+        const connected = i => {
+          const source = list("sources").find(([,name])=>name==="kol_virtual_input"+i)
+          return source && list("source-outputs").some(([,id])=>id===source[0])
+        }
+        cli("recording","test")
+        await until(()=>connected(0) && status().state==="Recording","pinned virtual mic")
+        const sameId = status().id
+        pulse("unload-module",primary[0])
+        await until(()=>connected(2) && !connected(1),"switch past disabled mic")
+        assert.equal(status().id, sameId)
+        assert.equal(status().state, "Recording")
+        cli("recording","stop")
+        await until(()=>status().state==="Idle","mic fallback test completed")
+        assert.equal(cli("history","list").length,8)
+        data.micFallback = "continued same recording on enabled backup"
+      }
       data.trayAfterUi = processStats(app.pid)
+      // Exercise normal window -> tray -> workbench shutdown, not only
+      // the emergency signal path in the test cleanup.
+      await open()
+      x("key","ctrl+q")
+      await until(()=>app.exitCode!==null || app.signalCode,"graceful shutdown")
+      assert.equal(app.signalCode,null)
+      assert.equal(app.exitCode,0)
+      data.shutdown="clean"
     } finally { db.close() }
   }
   if (process.env.KOL_IDLE_SECONDS) {

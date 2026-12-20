@@ -32,13 +32,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            ninja-build qt6-base-dev qt6-multimedia-dev qt6-websockets-dev qt6-declarative-dev qt6-wayland qt6-qpa-plugins \
-            libqt6sql6-sqlite libxtst-dev libatspi2.0-dev libglib2.0-dev liblayershellqtinterface-dev kwayland-dev libkf6statusnotifieritem-dev libkf6windowsystem-dev \
+            ninja-build qt6-base-dev qt6-multimedia-dev qt6-websockets-dev qt6-declarative-dev qt6-wayland qt6-svg-plugins qt6-qpa-plugins \
+            libqt6sql6-sqlite libxtst-dev libxcomposite-dev libatspi2.0-dev libglib2.0-dev liblayershellqtinterface-dev kwayland-dev libkf6statusnotifieritem-dev libkf6windowsystem-dev \
             qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-workerscript qml6-module-qtcore \
             qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-templates \
-            qml6-module-qtquick-window qml6-module-qtquick-shapes qml6-module-qtquick-dialogs qml6-module-qtmultimedia \
+            qml6-module-qttest qml6-module-qtquick-window qml6-module-qtquick-shapes qml6-module-qtquick-dialogs qml6-module-qtmultimedia \
             qml6-module-qtnetwork xvfb xauth x11-utils x11-xserver-utils xdotool dbus-daemon at-spi2-core \
-            pulseaudio desktop-file-utils fonts-dejavu-core squashfs-tools patchelf dpkg-dev ffmpeg
+            pulseaudio pulseaudio-utils desktop-file-utils fonts-dejavu-core squashfs-tools patchelf dpkg-dev ffmpeg
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         if: runner.os == 'Windows'
       - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
@@ -57,6 +57,7 @@ jobs:
           node --test tools/rules.test.mjs
           bash -n install.sh
           /usr/lib/qt6/bin/qmllint -W 0 -I native/window native/window/*.qml
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input native/tests -import native/window
       - run: npm run build
       - name: Build desktop, terminal and tests
         run: |
@@ -75,7 +76,7 @@ jobs:
           dpkg-deb -x dist/*.deb build/installed
           node tools/import-smoke.mjs build/installed/usr/bin/kol
           KOL_TEST_WINDOW=xvfb xvfb-run -a -s "-screen 0 1280x880x24" dbus-run-session -- node tools/window-smoke.mjs build/installed/usr/bin/kol-window
-          KOL_INTEGRATION=1 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/installed/usr/bin/kol
+          KOL_TEST_QUEUE_EDITOR=build/x11_test KOL_INTEGRATION=1 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/installed/usr/bin/kol
           images=("$PWD"/dist/*.AppImage)
           test "${#images[@]}" = 1
           (cd build && "${images[0]}" --appimage-extract >/dev/null)

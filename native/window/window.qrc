@@ -1,6 +1,7 @@
 <RCC>
   <qresource prefix="/ui">
     <file>AppRules.qml</file>
+    <file>AccessHint.qml</file>
     <file>Area.qml</file>
     <file>AudioSetup.qml</file>
     <file>Choice.qml</file>
@@ -12,6 +13,7 @@
     <file>Field.qml</file>
     <file>Glyph.qml</file>
     <file>SpeechLibrary.qml</file>
+    <file>SharedDetail.qml</file>
     <file>LibraryPage.mjs</file>
     <file>History.qml</file>
     <file>ImportPanel.qml</file>

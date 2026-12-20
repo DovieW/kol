@@ -7,52 +7,25 @@
 #include <QWindow>
 #include <QPointer>
 #endif
+#include "window/scroll_filter.h"
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QGuiApplication>
-#include <QQuickWindow>
-#include <QQuickImageProvider>
-#include <QPainter>
-#include <cmath>
-#include <QWheelEvent>
-#include <QScopedValueRollback>
 #include <QJsonDocument>
 #include <QKeySequence>
+#include <QPainter>
 #include <QQmlApplicationEngine>
+#include <QQuickImageProvider>
 #include <QQuickStyle>
 #include <QSaveFile>
 #include <QStyleHints>
 #include <QUrl>
 #include <QtConcurrentRun>
+#include <cmath>
 #include <iostream>
 
 namespace {
 using namespace kol;
-// Scale once at the window boundary. Qt still owns inertia, hit testing and nested scrolling.
-class ScrollFilter final : public QObject {
-    bool forwarding = false;
-    bool eventFilter(QObject* target, QEvent* event) override {
-        if (forwarding || event->type() != QEvent::Wheel || !qobject_cast<QQuickWindow*>(target))
-            return false;
-        auto* wheel = static_cast<QWheelEvent*>(event);
-        auto pixels = wheel->pixelDelta();
-        auto angles = wheel->angleDelta();
-        const auto delta = pixels.isNull() ? angles : pixels;
-        if (wheel->modifiers() || !delta.y() || qAbs(delta.x()) > qAbs(delta.y()))
-            return false;
-        const int factor = pixels.isNull() ? 2 : 3;
-        pixels.ry() *= factor;
-        angles.ry() *= factor;
-        QWheelEvent scaled(wheel->position(), wheel->globalPosition(), pixels, angles,
-                           wheel->buttons(), wheel->modifiers(), wheel->phase(), wheel->inverted(),
-                           wheel->source(), wheel->pointingDevice());
-        scaled.setTimestamp(wheel->timestamp());
-        QScopedValueRollback guard(forwarding, true);
-        QCoreApplication::sendEvent(target, &scaled);
-        wheel->setAccepted(scaled.isAccepted());
-        return true;
-    }
-};
 // Sample a bounded number of frames even for a multihour item. Playback uses the file itself.
 QVariantList peaks(const QString& path) {
     QFile file(path);
@@ -127,6 +100,8 @@ class Bridge final : public QObject {
 #ifdef KOL_KDE_TRAY
     QPointer<QWindow> window;
 #endif
+    ScrollFilter scroll;
+    Q_INVOKABLE void setScrollSpeed(int value) { scroll.setSpeed(value); }
     Bridge() {
         connect(qApp->styleHints(), &QStyleHints::colorSchemeChanged, this, &Bridge::schemeChanged);
         socket_.setReadBufferSize(responseLimit + 1);
@@ -219,13 +194,12 @@ int main(int argc, char** argv) {
     if (argc != 2 || QByteArray(argv[1]) != "--attach")
         return 2;
     QGuiApplication app(argc, argv);
-    ScrollFilter scroll;
-    app.installEventFilter(&scroll);
     app.setApplicationName("Kol");
     app.setDesktopFileName("app.kol.dictation");
     app.setWindowIcon(kol::appIcon());
     QQuickStyle::setStyle("Basic");
     Bridge bridge;
+    app.installEventFilter(&bridge.scroll);
     if (!bridge.attach())
         return 1;
     QQmlApplicationEngine engine;

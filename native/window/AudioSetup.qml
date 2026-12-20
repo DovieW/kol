@@ -1,9 +1,41 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 Panel {
     id: form
     required property var host
     readonly property bool testing: !!host.status.test && !!host.status.recording
+    // An edit can lose focus on the same click that reorders the device.
+    // Keep the latest write until acknowledged so neither change is lost.
+    property var saving: null
+    readonly property var mics: {
+        if (saving) return saving
+        const saved=(host.config.microphones || []).slice()
+        for (const d of host.devices.slice().sort((a,b)=>Number(b.default)-Number(a.default))) {
+            if (!saved.some(m=>m.id===d.id))
+                saved.push({id:d.id,name:"",enabled:true})
+        }
+        return saved
+    }
+    function commit(rows) {
+        const patch={microphones:rows}
+        if (rows.some(m=>m.id===host.config.device && !m.enabled)) patch.device=""
+        saving=rows
+        const settle=()=>{ if (saving===rows) saving=null }
+        host.save(patch,settle,settle)
+    }
+    signal flush()
+    function change(index,patch) {
+        const next=mics.slice()
+        next[index]=Object.assign({},next[index],patch)
+        commit(next)
+    }
+    function move(index,delta) {
+        const next=mics.slice()
+        const item=next.splice(index,1)[0]
+        next.splice(index+delta,0,item)
+        commit(next)
+    }
     title: "Microphone"
     RowLayout {
         Layout.fillWidth: true
@@ -28,7 +60,74 @@ Panel {
         visible: form.testing
         Rectangle { height: parent.height; radius: 3; color: Theme.solid; width: parent.width * Math.min(1,Math.max(0,...(form.host.levels.bars || []))) }
     }
-    Info { Layout.fillWidth: true; text: form.host.status.busy ? "Changes apply to the next recording." : "Choose a microphone to keep using it when the system default changes." }
+    Info {
+        Layout.fillWidth:true
+        text:(form.testing ? "Testing · " : "Current · ")+form.host.micLabel +
+             (form.host.status.recording ? ". Changes apply to the next recording." : "")
+    }
+    Setting {
+        label:"Automatic fallback"
+        help:"If a mic disconnects or stops sending audio, continue the same recording on the next enabled mic."
+        Toggle { checked:!!form.host.config.micFallback; onClicked:form.host.save({micFallback:checked}) }
+    }
+    Tap {
+        id:expand; visible:!form.host.config.onboarded ? false : form.mics.length>0
+        text:"Names & priority"; glyph:checked?"down":"next"; alignLeft:true
+        checkable:true; kind:"quiet"
+    }
+    Info {
+        visible:expand.checked; Layout.fillWidth:true
+        text:form.host.config.micFallback ?
+            "A selected mic is tried first. Automatic follows your priority list, then the system default. Disabled mics are never used." :
+            "Fallback is off. Automatic uses only the system default. Choose a mic above to pin it."
+    }
+    Repeater {
+        model:expand.checked?form.mics.length:0
+        delegate:ColumnLayout {
+            id:row
+            required property int index
+            readonly property var modelData:form.mics[index] || ({})
+            readonly property string savedName:modelData.name || ""
+            property string editedId:""
+            function flush() {
+                if (index>=0 && modelData.id===editedId && nameField.text.trim()!==savedName)
+                    form.change(index,{name:nameField.text.trim()})
+                editedId=""
+            }
+            Connections {
+                target:form
+                function onFlush() { row.flush() }
+            }
+            readonly property var device:form.host.devices.find(d=>d.id===modelData.id)
+            readonly property string original:device?.name || "Disconnected microphone"
+            Layout.fillWidth:true; spacing:4
+            RowLayout {
+                Layout.fillWidth:true; spacing:4
+                Type { text:row.index+1; color:Theme.muted; Layout.preferredWidth:22 }
+                Field {
+                    id:nameField
+                    Layout.fillWidth:true; maximumLength:100; placeholderText:row.original
+                    text:row.savedName
+                    Accessible.name:"Name for "+row.original
+                    onTextEdited:row.editedId=row.modelData.id
+                    onEditingFinished:row.flush()
+                }
+                Tap { glyph:"up"; compact:true; kind:"quiet"; tip:"Move up"; enabled:row.index>0; onClicked:form.move(row.index,-1) }
+                Tap { glyph:"down"; compact:true; kind:"quiet"; tip:"Move down"; enabled:row.index+1<form.mics.length; onClicked:form.move(row.index,1) }
+                Toggle { checked:!!row.modelData.enabled; Accessible.name:"Use "+row.original; onClicked:form.change(row.index,{enabled:checked}) }
+            }
+            Info {
+                Layout.fillWidth:true; Layout.leftMargin:26
+                visible:!!row.modelData.name || !row.device || !!row.device.default
+                text:row.original+(row.device?.default?" · system default":"")
+            }
+        }
+    }
+    Tap {
+        visible:expand.checked && !!form.host.config.microphones?.length
+        text:"Reset names, priority and enabled mics"; kind:"quiet"
+        onClicked:form.host.save({microphones:[],device:""})
+    }
     onVisibleChanged: if (!visible && testing) host.call("test.end")
     Component.onDestruction: if (host && testing) host.call("test.end")
 }

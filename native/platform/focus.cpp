@@ -42,6 +42,9 @@ struct Focus::Impl {
 Focus::Focus() : p_(std::make_unique<Impl>()) {
 }
 Focus::~Focus() = default;
+quint64 Focus::serial() const {
+    return p_->serial;
+}
 void Focus::listen() {
     if (p_->listener || atspi_init() == 2)
         return;
@@ -81,7 +84,8 @@ AtspiRole role(AtspiAccessible* target) {
     return target ? atspi_accessible_get_role(target, nullptr) : ATSPI_ROLE_INVALID;
 }
 bool Focus::password() const {
-    return role(p_->saved) == ATSPI_ROLE_PASSWORD_TEXT;
+    return role(p_->saved) == ATSPI_ROLE_PASSWORD_TEXT ||
+           (p_->current != p_->saved && role(p_->current) == ATSPI_ROLE_PASSWORD_TEXT);
 }
 bool Focus::terminal() const {
     return role(p_->saved) == ATSPI_ROLE_TERMINAL;

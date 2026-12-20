@@ -17,14 +17,16 @@ const env = { ...process.env, XDG_RUNTIME_DIR: work, XDG_STATE_HOME: work, XDG_C
   QT_QUICK_BACKEND:"software", QT_QPA_PLATFORM:"xcb", WAYLAND_DISPLAY:"", QT_MEDIA_BACKEND:"ffmpeg", PULSE_SERVER:"unix:" + work + "/none" }
 for (const key of Object.keys(env)) if (key.endsWith("_API_KEY") || key.startsWith("AZURE_SPEECH")) delete env[key]
 const settings = {
-  onboarded: false, customProviders:[], timer:true,meter:true,style:"wave", provider:"openai", model:"gpt-transcribe", openaiSource:"mods",groqSource:"local", language:"auto", device:"",
+  featureFiles:true, featureYouTube:true, featureShared:true, featureCleanup:true, featureRules:true,
+  screenEnabled:false, screenMode:"off", showDictate:false, micFallback:true, microphones:[], scrollSpeed:100, allowQueue:true,
+  appRules:[], loadingStyle:"wave", onboarded: false, customProviders:[], timer:true,meter:true,style:"wave", provider:"openai", model:"gpt-transcribe", openaiSource:"mods",groqSource:"local", language:"auto", device:"",
   preview:true,autoCatalog:false,effort:"auto",serviceTier:"default",cleanup:false, cleanupProvider:"openai", cleanupModel:"gpt-6-luna", cleanupPrompt:"Correct spelling and punctuation.",
   vocabulary:[],keepAudio:true,keepText:true,audioDays:0,textDays:0,toggle:"F3",send:"F4",hold:"",open:"",pasteLast:"",
-  theme:"light",overlay:"bottom",scale:100,reduceMotion:false,paste:true,startAtLogin:false
+  theme:process.env.KOL_TEST_THEME === "dark" ? "dark" : "light",overlay:"bottom",scale:100,reduceMotion:false,paste:true,protectPasteFocus:false,startAtLogin:false
 }
 const models = JSON.parse(readFileSync("src/catalog.json")).filter(m=>["groq","openai"].includes(m.provider) && !m.diarization)
-const init = {writing:JSON.parse(readFileSync("src/writing.json")),settings, models, page:"", notice:"",state:{state:"Idle",version:"3.0.1",busy:false,recording:false},devices:[{id:"usb1",name:"Wireless #1",default:true},{id:"usb2",name:"Wireless #2",default:false}],
-  shortcuts:{backend:"Wayland portal",assigned:{toggle:"F3",send:"F4"},error:""},input:{backend:"Wayland",ready:false,pending:false,error:""}}
+const init = {writing:JSON.parse(readFileSync("src/writing.json")),settings, models, page:"", notice:"",imageCapable:true,state:{state:"Idle",canStart:true,jobs:[],version:"3.0.1",busy:false,recording:false},devices:[{id:"usb1",name:"Wireless #1",default:true},{id:"usb2",name:"Wireless #2",default:false}],
+  shortcuts:{backend:"Wayland portal",assigned:{toggle:"F3",send:"F4"},error:""},input:{backend:"Wayland",ready:true,pending:false,error:""}}
 const text = [
   "We should move the design review to Thursday morning. That gives us a day to check the new shortcuts and make sure the export works on all three platforms.",
   "שלום עולם. This is a bilingual note about a train journey.",
@@ -45,6 +47,7 @@ items[2].status = "interrupted"
 items[2].error = "Audio input was interrupted."
 const socket = join(work,"ui.sock")
 let conn, child, stderr = "", ticketUsed = false
+let holdSave = false, heldSave
 const events = []
 const opened = []
 const send = msg => conn.write(JSON.stringify(msg)+"\n")
@@ -58,6 +61,7 @@ const server = createServer(client=>{
       assert.equal(ticket, "test-ticket")
       ticketUsed = true
     } else assert.ok(ticketUsed)
+    if(action === "record") assert.equal(params.command,"toggle")
     if(action === "init") data = init
     if(action === "mods.status" || action === "workbench.providers") {
       const row = {configured:true,granted:true,protocol:"chat"}
@@ -72,19 +76,29 @@ const server = createServer(client=>{
       jobs:[], models:JSON.parse(readFileSync("src/catalog.json")), runs:[run], sources:[], count:1,
       settings:{...run,access:"mods",language:"auto",prompt:"",cleanup:false,diarize:false,keepAudio:false,keepChunks:false}
     }
-    if (action === "workbench.detail") data = {run, progress:{fraction:1}, source:{title:"Design review.wav"},content:text[0], locked:false}
+    if (action === "workbench.detail") data = {run, progress:{fraction:1}, source:{kind:"local",title:"Design review.wav"},content:text[0], locked:false}
     if (action === "workbench.completed") data = [run]
-    if (action === "workbench.libraryFiles") data = [{id:run.id,title:"Design review",started:items[0].created+500}]
+    if (action === "workbench.libraryFiles") data = params.kind === "file" ? [{id:run.id,title:"Design review",started:items[0].created-500}] : []
     if (action === "workbench.library") {
-      const record = {id:"test-shared",scope:"local",title:"Design sync",started:items[0].created+1000,workflow:"meeting",
+      const record = {id:"test-shared",scope:"local",title:"Design sync",started:items[0].created-1000,workflow:"meeting",
         notes:{summary:"Discussed next week’s design review.",decisions:["Move the review to Thursday."],actions:["Send the new invitation."]}}
       data = params.action==="list" ? [record] : {record,scope:record.scope,revision:1,parts:[{seq:1,at:2000,text:"Decisions from today."}]}
     }
     if (action==="history.get" || action==="workbench.detail" || action==="workbench.library" && params.action==="get") opened.push(params.id)
-    if(action === "settings.save") { Object.assign(settings,params); data = init }
+    if (action === "settings.save" && holdSave) {
+      assert.equal(heldSave, undefined)
+      heldSave = {id, params}
+      return
+    }
+    if(action === "settings.save") { Object.assign(settings,params); init.microphoneOrder=[settings.device || "usb1"]; data = init }
     if(action === "overlay.levels") data = [0,42,110,182,64,12,86,124,12,0]
+    if(action === "history.usage") data={bytes:512000,audioDays:1,textDays:1}
     if(action === "history.page") data = items.filter(x=>x.text.includes(params.search))
     if(action === "history.get") data = items.find(x=>x.id === params.id)
+    if(action === "history.retryCurrent") {
+      data = params.id
+      Object.assign(items.find(x=>x.id === data),{status:"transcribing",error:""})
+    }
     if(action === "history.edit") Object.assign(items.find(x=>x.id === params.id),{text:params.text,edited:params.text})
     send({id,ok:true,data})
   })
@@ -128,74 +142,136 @@ try {
   x("key","Home","Return")
   await until(()=>settings.device==="","follow system microphone")
   assert.doesNotMatch(stderr,/Input #0, wav/)
-  await click(650,198) // Seek before opening the playback backend.
-  await click(402,198)
+  await click(650,190) // Seek before opening the playback backend.
+  await click(389,190)
   await delay(200)
   await shot("playback")
-  await click(1019,34)
+  await click(1023,30)
   await shot("dictation")
-  for (const [i,name] of ["cleanup","vocabulary","shortcuts","appearance","data","rules","providers"].entries()) {
-    await click(88,193+i*44)
+  for (const [i,name] of ["cleanup","providers","shortcuts","rules","appearance","features","data"].entries()) {
+    await click(86,182+i*44)
     await shot(name)
     if (name === "appearance") {
-      await click(855,285)
+      await click(841,416)
       await shot("styles")
-      await click(924,70)
+      await click(862,70)
       await until(()=>events.includes("overlay.levels"),"sample previous levels")
       await click(894,210)
       await shot("palette")
-      await click(486,310)
-      await click(274,396)
-      await click(476,448)
+      await click(820,502) // Mix colors.
+      await click(783,330) // Add a second stop.
       await shot("custom")
-      await click(893,650)
-      assert.equal(settings.style,"wave")
-      assert.equal(settings.recordingColor,undefined)
-      await click(855,285)
-      await click(894,210)
-      await click(486,310)
-      await click(274,396)
-      await click(476,448)
-      await click(976,651)
+      await click(976,266)
+      await click(274,400)
+      await click(476,450)
+      await click(898,258)
+      await click(949,436) // Aurora
+      await click(999,68) // Close immediately; pending changes must be saved.
       await until(()=>settings.style === "sine" && settings.loadingStyle === "dots"
-        && settings.recordingColor === "#25b5ae","apply overlay preferences")
+        && settings.recordingColor?.split(",").length===2
+        && settings.loadingColor === "#77d9eb,#58a6ff,#aa9aff","independent overlay autosaves")
     }
   }
-  send({event:"show",data:"history"})
-  await delay(100)
-  await shot("again")
-  send({event:"show",data:"transcribe"})
-  await delay(100)
-  await shot("transcribe")
-  await click(98,290)
-  await shot("run")
-  await click(164,101)
-  await shot("compare")
-  send({event:"show", data:"library"})
-  await until(()=>events.includes("workbench.libraryFiles"),"combined library")
-  await delay(150)
-  await shot("library")
-  opened.length=0
-  await click(90,151)
+  await click(85,404)
+  for (const y of [206,268,330,392,454]) await click(896,y)
+  await until(()=>!settings.featureRules,"saving feature preferences")
+  const before = events.length
+  await click(36,31)
+  await until(()=>events.slice(before).includes("history.get"),"back to dictations")
+  assert.ok(!events.slice(before).some(a=>a.startsWith("workbench.")))
+  await shot("only-dictations")
+  await click(93,215)
+  await until(()=>opened.at(-1)==="example-1","no source filter for dictations alone")
+  await click(1023,30)
+  await click(86,314) // Cleanup & App rules no longer appear.
+  for (const y of [206,268,330,392,454]) await click(896,y)
+  await until(()=>settings.featureRules,"restoring feature preferences")
+  await click(36,31)
+  await until(()=>events.slice(before).includes("workbench.libraryFiles"),"combined library")
+  await click(151,30)
+  await click(171,80)
+  await until(()=>events.includes("workbench.providers"),"file form")
+  await shot("file")
+  await click(151,30)
+  await click(166,119)
+  await until(()=>events.filter(a=>a==="workbench.init").length>=2,"YouTube form")
+  await shot("youtube")
+  await click(92,332)
   await until(()=>opened.at(-1)==="test-shared","shared meeting")
   await shot("library-entry")
-  await click(90,215)
+  await click(92,261)
   await until(()=>opened.at(-1)==="draft","matching file editor")
-  send({event:"show",data:"library"})
-  await until(()=>events.filter(action=>action==="workbench.libraryFiles").length===2,"return to library")
-  await delay(150)
-  await click(90,340)
+  await shot("run")
+  await click(981,677)
+  await until(()=>events.includes("workbench.completed"),"compare transcripts")
+  await shot("compare")
+  await click(92,406)
   await until(()=>opened.at(-1)==="example-1","matching dictation editor")
   Object.assign(items[2],{audio:items[0].audio,provider:"groq",status:"failed",error:"Rate limit"})
   send({event:"show",data:"history:example-2"})
   await until(()=>opened.at(-1)==="example-2","open failed recording")
   await delay(140)
   await shot("retry")
-  await click(425,660)
-  await until(()=>events.includes("history.retryCurrent"),"one-click retry")
+  await click(425,670)
+  await delay(180)
+  assert.ok(!events.includes("history.retryCurrent"),"provider change needs confirmation")
+  await click(600,411)
+  await until(()=>events.includes("history.retryCurrent"),"confirmed retry")
   assert.equal(events.filter(action=>action==="history.retryCurrent").length,1)
-  send({event:"exit"})
-  const [code] = await once(child,"exit")
+  await until(()=>opened.filter(id=>id==="example-2").length>=2,"show retry progress")
+  const pending = opened.length
+  Object.assign(items[2],{status:"completed",text:"Retry succeeded."})
+  send({event:"history"})
+  await until(()=>opened.length>pending && opened.at(-1)==="example-2","refresh retried dictation")
+  send({event:"workbench",data:{jobs:[{kind:"file",name:"Design review",id:"draft",message:"Transcribing 42%"}]}})
+  await delay(200)
+  await click(254,33)
+  await shot("active-jobs")
+  await click(275,92)
+  await until(()=>opened.at(-1)==="draft","active job shortcut")
+  const rule={app:"org.example.Editor",provider:"mods:custom:custom-"+"b".repeat(32),model:"speech-v2",autoEnter:true}
+  settings.appRules=[rule]
+  send({event:"settings",data:init})
+  send({event:"show",data:"appRules"})
+  await delay(200)
+  await click(800,225)
+  const saves=events.filter(a=>a==="settings.save").length
+  await click(891,386)
+  x("key","Up","Return")
+  await until(()=>events.filter(a=>a==="settings.save").length>saves,"autosave existing rule")
+  assert.deepEqual(settings.appRules,[{...rule,autoEnter:false}])
+  x("windowsize",wid,760,540)
+  send({event:"status",data:{busy:true,recording:true,state:"Recording"}})
+  await delay(160)
+  await shot("compact-recording")
+  await click(646,32)
+  await until(()=>events.includes("record"),"visible stop at minimum size")
+  // A window-close request must not drop the final settings write. A failed
+  // save leaves the window open with the durable value and an actionable error.
+  x("windowsize",wid,1060,720)
+  send({event:"settings",data:init})
+  await click(85,404)
+  holdSave = true
+  for (const succeed of [false,true]) {
+    await click(896,206)
+    await until(()=>!!heldSave, "pending preference write")
+    assert.deepEqual(heldSave.params, {featureFiles:false})
+    x("key","ctrl+w")
+    await delay(100)
+    assert.equal(child.exitCode, null)
+    if (!succeed) {
+      const start = events.length
+      send({event:"settings",data:init})
+      send({id:heldSave.id, ok:false, error:"Test write error"})
+      await delay(100)
+      await click(1022,82)
+      await until(()=>events.slice(start).includes("notice.clear"), "dismiss write error")
+      heldSave=undefined
+    }
+  }
+  Object.assign(settings,heldSave.params)
+  send({id:heldSave.id,ok:true,data:init})
+  const [code] = await once(child,"exit",{signal:AbortSignal.timeout(5000)})
   assert.equal(code,0)
   assert.ok(events.includes("mods.status") && events.includes("workbench.providers"), events.join(", "))
   assert.doesNotMatch(stderr,/qrc:|TypeError|ReferenceError|QQml|binding loop/i)

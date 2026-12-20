@@ -12,7 +12,8 @@ Item {
     property bool waiting: false
     property int picking: 0
     readonly property bool dirty: waiting
-    Component.onCompleted: work.action("completed",{},result => choices = result)
+    Component.onCompleted: work.action("completed",{files:work.host.config.featureFiles,
+        youtube:work.host.config.featureYouTube},result => choices = result)
     function selected(index) { return index === 0 ? work.leftId : work.rightId }
     function pick(index, id, path) {
         if (index === 0) work.leftId = id
@@ -22,7 +23,22 @@ Item {
         paths = next
         work.compareResult = ""
     }
+    function markup(value){
+        let escaped=value.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
+        if(!online) escaped=escaped.replace(/\[\-([^\]]*?)\-\]/g,"<span style='color:"+Theme.red+"'>[-$1-]</span>")
+                                .replace(/\{\+([^}]*?)\+\}/g,"<span style='color:"+Theme.accent+"'>{+$1+}</span>")
+        return escaped ? "<pre style='white-space:pre-wrap'>"+escaped+"</pre>" : ""
+    }
+    property bool online:false
     function compare() {
+        if (!online) {
+            waiting=true
+            work.action("compare",{local:true,confirmed:true,left:work.leftId,right:work.rightId,firstPath:paths[0],secondPath:paths[1]},result=>{
+                root.waiting=false
+                work.compareResult=result
+            },()=>root.waiting=false)
+            return
+        }
         work.host.ask("Compare transcripts","Send both texts to OpenAI using " + (access === "mods" ? "Desktop Mods" : "your local key") + " for a comparison? Provider charges may apply. The comparison is not added to your library.",()=>{
             root.waiting = true
             work.action("compare",{access:root.access,rewriteModel:writing.selected,serviceTier:writing.tier,effort:writing.effort, confirmed:true,left:work.leftId,right:work.rightId,firstPath:paths[0],secondPath:paths[1]},result=>{
@@ -37,12 +53,27 @@ Item {
         nameFilters:["Text files (*.txt)"]
         onAccepted:root.pick(root.picking,"",root.work.host.bridge.path(selectedFile))
     }
-    ColumnLayout {
-        anchors.fill:parent; anchors.margins:20; spacing:16
-        Type { text:"Compare transcripts"; size:22; strong:true }
+    ScrollView {
+        anchors.fill:parent; clip:true
+        contentWidth:availableWidth
+        contentHeight:body.implicitHeight+40
+        ColumnLayout {
+        id:body
+        x:20; y:20; width:parent.width-40; spacing:12
+        RowLayout {
+            Tap { glyph:"back"; tip:"Back to transcript"; enabled:!root.waiting; onClicked:root.work.choose("detail",root.work.detail.run.id) }
+            Type { text:"Compare transcripts"; size:22; strong:true }
+        }
         Panel {
             enabled: !root.waiting
             Setting {
+                label:"Analyze with OpenAI"
+                visible:!!root.work.host.config.featureCleanup
+                help:root.online?"Both texts will be sent after confirmation.":"Local comparison · [-removed-] and {+added+}"
+                Toggle { checked:root.online; onClicked:{root.online=checked;root.work.compareResult=""} }
+            }
+            Setting {
+                visible:root.online
                 label: "OpenAI access"
                 Choice {
                     model: ["My API key","Desktop Mods"]
@@ -69,7 +100,7 @@ Item {
             }
             RowLayout {
                 Layout.fillWidth:true
-                RewriteChoices { id:writing; selected:root.work.defaults.rewriteModel || "gpt-6-luna"; tier:root.work.defaults.serviceTier || "default"; effort:root.work.defaults.effort || "auto"; onPicked:(name,speed,level)=>{selected=name;tier=speed;effort=level} }
+                RewriteChoices { id:writing; visible:root.online; modelLabel:"Comparison model"; selected:root.work.defaults.rewriteModel || "gpt-6-luna"; tier:root.work.defaults.serviceTier || "default"; effort:root.work.defaults.effort || "auto"; onPicked:(name,speed,level)=>{selected=name;tier=speed;effort=level} }
                 Tap {
                     text:root.waiting ? "Comparing…" : "Compare"; kind:"primary"
                     enabled: !!(root.work.leftId || root.paths[0]) && !!(root.work.rightId || root.paths[1])
@@ -78,10 +109,15 @@ Item {
             }
         }
         ScrollView {
-            Layout.fillHeight:true; Layout.fillWidth:true; clip:true
+            Layout.preferredHeight:Math.max(200,root.height-396); Layout.fillWidth:true; clip:true
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-            Area { readOnly:true; text:root.work.compareResult; placeholderText:"The comparison will appear here." }
+            Area {
+                readOnly:true
+                textFormat:TextEdit.RichText
+                text:root.markup(root.work.compareResult || "")
+                placeholderText:"The comparison will appear here." }
         }
         Tap { visible:!!root.work.compareResult; text:"Copy"; glyph:"copy"; Layout.alignment:Qt.AlignRight; onClicked:root.work.host.copy(root.work.compareResult) }
+        }
     }
 }

@@ -15,6 +15,8 @@ Panel {
         label: "Provider"
         Choice {
             model: form.ids.map(id=>Theme.provider(id))
+            savedLabel: Theme.provider(form.cfg.provider) || "Choose provider"
+            enabled: form.ids.length > 0
             currentIndex: form.ids.indexOf(form.cfg.provider)
             onActivated: index => {
                 const provider = form.ids[index]
@@ -26,6 +28,8 @@ Panel {
         label: "Model"
         Choice {
             model: form.picks.map(m => m.label)
+            savedLabel: form.cfg.model || "Choose model"
+            enabled: form.picks.length > 0
             currentIndex: form.picks.findIndex(m => m.id === form.cfg.model)
             onActivated: index => form.host.save({model:form.picks[index].id})
         }
@@ -41,7 +45,12 @@ Panel {
     }
     Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.line }
     Tap { visible: !form.setup; text:"Manage AI providers"; onClicked: form.manage() }
-    Info { visible:!form.picks.length; text:"Provider unavailable. Check access or select a different account." }
+    AccessHint {
+        host: form.host
+        provider: form.cfg.provider
+        missing: !form.picks.some(m=>m.id===form.cfg.model)
+        hasOptions: form.picks.length > 0
+    }
     Loader {
         Layout.fillWidth: true
         active: form.setup && !form.cfg.provider.startsWith("mods:")

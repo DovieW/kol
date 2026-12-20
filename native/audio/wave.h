@@ -9,6 +9,7 @@ namespace kol {
 constexpr int SampleRate = 16000;
 constexpr int BytesPerSecond = SampleRate * 2;
 constexpr qint64 WaveHeaderSize = 44;
+constexpr int WaveWindowBytes = BytesPerSecond / 3;
 constexpr qint64 ChunkBytes = 600 * BytesPerSecond;
 
 struct Levels {

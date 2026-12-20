@@ -1,13 +1,29 @@
+#include "audio/capture.h"
 #include "audio/wave.h"
 #include <QTemporaryDir>
-#include <QtTest>
 #include <QtEndian>
+#include <QtTest>
 
 using namespace kol;
 
 class AudioTest final : public QObject {
     Q_OBJECT
   private slots:
+    void fallbackOrder() {
+        QJsonArray devices{QJsonObject{{"id", "a"}, {"default", true}}, QJsonObject{{"id", "b"}},
+                           QJsonObject{{"id", "c"}}, QJsonObject{{"id", "d"}}};
+        QJsonObject p{{"device", "c"},
+                      {"micFallback", true},
+                      {"microphones", QJsonArray{QJsonObject{{"id", "b"}, {"enabled", true}},
+                                                 QJsonObject{{"id", "d"}, {"enabled", false}}}}};
+        QCOMPARE(Capture::candidates(devices, p), QStringList({"c", "b", "a"}));
+        p["device"] = "missing";
+        QCOMPARE(Capture::candidates(devices, p), QStringList({"b", "a", "c"}));
+        p["micFallback"] = false;
+        QVERIFY(Capture::candidates(devices, p).isEmpty());
+        p["device"] = "";
+        QCOMPARE(Capture::candidates(devices, p), QStringList({"a"}));
+    }
     void normalization() {
         QAudioFormat format;
         format.setSampleRate(48000);

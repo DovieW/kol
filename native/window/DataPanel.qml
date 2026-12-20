@@ -6,8 +6,13 @@ ColumnLayout {
     required property var host
     readonly property var cfg: host.config
     Layout.fillWidth: true; spacing: 16
+    property var usage: ({})
+    function refresh() { host.call("history.usage",{},data=>usage=data || {}) }
+    Component.onCompleted:refresh()
+    Connections { target:dataPanel.host; function onRefreshHistory(){dataPanel.refresh()} }
     Panel {
         title: "Dictation history"
+        Info { visible:dataPanel.usage.bytes!==undefined; text:"Saved audio · "+(Number(dataPanel.usage.bytes || 0)/1048576).toFixed(1)+" MB" }
         Info {
             Layout.fillWidth: true
             text: "New dictations are stored on this computer. Turning off saving affects future recordings only. Shorter time limits also remove existing completed items. File transcription projects have separate storage."
@@ -22,23 +27,34 @@ ColumnLayout {
                 readonly property int age: dataPanel.cfg[days] || 0
                 label: "Save " + modelData[0].toLowerCase()
                 help: flag === "keepText" ? "Includes original and edited versions." : "Keep recordings to listen or retry."
-                Tap {
-                    text: line.age ? line.age + " days" : "Forever"
-                    kind: "quiet"; compact: true
-                    onClicked: daysField.forceActiveFocus()
+                function changeAge(n) {
+                    if (n===age) return
+                    const save=()=>dataPanel.host.save({[days]:n},()=>dataPanel.refresh())
+                    if (n>0 && (!age || n<age)) {
+                        dataPanel.host.call("history.usage",{days:n},counts=>{
+                            dataPanel.host.ask("Shorten retention","Permanently remove saved "+modelData[0].toLowerCase()+" for "+(counts?.[days] ?? "all matching")+" completed dictations older than "+n+" days?",save,true)
+                        })
+                    } else save()
+                }
+                Choice {
+                    implicitWidth:145
+                    model:["Never expire","7 days","30 days","90 days","Custom…"]
+                    currentIndex:[0,7,30,90].includes(line.age)?[0,7,30,90].indexOf(line.age):4
+                    onActivated:i=>{
+                        currentIndex=Qt.binding(()=>[0,7,30,90].includes(line.age)?[0,7,30,90].indexOf(line.age):4)
+                        if(i===4){daysField.visible=true;daysField.forceActiveFocus();daysField.selectAll()}
+                        else line.changeAge([0,7,30,90][i])
+                    }
                 }
                 Field {
-                    id: daysField
-                    implicitWidth: 72; text: String(line.age)
-                    validator: IntValidator { bottom: 0; top: 36500 }
-                    onEditingFinished: {
-                        const n = Number(text)
-                        text = Qt.binding(() => String(line.age))
-                        if (n === line.age) return
-                        const save = () => dataPanel.host.save({[line.days]:n})
-                        if (n > 0 && (!line.age || n < line.age)) {
-                            dataPanel.host.ask("Shorten retention", "Permanently remove saved " + line.modelData[0].toLowerCase() + " for completed dictations older than " + n + " days?", save, true)
-                        } else save()
+                    id:daysField
+                    implicitWidth:68; text:String(line.age)
+                    visible:![0,7,30,90].includes(line.age)
+                    validator:IntValidator{bottom:1;top:36500}
+                    onEditingFinished:{
+                        if(acceptableInput) line.changeAge(Number(text))
+                        text=Qt.binding(()=>String(line.age))
+                        visible=Qt.binding(()=>![0,7,30,90].includes(line.age))
                     }
                 }
                 Toggle {
@@ -49,7 +65,7 @@ ColumnLayout {
         }
         Info {
             Layout.fillWidth: true
-            text: "Enter a number of days, or 0 for no expiry. Failed items are kept for recovery according to your save settings. Deleting a dictation removes both text and audio."
+            text: "Custom limits are in days. Failed items are kept for recovery according to your save settings. Deleting a dictation removes both text and audio."
         }
     }
     Panel {

@@ -6,20 +6,35 @@ import QtQuick.Layouts
 Popup {
     id: panel
     required property var host
-    readonly property var styles: ["wave","sine","dots","level","studio","line"]
-    readonly property var names: ["Waveform","Sine wave","Pulsing dots","Level meter","Studio bars","Dotted line"]
+    readonly property var styles: ["studio","wave","sine","dots","level","line","ribbon","echo","fireflies","scope","prism"]
+    readonly property var names: ["Studio bars","Waveform","Sine wave","Pulsing dots","Level meter","Dotted line","Ribbon","Echo","Fireflies","Oscilloscope","Prism"]
     property var changes: ({})
     readonly property var config: Object.assign({pillShape:"capsule",visualSensitivity:100,hoverControls:true,
-        loadingStyle:"sine",meter:true,timer:false,style:"wave",scale:100},host.config,changes)
+        loadingStyle:"studio",meter:true,timer:false,style:"studio",scale:100},host.config,changes)
     readonly property real rounding: config.pillShape==="square" ? .08 : config.pillShape==="rounded" ? .28 : .5
+    property bool previewFailure:false
     property bool showRecording: true
     property int frame: 0
     property var levels: []
     property string notice: ""
     property int request: 0
-    property bool saving: false
+    Timer { id:autosave; interval:190; onTriggered:panel.commit() }
+    function flush() {
+        recordingColor.flush()
+        loadingColor.flush()
+        commit()
+    }
+    function commit() {
+        autosave.stop()
+        if (!Object.keys(changes).length) return
+        const patch=changes
+        host.save(patch,()=>{
+            if (panel.changes===patch) panel.changes={}
+        })
+    }
     function save(patch) {
         changes = Object.assign({}, changes, patch)
+        autosave.restart()
         if (patch.timer!==undefined || patch.meter!==undefined || patch.recordingColor!==undefined) showRecording=true
         if (patch.statusWords!==undefined || patch.loadingColor!==undefined) showRecording=false
     }
@@ -57,15 +72,27 @@ Popup {
     anchors.centerIn: parent
     width: Math.min(1016,parent.width-24); height: Math.min(660,parent.height-24)
     padding: 20; modal: true; focus: true
-    closePolicy: saving ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     onAboutToShow: {
-        changes = {}; notice = ""; showRecording = true
+        changes = {}; notice = ""; showRecording = true; previewFailure=false
         options.contentItem.contentY = 0
     }
+    function revealStyle() {
+        const style = showRecording ? config.style : config.loadingStyle
+        stylesList.positionViewAtIndex(Math.max(0, styles.indexOf(style)), ListView.Contain)
+    }
+    onOpened: Qt.callLater(() => {
+        if (!panel.visible) return
+        stylesList.forceLayout()
+        stylesList.positionViewAtBeginning()
+        panel.revealStyle()
+    })
+    onAboutToHide: flush()
     onClosed: { request++; levels = [] }
-    NumberAnimation on frame {
-        running: panel.visible && !panel.config.reduceMotion
-        from: 0; to: 12000; duration: 12000; loops: Animation.Infinite
+    Timer {
+        running:panel.visible && panel.host.active && !panel.config.reduceMotion
+        interval:42; repeat:true
+        onTriggered:panel.frame=(panel.frame+interval)%12000
     }
     background: Rectangle { color: Theme.paper; radius: 16; border.color: Theme.line }
     component SwitchSetting: Setting {
@@ -87,6 +114,7 @@ Popup {
                 glyph: "wave"
                 onClicked: panel.useRecording()
             }
+            Tap { glyph:"close"; tip:"Close overlay settings"; kind:"quiet"; onClicked:panel.close() }
         }
         RowLayout {
             Layout.fillWidth:true; Layout.fillHeight:true; spacing:16
@@ -95,9 +123,11 @@ Popup {
                 Rectangle {
                     id: stage
                     Layout.fillWidth:true; Layout.fillHeight:true
-                    Layout.minimumHeight:76; Layout.preferredHeight:145
+                    Layout.minimumHeight:76; Layout.preferredHeight:145; Layout.maximumHeight:165
                     radius:14; color:Theme.canvas; border.color:Theme.line
+                    Type { anchors.centerIn:parent; visible:panel.previewFailure; color:Theme.red; text:"Connection lost · Audio saved" }
                     Column {
+                        visible:!panel.previewFailure
                         anchors.centerIn:parent; spacing:5
                         anchors.verticalCenterOffset: panel.config.overlay==="off" ? 0 :
                             (panel.config.overlay==="top" ? -1 : 1)*Math.max(0,(stage.height-height*scale-24)/2)
@@ -126,7 +156,7 @@ Popup {
                                     id: status
                                     color:"white"; strong:true
                                     visible:!pill.controls && (panel.showRecording ? !!panel.config.timer : !!panel.config.statusWords)
-                                    text:panel.showRecording ? ":"+String(Math.floor(panel.frame/1000)).padStart(2,"0") : "Transcribing…"
+                                    text:panel.showRecording ? "0:"+String(Math.floor(panel.frame/1000)).padStart(2,"0") : "Transcribing…"
                                 }
                             }
                         }
@@ -142,7 +172,8 @@ Popup {
                     }
                 }
                 RowLayout {
-                    Item { Layout.preferredWidth:108 }
+                    Layout.rightMargin:10
+                    Type { Layout.preferredWidth:108; text:panel.styles.length+" styles"; color:Theme.muted; size:13 }
                     Repeater {
                         model:["Recording","Loading"]
                         delegate: Tap {
@@ -151,17 +182,24 @@ Popup {
                             Layout.fillWidth:true; Layout.preferredWidth:160
                             compact:true; text:modelData
                             kind:panel.showRecording===(index===0) ? "active":"quiet"
-                            onClicked:panel.showRecording=index===0
+                            onClicked:{panel.showRecording=index===0;panel.revealStyle()}
                         }
                     }
                 }
-                Repeater {
+                ListView {
+                    id: stylesList
+                    Layout.fillWidth:true; Layout.fillHeight:true
+                    Layout.minimumHeight:156; Layout.preferredHeight:400
+                    clip:true; spacing:5; cacheBuffer:0
+                    ScrollBar.vertical: ScrollBar {
+                        policy: stylesList.contentHeight > stylesList.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                    }
                     model:panel.styles
                     delegate: RowLayout {
                         id: row
                         required property string modelData
                         required property int index
-                        Layout.fillHeight:true
+                        width:stylesList.width-10; height:45; spacing:5
                         Type { Layout.preferredWidth:108; text:panel.names[row.index]; size:13 }
                         Repeater {
                             model:["style","loadingStyle"]
@@ -174,6 +212,7 @@ Popup {
                                 highlighted:row.modelData===panel.config[modelData]
                                 Accessible.name:panel.names[row.index]+(recording?" for recording":" for loading")
                                 Accessible.checked:highlighted
+                                onVisualFocusChanged: if (visualFocus) stylesList.positionViewAtIndex(row.index, ListView.Contain)
                                 background: Rectangle {
                                     radius:10; color:cell.highlighted ? Theme.shade : cell.hovered ? Theme.hover : Theme.paper
                                     border.color:cell.highlighted || cell.visualFocus ? Theme.accent : Theme.line
@@ -181,7 +220,11 @@ Popup {
                                     Rectangle {
                                         anchors.centerIn:parent; width:Math.min(146,parent.width-22)
                                         height:Math.min(32,parent.height-6); radius:height*panel.rounding; color:"#161b22"
-                                        Image { anchors.fill:parent; cache:false; source:panel.source(row.modelData,cell.recording) }
+                                        Image {
+                                            anchors.fill:parent; cache:false
+                                            source:row && row.y+row.height>stylesList.contentY && row.y<stylesList.contentY+stylesList.height ?
+                                                panel.source(row.modelData,cell.recording) : ""
+                                        }
                                     }
                                 }
                                 onClicked:{
@@ -219,8 +262,8 @@ Popup {
                             onActivated:i=>panel.save({pillShape:model[i].toLowerCase()})
                         }
                     }
-                    ColorSetting { host:panel; label:"Recording color"; key:"recordingColor" }
-                    ColorSetting { host:panel; label:"Loading color"; key:"loadingColor" }
+                    ColorSetting { id:recordingColor; host:panel; label:"Recording color"; key:"recordingColor" }
+                    ColorSetting { id:loadingColor; host:panel; label:"Loading color"; key:"loadingColor" }
                     Repeater {
                         model:["scale","visualSensitivity"]
                         delegate: Setting {
@@ -251,20 +294,10 @@ Popup {
             }
         }
         RowLayout {
-            Info { Layout.fillWidth:true; text:"Choose one style in each column. Hover over the preview to see controls." }
-            Tap { text:"Cancel"; enabled:!panel.saving; onClicked:panel.close() }
-            Tap {
-                text:"Apply"; kind:"primary"; enabled:!panel.saving
-                onClicked:{
-                    panel.saving=true
-                    panel.host.call("settings.save",panel.changes,data=>{
-                        panel.saving=false
-                        panel.host.setSnapshot(data)
-                        panel.host.profileSaved()
-                        panel.close()
-                    },error=>{panel.notice=error; panel.saving=false})
-                }
-            }
+            Tap { text:"Reset"; onClicked:{panel.previewFailure=false;panel.save({style:"studio",loadingStyle:"studio",overlay:"bottom",scale:100,visualSensitivity:100,pillShape:"capsule",timer:false,meter:true,recordingColor:"#ffae52,#ee629c",loadingColor:"#77d9eb,#58a6ff,#aa9aff",hoverControls:true,preview:false,statusWords:false})} }
+            Tap { text:panel.previewFailure?"Show visual":"Preview error"; onClicked:panel.previewFailure=!panel.previewFailure }
+            Item { Layout.fillWidth:true }
+            Info { text:"Changes save automatically" }
         }
     }
 }

@@ -13,7 +13,7 @@ ColumnLayout {
     property bool canAdopt: true
     signal adopted()
     property var overview: null
-    readonly property var access: overview ? overview.access : state
+    readonly property var access: overview ? overview.access : external && !fileWorkbench && !state.providers ? {providers:Theme.accounts} : state
     readonly property var permission: external ? access.providers?.[provider] || null : null
     readonly property var suggestion: {
         const pick = access.defaults?.[task]
@@ -49,6 +49,7 @@ ColumnLayout {
             waiting = false
             if (pick !== provider || external) return
             state = value
+            if(!fileWorkbench) host.checkedKeys=Object.assign({},host.checkedKeys,{[provider]:!!value.ready})
             feedback = state.ready ? (state.source === "environment" ? "Using environment key" : "Key available in system wallet") : (state.error || "No saved key found")
             if (value.endpoint) endpoint.text = value.endpoint
         }, () => waiting = false)

@@ -1,6 +1,7 @@
 #pragma once
 #include "wave.h"
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QObject>
 #include <QThread>
 
@@ -13,11 +14,14 @@ class Capture final : public QObject {
     explicit Capture(QObject* parent = nullptr);
     ~Capture() override;
     static QJsonArray devices();
-    void start(quint64 generation, const QString& device, const QString& path);
+    static QStringList candidates(const QJsonArray& devices, const QJsonObject& prefs);
+    void start(quint64 generation, const QJsonObject& preferences, const QString& path);
+    void devicesChanged();
     void stop(quint64 generation);
   signals:
     void received(quint64 generation, const kol::Levels& levels);
     void finished(quint64 generation, qint64 bytes, const QString& error);
+    void opened(quint64 generation, QString id, bool fallback);
 
   private:
     QThread thread_;

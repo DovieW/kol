@@ -4,12 +4,26 @@ Panel {
     id: panel
     required property var host
     readonly property var cfg: host.config
-    property bool dirty: false
-    function reset() {
-        prompt.text = cfg.cleanupPrompt
-        dirty = false
+    property bool edited: false
+    property var inFlight: null
+    readonly property bool invalid: edited && (!prompt.text.trim() || prompt.text.length>8192)
+    function discard() { edited=false; prompt.text=cfg.cleanupPrompt }
+    function flush() {
+        delay.stop()
+        if (!edited || invalid) return
+        edited=false
+        const value=prompt.text.trim()
+        if (value===(inFlight?.cleanupPrompt || cfg.cleanupPrompt)) return
+        const patch={cleanupPrompt:value}
+        inFlight=patch
+        host.save(patch,()=>{
+            if (panel.inFlight===patch) panel.inFlight=null
+        },()=>{
+            if (panel.inFlight===patch) { panel.inFlight=null; panel.edited=true }
+        })
     }
-    Component.onCompleted: reset()
+    Timer { id:delay; interval:450; onTriggered:panel.flush() }
+    Component.onCompleted: prompt.text = cfg.cleanupPrompt
     signal manage()
     title: "Cleanup"
     Setting {
@@ -24,6 +38,8 @@ Panel {
         label: "Provider"
         Choice {
             model: Theme.rewrites.map(id=>Theme.provider(id))
+            savedLabel: Theme.provider(panel.cfg.cleanupProvider) || "Choose provider"
+            enabled: Theme.rewrites.length > 0
             currentIndex: Theme.rewrites.indexOf(panel.cfg.cleanupProvider)
             onActivated: index => {
                 const provider = Theme.rewrites[index]
@@ -35,6 +51,7 @@ Panel {
         }
     }
     RewriteChoices {
+        id: choices
         useNative:true
         provider: panel.cfg.cleanupProvider
         selected: panel.cfg.cleanupModel
@@ -42,20 +59,50 @@ Panel {
         effort:panel.cfg.effort
         onPicked: (name,speed,level)=>panel.host.save({cleanupModel:name,serviceTier:speed,effort:level})
     }
+    AccessHint {
+        host: panel.host
+        provider: panel.cfg.cleanupProvider
+        missing: !choices.ids.includes(panel.cfg.cleanupModel)
+        hasOptions: choices.ids.length > 0
+    }
     Type { text: "Instructions"; strong: true }
     Area {
         id: prompt; Layout.fillWidth: true
         Layout.minimumHeight: 112
-        onTextChanged: if (activeFocus) panel.dirty = true
+        onTextChanged: if (activeFocus) { panel.host.afterSave=null; panel.edited=true; delay.restart() }
+        onActiveFocusChanged:if (!activeFocus) panel.flush()
     }
-    RowLayout {
-        visible: panel.dirty; Layout.alignment: Qt.AlignRight
-        Tap { text:"Discard"; kind:"quiet"; onClicked: panel.reset() }
-        Tap {
-            text: "Save cleanup"; kind:"primary"
-            enabled: !!prompt.text.trim()
-            onClicked: panel.host.save({cleanupPrompt:prompt.text.trim()}, () => panel.reset())
+    Info {
+        Layout.fillWidth:true; color:Theme.warn
+        visible:panel.invalid
+        text:"Enter 1–8,192 characters. The last valid instructions are still in use."
+    }
+    Setting {
+        label:"Screenshot context"
+        help:"Send one image with the transcript to " + Theme.provider(panel.cfg.cleanupProvider) +
+             " unless an app rule selects another cleanup provider. Off overrides every rule. Kol doesn’t save images."
+        Toggle { checked:!!panel.cfg.screenEnabled; onClicked:panel.host.save({screenEnabled:checked}) }
+    }
+    Setting {
+        visible:!!panel.cfg.screenEnabled
+        label:"Default capture"
+        help:panel.cfg.screenMode==="off" ? "Only apps you opt in under App rules." :
+             panel.cfg.screenMode==="display" ? "Includes everything visible on this display, including Kol." :
+             panel.cfg.screenMode==="window" ? "The app window active at recording start." :
+             "Drag to select. Esc skips the screenshot. Kol’s overlay is excluded."
+        Choice {
+            model:Theme.screenLabels
+            currentIndex:Theme.screenModes.indexOf(panel.cfg.screenMode)
+            onActivated:i=>panel.host.save({screenMode:Theme.screenModes[i]})
         }
+    }
+    Info {
+        Layout.fillWidth:true; color:Theme.warn
+        readonly property bool managed:Theme.managed(panel.cfg.cleanupProvider)
+        visible:!!panel.cfg.screenEnabled && !(managed ?
+            Theme.accounts[panel.cfg.cleanupProvider]?.imageInputModels?.includes(panel.cfg.cleanupModel) : panel.host.imageCapable)
+        text:managed ? "Desktop Mods hasn’t reported image support for this account and model. Choose a compatible model or continue without a screenshot." :
+                       "This model hasn’t been configured for images. Kol will pause before cleanup if a screenshot is requested."
     }
     Tap { text:"Manage AI providers"; onClicked:panel.manage() }
 }

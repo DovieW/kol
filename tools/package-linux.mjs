@@ -35,7 +35,7 @@ function deb() {
     const depends = run("dpkg-shlibdeps",["-O",...binaries],{cwd:temp}).split("shlibs:Depends=")[1]
     assert.ok(depends && depends.includes("libqt6"))
     const modules = ["qtqml","qtqml-models","qtqml-workerscript","qtcore","qtquick","qtquick-controls","qtquick-layouts","qtquick-templates","qtquick-window","qtquick-shapes","qtquick-dialogs","qtmultimedia"]
-    const deps = [depends,"libqt6sql6-sqlite","qt6-qpa-plugins","qt6-wayland","qml6-module-qtnetwork","ca-certificates",...modules.map(q=>"qml6-module-"+q)]
+    const deps = [depends,"libqt6sql6-sqlite","qt6-svg-plugins","qt6-qpa-plugins","qt6-wayland","qml6-module-qtnetwork","ca-certificates",...modules.map(q=>"qml6-module-"+q)]
     const info = join(app,"DEBIAN")
     mkdirSync(info)
     writeFileSync(join(info,"control"),control+"Depends: "+deps.join(", ")+"\nRecommends: libsecret-tools, ffmpeg, yt-dlp, layer-shell-qt\nDescription: Native dictation and transcription workbench\n Includes the kol desktop app and the compatible transcribe command.\n")
@@ -115,7 +115,10 @@ function appImage() {
 
 try{
     run("desktop-file-validate",[desktop])
-    run("cmake",["--install",build,"--prefix",prefix,"--strip"])
+    run("cmake",["--install",build,"--prefix","/usr","--strip"],{env:{...process.env,DESTDIR:app}})
+    const installed = join(prefix,"share/applications",appId+".desktop")
+    run("desktop-file-validate",[installed])
+    assert.match(readFileSync(installed,"utf8"),/^Exec="\/usr\/bin\/kol" desktop$/m)
     run(process.execPath,["tools/notices.mjs",join(prefix,"share/doc/kol/notices")])
     deb()
     if(!process.argv.includes("--deb-only")) appImage()

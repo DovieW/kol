@@ -10,7 +10,7 @@ QtObject {
     readonly property color muted: dark ? "#8b949e" : "#656477"
     readonly property color line: dark ? "#30363d" : "#e3e2eb"
     readonly property color hover: dark ? "#21262d" : "#f0f0f6"
-    property color baseAccent: "#58a6ff"
+    property color baseAccent: "#48bc78"
     function mix(c, target, amount) {
         return Qt.rgba(c.r*(1-amount)+target*amount, c.g*(1-amount)+target*amount, c.b*(1-amount)+target*amount, 1)
     }
@@ -32,6 +32,8 @@ QtObject {
     readonly property color warn: dark ? "#ffc789" : "#90521c"
     property var custom: []
     property var accounts: ({})
+    readonly property var screenModes: ["off","window","display","areaDuring","areaAfter"]
+    readonly property var screenLabels: ["Off","Active window","Full display","Select while recording","Select after recording"]
     property var sources: ({})
     function discover(data) {
         const rows={}

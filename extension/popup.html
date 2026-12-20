@@ -10,6 +10,7 @@
       <button type="button" id="connect">Connect</button>
     </header>
     <p id="bridge" role="status"></p>
+    <p id="effective"></p>
     <label for="source">Save rules in</label>
     <select id="source">
       <option value="local">Kol · this browser</option>
@@ -37,7 +38,7 @@
           <select id="enter" name="enter">
             <option>Inherit</option>
             <option>Off</option>
-            <option>On · send after paste</option>
+            <option>On · verified paste only</option>
           </select>
         </div>
         <label for="model">Transcription</label>
@@ -45,7 +46,7 @@
           <option>Inherit app model</option>
         </select>
         <div class="row">
-          <label for="cleanup">Rewrite</label>
+          <label for="cleanup">Cleanup</label>
           <select name="cleanup" id="cleanup">
             <option>Inherit</option>
             <option>Off</option>
@@ -53,13 +54,13 @@
           </select>
         </div>
         <section id="rewrite" hidden>
-          <label for="provider">Rewrite provider</label>
+          <label for="provider">Cleanup provider</label>
           <select name="provider" id="provider">
             <option value="">Use desktop settings</option>
             <option value="openai">OpenAI</option>
             <option value="groq">Groq</option>
           </select>
-          <label for="textModel" id="modelLabel">Rewrite model</label>
+          <label for="textModel" id="modelLabel">Cleanup model</label>
           <select id="textModel"></select>
           <section id="options">
             <label for="tier">Service tier · faster tiers cost more</label>

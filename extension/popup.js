@@ -1,4 +1,4 @@
-import { writing, models, patternFor } from "./rules.js"
+import { writing, models, patternFor, match } from "./rules.js"
 import { load } from "./store.js"
 const $ = (id) => document.getElementById(id)
 const say = (text) => ($("result").textContent = text)
@@ -6,7 +6,7 @@ for (const item of models)
   $("model").add(
     new Option((item.provider === "groq" ? "Groq" : "OpenAI") + " · " + item.label, item.id),
   )
-let current = "",
+let current = "", pageAddress = "",
   shared = false,
   data
 function choices() {
@@ -53,7 +53,15 @@ function edit() {
     1 + models.findIndex((m) => m.id === rule.model && m.provider === rule.provider)
   display()
 }
+function showEffective() {
+  const active = pageAddress ? match(pageAddress, data.rules) : {}
+  $("effective").textContent = Object.keys(active).length
+    ? [active.model || "App model", active.cleanup === undefined ? "App cleanup" : active.cleanup ? "Cleanup on" : "Cleanup off",
+       active.autoEnter === undefined ? "App Enter setting" : active.autoEnter ? "Enter requested" : "Enter off"].join(" · ")
+    : "Using desktop defaults"
+}
 function render(pattern) {
+  showEffective()
   $("list").replaceChildren(new Option("New rule"), ...data.rules.map((r) => new Option(r.pattern)))
   $("list").selectedIndex = 1 + data.rules.findIndex((r) => r.pattern === pattern)
   edit()
@@ -68,6 +76,7 @@ async function openStore() {
     render(current)
     $("fields").disabled = $("list").disabled = false
   } catch (error) {
+    $("effective").textContent = "Rules unavailable"
     say(error.message + " Storage not switched.")
   } finally {
     $("source").disabled = false
@@ -117,7 +126,7 @@ async function connect() {
   const ready = await chrome.runtime.sendMessage("status").catch(() => false)
   $("bridge").textContent = ready
     ? "Connected to Kol’s local helper."
-    : "Run kol browser install, then reconnect."
+    : "Kol → Settings → App rules → Connect Chrome / Chromium, then reconnect."
   $("connect").textContent = ready ? "Check" : "Reconnect"
 }
 $("connect").onclick = connect
@@ -136,7 +145,11 @@ $("form").onsubmit = (event) => {
 $("remove").onclick = () => save(true)
 connect()
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
-if (/^https?:\/\//.test(tab?.url)) current = new URL(tab.url).origin
+if (/^https?:\/\//.test(tab?.url)) {
+  const page = new URL(tab.url)
+  current = page.origin
+  pageAddress = page.origin + page.pathname
+}
 $("source").value = (await chrome.storage.local.get("shared")).shared ? "mods" : "local"
 const fresh = await chrome.runtime.sendMessage("catalog").catch(() => null)
 if (Array.isArray(fresh) && fresh.length) writing.splice(0, writing.length, ...fresh)

@@ -75,7 +75,7 @@ class WindowsInput final : public DesktopInput {
             CoUninitialize();
     }
     QString application() const override {
-        auto process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, target_.pid);
+        auto process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, foreground().pid);
         if (!process)
             return {};
         wchar_t name[32768];
@@ -83,6 +83,26 @@ class WindowsInput final : public DesktopInput {
         bool ok = QueryFullProcessImageNameW(process, 0, name, &size);
         CloseHandle(process);
         return ok ? QFileInfo(QString::fromWCharArray(name, int(size))).fileName() : QString{};
+    }
+    QByteArray windowId() const override {
+        const auto target = foreground();
+        if (!target.window || !target.pid)
+            return {};
+        return QByteArray::number(qulonglong(reinterpret_cast<quintptr>(target.window))) + ':' +
+               QByteArray::number(quint32(target.pid));
+    }
+    std::function<bool()> focusCheck() const override {
+        const auto target = foreground();
+        ComPtr<IUIAutomationElement> field;
+        if (automation_)
+            automation_->GetFocusedElement(&field);
+        return [this, target, field] {
+            ComPtr<IUIAutomationElement> current;
+            BOOL equal = FALSE;
+            return target.window && target == foreground() && field && automation_ &&
+                   SUCCEEDED(automation_->GetFocusedElement(&current)) && current &&
+                   SUCCEEDED(automation_->CompareElements(current.Get(), field.Get(), &equal)) && equal;
+        };
     }
     void mark() override {
         target_ = foreground();
@@ -152,10 +172,10 @@ class WindowsInput final : public DesktopInput {
             return;
         }
         const auto generation = ++generation_;
-        QTimer::singleShot(220, this, [this, generation, text, before] {
+        QTimer::singleShot(220, this, [this, generation, text, before, verify] {
             if (generation != generation_)
                 return;
-            bool confirmed = false;
+            bool confirmed = !verify;
             if (before && sameTarget()) {
                 auto after = selection(field_.Get());
                 int moved = 0;

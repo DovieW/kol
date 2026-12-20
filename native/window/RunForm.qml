@@ -4,10 +4,14 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
 
-ScrollView {
+ColumnLayout {
     id: form
     required property var work
     readonly property var host: work.host
+    readonly property bool youtube: work.youtube
+    readonly property bool validSource: !!source.text.trim() && (youtube ?
+        /^https?:\/\/(?:[a-z0-9-]+\.)*(?:youtube\.com|youtu\.be|youtube-nocookie\.com)\//i.test(source.text.trim()) :
+        !/^[a-z]+:\/\//i.test(source.text.trim()))
     property var accounts: ({})
     function refreshAccounts() {
         work.action("providers",{},data=>accounts=data.providers || {},()=>accounts={})
@@ -17,10 +21,21 @@ ScrollView {
         return Object.keys(accounts).filter(id=>accounts[id].granted && accounts[id].configured && accounts[id].models[task]?.length)
     }
     function nameFor(id) { return external ? Theme.accountName(accounts,id) || Theme.provider(id) : Theme.provider(id) }
-    readonly property var providers: external ? ids("transcribe").concat(["youtube-transcript"]) : ["openai","groq","microsoft","fireworks","youtube-transcript"]
+    readonly property var providers: (external ? ids("transcribe") :
+        ["openai","groq","microsoft","fireworks"]).concat(youtube ? ["youtube-transcript"] : [])
     readonly property string rewriteId: config.rewriteProvider || "openai"
     readonly property var textIds: ids("text")
-    property var config: Object.assign({},work.defaults)
+    property var config: {
+        const initial=Object.assign({},work.defaults)
+        if (!host.config.featureCleanup) initial.cleanup=false
+        if (!youtube && initial.provider==="youtube-transcript") {
+            initial.provider="openai"
+            initial.model=work.models.find(m=>m.provider==="openai" && m.default)?.id || "gpt-transcribe"
+            initial.cleanup=false
+            initial.prompt=""
+        }
+        return initial
+    }
     property bool dirty: false
     property bool advanced: false
     property bool authOpen: false
@@ -34,10 +49,25 @@ ScrollView {
         config = Object.assign({},config,values)
         dirty = true
     }
+    property var preview:null
     function submit(start) {
+        if (!validSource) return
+        const url=youtube
+        if(url && !preview){
+            work.loading=true
+            work.action("preview",{input:source.text.trim()},data=>{
+                form.work.loading=false
+                form.preview=data
+                first.text="1"
+                last.text=String(data.count)
+                if(data.count===1) form.submit(start)
+                else scroller.contentItem.contentY=0
+            },()=>form.work.loading=false)
+            return
+        }
         function go() {
             form.work.loading = true
-            form.work.action("create", {input:source.text.trim(), name:nameField.text.trim(), settings:form.config, start, confirmed:start}, result=>{
+            form.work.action("create", {kind:form.youtube?"youtube":"file", input:source.text.trim(), name:nameField.text.trim(), token:form.preview?.token || "",first:Number(first.text),last:Number(last.text), settings:form.config, start, confirmed:start}, result=>{
                 form.work.loading = false
                 form.work.defaults = form.config
                 form.dirty = false
@@ -49,13 +79,16 @@ ScrollView {
         if (!start) { go(); return }
         const what = subs ? (config.cleanup ? "Download captions and send them to "+nameFor(rewriteId)+" for cleanup." : "Download available captions.") :
             "Send audio to " + nameFor(config.provider) + " for transcription. Provider charges may apply."
-        host.ask("Start transcription",what + (subs && !config.cleanup ? "" : external ? " Uses Desktop Mods." : " Uses local credentials.") + (source.text.trim().match(/^https?:/i) ? " Playlist links include every available item." : ""),go)
+        host.ask("Start transcription",what + (subs && !config.cleanup ? "" : external ? " Uses Desktop Mods." : " Uses local credentials.") + (preview?.count>1 ? " Items "+first.text+"–"+last.text+" of "+preview.count+"." : ""),go)
     }
     FileDialog {
         id: select
         title: "Choose media"
         onAccepted: { source.text = form.host.bridge.path(selectedFile); form.dirty = true }
     }
+    ScrollView {
+    id: scroller
+    Layout.fillWidth:true; Layout.fillHeight:true
     contentWidth: availableWidth
     contentHeight: body.implicitHeight + 48
     clip: true
@@ -63,25 +96,48 @@ ScrollView {
     ColumnLayout {
         id: body
         enabled: !form.work.loading
-        x: (form.availableWidth - width) / 2
-        y: 24; width: Math.min(660,form.availableWidth-32); spacing: 16
-        Type { text: "New transcription"; size: 22; strong:true }
+        x: (scroller.availableWidth - width) / 2
+        y: 24; width: Math.min(660,scroller.availableWidth-32); spacing: 16
+        RowLayout {
+            Layout.fillWidth:true
+            Type { text: form.youtube ? "Transcribe YouTube" : "Transcribe a file"; size:22; strong:true; Layout.fillWidth:true }
+            Tap { glyph:"close"; tip:"Close"; kind:"quiet"; onClicked:form.work.workspace.dismissForm() }
+        }
         Panel {
             RowLayout {
                 Layout.fillWidth: true
                 Field {
                     id: source
+                    onTextChanged:form.preview=null
                     Layout.fillWidth: true
-                    placeholderText: "File path or YouTube URL"
+                    placeholderText: form.youtube ? "Paste a YouTube video or playlist URL" : "Drop a media file or enter a path"
+                    DropArea {
+                        enabled: !form.youtube
+                        anchors.fill:parent
+                        onDropped:drop=>{
+                            if(drop.urls.length!==1 || !String(drop.urls[0]).startsWith("file:")) return
+                            source.text=form.host.bridge.path(drop.urls[0])
+                            form.dirty=true
+                            drop.acceptProposedAction()
+                        }
+                    }
                     onTextEdited: form.dirty = true
                 }
-                Tap { glyph: "file"; text: "Browse"; onClicked: select.open() }
+                Tap { visible: !form.youtube; glyph: "file"; text: "Browse"; onClicked: select.open() }
+            }
+            Setting {
+                visible:form.preview?.count>1
+                label:(form.preview?.count || 0)+" items · select range"
+                help:form.preview?.title || ""
+                Field { id:first; implicitWidth:70; Accessible.name:"First item"; validator:IntValidator{bottom:1} }
+                Type { text:"to" }
+                Field { id:last; implicitWidth:70; Accessible.name:"Last item"; validator:IntValidator{bottom:1} }
             }
             Field { id: nameField; Layout.fillWidth:true; placeholderText:"Name this run (optional)"; maximumLength:160; onTextEdited:form.dirty = true }
             Setting {
-                label: "Provider"
+                label: form.youtube ? "Captions or audio" : "Provider"
                 Choice {
-                    model: form.providers.map(id => form.nameFor(id))
+                    model: form.providers.map(id => id==="youtube-transcript"?"Use existing captions":form.nameFor(id))
                     currentIndex: form.providers.indexOf(form.config.provider)
                     onActivated: i => {
                         const provider = form.providers[i]
@@ -114,7 +170,7 @@ ScrollView {
                 Toggle { checked:form.config.diarize; onClicked: form.change({diarize:checked}) }
             }
             Setting {
-                visible: form.subs
+                visible: form.subs && !!form.host.config.featureCleanup
                 label: "Clean up captions"
                 help: "Send downloaded subtitles to the selected text model."
                 Toggle { checked:form.config.cleanup; onClicked: form.change({cleanup:checked}) }
@@ -179,10 +235,10 @@ ScrollView {
                 }
                 Tap {
                     text: "Save defaults"; kind: "quiet"
-                    onClicked: form.work.action("settings",{settings:form.config}, data=>{
+                    onClicked: form.work.action("settings",{kind:form.youtube?"youtube":"file",settings:form.config}, data=>{
                         form.work.defaults = data
                         form.dirty = !!source.text || !!nameField.text
-                        form.host.flash("File defaults saved")
+                        form.host.flash(form.youtube ? "YouTube defaults saved" : "File defaults saved")
                     })
                 }
             }
@@ -234,11 +290,14 @@ ScrollView {
                 }
             }
         }
-        RowLayout {
-            Layout.fillWidth: true
-            Info { Layout.fillWidth: true; text: form.work.loading ? "Preparing…" : "Drafts save your settings. Links need network access to load metadata." }
-            Tap { text: "Save draft"; enabled: !!source.text.trim(); onClicked: form.submit(false) }
-            Tap { text: "Start"; kind: "primary"; enabled: !!source.text.trim() && (form.subs || !!form.selected) && !(form.external && form.unsupported); onClicked: form.submit(true) }
-        }
     }
+    }
+        RowLayout {
+            Layout.leftMargin:20; Layout.rightMargin:20; Layout.bottomMargin:15
+            enabled:!form.work.loading
+            Layout.fillWidth: true
+            Info { Layout.fillWidth: true; text: form.work.loading ? "Preparing…" : form.youtube ? "Review the link before starting." : "Save a draft to finish later." }
+            Tap { text: "Save draft"; enabled: form.validSource; onClicked: form.submit(false) }
+            Tap { text: form.youtube && !form.preview ? "Review link" : "Start"; kind: "primary"; enabled: form.validSource && (form.subs || !!form.selected) && !(form.external && form.unsupported); onClicked: form.submit(true) }
+        }
 }

@@ -16,6 +16,7 @@ Item {
     property bool dirty: editing && editor.text !== info.content
     property bool more: false
     property string format: "txt"
+    Shortcut { sequences:[StandardKey.Save]; enabled:saveEdit.visible && saveEdit.enabled; onActivated:saveEdit.clicked() }
     function act(action, args={}, cb=null) {
         work.action(action, Object.assign({id:run.id},args), result=>{
             work.list()
@@ -79,7 +80,7 @@ Item {
                 Tap { compact:true; text: "Duplicate"; onClicked: root.act("duplicate", {}, data => root.work.show(data.id)) }
                 Tap { compact:true; text: "Restart"; onClicked: root.work.start(root.run.id,true) }
                 Tap { compact:true; text: "Delete"; kind:"delete"; onClicked: root.work.host.ask("Delete run", "Permanently remove this saved run, transcript and checkpoints? Your source file won’t be removed.",()=>{
-                    root.act("delete",{confirmed:true},()=>root.work.choose("new"))
+                    root.act("delete",{confirmed:true},()=>root.work.workspace.refresh(false))
                 },true) }
                 Tap { compact:true; text: "Settings"; kind:"quiet"; onClicked: details.open() }
             }
@@ -124,14 +125,14 @@ Item {
         RowLayout {
             visible: root.done
             Layout.fillWidth: true
-            Tap { visible: !root.editing; text: "Export TXT"; onClicked: { root.format = "txt"; save.open() } }
-            Tap { visible: !root.editing; text: "Export JSON"; onClicked: { root.format = "json"; save.open() } }
+            Tap { visible: !root.editing; text: "Export text"; onClicked: { root.format = "txt"; save.open() } }
+            Tap { visible: !root.editing; text: "Original JSON"; onClicked: { root.format = "json"; save.open() } }
             Item { visible: !root.editing; Layout.fillWidth:true }
             Tap { visible: !root.editing; text: "Compare"; enabled:root.editable; onClicked:root.work.choose("compare",root.run.id) }
             Info { Layout.fillWidth:true; visible:root.editing; text:"Only TXT changes. Original JSON is preserved." }
             Tap { visible: root.editing; text: "Cancel"; onClicked: { root.editing = false; editor.text = root.info.content } }
             Tap {
-                visible: root.editing; text: "Save"; kind: "primary"
+                id:saveEdit; visible: root.editing; text: "Save"; kind: "primary"
                 enabled: root.dirty && !!editor.text.trim()
                 onClicked:root.act("edit",{content:editor.text,revision:root.info.revision})
             }

@@ -6,6 +6,7 @@ Button {
     property string kind: "normal"
     property string tip: ""
     property bool compact: false
+    property bool alignLeft: false
     readonly property color fg: kind === "primary" ? "white" : kind === "delete" ? Theme.red : kind === "active" ? Theme.accent : kind === "quiet" ? Theme.muted : Theme.ink
     implicitWidth: Math.max(implicitHeight, implicitContentWidth + leftPadding + rightPadding)
     implicitHeight: compact ? 30 : 38
@@ -21,7 +22,9 @@ Button {
         implicitWidth: row.implicitWidth
         implicitHeight: row.implicitHeight
         Row {
-            id: row; anchors.centerIn: parent; spacing: 7
+            id: row; anchors.verticalCenter: parent.verticalCenter
+            x:root.alignLeft ? 0 : (parent.width-width)/2
+            spacing: root.alignLeft ? 11 : 7
             Glyph { visible: root.glyph !== ""; name: root.glyph; color: root.fg; width: root.compact ? 16 : 18; anchors.verticalCenter: parent.verticalCenter }
             Type { visible: root.text !== ""; text: root.text; size: root.compact ? 13 : 14; strong: true; color: root.fg; anchors.verticalCenter: parent.verticalCenter }
         }

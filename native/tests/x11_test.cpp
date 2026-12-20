@@ -1,22 +1,39 @@
-#include "platform/insertion.h"
-#include "platform/shortcuts.h"
 #include "core/settings.h"
 #include "desktop/overlay.h"
+#include "platform/insertion.h"
+#include "platform/screen_grab.h"
+#include "platform/shortcuts.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QLineEdit>
 #include <QMimeData>
 #include <QProcess>
 #include <QtTest>
-#include <iostream>
 #include <X11/Xlib.h>
-#include <X11/keysym.h>
 #include <X11/extensions/XTest.h>
+#include <X11/keysym.h>
+#include <iostream>
 
 using namespace kol;
 class X11Test final : public QObject {
     Q_OBJECT
   private slots:
+    void windowDisappearsBeforeCapture() {
+        auto* x = XOpenDisplay(nullptr);
+        QVERIFY(x);
+        const auto window = XCreateSimpleWindow(x, DefaultRootWindow(x), 0, 0, 200, 200, 0, 0, 0);
+        XDestroyWindow(x, window);
+        XSync(x, False);
+        int replies = 0;
+        grabScreen(this, QGuiApplication::primaryScreen(), QByteArray::number(qulonglong(window)),
+                   [&](QImage img, QString error) {
+                       ++replies;
+                       QVERIFY(img.isNull());
+                       QVERIFY(!error.isEmpty());
+                   });
+        QTRY_COMPARE(replies, 1);
+        XCloseDisplay(x);
+    }
     void globalKeys() {
         QLineEdit editor;
         editor.show();
@@ -99,14 +116,8 @@ class X11Test final : public QObject {
         QTRY_VERIFY_WITH_TIMEOUT(events.contains("PASTED"), 2000);
         QCOMPARE(clipboard->text(), "retain");
         overlay.state(Dictation::State::Idle);
-        if (inserted.first()[1].toString().isEmpty()) {
-            QTRY_VERIFY_WITH_TIMEOUT(events.contains("SENT"), 2000);
-            qInfo("Verified native paste and Enter.");
-        } else {
-            qInfo("Text verification unavailable in this display.");
-            QVERIFY(inserted.first()[1].toString().contains("Enter was not sent"));
-            QVERIFY(!events.contains("SENT"));
-        }
+        QVERIFY(inserted.first()[1].toString().isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(events.contains("SENT"), 2000);
         auto* special = new QMimeData;
         special->setData("application/x-test", "retain");
         clipboard->setMimeData(special);
@@ -131,9 +142,14 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     if (app.arguments().contains("--editor")) {
         QLineEdit field;
+        field.setWindowTitle("Kol test editor");
         QObject::connect(&field, &QLineEdit::textChanged, [](const QString& value) {
             if (value == "Test טקסט")
                 std::cout << "PASTED" << std::endl;
+            else if (value == "12345")
+                std::cout << "ORDERED" << std::endl;
+            else
+                std::cout << "EDIT" << std::endl;
         });
         QObject::connect(&field, &QLineEdit::returnPressed, [] { std::cout << "SENT" << std::endl; });
         field.show();

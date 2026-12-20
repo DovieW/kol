@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -5,299 +6,275 @@ import QtQuick.Layouts
 Item {
     id: root
     required property var host
-    property var rows: []
+    required property var workspace
+    readonly property string searchText: workspace.query
     property var entry: ({})
-    property int offset: 0
     property bool editing: false
     property bool dirty: editing && editor.text !== entry.text
-    property int queryId: 0
     property int detailId: 0
     property string version: "Latest"
     readonly property string shown: version === "Original" ? entry.raw || "" : version === "Cleaned" ? entry.cleaned || "" : entry.text || ""
     readonly property bool needsRetry: ["interrupted","failed"].includes(entry.status)
+    readonly property bool needsProvider: Theme.managed(host.config.provider)
+        ? !Theme.options(host.config.provider,"transcribe").includes(host.config.model)
+        : host.checkedKeys[host.config.provider]===false
     readonly property string hint: host.keys.assigned?.toggle || ""
-    function leaveEdit(action) {
-        if (dirty) host.ask("Discard edits", "Leave without saving your transcript?", action, true)
-        else action()
-    }
     function choose(id) {
-        if (id !== retryId) retryId = ""
         const token = ++detailId
         host.call("history.get", {id}, data => {
-            if (token !== detailId || editing) return
-            version = "Latest"
+            if (detached || token !== detailId || editing) return
+            if (entry.id !== id) version = "Latest"
             entry = data
         })
     }
-    function reload(keep=false, openingId="") {
-        const token = ++queryId
-        host.call("history.page", {offset,limit: 41,search: search.text}, items => {
-            if (token !== queryId) return
-            if (!items.length && offset) { offset = Math.max(0,offset - 40); reload(); return }
-            rows = items
-            if (editing) return
-            if (openingId) { choose(openingId); return }
-            if (!items.length) { detailId++; entry = {}; return }
-            const selected = keep && items.slice(0,40).some(x => x.id === entry.id) ? entry.id : items[0].id
-            choose(selected)
-        })
+    function reload(keep=false) {
+        workspace.refresh(keep)
+        if (keep && entry.id && !editing) choose(entry.id)
     }
     property bool requesting: false
-    property string retryId: ""
-    function openRecording(id) {
-        editing = false
-        offset = 0
-        search.clear()
-        debounce.stop()
-        reload(false, id)
+    property bool detached:false
+    Component.onDestruction:detached=true
+    readonly property bool processing: ["capturing","transcribing","cleaning"].includes(entry.status)
+    readonly property var compatible: host.models.filter(m=>!m.live)
+    readonly property bool canRetry: !!host.config.keepText && compatible.some(m=>m.provider===host.config.provider && m.id===host.config.model)
+    Shortcut { sequences:[StandardKey.Save]; enabled:saveEdit.visible && saveEdit.enabled; onActivated:saveEdit.clicked() }
+    Shortcut { sequence:"Escape"; enabled:root.editing; onActivated:cancelEdit.clicked() }
+    function clean() {
+        const id=entry.id, cfg=host.config
+        const field=version==="Original"?"raw":version==="Cleaned"?"cleaned":"text"
+        host.ask("Clean up again","Send "+version+" text to "+Theme.provider(cfg.cleanupProvider)+" · "+cfg.cleanupModel+"? Charges may apply. Review before saving.",()=>{
+            if (entry.id!==id) return
+            requesting=true
+            host.call("history.cleanup",{id,field,provider:cfg.cleanupProvider,model:cfg.cleanupModel},text=>{
+                if(detached)return
+                requesting=false
+                if(entry.id!==id || editing) return
+                version="Latest"
+                editing=true
+                editor.text=text
+                editor.forceActiveFocus()
+                host.flash("Review the edit, then Save or Cancel")
+            },()=>{if(!detached)requesting=false})
+        })
     }
-    function retry(newVersion) {
+    function retry(newVersion, once) {
         if (requesting || host.status.busy) return
         requesting = true
         const id = entry.id
-        const params = {id, provider:host.config.provider, model:host.config.model}
-        host.call(newVersion ? "history.retranscribe" : "history.retryCurrent", params, result => {
+        const params = {id, provider:once?.provider || host.config.provider, model:once?.id || host.config.model}
+        host.call(once ? "history.retryOnce" : newVersion ? "history.retranscribe" : "history.retryCurrent", params, result => {
+            if(detached)return
             requesting = false
-            retryId = typeof result === "string" ? result : ""
-            openRecording(retryId)
-        }, () => requesting = false)
+            const panel = workspace
+            if (typeof result === "string" && result && result !== id)
+                panel.open({source:"history",id:result})
+            else choose(id)
+            panel.refresh(true)
+        }, () => {if(!detached) requesting = false})
     }
-    Component.onCompleted: reload(false,host.openingId || "")
+    Popup {
+        id: picker
+        anchors.centerIn: parent; width: Math.min(root.width-20,440); padding:20
+        modal:true; focus:true
+        background: Rectangle { color:Theme.paper; radius:12; border.color:Theme.line }
+        contentItem: ColumnLayout {
+            Type { text:"Transcribe a new copy"; strong:true }
+            Choice { id: pick; Layout.fillWidth:true; model:root.compatible.map(m=>Theme.provider(m.provider)+" · "+m.label) }
+            Info {
+                Layout.fillWidth:true
+                text:root.host.config.featureCleanup && root.host.config.cleanup
+                    ? "Uses the saved audio and current cleanup settings. No new screenshot is taken. Charges may apply."
+                    : "Transcribe the saved audio once. Provider charges may apply. Defaults stay unchanged."
+            }
+            RowLayout {
+                Tap { text:"Cancel"; onClicked:picker.close() }
+                Tap { text:"Transcribe"; kind:"primary"; enabled:!!root.compatible[pick.currentIndex] && !root.host.status.busy
+                    onClicked:{picker.close();root.retry(true,root.compatible[pick.currentIndex])} }
+            }
+        }
+    }
+    Component.onCompleted: if (workspace.selected?.id) choose(workspace.selected.id)
     Connections {
         target: root.host
         function onRefreshHistory() {
-            root.reload(root.offset > 0 || search.text.length > 0, root.retryId)
-            if (!root.host.status.busy) root.retryId = ""
+            const id = root.workspace.selected?.id
+            if (!root.editing && id && root.entry.status !== "completed") root.choose(id)
         }
     }
-    Timer { id: debounce; interval: 140; onTriggered: { root.offset = 0; root.reload() } }
-    RowLayout {
+    Item {
         anchors.fill: parent
-        spacing: 0
-        Rectangle {
-            color: Theme.paper
-            Layout.preferredWidth: Math.min(340, Math.max(252,root.width * .32))
-            Layout.fillHeight: true
-            Rectangle { anchors.right: parent.right; height: parent.height; width: 1; color: Theme.line }
-            ColumnLayout {
-                anchors.fill: parent
-                anchors.margins: 15
-                spacing: 12
-                Field {
-                    id: search
-                    Layout.fillWidth: true
-                    leftPadding: 38
-                    rightPadding: 32
-                    placeholderText: "Search dictations"
-                    enabled: !root.editing
-                    maximumLength: 256
-                    onTextChanged: debounce.restart()
-                    Glyph { name: "search"; x: 11; anchors.verticalCenter: parent.verticalCenter }
-                    Tap { visible: !!search.text; compact: true; tip: "Clear search"; glyph: "close"; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; kind: "quiet"; onClicked: search.clear() }
-                }
-                ListView {
-                    id: list
-                    Layout.fillHeight: true
-                    Layout.fillWidth: true
-                    model: root.rows.slice(0,40)
-                    clip: true; spacing: 4
-                    ScrollIndicator.vertical: ScrollIndicator {}
-                    delegate: ItemDelegate {
-                        id: cell
-                        required property var modelData
-                        readonly property bool selected: root.entry.id === modelData.id
-                        readonly property bool issue: modelData.status === "interrupted" || modelData.status === "failed"
-                        width: list.width
-                        height: 96
-                        padding: 13
-                        hoverEnabled: true
-                        onClicked: {
-                            const id = modelData.id
-                            if (!selected) root.leaveEdit(() => { root.editing = false; root.choose(id) })
-                        }
-                        background: Rectangle {
-                            color: cell.selected ? Theme.shade : cell.hovered ? Theme.hover : "transparent"
-                            radius: 11
-                            border.width: cell.visualFocus ? 2 : 0
-                            border.color: Theme.accent
-                        }
-                        contentItem: ColumnLayout {
-                            spacing: 6
-                            RowLayout {
-                                Layout.fillWidth: true
-                                Type { Layout.fillWidth: true; size: 12; strong: true; color: cell.selected ? Theme.accent : Theme.muted; text: Theme.date(cell.modelData.created) }
-                                Type {
-                                    size: 12
-                                    color: cell.issue ? Theme.red : Theme.muted
-                                    text: cell.issue ? cell.modelData.status : Theme.duration(cell.modelData.bytes / 32000)
-                                }
-                            }
-                            Type {
-                                Layout.fillWidth: true; Layout.fillHeight: true
-                                text: (cell.modelData.preview || cell.modelData.error || (cell.modelData.status === "completed" ? "Audio only" : cell.modelData.status)).trim().replace(/\s+/g," ")
-                                wrapMode: Text.Wrap; maximumLineCount: 2
-                                verticalAlignment: Text.AlignTop
-                                lineHeight: 1.2
-                            }
-                        }
-                    }
-                    Info { anchors.centerIn: parent; visible: !list.count; text: search.text ? "No results" : "No dictations yet" }
-                }
-                RowLayout {
-                    visible: root.offset > 0 || root.rows.length > 40
-                    Tap { compact: true; glyph: "back"; tip: "Newer"; enabled: root.offset > 0 && !root.editing; onClicked: { root.offset -= 40; root.reload() } }
-                    Type { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; color: Theme.muted; text: (root.offset + 1) + "–" + (root.offset + Math.min(40,root.rows.length)) }
-                    Tap { compact: true; glyph: "next"; tip: "Older"; enabled: root.rows.length > 40 && !root.editing; onClicked: { root.offset += 40; root.reload() } }
-                }
+        ColumnLayout {
+            visible: !root.entry.id
+            width: Math.min(360, parent.width - 48)
+            anchors.centerIn: parent
+            spacing: 14
+            Rectangle {
+                Layout.alignment: Qt.AlignHCenter
+                implicitWidth: 70; implicitHeight: 70; radius: 24; color: Theme.shade
+                Glyph { anchors.centerIn: parent; width: 38; thickness: 2; name: root.searchText ? "search" : "wave"; color: Theme.accent }
+            }
+            Type {
+                Layout.alignment: Qt.AlignHCenter; size: 22; strong: true
+                text: root.searchText ? "No matches" : !root.host.selectedMic ? "Choose a microphone" : root.host.status.recording ? "Recording…" : root.needsProvider ? "Check provider access" : "Ready when you are"
+            }
+            Info {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                size: 15
+                text: root.searchText ? "Try another word or model." :
+                      !root.host.selectedMic ? "Connect a microphone or enable one in Settings → Dictation." :
+                      root.needsProvider ? "Choose a provider and model for dictation in Settings." :
+                      root.hint ? "Press " + root.hint + " to start. Press again to " + root.host.outcome + "." :
+                      root.host.config.showDictate ? "Choose Dictate, or assign a shortcut in Settings." :
+                      "Assign a shortcut in Settings to start dictating."
+            }
+            Tap {
+                Layout.alignment:Qt.AlignHCenter; visible:!root.searchText && !root.host.status.busy
+                text:!root.host.selectedMic?"Check microphone":root.needsProvider?"Connect provider":!root.hint?"Set shortcut":root.host.config.paste && !root.host.copyOnly && !root.host.input.ready?"Check paste access":"Try dictation"
+                onClicked: text==="Try dictation"?root.host.call("record",{command:"toggle"}):root.host.configurePage(!root.host.selectedMic?0:root.needsProvider?7:3)
             }
         }
-        Item {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            ColumnLayout {
-                visible: !root.entry.id
-                width: Math.min(360, parent.width - 48)
-                anchors.centerIn: parent
-                spacing: 14
-                Rectangle {
-                    Layout.alignment: Qt.AlignHCenter
-                    implicitWidth: 70; implicitHeight: 70; radius: 24; color: Theme.shade
-                    Glyph { anchors.centerIn: parent; width: 38; thickness: 2; name: search.text ? "search" : "wave"; color: Theme.accent }
-                }
-                Type {
-                    Layout.alignment: Qt.AlignHCenter; size: 22; strong: true
-                    text: search.text ? "No matches" : "Ready when you are"
-                }
-                Info {
+        ColumnLayout {
+            visible: !!root.entry.id
+            anchors.fill: parent
+            anchors.margins: root.width < 650 ? 18 : 30
+            spacing: 16
+            RowLayout {
+                Layout.fillWidth: true
+                ColumnLayout {
                     Layout.fillWidth: true
-                    horizontalAlignment: Text.AlignHCenter
-                    size: 15
-                    text: search.text ? "Try another word or model." : root.hint ? "Press " + root.hint + " to start talking. Press it again to paste into the app you’re using." : "Choose Dictate, or assign a shortcut in Settings."
+                    spacing: 5
+                    Type { Layout.fillWidth: true; size: 20; strong: true; text: root.entry.created ? Theme.date(root.entry.created) : "" }
+                    Type { Layout.fillWidth: true; color: Theme.muted; size: 13; text: root.entry.model ? Theme.provider(root.entry.provider) + "  ·  " + root.entry.model : "" }
                 }
-                Tap { Layout.alignment: Qt.AlignHCenter; visible: !search.text; text: "Transcribe a file"; glyph: "file"; onClicked: root.host.switchTo("transcribe") }
+                Tap {
+                    glyph: "save"; tip: "Export text"; enabled: !root.editing && !!root.shown
+                    onClicked: root.host.exportAs("kol-" + root.entry.created + ".txt", root.shown)
+                }
+                Tap {
+                    text: "Copy"; glyph: "copy"; kind: "active"
+                    enabled: !!editor.text
+                    onClicked: root.host.copy(editor.text)
+                }
             }
-            ColumnLayout {
-                visible: !!root.entry.id
-                anchors.fill: parent
-                anchors.margins: root.width < 900 ? 18 : 30
-                spacing: 16
-                RowLayout {
-                    Layout.fillWidth: true
-                    ColumnLayout {
+            Loader {
+                id: sound
+                property bool removing: false
+                Layout.fillWidth: true
+                active: !!root.entry.audio && !removing
+                visible: active
+                sourceComponent: Player { host: root.host; audio: root.entry.audio || ""; seconds: (root.entry.bytes || 0) / 32000 }
+            }
+            Info {
+                Layout.fillWidth: true
+                visible: root.needsRetry || !!root.entry.error || root.processing
+                color: root.needsRetry ? Theme.red : Theme.warn
+                text: root.processing ? (root.entry.status==="cleaning" ? "Cleaning up…" :
+                      root.entry.status==="capturing" ? "Recording…" :
+                      "Transcribing with " + Theme.provider(root.entry.provider) + "…") :
+                      root.entry.error || "This recording was interrupted."
+            }
+            Rectangle {
+                Layout.fillWidth: true; Layout.fillHeight: true
+                color: Theme.paper; border.color: root.editing ? Theme.accent : Theme.line; radius: 14
+                ColumnLayout {
+                    anchors.fill: parent; anchors.margins: 18; spacing: 15
+                    RowLayout {
                         Layout.fillWidth: true
-                        spacing: 5
-                        Type { Layout.fillWidth: true; size: 20; strong: true; text: root.entry.created ? Theme.date(root.entry.created) : "" }
-                        Type { Layout.fillWidth: true; color: Theme.muted; size: 13; text: root.entry.model ? Theme.provider(root.entry.provider) + "  ·  " + root.entry.model : "" }
-                    }
-                    Tap {
-                        glyph: "save"; tip: "Export text"; enabled: !root.editing && !!root.shown
-                        onClicked: root.host.exportAs("kol-" + root.entry.created + ".txt", root.shown)
-                    }
-                    Tap {
-                        text: "Copy"; glyph: "copy"; kind: "active"
-                        enabled: !!editor.text
-                        onClicked: root.host.copy(editor.text)
-                    }
-                }
-                Loader {
-                    id: sound
-                    property bool removing: false
-                    Layout.fillWidth: true
-                    active: !!root.entry.audio && !removing
-                    visible: active
-                    sourceComponent: Player { host: root.host; audio: root.entry.audio || ""; seconds: (root.entry.bytes || 0) / 32000 }
-                }
-                Info {
-                    Layout.fillWidth: true
-                    visible: root.needsRetry || !!root.entry.error || !!root.retryId
-                    color: root.needsRetry ? Theme.red : Theme.warn
-                    text: root.retryId ? "Transcribing with " + Theme.provider(root.host.config.provider) + "…" : root.entry.error || "This recording was interrupted."
-                }
-                Rectangle {
-                    Layout.fillWidth: true; Layout.fillHeight: true
-                    color: Theme.paper; border.color: root.editing ? Theme.accent : Theme.line; radius: 14
-                    ColumnLayout {
-                        anchors.fill: parent; anchors.margins: 18; spacing: 15
-                        RowLayout {
-                            Layout.fillWidth: true
-                            visible: !!root.entry.keepText
-                            Choice {
-                                visible: !!(root.entry.edited || root.entry.cleaned)
-                                enabled: !root.editing
-                                model: root.entry.cleaned ? ["Latest","Original","Cleaned"] : ["Latest","Original"]
-                                currentIndex: model.indexOf(root.version)
-                                onActivated: index => root.version = model[index]
-                                Layout.preferredWidth: 140
-                            }
-                            Type {
-                                visible: !(root.entry.edited || root.entry.cleaned)
-                                text: "Transcript"; strong: true; size: 15
-                            }
-                            Item { Layout.fillWidth: true }
-                            Tap {
-                                text: "Edit"; kind: "quiet"; glyph: "edit"; compact: true
-                                visible: !root.editing && root.entry.status === "completed" && root.version === "Latest"
-                                onClicked: { root.editing = true; editor.forceActiveFocus() }
-                            }
-                            Tap {
-                                text: "Cancel"; kind: "quiet"; compact: true; visible: root.editing
-                                onClicked: { root.editing = false; editor.text = root.shown }
-                            }
-                            Tap {
-                                text: "Save"; kind: "primary"; compact: true; visible: root.editing
-                                enabled: root.dirty && !!editor.text.trim()
-                                onClicked: root.host.call("history.edit", {id:root.entry.id, text:editor.text}, () => {
-                                    root.editing = false
-                                    root.reload(true)
-                                    root.host.flash("Changes saved")
-                                })
-                            }
+                        visible: !!root.entry.keepText
+                        Choice {
+                            visible: !!(root.entry.edited || root.entry.cleaned)
+                            enabled: !root.editing
+                            model: root.entry.cleaned ? ["Latest","Original","Cleaned"] : ["Latest","Original"]
+                            currentIndex: model.indexOf(root.version)
+                            onActivated: index => root.version = model[index]
+                            Layout.preferredWidth: 140
                         }
-                        ScrollView {
-                            Layout.fillWidth: true; Layout.fillHeight: true
-                            clip: true
-                            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-                            Area {
-                                id: editor
-                                framed: false
-                                font.pixelSize: 16
-                                readOnly: !root.editing
-                                placeholderText: root.entry.keepText ? (root.needsRetry ? "No transcript yet." : "Working…") : "No text saved for this recording."
-                                rightPadding: 12
-                            }
+                        Type {
+                            visible: !(root.entry.edited || root.entry.cleaned)
+                            text: "Transcript"; strong: true; size: 15
+                        }
+                        Item { Layout.fillWidth: true }
+                        Tap {
+                            text: "Edit"; kind: "quiet"; glyph: "edit"; compact: true
+                            visible: !root.editing && root.entry.status === "completed" && root.version === "Latest"
+                            onClicked: { root.editing = true; editor.forceActiveFocus() }
+                        }
+                        Tap {
+                            id:cancelEdit; text: "Cancel"; kind: "quiet"; compact: true; visible: root.editing
+                            onClicked: { root.editing = false; editor.text = root.shown }
+                        }
+                        Tap {
+                            id:saveEdit; text: "Save"; kind: "primary"; compact: true; visible: root.editing
+                            enabled: root.dirty && !!editor.text.trim()
+                            onClicked: root.host.call("history.edit", {id:root.entry.id, text:editor.text}, () => {
+                                root.editing = false
+                                root.reload(true)
+                                root.host.flash("Changes saved")
+                            })
+                        }
+                    }
+                    Tap {
+                        visible:!!editor.selectedText.trim() && editor.selectedText.length<=128 && !editor.selectedText.includes("\n")
+                        compact:true; text:"Remember spelling"
+                        onClicked:{
+                            const word=editor.selectedText.trim(), terms=root.host.config.vocabulary
+                            if(terms.some(t=>t.word===word && !t.model)) root.host.flash("Already saved")
+                            else root.host.save({vocabulary:terms.concat([{word,model:""}])},()=>root.host.flash("Saved under Names & spelling"))
+                        }
+                    }
+                    ScrollView {
+                        Layout.fillWidth: true; Layout.fillHeight: true
+                        clip: true
+                        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                        Area {
+                            id: editor
+                            persistentSelection:true
+                            framed: false
+                            font.pixelSize: 16
+                            readOnly: !root.editing
+                            placeholderText: root.entry.keepText ? (root.needsRetry ? "No transcript yet." : "Working…") : "No text saved for this recording."
+                            rightPadding: 12
                         }
                     }
                 }
-                RowLayout {
-                    Layout.fillWidth: true
-                    enabled: !root.editing && !root.host.status.busy && !root.requesting
-                    Tap {
-                        visible: root.needsRetry && !!root.entry.audio
-                        text: "Retry with " + Theme.provider(root.host.config.provider)
-                        tip: "Use " + root.host.config.model + " with current settings. Provider charges may apply."
-                        glyph: "retry"; kind: "primary"; onClicked: root.retry(false)
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                enabled: !root.editing && !root.host.status.busy && !root.requesting
+                Tap {
+                    visible: root.needsRetry && !!root.entry.audio && root.canRetry
+                    text: "Retry with " + Theme.provider(root.host.config.provider)
+                    tip: "Use " + root.host.config.model + " with current settings. Provider charges may apply."
+                    glyph: "retry"; kind: "primary"; onClicked: {
+                        if(root.entry.provider!==root.host.config.provider || root.entry.model!==root.host.config.model)
+                            root.host.ask("Retry with current settings","Send audio to "+Theme.provider(root.host.config.provider)+" · "+root.host.config.model+" instead? The original request may have been billed.",()=>root.retry(false))
+                        else root.retry(false)
                     }
-                    Tap {
-                        visible: !!root.entry.audio && !root.needsRetry
-                        text: "Transcribe again with " + Theme.provider(root.host.config.provider)
-                        tip: "Use " + Theme.provider(root.host.config.provider) + " · " + root.host.config.model + " and keep the original."
-                        kind: "normal"; onClicked: root.retry(true)
-                    }
-                    Item { Layout.fillWidth: true }
-                    Tap {
-                        glyph: "trash"; tip: "Delete dictation"; kind: "delete"
-                        onClicked: {
-                            const id = root.entry.id
-                            root.host.ask("Delete dictation", "Permanently delete the saved audio and all text for this dictation?", () => {
-                                sound.removing = true
-                                root.host.call("history.delete", {id,confirmed:true}, () => {
-                                    root.entry = {}
-                                    sound.removing = false
-                                    root.reload()
-                                    root.host.flash("Dictation deleted")
-                                }, () => sound.removing = false)
-                            }, true)
-                        }
+                }
+                Tap {
+                    visible: !!root.entry.audio && !root.needsRetry && root.canRetry && root.width>650
+                    text: "Transcribe again with " + Theme.provider(root.host.config.provider)
+                    tip: "Use " + Theme.provider(root.host.config.provider) + " · " + root.host.config.model + " and keep the original."
+                    kind: "normal"; onClicked: root.retry(true)
+                }
+                Tap { visible:!!root.entry.audio && root.host.config.keepText; compact:true; text:root.canRetry?"Model…":"Choose model…"; onClicked:picker.open() }
+                Tap { visible:!!root.entry.audio && !root.host.config.keepText; text:"Enable text history"; onClicked:root.host.configurePage(5) }
+                Tap { visible:!!root.host.config.featureCleanup && root.entry.status==="completed" && !!root.shown; compact:true; text:"Clean up again"; onClicked:root.clean() }
+                Item { Layout.fillWidth: true }
+                Tap {
+                    glyph: "trash"; tip: "Delete dictation"; kind: "delete"
+                    onClicked: {
+                        const id = root.entry.id
+                        root.host.ask("Delete dictation", "Permanently delete the saved audio and all text for this dictation?", () => {
+                            sound.removing = true
+                            root.host.call("history.delete", {id,confirmed:true}, () => {
+                                root.entry = {}
+                                sound.removing = false
+                                root.reload()
+                                root.host.flash("Dictation deleted")
+                            }, () => sound.removing = false)
+                        }, true)
                     }
                 }
             }

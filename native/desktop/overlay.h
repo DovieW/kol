@@ -2,6 +2,8 @@
 #include "audio/wave.h"
 #include "core/dictation.h"
 #include <QElapsedTimer>
+#include <QImage>
+#include <QJsonArray>
 #include <QRasterWindow>
 #include <QTimer>
 
@@ -16,7 +18,10 @@ class Overlay final : public QRasterWindow {
     Overlay();
     void configure(const QJsonObject& preferences);
     void state(Dictation::State status);
-    bool problem(const QString& message, const QString& id, bool saved);
+    void queue(const QJsonArray& jobs, Dictation::State current, const QString& selecting = {});
+    void suppress(bool hidden, QScreen* display = nullptr);
+    bool showCapacity();
+    bool problem(const QString& message, const QString& id);
     void preview(const QString& text);
     void levels(const Levels& sample);
     void paint(QPainter& painter) const;
@@ -24,6 +29,7 @@ class Overlay final : public QRasterWindow {
     void review(QString id);
     void stop();
     void cancel();
+    void resolve(QString id, QString action);
 
   protected:
     void paintEvent(QPaintEvent*) override;
@@ -34,7 +40,16 @@ class Overlay final : public QRasterWindow {
 
   private:
     void position();
+    void layoutQueue();
+    void paintQueue(QPainter& p) const;
+    QPointF bodyOffset() const;
+    int stackHeight() const;
+    QStringList stacked_;
+    QString activeId_, blockedId_, issue_, imageId_;
+    bool imageAction_ = false, attached_ = false, lateImage_ = false;
+    bool suppressed_ = false;
     void animation();
+    void finishExit();
     void pointer(QPointF point);
     int button(QPointF point) const;
     bool recording() const;
@@ -45,6 +60,11 @@ class Overlay final : public QRasterWindow {
     QString style_;
     bool timer_ = false, meter_ = true;
     bool hoverControls_ = true, inside_ = false;
+    bool initialEnter_ = false, waitForExit_ = false;
+    QElapsedTimer fade_;
+    QImage frame_;
+    QElapsedTimer exit_;
+    QTimer dismiss_;
     bool statusWords_ = false;
     bool previewEnabled_ = false;
     QString recordingColor_, loadingColor_;
@@ -54,9 +74,8 @@ class Overlay final : public QRasterWindow {
     QString placement_ = "bottom";
     qreal scale_ = 1;
     Levels sample_, waveform_;
-    QTimer problemTimeout_;
+    QTimer problemTimeout_, capacityTimeout_;
     QString problem_, reviewId_;
-    bool saved_ = false;
     QTimer tick_;
     QElapsedTimer clock_;
     int hover_ = 0, pressed_ = 0;

@@ -25,19 +25,29 @@ ApplicationWindow {
     property var config: ({})
     property var status: ({})
     property var devices: []
-    readonly property var defaultMic: devices.find(d => d.default)
-    readonly property var selectedMic: config.device ? devices.find(d => d.id === config.device) : defaultMic
-    readonly property string micLabel: selectedMic ? selectedMic.name : config.device ? "Disconnected" : "No microphone"
-    readonly property var micOptions: ["System default" + (defaultMic ? " · " + defaultMic.name : "")].concat(devices.map(d => d.name))
-    readonly property int micIndex: config.device ? devices.findIndex(d => d.id === config.device) : -1
-    function selectMic(index) {
-        if (index < 0 || index > devices.length) return
-        save({device: index ? devices[index - 1].id : ""}, () => {
-            flash(status.busy ? "Next recording · " + micLabel : "Microphone · " + micLabel)
-        })
+    property string liveMic: ""
+    property var microphoneOrder: []
+    function micName(device) {
+        return config.microphones?.find(d=>d.id===device.id)?.name || device.name
     }
+    readonly property var enabledMics: devices.filter(d=>!config.microphones?.some(m=>m.id===d.id && !m.enabled))
+    readonly property var selectedMic: devices.find(d=>d.id===(liveMic || microphoneOrder[0]))
+    readonly property string micLabel: selectedMic ? micName(selectedMic) : config.device ? "Disconnected" : "No microphone"
+    readonly property var micOptions: ["Automatic"].concat(enabledMics.map(d=>micName(d)))
+    readonly property int micIndex: config.device ? enabledMics.findIndex(d=>d.id===config.device) : -1
+    function selectMic(index) {
+        if (index < 0 || index > enabledMics.length) return
+        const device=index ? enabledMics[index - 1] : null
+        const name=device ? micName(device) : "Automatic"
+        save({device:device?.id || ""}, ()=>flash((status.recording ? "Next recording · " : "Microphone · ") + name))
+    }
+    property var checkedKeys: ({})
+    property var fileJobs:[]
     property var keys: ({})
     property var input: ({})
+    property bool imageCapable:false
+    property var appearanceDefaults: ({})
+    property string defaultPasteMode:"standard"
     property var catalog: []
     readonly property var models: {
         const out=catalog.filter(m=>!Theme.managed(m.provider))
@@ -51,12 +61,31 @@ ApplicationWindow {
     }
     property var levels: ({})
     property string view: ""
-    property string previous: "history"
+    property var libraryState: ({})
+    property var opening: null
+    readonly property bool allowFiles: !!config.featureFiles
+    readonly property bool allowYouTube: !!config.featureYouTube
+    readonly property bool showNew: config.onboarded===true && (allowFiles || allowYouTube)
+    readonly property var blocked: status.jobs?.[0]?.state==="NeedsAttention" ? status.jobs[0] : null
+    property bool accessDismissed:false
+    property int settingsPage: 0
+    function configurePage(index) {
+        if (view==="settings") { currentPage.setSection(index); return }
+        settingsPage = index
+        switchTo("settings")
+    }
+    readonly property bool copyOnly: config.plasmaPaste === "copy"
+    readonly property string outcome: !config.paste ? "finish without pasting" : copyOnly ? "copy to the clipboard" : "paste into the active app"
     property string notice: ""
     readonly property var currentPage: body.item
     property string hint: ""
     property int seq: 1
     property var pending: ({})
+    property var afterSave: null
+    function whenSaved(action) {
+        if (Object.values(pending).some(cb => cb.write)) afterSave = action
+        else { afterSave = null; action() }
+    }
     property var confirmAction: null
     property string exportText: ""
     signal refreshHistory()
@@ -66,7 +95,7 @@ ApplicationWindow {
         if (active && input.backend === "macOS")
             call("paste.status",{},state => input = state)
     }
-    Binding { target: Theme; property: "baseAccent"; value: app.config.accentColor || "#58a6ff" }
+    Binding { target: Theme; property: "baseAccent"; value: app.config.accentColor || "#48bc78" }
     Binding { target: Theme; property: "dark"; value: app.config.theme === "dark" || (app.config.theme !== "light" && app.bridge.systemDark) }
     function flash(message) {
         hint = message
@@ -82,30 +111,51 @@ ApplicationWindow {
     }
     function call(action, params={}, done=null, failed=null, quiet=false) {
         const id = seq++
-        if (bridge.request(id, action, params)) pending[id] = {done, failed, quiet}
-        else {
-            notice = "Could not send this request. Check the input size and connection."
-            if (failed) failed(notice)
-        }
+        pending[id] = {done, failed, quiet, write:action==="settings.save"}
+        // A local send failure must cancel deferred navigation just like a
+        // server rejection, even if flush() triggered the write in this turn.
+        if (!bridge.request(id, action, params))
+            Qt.callLater(()=>app.reply({id,ok:false,error:"Could not send this request. Check the input size and connection."}))
+    }
+    function reply(packet) {
+        const cb = pending[packet.id]
+        delete pending[packet.id]
+        if (!cb) return
+        if (!packet.ok) {
+            if (cb.write) afterSave=null
+            if (!cb.quiet) notice = packet.error
+            if (cb.failed) cb.failed(packet.error)
+        } else if (cb.done) cb.done(packet.data)
+        if (cb.write && afterSave) whenSaved(afterSave)
     }
     function setSnapshot(data) {
         status = data.state
+        liveMic = data.activeMic || ""
+        fileJobs = data.fileJobs || []
         devices = data.devices
+        microphoneOrder=data.microphoneOrder || devices.map(d=>d.id)
         Theme.writing = data.writing || []
         Theme.custom = data.settings.customProviders || []
         Theme.sources=data.settings
         catalog = data.models.concat(Theme.custom.filter(c=>c.speech).map(c=>({provider:c.id,id:c.speech,label:c.speech,prompt:false,live:false})))
         keys = data.shortcuts
         input = data.input
+        imageCapable=!!data.imageCapable
+        appearanceDefaults=data.appearanceDefaults || {}
+        defaultPasteMode=data.defaultPasteMode || "standard"
         config = data.settings
+        bridge.setScrollSpeed(config.scrollSpeed || 100)
         notice = data.notice
     }
-    function save(params, done=null) {
+    function save(params, done=null, failed=null) {
         call("settings.save", params, data => {
             setSnapshot(data)
             profileSaved()
             if (done) done()
-        })
+        },failed)
+    }
+    function resolve(action) {
+        if (blocked) call("queue.resolve",{id:blocked.id,action})
     }
     function copy(text) { bridge.copy(text); flash("Copied to clipboard") }
     function exportAs(name, text) {
@@ -113,34 +163,39 @@ ApplicationWindow {
         exportDialog.currentFile = name
         exportDialog.open()
     }
-    property string openingId: ""
-    function switchTo(page, recordId="") {
-        if (page?.startsWith("history:")) {
-            recordId = page.substring(8)
-            page = "history"
+    function switchTo(page) {
+        if (!page) return
+        if (!config.onboarded) page="setup"
+        if (page==="transcribe") page=allowFiles ? "file" : "youtube"
+        let item=null
+        if (page.startsWith("history:")) item={source:"history",id:page.substring(8)}
+        else if ((page.startsWith("file:") && allowFiles) || (page.startsWith("youtube:") && allowYouTube))
+            item={source:page.split(":")[0], id:page.substring(page.indexOf(":")+1)}
+        else if (page.startsWith("library:") && config.featureShared) item={source:"shared",id:page.substring(8)}
+        else if ((page==="file" && allowFiles) || (page==="youtube" && allowYouTube)) item={source:page,id:""}
+        const destination=["setup","settings"].includes(page) ? page : "library"
+        if (destination===view) {
+            if (item?.id) currentPage.activate(item)
+            else if (item) currentPage.create(item.source)
+            return
         }
-        if (!page || (page === view && !recordId)) return
-        const leaving = currentPage
         function go() {
-            if (app.view === "history" || app.view === "transcribe" || app.view === "library") app.previous = app.view
-            if (page === "history" && app.view === page) {
-                app.currentPage.openRecording(recordId)
-            } else if (page.startsWith("library:")) {
-                app.view = "library"
-                app.currentPage?.load(page.substring(8))
-            } else {
-                // Loader creates the destination synchronously. Let its first
-                // list request select the requested item, even on a later page.
-                app.openingId = recordId
-                app.view = page
-                app.openingId = ""
-            }
+            if (app.view==="library") app.currentPage.remember()
+            if (app.view==="settings") app.currentPage.flush()
+            app.whenSaved(()=>{
+                app.opening=item
+                app.view=destination
+                app.opening=null
+            })
         }
-        if (leaving && leaving.dirty) ask("Discard edits", "Leave without saving your changes?", go, true)
+        if (currentPage?.dirty) ask("Discard edits","Leave without saving your changes?",go,true)
         else go()
     }
     function present(page) {
-        switchTo(config.onboarded ? page : "setup")
+        if (config.onboarded && config.featureRules && page==="appRules") {
+            if (view==="settings") currentPage.setSection(6)
+            else configurePage(6)
+        } else switchTo(config.onboarded ? page : "setup")
         if (visibility === Window.Minimized) showNormal()
         show()
         raise()
@@ -148,15 +203,18 @@ ApplicationWindow {
     }
     property bool closingNow: false
     function finish(quitApp) {
+        if (view==="settings") currentPage.flush()
         function end() {
-            if (quitApp) app.call("quit")
-            else { app.closingNow = true; app.close() }
+            app.whenSaved(()=>{
+                if (quitApp) app.call("quit")
+                else { app.closingNow = true; Qt.callLater(() => app.close()) }
+            })
         }
         if (currentPage && currentPage.dirty) ask("Discard edits", "Close without saving your changes?", end, true)
         else end()
     }
     onClosing: event => {
-        if (!closingNow && currentPage && currentPage.dirty) {
+        if (!closingNow && (view==="settings" || currentPage?.dirty || Object.values(pending).some(cb=>cb.write))) {
             event.accepted = false
             finish(false)
         }
@@ -164,32 +222,24 @@ ApplicationWindow {
     Connections {
         target: app.bridge
         function onMessage(packet) {
-            if (packet.id > 0) {
-                const cb = app.pending[packet.id]
-                delete app.pending[packet.id]
-                if (!cb) return
-                if (!packet.ok) {
-                    if (!cb.quiet) app.notice = packet.error
-                    if (cb.failed) cb.failed(packet.error)
-                } else if (cb.done) cb.done(packet.data)
-                return
-            }
+            if (packet.id > 0) { app.reply(packet); return }
             const data = packet.data
             switch(packet.event) {
             case "status":
                 app.status = data
-                if (!data.recording) app.levels = {}
+                if (!data.recording) { app.levels = {}; app.liveMic = "" }
                 break
             case "history": app.refreshHistory(); break
             case "settings": app.setSnapshot(data); break
             case "shortcuts": app.keys = data; break
             case "shortcuts.taken": app.flash("Already assigned to “" + data + "”. Clear it there first."); break
-            case "devices": app.devices = data; break
+            case "devices": app.devices = data.devices; app.microphoneOrder=data.order; break
+            case "microphone": app.liveMic=data; break
             case "input": app.input = data; break
             case "levels": app.levels = data; break
             case "notice": app.notice = data; break
             case "show": app.present(data); break
-            case "workbench": if (data.notice) app.notice = data.notice; app.jobUpdate(data); break
+            case "workbench": app.fileJobs=data.jobs || []; if (data.notice) app.notice = data.notice; app.jobUpdate(data); break
             case "quit": app.finish(true); break
             case "exit": Qt.quit(); break
             }
@@ -197,42 +247,110 @@ ApplicationWindow {
     }
     Component.onCompleted: call("init", {}, data => {
         setSnapshot(data)
+        if (config.onboarded && (Theme.managed(config.provider) || Theme.managed(config.cleanupProvider)))
+            call("mods.status",{},result=>Theme.discover(result),null,true)
         present(config.onboarded ? (data.page || "history") : "setup")
     }, () => Qt.exit(1))
     Shortcut { sequences: [StandardKey.Close]; onActivated: app.close() }
-    Shortcut { sequences: [StandardKey.Preferences]; enabled: app.config.onboarded === true; onActivated: app.switchTo("settings") }
+    Shortcut { sequences: [StandardKey.Quit]; onActivated: app.finish(true) }
+    Shortcut { sequences: [StandardKey.Preferences]; enabled: app.config.onboarded === true; onActivated: app.configurePage(0) }
+    Shortcut { sequence:"Escape"; enabled:app.view==="settings" && !confirm.visible && !app.currentPage?.popupOpen; onActivated:app.switchTo("library") }
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: 68
+            implicitHeight: 60
             color: Theme.paper
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 25; anchors.rightMargin: 22; spacing: 9
-                Rectangle {
-                    implicitWidth: 31; implicitHeight: 31; radius: 10; color: Theme.solid
-                    Glyph { name: "wave"; anchors.centerIn: parent; width: 20; color: "white"; thickness: 2.4 }
+                anchors.leftMargin: 18; anchors.rightMargin: 16; spacing: 8
+                Tap {
+                    visible:app.view==="settings"
+                    glyph:"back"; tip:"Back to transcripts"; kind:"quiet"
+                    onClicked:app.switchTo("library")
                 }
-                Type { text: "Kol"; size: 22; strong: true; font.letterSpacing: -0.7 }
-                Item { Layout.preferredWidth: 16 }
-                Repeater {
-                    model: app.config.onboarded ? ["history","transcribe","library"] : []
-                    Tap {
-                        required property string modelData
-                        text: modelData === "history" ? "Dictations" : modelData === "library" ? "Library" : "Files & YouTube"
-                        glyph: modelData === "history" ? "clock" : modelData === "library" ? "library" : "file"
-                        kind: app.view === modelData ? "active" : "quiet"
-                        onClicked: app.switchTo(modelData)
+                Image {
+                    source:"qrc:/kol.svg"
+                    sourceSize.width:64; sourceSize.height:64
+                    Layout.preferredWidth:32; Layout.preferredHeight:32
+                    visible:app.view!=="settings"
+                }
+                Type { text:"Kol"; size:21; strong:true; font.letterSpacing:-.7 }
+                Item { Layout.preferredWidth:10 }
+                Tap {
+                    id:newButton
+                    visible:app.showNew
+                    glyph:"plus"
+                    text:app.allowFiles && app.allowYouTube ? "New  ▾" : app.allowFiles ? "File" : "YouTube"
+                    compact:app.width<860
+                    onClicked: {
+                        if (app.allowFiles && app.allowYouTube) createMenu.open()
+                        else app.switchTo(app.allowFiles ? "file" : "youtube")
+                    }
+                    Popup {
+                        id:createMenu
+                        y:newButton.height+6
+                        padding:6; focus:true
+                        background:Rectangle { color:Theme.paper; border.color:Theme.line; radius:12 }
+                        contentItem:ColumnLayout {
+                            spacing:2
+                            Tap {
+                                text:"Transcribe a file"; glyph:"file"; alignLeft:true; kind:"quiet"; Layout.fillWidth:true
+                                onClicked:{createMenu.close();app.switchTo("file")}
+                            }
+                            Tap {
+                                text:"YouTube link"; glyph:"video"; alignLeft:true; kind:"quiet"; Layout.fillWidth:true
+                                onClicked:{createMenu.close();app.switchTo("youtube")}
+                            }
+                        }
+                    }
+                }
+                Tap {
+                    id:jobsButton
+                    visible:app.fileJobs.length>0 && !app.status.busy
+                    compact:true; text:app.fileJobs.length+" active"
+                    tip:"Show active transcriptions"
+                    onClicked:jobsMenu.open()
+                    Popup {
+                        id:jobsMenu
+                        y:jobsButton.height+6; width:340
+                        padding:8; focus:true
+                        background:Rectangle { color:Theme.paper; border.color:Theme.line; radius:12 }
+                        onVisibleChanged:if (visible && !app.fileJobs.length) close()
+                        contentItem:ColumnLayout {
+                            ListView {
+                                Layout.fillWidth:true
+                                Layout.preferredHeight:Math.min(count,6)*54
+                                clip:true
+                                model:app.fileJobs
+                                onCountChanged:if (!count) jobsMenu.close()
+                                ScrollIndicator.vertical:ScrollIndicator{}
+                                delegate:ItemDelegate {
+                                    id:jobButton
+                                    required property var modelData
+                                    width:ListView.view.width; height:54
+                                    hoverEnabled:true
+                                    contentItem:ColumnLayout {
+                                        Type { Layout.fillWidth:true; strong:true; text:jobButton.modelData.name || "Untitled" }
+                                        Type { Layout.fillWidth:true; size:12; color:Theme.muted
+                                            text:jobButton.modelData.pausing ? "Pausing…" : jobButton.modelData.message || "Queued" }
+                                    }
+                                    background:Rectangle { radius:8; color:jobButton.hovered ? Theme.hover : "transparent" }
+                                    onClicked:{ jobsMenu.close(); app.switchTo(modelData.kind+":"+modelData.id) }
+                                }
+                            }
+                            Tap { text:"Pause all"; Layout.fillWidth:true; compact:true
+                                onClicked:{ jobsMenu.close(); app.call("workbench.pauseAll") } }
+                        }
                     }
                 }
                 Item { Layout.fillWidth: true }
                 Choice {
                     id: micPicker
                     visible: app.config.onboarded === true
-                    Layout.preferredWidth: Math.max(42, Math.min(200, app.width - (app.status.busy ? 920 : 800)))
-                    Layout.minimumWidth: 42
+                    Layout.preferredWidth: Math.max(96, Math.min(248, app.width - (app.status.busy ? 670 : 470)))
+                    Layout.minimumWidth: 62
                     Accessible.name: "Microphone · " + app.micLabel
                     model: app.micOptions
                     currentIndex: !app.config.device ? 0 : app.micIndex < 0 ? -1 : app.micIndex + 1
@@ -249,17 +367,18 @@ ApplicationWindow {
                 Type {
                     visible: !!app.status.busy
                     color: Theme.accent
-                    text: app.status.recording ? Theme.duration(app.levels.ms / 1000) : app.status.state || ""
+                    text: app.status.recording ? Theme.duration((app.levels.ms || 0) / 1000) : app.status.jobs?.length>1 ? app.status.jobs.length+" queued" : app.blocked ? "Paused" : app.status.state || ""
                     strong: true
                 }
                 Tap {
-                    visible: !!app.status.busy
-                    text: "Cancel"; kind: "quiet"
+                    visible: !!app.status.busy && (!app.blocked || !!app.status.recording)
+                    text: "Cancel"; kind: "quiet"; compact:app.width<860
                     onClicked: app.call("record", {command:"cancel"})
                 }
                 Tap {
-                    visible: app.config.onboarded === true && (!app.status.busy || !!app.status.recording)
-                    text: app.status.recording ? "Stop" : "Dictate"
+                    visible: app.config.onboarded === true && (!!app.status.recording || (!!app.config.showDictate && !!app.status.canStart))
+                    compact:app.width<860
+                    text: app.status.recording ? (app.status.route?.enter ? "Stop & send" : app.copyOnly ? "Stop & copy" : "Stop") : "Dictate"
                     glyph: app.status.recording ? "stop" : "mic"
                     kind: "primary"
                     onClicked: app.call("record", {command:"toggle"})
@@ -268,7 +387,7 @@ ApplicationWindow {
                     visible: app.config.onboarded === true
                     glyph: "settings"; tip: "Settings"
                     kind: app.view === "settings" ? "active" : "quiet"
-                    onClicked: app.switchTo(app.view === "settings" ? app.previous : "settings")
+                    onClicked: app.view === "settings" ? app.switchTo("library") : app.configurePage(0)
                 }
                 Type { text: "First steps"; color: Theme.muted; visible: !app.config.onboarded }
             }
@@ -287,17 +406,43 @@ ApplicationWindow {
                 Tap { glyph: "close"; compact: true; tip: "Dismiss"; kind: "quiet"; onClicked: { app.notice = ""; app.call("notice.clear") } }
             }
         }
+        Rectangle {
+            visible: !!app.blocked
+            Layout.fillWidth:true; implicitHeight:recovery.implicitHeight+14
+            color:Theme.paper
+            RowLayout {
+                id:recovery
+                anchors.centerIn:parent; width:parent.width-36
+                Info { Layout.fillWidth:true; color:Theme.warn; text:app.blocked?.message || "" }
+                Tap { text:app.blocked?.hasImage && app.blocked?.issue==="Screenshot" ? "Use screenshot" : "Retry"; compact:true; kind:"active"; onClicked:app.resolve("retry") }
+                Tap { text:"Continue without screenshot"; compact:true; visible:app.blocked?.issue==="Screenshot"; onClicked:app.resolve("omit") }
+                Tap { text:"Use original"; compact:true; visible:app.blocked?.issue==="Cleanup"; onClicked:app.resolve("raw") }
+                Tap { text:"Skip"; compact:true; onClicked:app.resolve("skip") }
+            }
+        }
+        Rectangle {
+            visible: app.config.onboarded===true && !!app.config.paste && !app.copyOnly && !app.accessDismissed &&
+                     !app.input.ready && !app.input.pending && ["Wayland","macOS"].includes(app.input.backend) &&
+                     (!app.blocked || !app.notice)
+            Layout.fillWidth:true; implicitHeight:access.implicitHeight+14
+            color:Theme.shade
+            RowLayout {
+                id:access
+                anchors.centerIn:parent; width:parent.width-36
+                Info { Layout.fillWidth:true; color:Theme.ink; text:"Allow keyboard and clipboard access to paste dictations at the cursor." }
+                Tap { text:"Allow access"; compact:true; onClicked:app.call("paste.grant") }
+                Tap { tip:"Dismiss"; glyph:"close"; kind:"quiet"; compact:true; onClicked:app.accessDismissed=true }
+            }
+        }
         Loader {
             id: body
             Layout.fillHeight: true
             Layout.fillWidth: true
-            sourceComponent: app.view === "history" ? history : app.view === "transcribe" ? workbench : app.view === "library" ? speechLibrary : app.view ? settings : null
+            sourceComponent: app.view === "library" ? speechLibrary : app.view ? settings : null
         }
     }
     Component { id: speechLibrary; SpeechLibrary { host: app } }
-    Component { id: history; History { host: app } }
     Component { id: settings; Preferences { host: app; setup: app.view === "setup" } }
-    Component { id: workbench; Transcribe { host: app } }
     Popup {
         id: confirm
         anchors.centerIn: parent

@@ -76,14 +76,15 @@ class LinuxInput final : public DesktopInput {
         else if (wayland_ && !plasma_ && qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains("KDE"))
             plasma_ = std::make_unique<PlasmaFocus>();
     }
-    void enable(bool active) override {
-        if (enabled_ == active)
+    void enable(bool active, bool restore) override {
+        if (enabled_ == active && (!active || restore_ == restore))
             return;
+        restore_ = restore;
         enabled_ = active;
         if (active) {
             focus_ = std::make_unique<Focus>();
             focus_->listen();
-            if (wayland_)
+            if (wayland_ && restore)
                 wayland_->restorePermission();
         } else {
             cancel();
@@ -97,6 +98,7 @@ class LinuxInput final : public DesktopInput {
             return;
         // Explicit approval during setup must not race a wallet lookup for
         // an old restore token. Start focus tracking at the same time.
+        restore_ = true;
         if (!enabled_) {
             enabled_ = true;
             focus_ = std::make_unique<Focus>();
@@ -119,7 +121,20 @@ class LinuxInput final : public DesktopInput {
         }
         return {{"backend", "X11"}, {"ready", display_ != nullptr}};
     }
+    QByteArray windowId() const override { return window(); }
+    std::function<bool()> focusCheck() const override {
+        const auto id = window();
+        const auto epoch = focusEpoch_;
+        const auto generation = plasma_ ? plasma_->generation : 0;
+        const auto serial = focus_ ? focus_->serial() : 0;
+        return [this, id, epoch, generation, serial] {
+            return window() == id && focusEpoch_ == epoch &&
+                   (!plasma_ || plasma_->generation == generation) && focus_ &&
+                   (terminalWindow() || focus_->serial() == serial);
+        };
+    }
     void mark() override {
+        protectFocus_ = true;
         if (focus_)
             focus_->mark();
         target_ = window();
@@ -130,8 +145,6 @@ class LinuxInput final : public DesktopInput {
         if (plasma_) {
             if (plasmaMark_ != plasma_->generation || target_.isEmpty() || target_ != window())
                 return false;
-            // A shell/terminal has no stable accessible text widget. Use the
-            // same KWin window and uninterrupted activation for terminal paste.
             if (terminalWindow())
                 return enabled_ && !QGuiApplication::focusWindow();
             // Web editors can blur and refocus the same accessible object on paste.
@@ -145,10 +158,11 @@ class LinuxInput final : public DesktopInput {
             return target_ == window();
         return focus_->valid();
     }
-    bool simplePaste(const QString& text, bool copyOnly) override {
+    bool simplePaste(const QString& text, bool copyOnly, bool protectFocus) override {
         if (!wayland_ || !qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains("KDE"))
             return false;
         delivery_ = "unavailable";
+        protectFocus_ = protectFocus;
         if (!enabled_ || !focus_ || focus_->password()) {
             emit pasted(false, blocked);
             return true;
@@ -157,8 +171,7 @@ class LinuxInput final : public DesktopInput {
         // Keep the text out of process arguments. Only explicit Stop and send can request Enter.
         const auto epoch = ++epoch_;
         pending_ = true;
-        const bool terminal = terminalWindow() || focus_->terminal();
-        const bool attempt = !copyOnly && sameTarget() && !target_.isEmpty();
+        const bool attempt = !copyOnly && (!protectFocus || (sameTarget() && !target_.isEmpty()));
         delivery_ = copyOnly ? "copy requested" : attempt ? "writing clipboard" :
                     target_ != window() ? "window changed" :
                     plasma_ && plasma_->generation != plasmaMark_ ? "activation changed" : "focus changed";
@@ -170,17 +183,19 @@ class LinuxInput final : public DesktopInput {
         set << text;
         auto* put = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(set, 1000), this);
         connect(put, &QDBusPendingCallWatcher::finished, this,
-                [this, epoch, text, attempt, terminal, request](QDBusPendingCallWatcher* w) {
+                [this, epoch, text, attempt, protectFocus, request](QDBusPendingCallWatcher* w) {
             w->deleteLater();
             if (epoch != epoch_ || !pending_) return;
             if (w->isError()) return done(false, "Could not copy the dictation. Check Klipper.");
-            if (!attempt) return done(false, "Dictation copied to the clipboard.");
-            QTimer::singleShot(70, this, [this, epoch, text, terminal, request] {
+            if (!attempt)
+                return done(false, delivery_ == "copy requested" ? QString{}
+                                                                 : "Dictation copied to the clipboard.");
+            QTimer::singleShot(70, this, [this, epoch, text, protectFocus, request] {
                 if (epoch != epoch_ || !pending_) return;
                 auto* get = new QDBusPendingCallWatcher(
                     QDBusConnection::sessionBus().asyncCall(request("getClipboardContents"), 1000), this);
                 connect(get, &QDBusPendingCallWatcher::finished, this,
-                        [this, epoch, text, terminal](QDBusPendingCallWatcher* w) {
+                        [this, epoch, text, protectFocus](QDBusPendingCallWatcher* w) {
                     w->deleteLater();
                     if (epoch != epoch_ || !pending_) return;
                     const QDBusPendingReply<QString> reply = *w;
@@ -188,9 +203,10 @@ class LinuxInput final : public DesktopInput {
                     if (reply.isError() || reply.value() != text)
                         return done(false, "Clipboard changed. Paste skipped.");
                     delivery_ = "target unavailable";
-                    if (focus_->password() || !sameTarget() || !QFileInfo::exists("/usr/bin/ydotool"))
+                    if (focus_->password() || (protectFocus && !sameTarget()) || !QFileInfo::exists("/usr/bin/ydotool"))
                         return done(false, "Dictation copied. Paste manually.");
                     QStringList keys{"key", "29:1"};
+                    const bool terminal = terminalWindow() || (application().isEmpty() && focus_->terminal());
                     if (terminal) keys << "42:1";
                     keys << "47:1" << "47:0";
                     if (terminal) keys << "42:0";
@@ -203,8 +219,7 @@ class LinuxInput final : public DesktopInput {
                             delivery_ = ok ? "shortcut sent" : "keyboard helper failed";
                             if (!ok)
                                 return done(false, "Dictation copied. Paste manually.");
-                            // Give the terminal time to process bracketed paste. Insertion
-                            // checks the target and site again before calling enter().
+                            // Give the terminal time to process bracketed paste.
                             QTimer::singleShot(220, this, [this, epoch] { finishShortcut(epoch, true); });
                         }
                     };
@@ -274,10 +289,11 @@ class LinuxInput final : public DesktopInput {
         }
     }
     bool enter() override {
-        if (!sameTarget())
+        if ((!plasma_ || protectFocus_) && !sameTarget())
             return false;
         if (plasma_) {
-            if (!focus_ || focus_->password() || delivery_ != "shortcut sent")
+            if (!focus_ || focus_->password() ||
+                (delivery_ != "shortcut sent" && delivery_ != "enter failed"))
                 return false;
             QProcess key;
             key.start("/usr/bin/ydotool", {"key", "28:1", "28:0"});
@@ -299,6 +315,8 @@ class LinuxInput final : public DesktopInput {
     void finishShortcut(quint64 epoch, bool allowSettle) {
         if (epoch != epoch_ || !pending_)
             return;
+        if (!protectFocus_)
+            return done(delivery_ == "shortcut sent", {});
         if (!plasma_ || target_ != window() || plasmaMark_ != plasma_->generation)
             delivery_ = "window changed after paste";
         else if (!sameTarget()) {
@@ -315,7 +333,7 @@ class LinuxInput final : public DesktopInput {
         QTimer::singleShot(260, this, [this, epoch] {
             if (epoch != epoch_ || !pending_)
                 return;
-            const auto verified = verify_ && sameTarget() && focus_->confirmed(text_);
+            const auto verified = !verify_ || (sameTarget() && focus_->confirmed(text_));
             done(verified, {});
         });
     }
@@ -344,8 +362,8 @@ class LinuxInput final : public DesktopInput {
         if (windows_ && windows_->activeWindow())
             id = windows_->activeWindow()->appId();
 #endif
-        if (display_ && !target_.isEmpty()) {
-            Window current = target_.toULongLong();
+        if (display_ && !window().isEmpty()) {
+            Window current = window().toULongLong();
             for (int depth = 0; current && depth < 24; ++depth) {
                 XClassHint hint{};
                 if (XGetClassHint(display_, current, &hint)) {
@@ -424,7 +442,8 @@ class LinuxInput final : public DesktopInput {
         clipboard->setMimeData(offer_);
         return clipboard->ownsClipboard() && clipboard->mimeData() == offer_;
     }
-    bool enabled_ = false, verify_ = false, pending_ = false, terminal_ = false;
+    bool enabled_ = false, restore_ = false, verify_ = false, pending_ = false, terminal_ = false;
+    bool protectFocus_ = true;
     std::unique_ptr<Focus> focus_;
     std::unique_ptr<PlasmaFocus> plasma_;
     quint64 plasmaMark_ = 0;

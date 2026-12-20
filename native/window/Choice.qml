@@ -10,7 +10,8 @@ ComboBox {
     rightPadding: 34
     font.pixelSize: 14
     opacity: enabled ? 1 : 0.48
-    contentItem: Type { text: root.displayText }
+    property string savedLabel: ""
+    contentItem: Type { text: root.currentIndex < 0 && root.savedLabel ? root.savedLabel : root.displayText }
     delegate: ItemDelegate {
         id: option
         required property int index

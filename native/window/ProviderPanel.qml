@@ -6,18 +6,27 @@ ColumnLayout {
     required property var host
     readonly property var cfg: host.config
     property var access: ({})
+    readonly property bool dirty:!!(name.text || base.text || speech.text || rewrite.text)
+    property var fileAccess:null
+    property bool checkedFiles:false
+    Component.onDestruction: if (checkedFiles && host) host.call("workbench.detach")
     property bool testing: false
     property var imports: []
     spacing: 16
     function add(row) {
         host.call("provider.add",row,data=>{
             host.setSnapshot(data)
-            if(row.source==="local") name.text=base.text=speech.text=rewrite.text=""
+            if(row.source==="local") { name.text=base.text=speech.text=rewrite.text=""; images.checked=false }
             host.flash("Saved. Select this provider in Dictation or Cleanup.")
         })
     }
     Panel {
         title:"AI providers"
+        Tap {
+            text:"Check file permissions"
+            visible:!!root.cfg.featureFiles || !!root.cfg.featureYouTube
+            onClicked:{root.checkedFiles=true;root.host.call("workbench.providers",{},data=>root.fileAccess=data.providers || {})}
+        }
         Info { Layout.fillWidth:true; text:"Desktop Mods keeps its own keys. Grant Kol for dictation and cleanup, and transcribe for files. Browser Mods shares site rules, not keys." }
         Tap {
             text:"Check Desktop Mods"
@@ -61,6 +70,13 @@ ColumnLayout {
             readonly property string key:modelData.id
             readonly property string sourceKey:key+"Source"
             title:Theme.provider(key)
+            Info {
+                Layout.fillWidth:true
+                visible:setup.external && !row.modelData.base
+                text:"Desktop Mods · Dictation: "+(Theme.options(row.key,"transcribe").length?"available":"unavailable")
+                    +" · Cleanup: "+(Theme.options(row.key,"text").length?"available":"unavailable")
+                    +" · Files: "+(!root.fileAccess?"not checked":root.fileAccess[row.key]?.configured && root.fileAccess[row.key]?.granted && root.fileAccess[row.key]?.models?.transcribe?.length?"available":"unavailable")
+            }
             Setting {
                 visible:!row.modelData.base
                 label:"Access"
@@ -107,9 +123,21 @@ ColumnLayout {
                 }
                 onModelIdChanged: result = ""
                 Tap {
-                    text: sample.running ? "Testing…" : "Test provider"
+                    text: sample.running ? "Testing…" : "Test sample"
                     enabled: !root.testing && !!sample.modelId
                     onClicked: sample.test()
+                }
+            }
+            Setting {
+                visible:!!root.cfg.featureCleanup && row.modelData.source==="local" && !!row.modelData.text
+                label:"Accepts image input"
+                help:"For "+(row.modelData.text || "this model")+". Screenshot sharing is controlled separately in Cleanup."
+                Toggle {
+                    checked:!!row.modelData.imageInput
+                    onClicked: {
+                        const updated=Object.assign({},row.modelData,{imageInput:checked})
+                        root.host.save({customProviders:root.cfg.customProviders.map(c=>c.id===row.key?updated:c)})
+                    }
                 }
             }
             Tap {
@@ -124,11 +152,21 @@ ColumnLayout {
         Field { id:name; Layout.fillWidth:true; placeholderText:"Display name" }
         Field { id:base; Layout.fillWidth:true; placeholderText:"https://example.org/v1" }
         Field { id:speech; Layout.fillWidth:true; placeholderText:"Dictation model ID · audio/transcriptions" }
-        Field { id:rewrite; Layout.fillWidth:true; placeholderText:"Cleanup model ID · chat/completions" }
+        Field { id:rewrite; visible:!!root.cfg.featureCleanup; Layout.fillWidth:true; placeholderText:"Cleanup model ID · chat/completions" }
+        Setting {
+            visible:!!rewrite.text.trim() && !!root.cfg.featureCleanup
+            label:"Accepts image input"
+            help:"Only enable this if the cleanup model supports images. Screenshot sharing is controlled separately in Cleanup."
+            Toggle { id:images; checked:false }
+        }
         Tap {
             text:"Add provider"
             enabled:!!name.text.trim() && !!base.text.trim() && !!(speech.text.trim() || rewrite.text.trim())
-            onClicked:root.add({source:"local",name:name.text.trim(),base:base.text.trim().replace(/\/+$/,""),speech:speech.text.trim(),text:rewrite.text.trim()})
+            onClicked:{
+                const item={source:"local",name:name.text.trim(),base:base.text.trim().replace(/\/+$/,""),speech:speech.text.trim(),text:rewrite.text.trim()}
+                if (item.text && images.checked && root.cfg.featureCleanup) item.imageInput=true
+                root.add(item)
+            }
         }
     }
 }

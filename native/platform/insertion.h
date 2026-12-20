@@ -11,14 +11,18 @@ class DesktopInput : public QObject {
   public:
     virtual void mark() = 0;
     virtual QString application() const { return {}; }
+    virtual QByteArray windowId() const { return {}; }
+    virtual std::function<bool()> focusCheck() const {
+        return [this] { return sameTarget(); };
+    }
     virtual bool sameTarget() const = 0;
     virtual void paste(const QString& text, bool verify) = 0;
     virtual bool enter() = 0;
     virtual void cancel() = 0;
-    virtual bool simplePaste(const QString&, bool) { return false; }
+    virtual bool simplePaste(const QString&, bool, bool) { return false; }
     virtual void simpleMode(bool) {}
     virtual void grant() {}
-    virtual void enable(bool) {}
+    virtual void enable(bool, bool) {}
     virtual void revoke() {}
     virtual QJsonObject status() const = 0;
   signals:
@@ -32,25 +36,33 @@ class Insertion final : public QObject {
     explicit Insertion(std::unique_ptr<DesktopInput> input = platformInput());
     void mark();
     QString application() const { return input_->application(); }
+    QByteArray windowId() const { return input_->windowId(); }
+    std::function<bool()> focusCheck() const { return input_->focusCheck(); }
+    bool busy() const { return token_ != 0; }
+    bool retryEnter();
     std::function<bool()> contextValid;
-    void mode(const QString& value) {
+    void mode(const QString& value, bool protectFocus = false) {
+        protectFocus_ = protectFocus;
         pasteMode = value;
         input_->simpleMode(value == "simple");
     }
     QString pasteMode;
-    void paste(quint64 token, const QString& text, bool send);
+    void paste(quint64 token, const QString& text, bool send, bool automaticEnter = false);
     void cancel();
     void grant() { input_->grant(); }
-    void enable(bool active) { input_->enable(active); }
-    void revoke() { input_->revoke(); }
+    void enable(bool active, bool revoked = false);
+    void revoke();
     QJsonObject status() const { return input_->status(); }
   signals:
-    void finished(quint64 token, const QString& warning);
+    void finished(quint64 token, const QString& warning, bool enterOnly = false);
     void changed();
 
   private:
     std::unique_ptr<DesktopInput> input_;
     quint64 token_ = 0;
     bool send_ = false;
+    bool protectFocus_ = false;
+    bool checkTarget_ = true;
+    bool revoked_ = false;
 };
 } // namespace kol

@@ -8,11 +8,12 @@ clipboard tests in a disposable graphical session, never on a live desktop.
 
 Use Node 24 with npm, CMake ≥3.22, Ninja, C++20 and Qt ≥6.5 (Core, Gui,
 Widgets, Network, Sql/SQLite, Multimedia, Concurrent, Quick, QML, Quick
-Controls, Test; also Svg for Windows and macOS packaging). The terminal build
+Controls, Test; include Svg and the SVG image plugin for Kol's app icon). The terminal build
 uses its pinned Bun and TypeScript dependencies. There is no Cargo, webview
 or Node runtime dependency for the tray.
 
-Linux: install Qt DBus, the runtime QML modules, X11/XTest, AT-SPI and GLib.
+Linux: install Qt DBus, the runtime QML modules, X11/XTest, XComposite for
+active-window screenshots, AT-SPI and GLib.
 For Plasma Wayland include KWayland, LayerShellQt, KF6StatusNotifierItem
 (6.14+) and KF6WindowSystem when configuring. Kol uses the KDE notifier to
 pass activation from the tray to the separate window process. Other platforms
@@ -60,8 +61,27 @@ is needed for the SQLite assertion in the integration run.
 node tools/import-smoke.mjs build/kol
 KOL_TEST_WINDOW=xvfb xvfb-run -a -s "-screen 0 1280x880x24" dbus-run-session -- node tools/window-smoke.mjs build/kol-window
 KOL_INTEGRATION=1 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/kol
+KOL_TEST_QUEUE_EDITOR=build/x11_test KOL_INTEGRATION=1 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/kol
 KOL_SAMPLES=30 KOL_IDLE_SECONDS=300 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/kol
 ```
+
+The editor test needs pactl and xdotool. It exercises out-of-order provider
+responses, retries, ordered paste, microphone removal, cropped images, app
+overrides and Escape on an isolated display. For Plasma, stage an install
+in an empty directory outside your PATH and run
+`node tools/kwin-smoke.mjs /absolute/path/to/staged/prefix`. This requires
+kwin_wayland, kdialog, software OpenGL, dbus-daemon and pulseaudio. It uses
+a private session bus, virtual compositor and synthetic test client to verify
+display and active-window images reach the local fixture. With KWayland,
+build the optional `kwin_picker_test` target and pass
+`build/kwin_picker_test` as a second argument to also verify the exact crop,
+Escape and the overlay's skip action. With `kscreen-doctor` and `qdbus6` installed,
+set `KOL_TEST_MULTI=1` to stop a recording on a second virtual monitor at
+125% scaling and verify the crop in native pixels. Only the temporary test client receives
+virtual input permission. Never substitute an existing desktop session.
+KWin matches the launcher's absolute Exec path
+to the actual caller; these KDE interface keys are not semicolon lists.
+Use DESTDIR for package staging, not the package's final install prefix.
 
 The benchmark reports the resident process's proportional set size (MiB),
 first buffer latency and CPU ticks over the idle interval. These measurements
@@ -122,9 +142,11 @@ The Windows and macOS builds and installer tests need their own hosts.
 3. With explicit permission and non-sensitive test content, verify both
    providers, auto and explicit language, mixed-direction text, raw and
    cleaned variants, grant revocation, and recovery after a lost response.
-4. Verify insertion and Stop and Send in a disposable text field. Change
-   focus while recording; never send to another target. Check clipboard
-   restoration, high-DPI displays and keyboard-only setup.
+4. Verify insertion and Stop and Send between two disposable text fields.
+   With focus protection off, switch fields and verify insertion at the current
+   cursor. With protection on, switch apps and verify both shortcuts stop
+   before inserting into the other app. Check clipboard restoration, high-DPI
+   displays and keyboard-only setup.
 5. Upgrade an isolated existing library, compare alternate file runs, export,
    edit and delete. Verify old originals, user credentials and unrelated
    shortcuts are untouched. Test reverting to the previous installation

@@ -22,6 +22,7 @@ constexpr auto help = R"(Kol — dictation and transcription
   kol desktop [--tray]             Open the native app or start in the tray
   kol dictate                      Start or stop a toggled dictation
   kol recording start|stop|send|cancel|status|test
+  kol recording retry|skip|use-original|omit-image ID
   kol history [list [SEARCH]|show ID|retry ID [--current]]
   kol import [DIR] --settings|--shortcuts|--words|--history|--audio
                                  Preview any combination. Add --apply to copy.
@@ -44,7 +45,8 @@ QJsonObject schema() {
         {"build", KOL_VERSION},
         {"desktop",
          QJsonArray{"desktop", "dictate", "recording start", "recording stop", "recording send",
-                    "recording cancel", "recording status", "recording test", "history list",
+                    "recording cancel", "recording status", "recording test", "recording retry",
+                    "recording skip", "recording use-original", "recording omit-image", "history list",
                     "history show", "history retry", "diagnostics", "providers status", "import",
                     "browser install"}},
         {"workbench",
@@ -130,7 +132,8 @@ QJsonObject dispatch(const QString& root, const QString& command, const QJsonObj
         return result;
     const auto action = params["command"].toString();
     if (command == "status")
-        return ok(QJsonObject{{"state", "Offline"}, {"busy", false}});
+        return ok(QJsonObject{{"state", "Offline"}, {"busy", false}, {"recording", false},
+                              {"canStart", false}, {"jobs", QJsonArray{}}, {"capacity", 0}});
     if (command == "diagnostics")
         return ok(Events(root).diagnostics());
     if (command == "history.page" || command == "history.get") {
@@ -254,6 +257,14 @@ int terminal(QStringList args) {
             return report(dispatch(root, "status"), json);
         if (QStringList{"start", "stop", "send", "cancel", "test"}.contains(sub))
             return report(dispatch(root, "record", {{"command", sub}}), json);
+    }
+    if (command == "recording" && args.size() == 2 && validId(args[1])) {
+        if (QStringList{"retry", "skip", "use-original", "omit-image"}.contains(sub)) {
+            const auto action = sub == "use-original" ? QStringLiteral("raw")
+                                : sub == "omit-image" ? QStringLiteral("omit")
+                                                      : sub;
+            return report(dispatch(root, "queue.resolve", {{"action", action}, {"id", args[1]}}), json);
+        }
     }
     if (command == "history") {
         if (args.isEmpty() || (sub == "list" && args.size() <= 2))

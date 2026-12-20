@@ -4,6 +4,7 @@
 #include <QDBusServiceWatcher>
 #include <QDBusVirtualObject>
 #include <QTemporaryFile>
+#include <QTimer>
 
 namespace kol {
 // Some Plasma sessions do not advertise plasma-window-management to the tray.
@@ -14,7 +15,7 @@ class PlasmaFocus final : public QDBusVirtualObject {
     const QString owner = bus.interface()->serviceOwner("org.kde.KWin").value();
     const QString name = "kol-focus-" + QString::number(QCoreApplication::applicationPid());
     QDBusServiceWatcher watcher{"org.kde.KWin", bus, QDBusServiceWatcher::WatchForOwnerChange};
-    bool loaded = false;
+    QStringList loaded;
     QDBusMessage command(const QString& method) const {
         return QDBusMessage::createMethodCall(owner, "/Scripting", "org.kde.kwin.Scripting", method);
     }
@@ -41,20 +42,38 @@ class PlasmaFocus final : public QDBusVirtualObject {
             updateKol();
         )JS").arg(bus.baseService()).toUtf8();
         if (script.write(code) != code.size() || !script.flush()) return;
-        auto load = command("loadScript");
-        load << script.fileName() << name;
-        QDBusReply<int> reply = bus.call(load, QDBus::Block, 500);
-        if (!reply.isValid() || reply.value() < 0) return;
-        loaded = true;
-        bus.asyncCall(QDBusMessage::createMethodCall(owner,
-            "/Scripting/Script" + QString::number(reply.value()), "org.kde.kwin.Script", "run"));
+        // Start after the event loop can receive KWin's initial callback.
+        QTimer::singleShot(0, this, [this] { start(); });
     }
     ~PlasmaFocus() override {
         bus.unregisterObject("/KolFocus");
-        if (loaded) {
+        for (const auto& key : loaded) {
             auto unload = command("unloadScript");
-            unload << name;
+            unload << key;
             bus.send(unload);
+        }
+    }
+  private:
+    void start() {
+        // KWin can return an occupied script number after another script
+        // was removed. Never run the pre-existing object's code. Keep our
+        // colliding registrations until teardown so the next ID advances.
+        const auto inspect = QDBusMessage::createMethodCall(owner, "/Scripting",
+            "org.freedesktop.DBus.Introspectable", "Introspect");
+        const QDBusReply<QString> before = bus.call(inspect, QDBus::Block, 500);
+        if (!before.isValid()) return;
+        for (int attempt = 0; attempt < 4; ++attempt) {
+            const auto key = attempt ? name + "-" + QString::number(attempt) : name;
+            auto load = command("loadScript");
+            load << script.fileName() << key;
+            QDBusReply<int> reply = bus.call(load, QDBus::Block, 500);
+            if (!reply.isValid() || reply.value() < 0) return;
+            loaded.append(key);
+            const auto node = "Script" + QString::number(reply.value());
+            if (before.value().contains("name=\"" + node + "\"")) continue;
+            bus.asyncCall(QDBusMessage::createMethodCall(owner,
+                "/Scripting/" + node, "org.kde.kwin.Script", "run"));
+            return;
         }
     }
     QString introspect(const QString&) const override { return {}; }

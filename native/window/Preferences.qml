@@ -8,14 +8,38 @@ Item {
     id: root
     required property var host
     property bool setup: false
-    property int section: 0
+    property int section: setup ? 0 : host.settingsPage
     property var providerAccess: ({})
-    Component.onCompleted: host.call("mods.status",{},data=>{
-        providerAccess = data
-        Theme.discover(data)
-    },()=>Theme.discover({}),true)
+    Connections {
+        target:root.host
+        function onActiveChanged(){ if(root.host.active) root.refreshAccess() }
+    }
+    Component.onCompleted: {
+        if ((!cfg.featureRules && section===6) || (!cfg.featureCleanup && section===1)) section=0
+        refreshAccess()
+    }
+    property int accessCheck: 0
+    function refreshAccess() {
+        const owner=root, check=++accessCheck
+        function receive(data) {
+            if (!owner || check!==owner.accessCheck) return
+            owner.providerAccess=data
+            Theme.discover(data)
+        }
+        host.call("mods.status",{},receive,()=>receive({}),true)
+    }
     readonly property var cfg: host.config
-    readonly property bool dirty: !setup && section === 1 && (cleanup.item as CleanupPanel)?.dirty === true
+    readonly property bool dirty: !setup && (section===1 && (cleanup.item as CleanupPanel)?.invalid===true ||
+        section===6 && (rules.item as AppRules)?.dirty===true || section===7 && (providers.item as ProviderPanel)?.dirty===true)
+    readonly property bool popupOpen: (comparison.item as IndicatorComparison)?.visible===true || catalogFile.visible
+    function flush() {
+        if (language.activeFocus) language.focus = false
+        audio.flush()
+        accent.flush()
+        if (rules.item) (rules.item as AppRules).flush()
+        if (cleanup.item) (cleanup.item as CleanupPanel).flush()
+        if (comparison.item) (comparison.item as IndicatorComparison).flush()
+    }
     // Keep visited panels alive for unsaved fields, but defer their first layout.
     component Section: Loader {
         required property int page
@@ -35,8 +59,16 @@ Item {
     }
     FileDialog { id:catalogFile; nameFilters:["JSON files (*.json)"]; onAccepted: root.refresh(root.host.bridge.path(selectedFile)) }
     function setSection(next) {
-        function go() { root.section = next; scroll.contentItem.contentY = 0 }
-        if (dirty) host.ask("Discard edits", "Leave without saving your cleanup instructions?", () => { (cleanup.item as CleanupPanel).reset(); go() }, true)
+        if (section===next) return
+        function go() {
+            root.flush()
+            root.host.whenSaved(()=>{ root.section = next; scroll.contentItem.contentY = 0 })
+        }
+        if (dirty) host.ask("Discard edits", "Leave without saving your changes?", () => {
+            if (section===1) (cleanup.item as CleanupPanel).discard()
+            if (section===6) (rules.item as AppRules).edit(-1)
+            go()
+        }, true)
         else go()
     }
     RowLayout {
@@ -46,23 +78,39 @@ Item {
             visible: !root.setup
             color: Theme.paper
             Rectangle { anchors.right: parent.right; height: parent.height; width: 1; color: Theme.line }
-            ColumnLayout {
-                anchors.fill: parent; anchors.margins: 16; spacing: 6
-                Type { text: "Settings"; size: 19; strong: true; Layout.leftMargin: 10; Layout.bottomMargin: 12 }
-                Repeater {
-                    model: ["Dictation","Cleanup","Vocabulary","Shortcuts","Appearance","Data & privacy","App rules","AI providers"]
-                    delegate: Tap {
-                        required property int index
-                        required property string modelData
-                        Layout.fillWidth: true
-                        text: modelData
-                        kind: root.section === index ? "active" : "quiet"
-                        onClicked: root.setSection(index)
+            ScrollView {
+                id: navigation
+                anchors.fill: parent
+                anchors.margins: 16
+                clip: true
+                contentWidth: availableWidth
+                contentHeight: nav.implicitHeight
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ColumnLayout {
+                    id: nav
+                    width: navigation.availableWidth
+                    height: Math.max(implicitHeight, navigation.availableHeight)
+                    spacing: root.height < 520 ? 2 : 6
+                    Type { text: "Settings"; size: 19; strong: true; Layout.leftMargin: 10; Layout.bottomMargin: 12 }
+                    Repeater {
+                        model: [
+                            [0,"Dictation","mic"],[1,"Cleanup","cleanup"],[7,"AI providers","provider"],
+                            [3,"Shortcuts","keyboard"],[6,"App rules","rules"],[4,"Appearance","appearance"],
+                            [2,"Features","features"],[5,"Data & privacy","lock"]
+                        ]
+                        delegate: Tap {
+                            required property var modelData
+                            Layout.fillWidth:true
+                            visible:(modelData[0]!==1 || !!root.cfg.featureCleanup) && (modelData[0]!==6 || !!root.cfg.featureRules)
+                            compact: root.height < 405
+                            text:modelData[1]; glyph:modelData[2]; alignLeft:true
+                            kind: root.section === modelData[0] ? "active" : "quiet"
+                            onClicked: root.setSection(modelData[0])
+                        }
                     }
+                    Item { Layout.fillHeight: true }
+                    Type { visible:root.height>=390; Layout.leftMargin: 12; size: 12; color: Theme.muted; text: "Kol " + (root.host.status.version || "") }
                 }
-                Item { Layout.fillHeight: true }
-                Tap { text: "Done"; Layout.fillWidth: true; onClicked: root.host.switchTo(root.host.previous) }
-                Type { Layout.alignment: Qt.AlignHCenter; size: 12; color: Theme.muted; text: "Kol " + (root.host.status.version || "") }
             }
         }
         ColumnLayout {
@@ -89,7 +137,7 @@ Item {
                         }
                     }
                     VoiceSetup { setup: root.setup; onManage:root.setSection(7); host: root.host; visible: root.section === 0 }
-                    AudioSetup { host: root.host; visible: root.section === 0 }
+                    AudioSetup { id:audio; host: root.host; visible: root.section === 0 }
                     Panel {
                         visible: !root.setup && root.section === 0
                         Setting {
@@ -108,7 +156,7 @@ Item {
                         }
                     }
                     Section { page: root.setup ? 0 : 3; sourceComponent: Component { ShortcutsPanel { host: root.host; setup: root.setup } } }
-                    Loader { Layout.fillWidth:true; active:root.section===7; visible:active; sourceComponent:Component { ProviderPanel { host:root.host; access:root.providerAccess } } }
+                    Loader { id:providers; Layout.fillWidth:true; active:root.section===7; visible:active; sourceComponent:Component { ProviderPanel { host:root.host; access:root.providerAccess } } }
                     Section { id: cleanup; page: 1; sourceComponent: Component { CleanupPanel { onManage:root.setSection(7); host: root.host } } }
                     Panel {
                         visible:root.section===7
@@ -123,8 +171,41 @@ Item {
                             Tap { text:"Import JSON"; onClicked:catalogFile.open() }
                         }
                     }
-                    Section { page: 2; sourceComponent: Component { Words { host: root.host } } }
-                    Section { page: 6; sourceComponent: Component { AppRules { host: root.host } } }
+                    Section { page: 0; visible:!root.setup && root.section===0; sourceComponent: Component { Words { host: root.host } } }
+                    Panel {
+                        visible:root.section===0 && !root.setup
+                        title:"Recording queue"
+                        Setting {
+                            label:"Record while processing"
+                            help:"Record while earlier messages finish. Up to five can be in flight. Paste follows recording order, and pauses if a message needs your help."
+                            Toggle { checked:!!root.cfg.allowQueue; onClicked: root.host.save({allowQueue:checked}) }
+                        }
+                    }
+                    Panel {
+                        visible:root.section===2
+                        title:"Features"
+                        Info { Layout.fillWidth:true; text:"Hide tools you don’t use. Turning a feature off keeps its settings and saved transcripts." }
+                        Repeater {
+                            model:[
+                                ["featureFiles","Files","Transcribe local audio and video."],
+                                ["featureYouTube","YouTube","Transcribe videos and playlists, or use captions."],
+                                ["featureShared","Meetings & shared","Show transcripts from other apps and profiles."],
+                                ["featureCleanup","Cleanup","Let a second model edit transcripts. Also enables screenshot options."],
+                                ["featureRules","App rules","Customize dictation for apps and websites."]
+                            ]
+                            delegate:Setting {
+                                id:feature
+                                required property var modelData
+                                readonly property bool working:root.host.fileJobs.some(j=>
+                                    modelData[0]===(j.kind==="file"?"featureFiles":"featureYouTube"))
+                                label:modelData[1]
+                                active:!working
+                                help:working ? "Pause or finish your active transcriptions first." : modelData[2]
+                                Toggle { checked:!!root.cfg[feature.modelData[0]]; onClicked:root.host.save({[feature.modelData[0]]:checked}) }
+                            }
+                        }
+                    }
+                    Section { id:rules; page: 6; sourceComponent: Component { AppRules { host: root.host } } }
                     Panel {
                         visible: root.section === 4
                         title: "Appearance"
@@ -136,7 +217,25 @@ Item {
                                 onActivated: index => root.host.save({theme:model[index].toLowerCase()})
                             }
                         }
-                        ColorSetting { host:root.host; key: "accentColor"; label: "App accent" }
+                        Setting {
+                            label:"Show Dictate button"
+                            help:"Stop and Cancel always appear while recording."
+                            Toggle { checked:!!root.cfg.showDictate; onClicked:root.host.save({showDictate:checked}) }
+                        }
+                        Setting {
+                            label:"Scrolling speed"
+                            help:"Touchpad and wheel in Kol. 100% follows your system settings."
+                            Slider {
+                                id:speed; implicitWidth:145; from:25; to:500; stepSize:5
+                                value:root.cfg.scrollSpeed || 100
+                                onMoved:root.host.bridge.setScrollSpeed(value)
+                                onPressedChanged:if (!pressed && root.cfg.scrollSpeed!==value) root.host.save({scrollSpeed:value})
+                                Keys.onReleased:if (!pressed && root.cfg.scrollSpeed!==value) root.host.save({scrollSpeed:value})
+                            }
+                            Type { text:speed.value+"%"; Layout.preferredWidth:46 }
+                            Tap { glyph:"retry"; tip:"Use system scrolling"; compact:true; kind:"quiet"; onClicked:root.host.save({scrollSpeed:100}) }
+                        }
+                        ColorSetting { id:accent; host:root.host; key: "accentColor"; label: "App accent" }
                         Setting {
                             label: "Recording overlay"
                             help: root.cfg.overlay==="off" ? "Off" : "Compare styles, colors, shape and controls."
@@ -147,9 +246,32 @@ Item {
                             help: "Keep shortcuts ready without opening a window."
                             Toggle { checked: root.cfg.startAtLogin; onClicked: root.host.save({startAtLogin:checked}) }
                         }
+                        Tap {
+                            text:"Restore theme and overlay styles"
+                            kind:"quiet"
+                            onClicked:root.host.ask("Restore appearance", "Use the dark theme, green accent and Studio Bars with Sunset for recording and Aurora for loading?", () => root.host.save(root.host.appearanceDefaults))
+                        }
                     }
                     Section { page: 5; sourceComponent: Component { DataPanel { host: root.host } } }
                     Section { page: root.setup ? 0 : 5; sourceComponent: Component { ImportPanel { host: root.host } } }
+                }
+            }
+            Rectangle {
+                visible:!root.setup && root.section===6
+                implicitHeight:58; Layout.fillWidth:true; color:Theme.paper
+                RowLayout {
+                    anchors.centerIn:parent; width:column.width
+                    Item { Layout.fillWidth:true }
+                    Info { visible:!!(rules.item as AppRules)?.existing; text:(rules.item as AppRules)?.canSave ? "Changes save automatically" : "Choose an override, or remove the rule." }
+                    Tap { text:(rules.item as AppRules)?.editing>=0 ? "New rule" : "Clear"; onClicked:(rules.item as AppRules).switchRule(-1) }
+                    Tap {
+                        id:saveRule
+                        visible:!(rules.item as AppRules)?.existing
+                        text:(rules.item as AppRules)?.editing>=0 ? "Rename rule" : "Add rule"
+                        kind:"primary"; enabled:!!(rules.item as AppRules)?.canSave
+                        onClicked:(rules.item as AppRules).save()
+                    }
+                    Shortcut { sequences:[StandardKey.Save]; enabled:saveRule.visible && saveRule.enabled; onActivated:saveRule.clicked() }
                 }
             }
             Rectangle {
@@ -159,7 +281,8 @@ Item {
                 RowLayout {
                     anchors.centerIn: parent
                     width: column.width
-                    Info { Layout.fillWidth: true; text: "You can change these anytime in Settings." }
+                    Info { Layout.fillWidth:true; text: (root.host.selectedMic ? "Mic detected" : "No microphone") + " · " + (root.host.keys.assigned?.toggle || "Shortcut pending") + " · " + (!root.cfg.paste ? "Save to history only" : root.host.copyOnly ? "Copy to clipboard" : root.host.input.ready ? "Paste available" : "Paste not ready") }
+                    Tap { text:"Skip for now"; kind:"quiet"; enabled:!root.host.status.busy; onClicked:root.host.save({onboarded:true},()=>root.host.switchTo("library")) }
                     Tap {
                         text: "Continue"; kind: "primary"
                         enabled: !root.host.status.busy

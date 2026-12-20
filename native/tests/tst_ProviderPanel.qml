@@ -27,6 +27,36 @@ TestCase {
         })
     }
     ProviderPanel { id: panel; host: fixture; width: 680 }
+    VoiceSetup { id: voice; host: fixture; width: 680 }
+    RewriteChoices { id: rewrite; provider:"groq"; useNative:true; width:680 }
+    function test_imageModelOptions() {
+        Theme.sources = {}
+        verify(rewrite.ids.includes("qwen/qwen3.8-27b"))
+        verify(rewrite.ids.includes("meta-models/muse-spark-open"))
+        Theme.sources = config
+        const available = ["openai/gpt-oss-20b"]
+        Theme.discover({providers:{groq:{configured:true,granted:true,models:{text:available}}}})
+        compare(rewrite.ids, available)
+        Theme.sources = {}
+        Theme.discover({providers:{}})
+    }
+    function test_missingGrant() {
+        Theme.sources = config
+        Theme.discover({providers:{}})
+        const find = (item, match) => match(item) ? item : item.children.map(child=>find(child,match)).find(Boolean)
+        const provider = find(voice, item=>item.label==="Provider").options[0]
+        const model = find(voice, item=>item.label==="Model").options[0]
+        compare(provider.contentItem.text, "OpenAI")
+        compare(model.contentItem.text, "gpt-transcribe")
+        verify(!provider.enabled && !model.enabled)
+        const hint = find(voice, item=>item instanceof AccessHint)
+        verify(hint.missing)
+        Theme.discover({providers:{openai:{configured:true,granted:true,models:{transcribe:["gpt-transcribe"]}}}})
+        verify(provider.enabled)
+        compare(provider.currentIndex, 0)
+        Theme.sources = {}
+        Theme.discover({providers:{}})
+    }
     function findCard(item, provider) {
         if (item instanceof KeySetup && item.provider === provider) return item
         for (const child of item.children) {

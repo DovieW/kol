@@ -1,157 +1,288 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Dialogs
 import QtQuick.Layouts
 
 Setting {
     id: picker
     required property var host
     required property string key
-    readonly property bool globalAccent: key === "accentColor"
-    readonly property string value: host.config[key] || (globalAccent ? "#58a6ff" : "")
+    readonly property bool globalAccent: key==="accentColor"
+    readonly property string value: host.config[key] || (globalAccent ? "#48bc78" : "")
     readonly property var stops: (value || Theme.baseAccent.toString()).split(",")
-    readonly property var presets: [
+    readonly property var solids: [
         ["Blue","#58a6ff"], ["Teal","#25b5ae"], ["Green","#48bc78"], ["Amber","#f5ae42"],
         ["Coral","#ff785f"], ["Rose","#ee70a2"], ["Violet","#a78bfa"], ["Silver","#c6ced8"]
     ]
-    function choose(index) {
-        menu.close()
-        dialog.index = index
-        dialog.selectedColor = stops[Math.max(0,index)]
-        dialog.open()
+    readonly property var gradients: [
+        ["Ocean","#38d5cb,#599aff"], ["Sunset","#ffae52,#ee629c"], ["Aurora","#77d9eb,#58a6ff,#aa9aff"],
+        ["Forest","#23aa93,#56d778,#c0ec68"], ["Nebula","#ab79ff,#ec77bf,#6bafff"], ["Ember","#ef5468,#ff984d,#ffe064"]
+    ]
+    function save(value) { host.save({[key]:value}) }
+    function flush() {
+        if (menu.visible && menu.custom) hex.commit()
+        if (settle.running) { settle.stop(); save(menu.draft[0]) }
     }
-    function save(color) {
+    function preset(value) {
+        save(value)
         menu.close()
-        host.save({[key]:color})
     }
-    ColorDialog {
-        id: dialog
-        property int index: 0
-        title: picker.label
-        onAccepted: {
-            const colors = index < 0 ? [] : picker.stops.slice()
-            colors[Math.max(0,index)] = selectedColor.toString()
-            picker.save(colors.join(","))
+    component Strip: Rectangle {
+        id:strip
+        required property var colors
+        implicitHeight:14; radius:7
+        gradient:Gradient {
+            orientation:Gradient.Horizontal
+            GradientStop { position:0; color:strip.colors[0] }
+            GradientStop { position:strip.colors.length===3 ? .5 : 0; color:strip.colors.length===3?strip.colors[1]:strip.colors[0] }
+            GradientStop { position:1; color:strip.colors[strip.colors.length-1] }
         }
     }
     Button {
-        id: trigger
-        implicitWidth: picker.globalAccent ? 200 : 154; implicitHeight: 38
-        text: !picker.value ? "App accent" : picker.stops.length > 1 ? "Gradient"
-            : picker.presets.find(entry=>entry[1]===picker.value)?.[0] || "Custom"
-        Accessible.name: picker.label + " · " + text
-        background: Rectangle {
-            color: trigger.hovered ? Theme.hover : Theme.paper
-            border.color: trigger.visualFocus ? Theme.accent : Theme.line
-            radius: 9
+        id:trigger
+        implicitWidth:picker.globalAccent?200:154; implicitHeight:38
+        text:!picker.value?"App accent":picker.solids.concat(picker.gradients).find(s=>s[1]===picker.value)?.[0] || "Custom"
+        Accessible.name:picker.label+" · "+text
+        background:Rectangle {
+            color:trigger.hovered?Theme.hover:Theme.paper
+            border.color:trigger.visualFocus || menu.visible ? Theme.accent:Theme.line
+            radius:9
         }
-        contentItem: RowLayout {
-            spacing: 7
-            Repeater {
-                model: picker.stops
-                delegate: Rectangle {
-                    required property string modelData
-                    implicitWidth: 18; implicitHeight: 18; radius: 9
-                    color: modelData; border.color: Theme.line
-                }
-            }
-            Type { Layout.fillWidth: true; text: trigger.text }
-            Glyph { name: "down" }
+        contentItem:RowLayout {
+            spacing:7
+            Strip { colors:picker.stops; implicitWidth:picker.stops.length>1?32:16; implicitHeight:16; radius:8 }
+            Type { Layout.fillWidth:true; text:trigger.text }
+            Glyph { name:"down" }
         }
-        onClicked: menu.open()
+        onClicked:menu.visible ? menu.close() : menu.open()
     }
     Popup {
-        id: menu
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: 408; padding: 20; modal: true; focus: true
-        background: Rectangle { color: Theme.paper; border.color: Theme.line; radius: 14 }
-        contentItem: ColumnLayout {
-            spacing: 12
+        id:menu
+        parent:trigger
+        margins:8
+        x:trigger.width-width; y:trigger.height+5
+        width:288; padding:14
+        focus:true
+        modal:false
+        closePolicy:Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        background:Rectangle {color:Theme.paper; border.color:Theme.line; radius:12}
+        property bool custom:false
+        property var draft:["#48bc78"]
+        property int index:0
+        property real hue:0
+        property real sat:1
+        property real brightness:1
+        function select(i) {
+            index=i
+            const c=Qt.color(draft[i])
+            if (c.hsvHue>=0) hue=c.hsvHue
+            sat=c.hsvSaturation
+            brightness=c.hsvValue
+            hex.text=draft[i]
+        }
+        function apply(colors,i) {
+            settle.stop()
+            draft=colors
+            select(i)
+            picker.save(colors.join(","))
+        }
+        function change() {
+            const colors=draft.slice()
+            colors[index]=Qt.hsva(hue,sat,brightness,1).toString()
+            draft=colors
+            hex.text=colors[index]
+            if (!picker.globalAccent) picker.save(colors.join(","))
+            else settle.restart()
+        }
+        Timer { id:settle; interval:180; onTriggered:picker.save(menu.draft[0]) }
+        onAboutToShow: {
+            custom=false
+            draft=picker.stops.slice()
+            select(0)
+        }
+        onAboutToHide: picker.flush()
+        contentItem:ColumnLayout {
+            spacing:9
             RowLayout {
-                Type { Layout.fillWidth: true; text: picker.label; size: 18; strong: true }
-                Tap { glyph:"close"; tip:"Close"; kind:"quiet"; compact:true; onClicked:menu.close() }
-            }
-            Tap {
-                visible: !picker.globalAccent
-                Layout.fillWidth: true
-                text: "Follow app accent"
-                kind: !picker.value ? "active" : "normal"
-                onClicked: picker.save("")
-            }
-            GridLayout {
-                columns: 4; rowSpacing: 6; columnSpacing: 6
-                Repeater {
-                    model: picker.presets
-                    delegate: Button {
-                        id: swatch
-                        required property var modelData
-                        Layout.fillWidth: true; Layout.preferredWidth: 84; implicitHeight: 70
-                        text: modelData[0]
-                        highlighted: picker.value === modelData[1]
-                        background: Rectangle {
-                            radius: 10
-                            color: swatch.highlighted ? Theme.shade : swatch.hovered ? Theme.hover : Theme.paper
-                            border.color: swatch.visualFocus || swatch.highlighted ? Theme.accent : Theme.line
-                        }
-                        contentItem: ColumnLayout {
-                            spacing: 4
-                            Rectangle {
-                                Layout.alignment: Qt.AlignHCenter
-                                implicitWidth: 27; implicitHeight: 27; radius: 14
-                                color: swatch.modelData[1]
-                                Glyph { anchors.centerIn: parent; name:"check"; color:"#101820"; visible:swatch.highlighted }
-                            }
-                            Type { Layout.alignment: Qt.AlignHCenter; size: 13; text: swatch.text }
-                        }
-                        onClicked: picker.save(modelData[1])
+                Tap {
+                    visible:menu.custom; glyph:"back"; tip:"Presets"; kind:"quiet"; compact:true
+                    onClicked:{
+                        picker.flush()
+                        menu.custom=false
                     }
                 }
+                Type { text:picker.label; strong:true; Layout.fillWidth:true }
+                Tap { glyph:"close"; kind:"quiet"; compact:true; tip:"Close"; onClicked:menu.close() }
             }
-            RowLayout {
-                visible: !picker.globalAccent
-                Repeater {
-                    model: [["Ocean","#38d5cb,#599aff"],["Sunset","#ffae52,#ee629c"],["Aurora","#77d9eb,#58a6ff,#aa9aff"]]
-                    delegate: Button {
-                        id: gradientButton
-                        required property var modelData
-                        Layout.fillWidth: true; implicitHeight: 52
-                        text: modelData[0]
-                        readonly property var colors: modelData[1].split(",")
-                        background: Rectangle {
-                            radius: 9; color: gradientButton.hovered ? Theme.hover : Theme.paper
-                            border.color: gradientButton.visualFocus || picker.value === gradientButton.modelData[1] ? Theme.accent : Theme.line
-                        }
-                        contentItem: ColumnLayout {
-                            Rectangle {
-                                Layout.fillWidth: true; implicitHeight: 10; radius: 5
-                                gradient: Gradient {
-                                    orientation: Gradient.Horizontal
-                                    GradientStop { position: 0; color: gradientButton.colors[0] }
-                                    GradientStop { position: gradientButton.colors.length === 3 ? .5 : 1; color: gradientButton.colors[1] }
-                                    GradientStop { position: 1; color: gradientButton.colors[2] || gradientButton.colors[1] }
-                                }
+            ColumnLayout {
+                visible:!menu.custom
+                Layout.fillWidth:true; spacing:11
+                Tap {
+                    visible:!picker.globalAccent
+                    text:"Follow app accent"; compact:true
+                    glyph:!picker.value?"check":""
+                    kind:!picker.value?"active":"normal"
+                    Layout.fillWidth:true; onClicked:picker.preset("")
+                }
+                RowLayout {
+                    spacing:4
+                    Repeater {
+                        model:picker.solids
+                        delegate:Button {
+                            id:solid
+                            required property var modelData
+                            Layout.fillWidth:true; implicitWidth:29; implicitHeight:29
+                            padding:3
+                            Accessible.name:modelData[0]
+                            ToolTip.visible:hovered
+                            ToolTip.text:modelData[0]
+                            background:Rectangle {
+                                color:"transparent"; radius:width/2
+                                border.color:solid.visualFocus || solid.hovered || picker.value===solid.modelData[1] ? Theme.accent : "transparent"
                             }
-                            Type { Layout.alignment: Qt.AlignHCenter; text: gradientButton.text; size: 13 }
+                            contentItem:Rectangle {radius:width/2; color:solid.modelData[1]}
+                            onClicked:picker.preset(modelData[1])
                         }
-                        onClicked: picker.save(modelData[1])
                     }
                 }
+                GridLayout {
+                    visible:!picker.globalAccent
+                    columns:3; columnSpacing:5; rowSpacing:5
+                    Repeater {
+                        model:picker.gradients
+                        delegate:Button {
+                            id:button
+                            required property var modelData
+                            implicitWidth:82; implicitHeight:48; padding:6
+                            Layout.fillWidth:true
+                            Accessible.name:modelData[0]
+                            background:Rectangle {
+                                color:button.hovered ? Theme.hover : Theme.paper; radius:8
+                                border.color:button.visualFocus || picker.value===button.modelData[1] ? Theme.accent : Theme.line
+                            }
+                            contentItem:ColumnLayout {
+                                spacing:3
+                                Strip { colors:button.modelData[1].split(","); Layout.fillWidth:true; implicitHeight:10 }
+                                Type { text:button.modelData[0]; size:12; Layout.alignment:Qt.AlignHCenter }
+                            }
+                            onClicked:picker.preset(modelData[1])
+                        }
+                    }
+                }
+                Tap {
+                    text:picker.globalAccent?"Custom color…":"Mix colors…"; Layout.fillWidth:true
+                    onClicked:menu.custom=true
+                }
             }
-            RowLayout {
-                Tap { text:"Custom…"; Layout.fillWidth:true; onClicked:picker.choose(-1) }
-                Repeater {
-                    model: picker.stops.length > 1 ? picker.stops : []
-                    delegate: Button {
-                        id: stop
-                        required property int index
-                        required property string modelData
-                        implicitWidth: 32; implicitHeight: 32
-                        Accessible.name: "Edit gradient color " + (index+1)
-                        ToolTip.visible: hovered; ToolTip.text: Accessible.name
-                        background: Rectangle { radius:16; color:stop.modelData; border.color:stop.visualFocus ? Theme.ink : Theme.line }
-                        onClicked: picker.choose(index)
+            ColumnLayout {
+                visible:menu.custom; Layout.fillWidth:true; spacing:10
+                Strip { visible:!picker.globalAccent; colors:menu.draft; Layout.fillWidth:true }
+                RowLayout {
+                    spacing:5; visible:!picker.globalAccent
+                    Repeater {
+                        model:menu.draft.length
+                        delegate:Button {
+                            id:stop
+                            required property int index
+                            implicitHeight:32; implicitWidth:32; padding:4
+                            Accessible.name:"Color "+(index+1)
+                            background:Rectangle {
+                                radius:10; color:stop.hovered?Theme.hover:"transparent"
+                                border.width:2; border.color:stop.visualFocus || menu.index===stop.index ? Theme.accent : "transparent"
+                            }
+                            contentItem:Rectangle {radius:6; color:menu.draft[stop.index] || Theme.accent}
+                            onClicked:menu.select(index)
+                        }
+                    }
+                    Tap {
+                        glyph:"plus"; tip:"Add color"; compact:true; visible:menu.draft.length<3
+                        onClicked: {
+                            const next=menu.draft.slice()
+                            next.push(Qt.hsva((menu.hue+.2)%1, Math.max(.5,menu.sat), Math.max(.7,menu.brightness),1).toString())
+                            menu.apply(next,next.length-1)
+                        }
+                    }
+                    Item { Layout.fillWidth:true }
+                    Tap {
+                        glyph:"retry"; tip:"Reverse gradient"; compact:true; enabled:menu.draft.length>1
+                        onClicked:menu.apply(menu.draft.slice().reverse(),menu.draft.length-menu.index-1)
+                    }
+                    Tap {
+                        glyph:"trash"; tip:"Remove color"; compact:true; enabled:menu.draft.length>1
+                        onClicked: {
+                            const next=menu.draft.slice()
+                            next.splice(menu.index,1)
+                            menu.apply(next,Math.min(menu.index,next.length-1))
+                        }
+                    }
+                }
+                Rectangle {
+                    id:spectrum
+                    Layout.fillWidth:true; implicitHeight:112; radius:6
+                    gradient:Gradient {
+                        orientation:Gradient.Horizontal
+                        GradientStop {position:0; color:"white"}
+                        GradientStop {position:1; color:Qt.hsva(menu.hue,1,1,1)}
+                    }
+                    Rectangle {
+                        anchors.fill:parent; radius:6
+                        gradient:Gradient {
+                            GradientStop {position:0; color:"transparent"}
+                            GradientStop {position:1; color:"black"}
+                        }
+                    }
+                    Rectangle {
+                        x:menu.sat*spectrum.width-6; y:(1-menu.brightness)*spectrum.height-6
+                        width:12; height:12; radius:6
+                        border.width:2; border.color:"white"; color:"transparent"
+                        Rectangle { anchors.fill:parent; anchors.margins:-1; radius:7; color:"transparent"; border.color:"#88000000" }
+                    }
+                    MouseArea {
+                        anchors.fill:parent; cursorShape:Qt.CrossCursor
+                        function pick(x,y) {
+                            menu.sat=Math.min(1,Math.max(0,x/width))
+                            menu.brightness=Math.min(1,Math.max(0,1-y/height))
+                            menu.change()
+                        }
+                        onPressed:e=>pick(e.x,e.y)
+                        onPositionChanged:e=>{ if (pressed) pick(e.x,e.y) }
+                    }
+                }
+                Slider {
+                    id:hues
+                    Accessible.name:"Hue"
+                    Layout.fillWidth:true; implicitHeight:20
+                    value:menu.hue
+                    onMoved:{ menu.hue=value;menu.change() }
+                    background:Rectangle {
+                        y:(hues.height-height)/2; x:6; width:hues.width-12; height:12; radius:6
+                        gradient:Gradient {
+                            orientation:Gradient.Horizontal
+                            GradientStop {position:0; color:"#f00"}
+                            GradientStop {position:.166; color:"#ff0"}
+                            GradientStop {position:.333; color:"#0f0"}
+                            GradientStop {position:.5; color:"#0ff"}
+                            GradientStop {position:.666; color:"#00f"}
+                            GradientStop {position:.833; color:"#f0f"}
+                            GradientStop {position:1; color:"#f00"}
+                        }
+                    }
+                    handle:Rectangle {
+                        x:hues.visualPosition*(hues.width-width); y:(hues.height-height)/2
+                        width:16;height:16; radius:8; border.width:2;border.color:"white";color:Qt.hsva(menu.hue,1,1,1)
+                    }
+                }
+                RowLayout {
+                    Type { text:"Hex"; color:Theme.muted }
+                    Field {
+                        id:hex; maximumLength:7; Layout.fillWidth:true; Accessible.name:"Hex color"
+                        onEditingFinished: commit()
+                        function commit() {
+                            if (!/^#?[0-9a-f]{6}$/i.test(text)) {text=menu.draft[menu.index];return}
+                            const next=menu.draft.slice()
+                            next[menu.index]="#"+text.replace("#","").toLowerCase()
+                            if (next[menu.index]!==menu.draft[menu.index]) menu.apply(next,menu.index)
+                        }
                     }
                 }
             }

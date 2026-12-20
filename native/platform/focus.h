@@ -8,6 +8,7 @@ class Focus {
     ~Focus();
     void listen();
     void mark();
+    quint64 serial() const;
     bool unchanged() const;
     bool sameEditor() const;
     bool valid() const;

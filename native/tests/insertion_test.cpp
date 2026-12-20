@@ -6,9 +6,14 @@ class TestInput final : public DesktopInput {
   public:
     bool target = true;
     int enters = 0;
+    bool enabled = false, restore = false;
+    void enable(bool active, bool keyboard) override {
+        enabled = active;
+        restore = keyboard;
+    }
     bool copied = false;
-    bool simplePaste(const QString& text, bool only) override {
-        copied = only || !target;
+    bool simplePaste(const QString& text, bool only, bool protectFocus) override {
+        copied = only || (protectFocus && !target);
         value = text;
         emit pasted(true, {});
         return true;
@@ -16,7 +21,11 @@ class TestInput final : public DesktopInput {
     QString value;
     void mark() override { target = true; }
     bool sameTarget() const override { return target; }
-    void paste(const QString& text, bool) override { value = text; }
+    bool verifyRequested = false;
+    void paste(const QString& text, bool verify) override {
+        value = text;
+        verifyRequested = verify;
+    }
     bool enter() override {
         ++enters;
         return true;
@@ -27,11 +36,63 @@ class TestInput final : public DesktopInput {
 class InsertionTest final : public QObject {
     Q_OBJECT
   private slots:
+    void revokeStopsPendingAndFutureDelivery() {
+        auto* platform = new TestInput;
+        Insertion input{std::unique_ptr<DesktopInput>(platform)};
+        QSignalSpy done(&input, &Insertion::finished);
+        input.mode("standard");
+        input.enable(true);
+        input.paste(1, "in flight", true);
+        QVERIFY(input.busy());
+        input.revoke();
+        QVERIFY(!input.busy());
+        QCOMPARE(done.size(), 1);
+        QVERIFY(!done.last()[1].toString().isEmpty());
+        emit platform->pasted(true, {});
+        QCOMPARE(platform->enters, 0);
+        QCOMPARE(done.size(), 1);
+        for (const auto* mode : {"simple", "standard"}) {
+            input.mode(mode);
+            input.enable(true, true);
+            QVERIFY(!platform->enabled && !platform->restore);
+            input.paste(2, "blocked", true);
+            QCOMPARE(platform->value, "in flight");
+            QVERIFY(!input.retryEnter());
+            QVERIFY(!done.last()[1].toString().isEmpty());
+        }
+        input.mode("copy");
+        input.enable(true, true);
+        QVERIFY(platform->enabled && !platform->restore);
+        input.paste(3, "explicit copy", true);
+        QVERIFY(platform->copied);
+        QCOMPARE(platform->enters, 0);
+        input.mode("simple");
+        input.enable(true, false);
+        QVERIFY(platform->enabled && platform->restore);
+        input.paste(4, "approved", true);
+        QCOMPARE(platform->enters, 1);
+    }
+    void simplePasteFollowsFocusByDefault() {
+        auto* platform = new TestInput;
+        Insertion input{std::unique_ptr<DesktopInput>(platform)};
+        input.mode("simple");
+        input.mark();
+        platform->target = false;
+        input.contextValid = [] { return false; };
+        input.paste(1, "changed window", false);
+        QVERIFY(!platform->copied);
+        QCOMPARE(platform->value, "changed window");
+        QCOMPARE(platform->enters, 0);
+        input.paste(2, "changed tab", true);
+        QVERIFY(!platform->copied);
+        QCOMPARE(platform->value, "changed tab");
+        QCOMPARE(platform->enters, 1);
+    }
     void simpleSendRequiresStableTarget() {
         auto* platform = new TestInput;
         Insertion input{std::unique_ptr<DesktopInput>(platform)};
         QSignalSpy done(&input, &Insertion::finished);
-        input.mode("simple");
+        input.mode("simple", true);
         input.mark();
         input.paste(1, "terminal", false);
         QCOMPARE(platform->enters, 0);
@@ -55,11 +116,37 @@ class InsertionTest final : public QObject {
         QCOMPARE(platform->enters, 1);
         QCOMPARE(done.size(), 5);
     }
+    void standardStopAndSendRespectsOneFocusSetting() {
+        auto* platform = new TestInput;
+        Insertion input{std::unique_ptr<DesktopInput>(platform)};
+        QSignalSpy done(&input, &Insertion::finished);
+        input.mode("standard", false);
+        input.mark();
+        input.contextValid = [] { return false; };
+        input.paste(1, "current app", true);
+        QCOMPARE(platform->value, "current app");
+        QVERIFY(!platform->verifyRequested);
+        emit platform->pasted(true, {});
+        QCOMPARE(platform->enters, 1);
+        input.mark();
+        input.paste(2, "auto", true, true);
+        QVERIFY(platform->verifyRequested);
+        emit platform->pasted(false, {});
+        QCOMPARE(platform->enters, 1);
+        QVERIFY(done.last()[2].toBool());
+        input.mark();
+        input.paste(3, "no keyboard", true);
+        emit platform->pasted(false, "Blocked");
+        QCOMPARE(platform->enters, 1);
+        QCOMPARE(done.last()[1].toString(), "Blocked");
+        QVERIFY(!done.last()[2].toBool());
+    }
     void changedTab() {
         auto* platform = new TestInput;
         Insertion input{std::unique_ptr<DesktopInput>(platform)};
         input.mark();
         bool valid = false;
+        input.mode("standard", true);
         input.contextValid = [&] { return valid; };
         input.paste(1, "private", true);
         QVERIFY(platform->value.isEmpty());
@@ -74,6 +161,7 @@ class InsertionTest final : public QObject {
         auto* platform = new TestInput;
         Insertion input{std::unique_ptr<DesktopInput>(platform)};
         QSignalSpy done(&input, &Insertion::finished);
+        input.mode("standard", true);
         input.mark();
         platform->target = false;
         input.paste(1, "hello", true);
@@ -88,6 +176,8 @@ class InsertionTest final : public QObject {
         input.paste(3, "hello", true);
         emit platform->pasted(false, {});
         QVERIFY(!done.last()[1].toString().isEmpty());
+        QVERIFY(done.last()[2].toBool());
+        QVERIFY(!done.first()[2].toBool());
         QCOMPARE(platform->enters, 0);
         input.paste(4, "hello", true);
         input.cancel();

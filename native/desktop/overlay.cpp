@@ -2,12 +2,13 @@
 #include <QCursor>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QImageReader>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QScreen>
-#include <QTextLayout>
 #include <QStyleHints>
+#include <QTextLayout>
 #include <algorithm>
 #include <cmath>
 #ifdef KOL_LAYERS
@@ -20,6 +21,8 @@
 namespace kol {
 namespace {
 constexpr int baseWidth = 242, baseHeight = 62;
+constexpr int controlFadeMs = 110;
+constexpr int exitMs = 135;
 const QColor ink("#f8f8fc");
 constexpr QRectF pill(6, 5, 230, 50);
 constexpr QPointF finishCenter(161, 30);
@@ -51,15 +54,8 @@ void drawControls(QPainter& p, bool recording, int hover, int pressed) {
             p.drawPath(bin);
             for (int x : {-2,2}) p.drawLine(QPointF(x,-1.5), QPointF(x,4));
         } else {
-            QPainterPath plane;
-            plane.moveTo(-9,-1);
-            plane.lineTo(8,-8);
-            plane.lineTo(2,9);
-            plane.lineTo(-1,2);
-            plane.closeSubpath();
-            plane.moveTo(-1,2);
-            plane.lineTo(8,-8);
-            p.drawPath(plane);
+            p.setBrush(color);
+            p.drawRoundedRect(QRectF(-6,-6,12,12),2,2);
         }
         p.restore();
     };
@@ -86,6 +82,17 @@ void WaveEnvelope::advance(const Levels& sample, qint64 elapsed) {
 
 void smoothWaveform(Levels& display, const Levels& input, qint64 elapsed) {
     auto& bars = display.bars;
+    // Follow each syllable as the audio window scrolls. Smoothing against
+    // a fixed column would average different syllables into a flat line.
+    if (display.bytes >= WaveWindowBytes && input.bytes > display.bytes && !bars.isEmpty()) {
+        const double shift = double(input.bytes - display.bytes) * bars.size() / WaveWindowBytes;
+        for (int i = 0; i < bars.size(); ++i) {
+            const double previous = qMin(i + shift, double(bars.size() - 1));
+            const int left = int(previous);
+            bars[i] = std::lerp(bars[left], bars.value(left + 1, bars[left]), float(previous - left));
+        }
+    }
+    display.bytes = input.bytes;
     bars.resize(input.bars.size());
     const auto attack = 1 - std::exp(-elapsed / 50.);
     const auto release = 1 - std::exp(-elapsed / 125.);
@@ -100,8 +107,8 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
     const auto phase = tau * (ms % 3000) / 3000.;
     const auto center = box.center().y();
     const auto xAt = [&](double t) { return box.left() + box.width() * t; };
-    // Lift quieter peaks while preserving silence and headroom at full scale.
-    const double gain = sensitivity / 100. * (style == "studio" ? 1.85 : 1.);
+    // waveform() already uses a logarithmic scale. Leave headroom for louder syllables.
+    const double gain = sensitivity / 100.;
     const auto peak = [&](double t) {
         if (!audio)
             return .15 + .85 * std::pow(.5 + .5 * std::cos(t * tau - phase), 2);
@@ -110,7 +117,8 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
         const auto a = audio->bars.value(left);
         const auto b = audio->bars.value(left + 1, a);
         const auto raw = qBound(0., a + (b - a) * (position - left), 1.);
-        return gain * raw / (1 + (gain - 1) * raw);
+        const auto adjusted = gain * raw / (1 + (gain - 1) * raw);
+        return style == "studio" ? std::pow(adjusted, 1.35) : adjusted;
     };
     p.save();
     p.setPen(Qt::NoPen);
@@ -123,7 +131,87 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
         brush = QBrush(colors);
     }
     p.setBrush(brush);
-    if (curved(style)) {
+    if (style == "line" && !audio) {
+        const int count = qMax(5, qRound(box.width() / 5));
+        for (int i = 0; i <= count; ++i) {
+            const auto t = double(i) / count;
+            const auto glow = std::pow(.5 + .5 * std::cos(tau * t - phase * 2), 8.);
+            p.setOpacity(.32 + .68 * glow);
+            p.drawEllipse(QPointF(xAt(t), center), 1.25 + 2.5 * glow, 1.25 + 2.5 * glow);
+        }
+    } else if (style == "ribbon" || style == "scope") {
+        const bool scope = style == "scope";
+        p.setBrush(Qt::NoBrush);
+        const int steps = qMax(32, qRound(box.width()));
+        for (int line = 0; line < (scope ? 1 : 2); ++line) {
+            QPainterPath path;
+            for (int i = 0; i <= steps; ++i) {
+                const double t = double(i) / steps;
+                const double wave =
+                    scope ? (audio ? std::sin(48 * t + phase * 6) * peak(t) : std::sin(44 * t - phase * 2) * peak(t))
+                          : std::sin(tau * 1.5 * t - phase + (line ? (audio ? 1.4 : tau / 2) : 0)) *
+                                std::sin(tau * .5 * t) * (audio ? .12 + .88 * peak(t) : .88);
+                const QPointF pt(xAt(t), center - 11 * wave);
+                if (!i)
+                    path.moveTo(pt);
+                else
+                    path.lineTo(pt);
+            }
+            p.setOpacity(line ? .58 : 1.);
+            p.setPen(QPen(brush, scope ? 1.6 : 2.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.drawPath(path);
+        }
+        if (scope && !audio) {
+            p.setPen(QPen(brush, 2.0));
+            const double x = xAt(phase / tau);
+            p.drawLine(QPointF(x, center - 10), QPointF(x, center + 10));
+        }
+    } else if (style == "echo") {
+        const auto r = qMin(3.5, box.width() / 28.);
+        p.drawEllipse(box.center(), r, r);
+        p.setBrush(Qt::NoBrush);
+        const int count = qMax(3, qRound(box.width() / 16));
+        for (int i = 0; i < count; ++i) {
+            const double t = double(i + 1) / count;
+            const double level = audio ? peak(1 - t) : .5 + .5 * std::cos(t * tau - phase * 2);
+            const auto dy = 2 + 9 * level;
+            p.setOpacity(.17 + .83 * level);
+            p.setPen(QPen(brush, 2.5, Qt::SolidLine, Qt::RoundCap));
+            for (const auto side : {-1, 1}) {
+                const double x = xAt(.5 + side * t * .46);
+                QPainterPath arc;
+                arc.moveTo(x, center - dy);
+                arc.quadTo(x + side * 5, center, x, center + dy);
+                p.drawPath(arc);
+            }
+        }
+    } else if (style == "fireflies") {
+        // Deterministic seeds keep the orbits continuous when frames are dropped.
+        for (int i = 0; i < 22; ++i) {
+            const double seed = i * 2.399963;
+            const double t = (i + .5) / 22;
+            const double angle = seed + phase * (1 + i % 2);
+            const auto level = peak(t);
+            const double x = audio ? t : .5 + .46 * std::cos(angle);
+            const double y =
+                audio ? 7 - level * (9 + 8 * std::sin(angle)) : 10 * std::sin(angle) * (i % 2 ? 1. : .56);
+            const auto r = 1. + 1.4 * level;
+            p.setOpacity(.38 + .62 * level);
+            p.drawEllipse(QPointF(xAt(x), center + y), r, r);
+        }
+    } else if (style == "prism") {
+        const int count = qMax(5, qRound(box.width() / 10));
+        for (int i = 0; i < count; ++i) {
+            const double t = (i + .5) / count;
+            const double level = audio ? peak(1 - std::abs(2 * t - 1)) : peak(t);
+            const auto x = xAt(t), w = box.width() / count * .46, h = 2 + 10 * level;
+            const QPointF left(x - w, center), right(x + w, center);
+            p.setOpacity(.36 + .64 * level);
+            p.drawPolygon(QPolygonF{left, QPointF(x, center - h), right});
+            p.setOpacity(.16 + .52 * level);
+            p.drawPolygon(QPolygonF{left, QPointF(x, center + h), right});
+        }
+    } else if (curved(style)) {
         const double amplitude = audio ? 2 + 9 * peak(.5) : 7;
         QPainterPath curve;
         const int steps = style == "line" ? qRound(box.width() / 5) : qRound(box.width());
@@ -180,23 +268,9 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
 QIcon appIcon() {
     QIcon icon;
     for (int size : {16, 22, 32, 48, 64, 128, 256}) {
-        QPixmap px(size, size);
-        px.fill(Qt::transparent);
-        QPainter p(&px);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.scale(size / 64., size / 64.);
-        p.setPen(Qt::NoPen);
-        QLinearGradient gradient(0, 0, 64, 64);
-        gradient.setColorAt(0, "#58a6ff");
-        gradient.setColorAt(1, "#1f6feb");
-        p.setBrush(gradient);
-        p.drawRoundedRect(QRectF(2, 2, 60, 60), 18, 18);
-        p.setPen(QPen(Qt::white, 5.5, Qt::SolidLine, Qt::RoundCap));
-        const int bars[] = {5, 12, 18, 9, 4};
-        for (int i = 0; i < 5; ++i)
-            p.drawLine(14 + i * 9, 32 - bars[i], 14 + i * 9, 32 + bars[i]);
-        p.end();
-        icon.addPixmap(px);
+        QImageReader reader(":/kol.svg");
+        reader.setScaledSize(QSize(size, size));
+        icon.addPixmap(QPixmap::fromImage(reader.read()));
     }
     return icon;
 }
@@ -210,14 +284,24 @@ Overlay::Overlay() {
     resize(baseWidth, baseHeight);
     problemTimeout_.setSingleShot(true);
     connect(&problemTimeout_, &QTimer::timeout, this, [this] { state(Dictation::State::Idle); });
+    capacityTimeout_.setSingleShot(true);
+    connect(&capacityTimeout_, &QTimer::timeout, this, [this] { update(); });
     tick_.setTimerType(Qt::PreciseTimer);
-    connect(&tick_, &QTimer::timeout, this, [this] { update(); });
+    dismiss_.setSingleShot(true);
+    connect(&dismiss_, &QTimer::timeout, this, &Overlay::finishExit);
+    connect(&tick_, &QTimer::timeout, this, [this] {
+        if (!exit_.isValid() && inside_ && fade_.isValid() && fade_.elapsed() >= controlFadeMs)
+            tick_.stop();
+        update();
+    });
     connect(this, &QWindow::screenChanged, this, [this] {
         if (isVisible())
             position();
     });
 }
 void Overlay::configure(const QJsonObject& preferences) {
+    if (exit_.isValid())
+        finishExit();
     if (!problem_.isEmpty())
         state(Dictation::State::Idle);
     scale_ = preferences["scale"].toDouble(100) / 100.;
@@ -227,7 +311,7 @@ void Overlay::configure(const QJsonObject& preferences) {
     radius_ = shape == "square" ? 4 : shape == "rounded" ? 14 : 25;
     sensitivity_ = preferences["visualSensitivity"].toInt(100);
     loadingStyle_ = preferences["loadingStyle"].toString("sine");
-    const auto accent = preferences["accentColor"].toString("#58a6ff");
+    const auto accent = preferences["accentColor"].toString("#48bc78");
     recordingColor_ = preferences["recordingColor"].toString();
     loadingColor_ = preferences["loadingColor"].toString();
     if (recordingColor_.isEmpty()) recordingColor_ = accent;
@@ -241,7 +325,7 @@ void Overlay::configure(const QJsonObject& preferences) {
     if (!previewEnabled_)
         preview({});
     reduced_ = preferences["reduceMotion"].toBool();
-    resize(qRound(baseWidth * scale_), qRound(baseHeight * scale_));
+    layoutQueue();
     if (isVisible()) {
         position();
         animation();
@@ -252,17 +336,29 @@ bool Overlay::recording() const {
     return status_ == Dictation::State::Recording || status_ == Dictation::State::Starting;
 }
 void Overlay::animation() {
-    if (!isVisible() || reduced_ || (recording() && (!meter_ || (!curved(style_) && style_ != "wave" && style_ != "studio")))) {
+    if (exit_.isValid())
+        return;
+    if (!isVisible() || reduced_ || !problem_.isEmpty() || status_ == Dictation::State::NeedsAttention) {
         tick_.stop();
         return;
     }
-    const auto hz = screen() ? screen()->refreshRate() : 60.;
-    tick_.start(qRound(1000. / qBound(60., double(hz), 120.)));
+    if (inside_ && status_ != Dictation::State::Cancelling) {
+        if (fade_.isValid() && fade_.elapsed() < controlFadeMs)
+            tick_.start(16);
+        else
+            tick_.stop();
+    } else if (status_ == Dictation::State::Selecting ||
+               (recording() && (!meter_ || style_ == "dots" || style_ == "level"))) {
+        tick_.stop();
+    } else {
+        tick_.start(17);
+    }
 }
 void Overlay::levels(const Levels& sample) {
     const auto changed = sample_.milliseconds() / 1000 != sample.milliseconds() / 1000;
     sample_ = sample;
-    if (isVisible() && recording() && !tick_.isActive() && (!reduced_ || changed))
+    if (isVisible() && recording() && !inside_ && !tick_.isActive() &&
+        ((meter_ && !reduced_) || (timer_ && changed)))
         update();
 }
 void Overlay::position() {
@@ -293,7 +389,139 @@ void Overlay::position() {
     setPosition(area.center().x() - width() / 2,
                 top ? area.top() + margin : area.bottom() - height() - margin);
 }
+int Overlay::stackHeight() const {
+    return stacked_.size() * 22 + (issue_.isEmpty() ? 0 : 46);
+}
+QPointF Overlay::bodyOffset() const {
+    return {(width() / scale_ - (text_.isEmpty() ? baseWidth : 430)) / 2., double(stackHeight())};
+}
+void Overlay::layoutQueue() {
+    const int w = qMax(text_.isEmpty() ? baseWidth : 430, issue_.isEmpty() ? 0 : 368);
+    const int h =
+        stackHeight() +
+        (issue_.isEmpty() || activeId_ != blockedId_ ? (text_.isEmpty() ? baseHeight : 120) : 2);
+    const QSize target(qRound(w * scale_), qRound(h * scale_));
+    if (target != size()) {
+        resize(target);
+        if (isVisible())
+            position();
+    }
+    setFlag(Qt::WindowTransparentForInput, !hoverControls_ && issue_.isEmpty() && !imageAction_);
+    update();
+}
+void Overlay::queue(const QJsonArray& jobs, Dictation::State current, const QString& selecting) {
+    if (jobs.size() < 5)
+        capacityTimeout_.stop();
+    if (exit_.isValid())
+        finishExit();
+    const auto old = activeId_;
+    const auto oldBlocked = blockedId_;
+    const auto oldImage = imageId_;
+    // A crop can belong to a later clip while delivery waits at the head.
+    // Keep live mic controls available, but never skip a different image.
+    const bool focusPicker = !selecting.isEmpty() && current != Dictation::State::Starting &&
+                             current != Dictation::State::Recording;
+    stacked_.clear();
+    activeId_.clear();
+    blockedId_.clear();
+    imageId_.clear();
+    imageAction_ = attached_ = lateImage_ = false;
+    issue_.clear();
+    for (int i = 0; i < jobs.size(); ++i) {
+        const auto job = jobs.at(i).toObject();
+        const auto id = job["id"].toString();
+        const auto state = job["state"].toString();
+        const bool active = focusPicker ? id == selecting : job["active"].toBool();
+        if (active) {
+            activeId_ = id;
+            imageAction_ = !selecting.isEmpty() || (job["wantsImage"].toBool() && state != "Cleaning" &&
+                                                    state != "NeedsAttention");
+            imageId_ = selecting.isEmpty() ? id : selecting;
+            attached_ = selecting.isEmpty() && job["hasImage"].toBool();
+        }
+        if (i == 0 && state == "NeedsAttention") {
+            issue_ = job["issue"].toString();
+            lateImage_ = issue_ == "Screenshot" && job["hasImage"].toBool();
+            blockedId_ = id;
+        } else if (!active) {
+            const QString label = state == "Selecting"        ? "Selecting area"
+                                  : state == "Waiting"        ? "Waiting to paste"
+                                  : state == "Cleaning"       ? "Cleaning up"
+                                  : state == "Inserting"      ? "Pasting"
+                                  : state == "NeedsAttention" ? "Needs attention"
+                                                              : "Transcribing";
+            stacked_.append(QString("%1 · %2").arg(i + 1).arg(label));
+        }
+    }
+    if (old != activeId_ || oldBlocked != blockedId_ || oldImage != imageId_) {
+        hover_ = pressed_ = 0;
+        inside_ = false;
+        text_.clear();
+        if (old != activeId_) {
+            sample_ = {};
+            waveform_ = {};
+            envelope_ = {};
+            clock_.start();
+            lastFrame_ = 0;
+        }
+    }
+    layoutQueue();
+    state(focusPicker ? Dictation::State::Selecting : current);
+}
+bool Overlay::showCapacity() {
+    if (!isVisible() || stacked_.isEmpty())
+        return false;
+    // Borrow a status row so the Retry/Skip buttons never move under the cursor.
+    capacityTimeout_.start(2200);
+    update();
+    return true;
+}
+void Overlay::paintQueue(QPainter& p) const {
+    p.save();
+    const auto mid = width() / scale_ / 2.;
+    auto font = QGuiApplication::font();
+    font.setPixelSize(12);
+    p.setFont(font);
+    for (int i = 0; i < stacked_.size(); ++i) {
+        const auto w = 186. + 8 * i;
+        p.setBrush(QColor("#161b22"));
+        p.setPen(QColor("#30363d"));
+        p.drawRoundedRect(QRectF(mid - w / 2., 22 * i + 1, w, 34), 15, 15);
+        const bool full = i == 0 && capacityTimeout_.isActive();
+        p.setPen(QColor(full ? "#ffcc80" : "#b1bac4"));
+        p.drawText(QRectF(mid - w / 2., 22 * i + 1, w, 23), Qt::AlignCenter,
+                   full ? QStringLiteral("Five dictations pending") : stacked_.at(i));
+    }
+    if (!issue_.isEmpty()) {
+        p.translate(mid - 184, stacked_.size() * 22);
+        p.setBrush(QColor("#161b22"));
+        p.setPen(QColor("#66512c"));
+        p.drawRoundedRect(QRectF(2, 2, 364, 42), 17, 17);
+        p.setPen(QColor("#ffcc80"));
+        const QString title = issue_ == "Enter"        ? "Enter not sent"
+                              : issue_ == "Paste"      ? "Check paste"
+                              : issue_ == "Cleanup"    ? "Cleanup failed"
+                              : lateImage_             ? "Image ready"
+                              : issue_ == "Screenshot" ? "Screenshot"
+                                                       : "Transcription failed";
+        p.drawText(QRectF(14, 4, 120, 38), Qt::AlignVCenter, title);
+        const auto action = [&](int button, int left, int width, const QString& label) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(hover_ == button ? "#374653" : "#242c35"));
+            p.drawRoundedRect(QRectF(left + 2, 8, width - 4, 30), 11, 11);
+            p.setPen(ink);
+            p.drawText(QRectF(left, 8, width, 30), Qt::AlignCenter, label);
+        };
+        action(5, 134, 68, lateImage_ ? "Use image" : "Retry");
+        if (issue_ == "Screenshot" || issue_ == "Cleanup")
+            action(6, 202, 104, issue_ == "Cleanup" ? "Use original" : "Without image");
+        action(7, 306, 54, "Skip");
+    }
+    p.restore();
+}
 void Overlay::preview(const QString& value) {
+    if (exit_.isValid())
+        return;
     const auto next = previewEnabled_ && placement_ != "off" && status_ != Dictation::State::Idle
                           ? value.right(600).simplified()
                           : QString{};
@@ -301,17 +529,15 @@ void Overlay::preview(const QString& value) {
         return;
     const bool resizeNeeded = text_.isEmpty() != next.isEmpty();
     text_ = next;
-    if (resizeNeeded) {
-        resize(qRound((text_.isEmpty() ? baseWidth : 430) * scale_),
-               qRound((text_.isEmpty() ? baseHeight : 120) * scale_));
-        if (isVisible())
-            position();
-    }
+    if (resizeNeeded)
+        layoutQueue();
     update();
 }
-bool Overlay::problem(const QString& message, const QString& id, bool saved) {
+bool Overlay::problem(const QString& message, const QString& id) {
     if (placement_ == "off" || message.isEmpty())
         return false;
+    if (exit_.isValid())
+        finishExit();
     tick_.stop();
     status_ = Dictation::State::Idle;
     text_.clear();
@@ -319,23 +545,80 @@ bool Overlay::problem(const QString& message, const QString& id, bool saved) {
     inside_ = false;
     problem_ = message.simplified();
     reviewId_ = id;
-    saved_ = saved;
-    resize(qRound(420 * scale_), qRound(72 * scale_));
+    setFlag(Qt::WindowTransparentForInput, false);
+    const int width = problem_.size() <= 16 ? 172 : 288;
+    resize(qRound(width * scale_), qRound(44 * scale_));
     position();
     show();
     update();
-    problemTimeout_.start(7000);
+    problemTimeout_.start(3200);
     return true;
 }
+void Overlay::finishExit() {
+    dismiss_.stop();
+    tick_.stop();
+    exit_.invalidate();
+    hide();
+    setFlag(Qt::WindowTransparentForInput, !hoverControls_);
+    frame_ = {};
+    text_.clear();
+    activeId_.clear();
+    blockedId_.clear();
+    imageId_.clear();
+    stacked_.clear();
+    issue_.clear();
+    imageAction_ = attached_ = false;
+    inside_ = false;
+    resize(qRound(baseWidth * scale_), qRound(baseHeight * scale_));
+}
+void Overlay::suppress(bool hidden, QScreen* display) {
+    suppressed_ = hidden;
+    if (hidden)
+        hide();
+    else if (status_ != Dictation::State::Idle) {
+        if (display && !isVisible())
+            setScreen(display);
+        state(status_);
+        // Mapping an existing X11 surface restores its previous stacking
+        // order underneath the new area picker. Wayland uses LayerOverlay.
+        if (isVisible() && !QGuiApplication::platformName().startsWith("wayland"))
+            raise();
+    }
+}
 void Overlay::state(Dictation::State next) {
-    if (!problem_.isEmpty()) {
+    if (exit_.isValid()) {
+        if (next == Dictation::State::Idle)
+            return;
+        finishExit();
+    }
+    if (next == Dictation::State::Idle || placement_ == "off") {
+        const bool fadeOut = isVisible() && !reduced_ && placement_ != "off" &&
+                             problem_.isEmpty() && !frame_.isNull();
+        status_ = Dictation::State::Idle;
         problemTimeout_.stop();
         problem_.clear();
         reviewId_.clear();
         pressed_ = hover_ = 0;
         inside_ = false;
         unsetCursor();
-        resize(qRound(baseWidth * scale_), qRound(baseHeight * scale_));
+        if (fadeOut) {
+            exit_.start();
+            tick_.start(16);
+            dismiss_.start(exitMs + 100); // Fallback if the surface stops receiving paint events.
+        } else {
+            finishExit();
+        }
+        return;
+    }
+    if (!problem_.isEmpty()) {
+        problemTimeout_.stop();
+        setFlag(Qt::WindowTransparentForInput, !hoverControls_);
+        problem_.clear();
+        reviewId_.clear();
+        pressed_ = hover_ = 0;
+        inside_ = false;
+        unsetCursor();
+        layoutQueue();
         if (isVisible()) position();
     }
     const auto old = status_;
@@ -344,22 +627,18 @@ void Overlay::state(Dictation::State next) {
         pressed_ = hover_ = 0;
         unsetCursor();
     }
-    if (next == Dictation::State::Idle || next == Dictation::State::Cancelling)
-        preview({});
-    if (next == Dictation::State::Idle || placement_ == "off") {
-        hide();
-        tick_.stop();
-        inside_ = false;
-        return;
-    }
     if (old == Dictation::State::Idle) {
+        frame_ = {};
+        initialEnter_ = recording();
+        waitForExit_ = false;
+        fade_.invalidate();
         sample_ = {};
         envelope_ = {};
         waveform_.bars.clear();
         lastFrame_ = 0;
         clock_.start();
     }
-    if (!isVisible()) {
+    if (!isVisible() && !suppressed_) {
         position();
 #ifdef Q_OS_WIN
         create();
@@ -373,12 +652,34 @@ void Overlay::state(Dictation::State next) {
     update();
 }
 int Overlay::button(QPointF point) const {
-    if (!problem_.isEmpty())
-        return hoverControls_ && !reviewId_.isEmpty() && QRectF(0, 0, width(), height()).contains(point) ? 3 : 0;
+    if (exit_.isValid())
+        return 0;
+    if (!problem_.isEmpty()) {
+        if (!QRectF(0, 0, width(), height()).contains(point)) return 0;
+        return point.x() >= width() - 40 * scale_ || reviewId_.isEmpty() ? 4 : 3;
+    }
     point /= scale_;
+    if (!issue_.isEmpty()) {
+        auto pt = point - QPointF(width() / scale_ / 2. - 184, stacked_.size() * 22);
+        if (pt.y() >= 7 && pt.y() <= 39) {
+            if (pt.x() >= 134 && pt.x() < 202)
+                return 5;
+            if (pt.x() >= 202 && pt.x() < 306 && (issue_ == "Screenshot" || issue_ == "Cleanup"))
+                return 6;
+            if (pt.x() >= 306 && pt.x() < 360)
+                return 7;
+        }
+        if (activeId_ == blockedId_)
+            return 0;
+    }
+    point -= bodyOffset();
     if (!text_.isEmpty())
         point -= QPointF(94, placement_ == "top" ? 0 : 58);
-    if (!hoverControls_ || !inside_ || status_ == Dictation::State::Cancelling)
+    if (!inside_ || status_ == Dictation::State::Cancelling)
+        return 0;
+    if (imageAction_ && QLineF(point, QPointF(205, 30)).length() <= 19)
+        return 8;
+    if (!hoverControls_ || status_ == Dictation::State::Selecting)
         return 0;
     if (recording() && QLineF(point, finishCenter).length() <= 22)
         return 1;
@@ -393,7 +694,15 @@ void Overlay::mousePressEvent(QMouseEvent* event) {
 void Overlay::mouseReleaseEvent(QMouseEvent* event) {
     const auto clicked = std::exchange(pressed_, 0);
     if (clicked && event->button() == Qt::LeftButton && clicked == button(event->position())) {
-        if (clicked == 3) {
+        if (clicked >= 5) {
+            emit resolve(clicked == 8 ? imageId_ : blockedId_, clicked == 5   ? "retry"
+                                                               : clicked == 7 ? "skip"
+                                                               : clicked == 6 && issue_ == "Cleanup"
+                                                                   ? "raw"
+                                                                   : "omit");
+        } else if (clicked == 4) {
+            state(Dictation::State::Idle);
+        } else if (clicked == 3) {
             const auto id = reviewId_;
             state(Dictation::State::Idle);
             emit review(id);
@@ -408,11 +717,24 @@ void Overlay::mouseMoveEvent(QMouseEvent* event) {
     pointer(event->position());
 }
 void Overlay::pointer(QPointF point) {
-    auto local = point / scale_;
+    if (exit_.isValid())
+        return;
+    auto local = point / scale_ - bodyOffset();
     if (!text_.isEmpty())
         local -= QPointF(94, placement_ == "top" ? 0 : 58);
     const bool wasInside = inside_;
-    inside_ = hoverControls_ && pill.contains(local);
+    const bool overPill = pill.contains(local);
+    if (!overPill)
+        waitForExit_ = false;
+    inside_ = (hoverControls_ || imageAction_) && overPill && !waitForExit_ && problem_.isEmpty() &&
+              status_ != Dictation::State::Cancelling;
+    if (wasInside != inside_) {
+        if (inside_)
+            fade_.start();
+        else
+            fade_.invalidate();
+        animation();
+    }
     const auto hit = button(point);
     if (wasInside != inside_ || hover_ != hit) {
         hover_ = hit;
@@ -421,10 +743,18 @@ void Overlay::pointer(QPointF point) {
     }
 }
 bool Overlay::event(QEvent* event) {
-    if (event->type() == QEvent::Enter)
+    if (event->type() == QEvent::Enter) {
+        // Wayland reports the initial pointer location on map, not before show().
+        if (initialEnter_ && clock_.elapsed() < 150)
+            waitForExit_ = true;
+        initialEnter_ = false;
         pointer(static_cast<QEnterEvent*>(event)->position());
+    }
     if (event->type() == QEvent::Leave) {
+        initialEnter_ = waitForExit_ = false;
+        fade_.invalidate();
         inside_ = false;
+        animation();
         pressed_ = hover_ = 0;
         unsetCursor();
         update();
@@ -432,7 +762,7 @@ bool Overlay::event(QEvent* event) {
     return QRasterWindow::event(event);
 }
 void Overlay::paintEvent(QPaintEvent*) {
-    if (recording() && meter_ && !reduced_ && (curved(style_) || style_ == "wave" || style_ == "studio")) {
+    if (recording() && meter_ && !reduced_ && style_ != "dots" && style_ != "level") {
         const auto now = clock_.elapsed();
         const auto elapsed = now - lastFrame_;
         lastFrame_ = now;
@@ -442,35 +772,74 @@ void Overlay::paintEvent(QPaintEvent*) {
             envelope_.advance(sample_, elapsed);
         }
     }
+    if (status_ == Dictation::State::Idle) {
+        const bool finalFrame = exit_.isValid() && exit_.elapsed() >= exitMs;
+        QPainter painter(this);
+        paint(painter);
+        if (finalFrame && tick_.isActive()) {
+            tick_.stop();
+            dismiss_.start(20); // Let the transparent frame reach the compositor.
+        }
+        return;
+    }
+    // Keep the last presented pixels, including hover controls and preview.
+    // Reuse the backing image so ending a session never recomputes its visual.
+    const auto ratio = devicePixelRatio();
+    if (frame_.size() != size() * ratio || frame_.devicePixelRatio() != ratio) {
+        frame_ = QImage(size() * ratio, QImage::Format_ARGB32_Premultiplied);
+        frame_.setDevicePixelRatio(ratio);
+    }
+    {
+        QPainter buffer(&frame_);
+        paint(buffer);
+    }
     QPainter painter(this);
-    paint(painter);
+    painter.setCompositionMode(QPainter::CompositionMode_Source);
+    painter.drawImage(QPoint{}, frame_);
 }
 void Overlay::paint(QPainter& p) const {
     p.setCompositionMode(QPainter::CompositionMode_Source);
     p.fillRect(QRect(QPoint{}, size()), Qt::transparent);
     p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+    if (status_ == Dictation::State::Idle && problem_.isEmpty()) {
+        if (exit_.isValid()) {
+            const auto remaining = qMax(0., 1. - double(exit_.elapsed()) / exitMs);
+            p.setOpacity(remaining * remaining * (3. - 2. * remaining));
+            p.drawImage(QPoint{}, frame_);
+        }
+        return;
+    }
     p.setRenderHint(QPainter::Antialiasing);
     p.scale(scale_, scale_);
     if (!problem_.isEmpty()) {
-        p.setPen(QColor("#bb5359"));
-        p.setBrush(QColor(29, 24, 30, 250));
-        p.drawRoundedRect(QRectF(4, 4, 412, 64), 16, 16);
+        const qreal w = width() / scale_;
+        p.setPen(QColor("#484f58"));
+        p.setBrush(QColor(22, 27, 34, 250));
+        p.drawRoundedRect(QRectF(2, 2, w - 4, 40), 14, 14);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor("#e3b341"));
+        p.drawEllipse(QPointF(16, 22), 3, 3);
         auto font = QGuiApplication::font();
-        font.setPixelSize(14);
-        font.setWeight(QFont::DemiBold);
-        p.setFont(font);
-        p.setPen(QColor("#ff9898"));
-        p.drawText(QRectF(14, 10, 392, 24), Qt::AlignCenter,
-                   p.fontMetrics().elidedText(problem_, Qt::ElideRight, 390));
-        font.setWeight(QFont::Normal);
         font.setPixelSize(13);
         p.setFont(font);
         p.setPen(ink);
-        QString detail = hoverControls_ && !reviewId_.isEmpty() ? "Click to open dictation" : "Check Kol for details";
-        if (saved_) detail.prepend("Audio saved · ");
-        p.drawText(QRectF(14, 35, 392, 24), Qt::AlignCenter, detail);
+        p.drawText(QRectF(26, 2, w - 66, 40), Qt::AlignLeft | Qt::AlignVCenter,
+                   p.fontMetrics().elidedText(problem_, Qt::ElideRight, int(w - 66)));
+        p.translate(w - 21, 22);
+        if (hover_ == 4) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(255, 255, 255, pressed_ == 4 ? 55 : 28));
+            p.drawEllipse(QPointF(), 13, 13);
+        }
+        p.setPen(QPen(ink, 1.5, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(-4, -4, 4, 4);
+        p.drawLine(-4, 4, 4, -4);
         return;
     }
+    paintQueue(p);
+    if (!issue_.isEmpty() && activeId_ == blockedId_)
+        return;
+    p.translate(bodyOffset());
     if (!text_.isEmpty()) {
         p.save();
         const int y = placement_ == "top" ? 61 : 4;
@@ -518,17 +887,48 @@ void Overlay::paint(QPainter& p) const {
     label.setWeight(QFont::DemiBold);
     p.setFont(label);
     const auto elapsed = reduced_ ? 0 : clock_.elapsed();
-    if (inside_ && hoverControls_ && status_ != Dictation::State::Cancelling) {
-        drawControls(p, recording(), hover_, pressed_);
+    if (imageAction_ || attached_) {
+        p.save();
+        p.translate(inside_ && imageAction_ ? 205 : 219, 30);
+        if (inside_ && imageAction_) {
+            p.setBrush(QColor(hover_ == 8 ? "#65333d" : "#45242a"));
+            p.setPen(Qt::NoPen);
+            p.drawEllipse(QPointF(), 17, 17);
+        } else {
+            p.scale(.62, .62);
+        }
+        p.setPen(QPen(QColor(inside_ && imageAction_ ? "#ff8386"
+                             : attached_             ? "#55df98"
+                                                     : "#b1bac4"),
+                      1.8, Qt::SolidLine, Qt::RoundCap));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(QRectF(-8, -6, 16, 12), 2, 2);
+        p.drawEllipse(QPointF(3, -2), 1.2, 1.2);
+        if (imageAction_ && inside_)
+            p.drawLine(-9, 8, 9, -8);
+        p.restore();
+    }
+    if (inside_ && (hoverControls_ || imageAction_) && status_ != Dictation::State::Cancelling) {
+        if (!reduced_ && fade_.isValid())
+            p.setOpacity(qMin(1., double(fade_.elapsed()) / controlFadeMs));
+        if (hoverControls_ && status_ != Dictation::State::Selecting)
+            drawControls(p, recording(), hover_, pressed_);
+        else {
+            p.setPen(ink);
+            p.drawText(QRectF(16, 5, 164, 50), Qt::AlignCenter, "Skip screenshot →");
+        }
         return;
     }
-    if (recording()) {
+    if (status_ == Dictation::State::Selecting) {
+        p.setPen(ink);
+        p.drawText(QRectF(16, 5, 186, 50), Qt::AlignCenter, "Select area");
+    } else if (recording()) {
         if (statusWords_ && status_ == Dictation::State::Starting) {
             p.setPen(ink);
             p.drawText(QRectF(50, 5, 143, 50), Qt::AlignCenter, "Opening mic…");
         } else {
             const auto sec = sample_.milliseconds() / 1000;
-            const auto minutes = sec >= 60 ? QString::number(sec / 60) : QString{};
+            const auto minutes = sec >= 60 ? QString::number(sec / 60) : QStringLiteral("0");
             const auto seconds = QString::number(sec % 60).rightJustified(2, '0');
             p.setPen(ink);
             if (timer_) {
@@ -542,7 +942,9 @@ void Overlay::paint(QPainter& p) const {
                 Levels meter;
                 if (!reduced_)
                     meter = curved(style_) ? Levels{{envelope_.amplitude}, 0}
-                          : (style_ == "wave" || style_ == "studio") && !waveform_.bars.isEmpty() ? waveform_ : sample_;
+                            : style_ != "dots" && style_ != "level" && !waveform_.bars.isEmpty()
+                                ? waveform_
+                                : sample_;
                 drawIndicator(p, style_, box, elapsed, &meter, recordingColor_, sensitivity_);
             }
         }

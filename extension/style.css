@@ -7,10 +7,10 @@
 :root {
   color-scheme: light dark;
   font: 14px/1.4 system-ui;
-  --ink: light-dark(#222031, #f5f4fc);
-  --muted: light-dark(#625d76, #b6b2cc);
-  --line: light-dark(#bcb7cd, #625b75);
-  --paper: light-dark(#f9f8fd, #191921);
+  --ink: light-dark(#222031, #f0f6fc);
+  --muted: light-dark(#625d76, #a1aab4);
+  --line: light-dark(#bcb7cd, #30363d);
+  --paper: light-dark(#f9f8fd, #0d1117);
 }
 body {
   margin: 0;
@@ -66,7 +66,7 @@ button {
   border: 1px solid var(--line);
   padding: 8px 10px;
   border-radius: 9px;
-  background: light-dark(white, #292836);
+  background: light-dark(white, #161b22);
 }
 input,
 select,
@@ -81,7 +81,7 @@ button {
   font-weight: 600;
 }
 :focus-visible {
-  outline: 3px solid #9076ff;
+  outline: 3px solid #58a6ff;
   outline-offset: 2px;
 }
 .row {
@@ -91,10 +91,14 @@ button {
   width: 61%;
 }
 footer {
+  position: sticky;
+  bottom: 0;
+  background: var(--paper);
+  padding-block: 10px;
   margin-top: 16px;
 }
 #save {
-  background: #6042d6;
+  background: #0969da;
   border: 0;
   color: white;
   flex: 1;

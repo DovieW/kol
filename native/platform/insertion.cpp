@@ -1,4 +1,6 @@
 #include "insertion.h"
+#include <QClipboard>
+#include <QGuiApplication>
 #include <utility>
 namespace kol {
 Insertion::Insertion(std::unique_ptr<DesktopInput> input) : input_(std::move(input)) {
@@ -8,10 +10,14 @@ Insertion::Insertion(std::unique_ptr<DesktopInput> input) : input_(std::move(inp
         if (!token)
             return;
         QString notice = warning;
-        if (send_ && notice.isEmpty() &&
-            (!accepted || (contextValid && !contextValid()) || !input_->sameTarget() || !input_->enter()))
+        const bool enterOnly =
+            send_ && notice.isEmpty() &&
+            (!accepted ||
+             (checkTarget_ && ((contextValid && !contextValid()) || !input_->sameTarget())) ||
+             !input_->enter());
+        if (enterOnly)
             notice = "Enter was not sent. Check the destination before sending.";
-        emit finished(token, notice);
+        emit finished(token, notice, enterOnly);
     });
 }
 void Insertion::mark() {
@@ -19,27 +25,63 @@ void Insertion::mark() {
     contextValid = {};
     input_->mark();
 }
+void Insertion::enable(bool active, bool revoked) {
+    revoked_ = revoked;
+    // Explicit copy mode needs local clipboard access only. It must never
+    // restore a keyboard session just because the helper is available.
+    input_->enable(active && (!revoked || pasteMode == "copy"), !revoked && pasteMode != "copy");
+}
+void Insertion::revoke() {
+    revoked_ = true;
+    const auto pending = token_;
+    cancel();
+    input_->revoke();
+    if (pending)
+        emit finished(pending, "Paste access revoked. Check the destination before retrying.");
+}
+bool Insertion::retryEnter() {
+    if (revoked_ || token_ || pasteMode == "copy" || (protectFocus_ && contextValid && !contextValid()))
+        return false;
+    input_->mark();
+    return input_->enter();
+}
 void Insertion::cancel() {
     token_ = 0;
     input_->cancel();
 }
-void Insertion::paste(quint64 token, const QString& text, bool send) {
+void Insertion::paste(quint64 token, const QString& text, bool send, bool automaticEnter) {
+    if (revoked_ && pasteMode != "copy") {
+        emit finished(token, "Paste access revoked. Allow access or copy the transcript manually.");
+        return;
+    }
     if (token && !token_ && !text.trimmed().isEmpty() &&
         (pasteMode == "simple" || pasteMode == "copy")) {
         token_ = token;
-        const bool copyOnly = pasteMode == "copy" || (contextValid && !contextValid());
+        checkTarget_ = protectFocus_;
+        const bool copyOnly = pasteMode == "copy" || (checkTarget_ && contextValid && !contextValid());
         send_ = send && !copyOnly;
-        if (input_->simplePaste(text, copyOnly))
+        if (input_->simplePaste(text, copyOnly, checkTarget_))
             return;
         token_ = 0;
+        if (pasteMode == "copy") {
+            auto* clipboard = QGuiApplication::clipboard();
+            clipboard->setText(text);
+            emit finished(token, clipboard->text() == text ? QString{} : "Unable to copy the dictation.");
+            return;
+        }
     }
-    if (!token || token_ || text.trimmed().isEmpty() || (contextValid && !contextValid()) ||
+    // Mark the current destination when delivery starts. Only request a text
+    // readback for protected delivery or an automatic site/app rule. A user
+    // pressing Stop and Send need not have an editor that exposes its text.
+    const bool confirm = protectFocus_ || automaticEnter;
+    if (!token || token_ || text.trimmed().isEmpty() || (confirm && contextValid && !contextValid()) ||
         !input_->sameTarget()) {
         emit finished(token, "No paste. Focus changed or the destination could not be verified.");
         return;
     }
     token_ = token;
+    checkTarget_ = confirm;
     send_ = send;
-    input_->paste(text, send);
+    input_->paste(text, send && confirm);
 }
 } // namespace kol

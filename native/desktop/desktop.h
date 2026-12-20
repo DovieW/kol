@@ -1,10 +1,11 @@
 #pragma once
 #include "audio/capture.h"
-#include "core/dictation.h"
+#include "core/dictation_queue.h"
 #include "core/history.h"
 #include "core/settings.h"
 #include "desktop/overlay.h"
 #include "desktop/runtime.h"
+#include "desktop/screen_context.h"
 #include "desktop/workbench.h"
 #include "ipc/channel.h"
 #include "platform/insertion.h"
@@ -30,8 +31,10 @@ class Desktop final : public QObject {
     void show(const QString& page = {}, const QString& activation = {});
     void notify(const QString& message);
     void publish();
+    void updatePill();
     void quit();
     QString action(const QString& command);
+    QString resolveJob(const QString& id, const QString& action);
     QString configure(const QJsonObject& patch);
     QJsonObject status() const;
     QJsonObject snapshot() const;
@@ -40,9 +43,14 @@ class Desktop final : public QObject {
     Settings settings_;
     History history_;
     Events events_;
-    Provider provider_;
     Capture audio_;
-    Dictation dictation_;
+    DictationQueue dictation_;
+    QHash<QString, std::function<bool()>> targets_;
+    void rememberTarget(const QString& id);
+    void checkAccess();
+    bool restoringAccess_ = false;
+    bool requestedAccess_ = false;
+    bool renewingAccess_ = false;
     Insertion input_;
     Shortcuts keys_;
     Server server_;
@@ -54,12 +62,17 @@ class Desktop final : public QObject {
 #endif
     QSystemTrayIcon tray_;
     Overlay overlay_;
+    ScreenContext screen_;
     QElapsedTimer clock_;
     QString root_, page_, notice_;
-    QString lastApp_, lastPasteFailure_;
+    QJsonObject lastRoute_;
+    QString lastApp_, lastPasteFailure_, activeMic_, alertedId_;
     QAction* toggle_ = nullptr;
     QAction* send_ = nullptr;
     QAction* cancel_ = nullptr;
+    QAction* file_ = nullptr;
+    QAction* youtube_ = nullptr;
+    QAction* rules_ = nullptr;
     bool quitting_ = false;
     bool walletBusy_ = false;
     bool testingProvider_ = false;

@@ -1,8 +1,9 @@
 #include "insertion.h"
-#include <libproc.h>
-#include <QFileInfo>
 #include <ApplicationServices/ApplicationServices.h>
+#include <QFileInfo>
 #include <QTimer>
+#include <libproc.h>
+#include <type_traits>
 #include <unistd.h>
 
 namespace kol {
@@ -55,9 +56,57 @@ class MacInput final : public DesktopInput {
     }
     QString application() const override {
         char path[PROC_PIDPATHINFO_MAXSIZE];
-        return target_ && proc_pidpath(pid_, path, sizeof(path)) > 0
+        pid_t pid = 0;
+        auto field = focused(system_);
+        if (field)
+            AXUIElementGetPid(field, &pid);
+        release(field);
+        return pid > 0 && proc_pidpath(pid, path, sizeof(path)) > 0
                    ? QFileInfo(QString::fromUtf8(path)).fileName()
                    : QString{};
+    }
+    QByteArray windowId() const override {
+        // Retain the frontmost normal window number, not its title or any contents.
+        auto field = focused(system_);
+        pid_t pid = 0;
+        if (field)
+            AXUIElementGetPid(field, &pid);
+        release(field);
+        if (pid <= 0 || pid == getpid())
+            return {};
+        const auto list = CGWindowListCopyWindowInfo(
+            kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
+        if (!list)
+            return {};
+        QByteArray id;
+        for (CFIndex i = 0; i < CFArrayGetCount(list); ++i) {
+            const auto row = static_cast<CFDictionaryRef>(CFArrayGetValueAtIndex(list, i));
+            int layer = -1, window = 0, owner = 0;
+            auto get = [row](CFStringRef key, int& out) {
+                auto n = static_cast<CFNumberRef>(CFDictionaryGetValue(row, key));
+                return n && CFNumberGetValue(n, kCFNumberIntType, &out);
+            };
+            if (get(kCGWindowLayer, layer) && !layer && get(kCGWindowOwnerPID, owner) && owner == pid &&
+                get(kCGWindowNumber, window) && window > 0) {
+                id = QByteArray::number(window) + ':' + QByteArray::number(pid);
+                break;
+            }
+        }
+        CFRelease(list);
+        return id;
+    }
+    std::function<bool()> focusCheck() const override {
+        std::shared_ptr<std::remove_pointer_t<AXUIElementRef>> field(focused(system_),
+                                                                     [](AXUIElementRef item) {
+                                                                         if (item)
+                                                                             CFRelease(item);
+                                                                     });
+        return [this, field] {
+            auto current = focused(system_);
+            bool same = current && field && CFEqual(current, field.get());
+            release(current);
+            return same;
+        };
     }
     void mark() override {
         release(target_);
@@ -115,7 +164,7 @@ class MacInput final : public DesktopInput {
         QTimer::singleShot(180, this, [this, start, generation, verify, text] {
             if (generation_ != generation)
                 return;
-            bool confirmed = false;
+            bool confirmed = !verify;
             if (verify && start.location >= 0 && sameTarget() &&
                 range(target_).location == start.location + text.size()) {
                 auto inserted = CFRangeMake(start.location, text.size());
