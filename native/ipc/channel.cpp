@@ -60,6 +60,9 @@ Server::Server() {
     server_.setSocketOptions(QLocalServer::UserAccessOption);
     connect(&server_, &QLocalServer::newConnection, this, [this] {
         while (auto* socket = server_.nextPendingConnection()) {
+            // Keep accepted sockets until QObject disconnects our signal handlers.
+            // The listener's destructor runs after window_ has been destroyed.
+            socket->setParent(this);
             socket->setReadBufferSize(requestLimit + 1);
             connect(socket, &QLocalSocket::readyRead, this, [this, socket] { read(socket); });
             connect(socket, &QLocalSocket::disconnected, this, [this, socket] {
