@@ -5,8 +5,8 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
-#include <QMetaEnum>
 #include <QJsonDocument>
+#include <QMetaEnum>
 #include <QProcessEnvironment>
 #include <QSaveFile>
 #include <QSettings>
@@ -82,7 +82,7 @@ QString loginItem(bool enable) {
 }
 Events::Events(const QString& root) : path_(root + "/events.log"), session_(newId().left(8)) {
 }
-void Events::append(Code code, qint64 metric) {
+void Events::append(std::initializer_list<std::pair<Code, qint64>> metrics) {
     QFile file(path_);
     if (QFileInfo(path_).isSymLink())
         return;
@@ -94,8 +94,13 @@ void Events::append(Code code, qint64 metric) {
     }
     if (!file.open(QIODevice::Append, QFile::ReadOwner | QFile::WriteOwner))
         return;
-    file.write(QByteArray::number(QDateTime::currentMSecsSinceEpoch()) + ' ' + session_.toLatin1() + ' ' +
-               QByteArray::number(int(code)) + ' ' + QByteArray::number(metric) + '\n');
+    const auto prefix =
+        QByteArray::number(QDateTime::currentMSecsSinceEpoch()) + ' ' + session_.toLatin1() + ' ';
+    QByteArray record;
+    record.reserve(qsizetype(metrics.size()) * 40);
+    for (const auto& [code, metric] : metrics)
+        record += prefix + QByteArray::number(int(code)) + ' ' + QByteArray::number(metric) + '\n';
+    file.write(record);
 }
 QJsonObject Events::diagnostics() const {
     QJsonArray events;

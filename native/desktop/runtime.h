@@ -1,7 +1,9 @@
 #pragma once
 #include <QJsonObject>
-#include <QString>
 #include <QProcess>
+#include <QString>
+#include <initializer_list>
+#include <utility>
 
 namespace kol {
 QString sibling(const QString& name);
@@ -36,7 +38,8 @@ class Events {
         InputReused
     };
     Q_ENUM(Code)
-    void append(Code code, qint64 metric = -1);
+    void append(Code code, qint64 metric = -1) { append({{code, metric}}); }
+    void append(std::initializer_list<std::pair<Code, qint64>> metrics);
     QJsonObject diagnostics() const;
 
   private:

@@ -307,7 +307,7 @@ QString validate(const QJsonObject& p) {
     return validateProfiles(p);
 }
 QString validateValues(const QJsonObject& p) {
-    const auto spec = defaults();
+    static const auto spec = defaults();
     for (auto it = p.begin(); it != p.end(); ++it) {
         if (spec.value(it.key()).type() != it.value().type())
             return "Unknown or invalid setting.";

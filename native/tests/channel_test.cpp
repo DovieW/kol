@@ -1,5 +1,6 @@
-#include "ipc/channel.h"
+#include "desktop/runtime.h"
 #include "ipc/browser.h"
+#include "ipc/channel.h"
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -8,6 +9,21 @@ using namespace kol;
 class ChannelTest final : public QObject {
     Q_OBJECT
   private slots:
+    void startupDiagnostics() {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        Events log(root.path());
+        using Code = Events::Code;
+        log.append(Code::CaptureStart);
+        log.append({{Code::FirstWrite, 41}, {Code::InputRate, 48000}, {Code::InputReused, 0}});
+        const auto events = log.diagnostics()["events"].toArray();
+        QCOMPARE(events.size(), 4);
+        QCOMPARE(events[0].toObject()["event"].toString(), "CaptureStart");
+        QCOMPARE(events[1].toObject()["metric"].toInt(), 41);
+        QCOMPARE(events[2].toObject()["metric"].toInt(), 48000);
+        QCOMPARE(events[3].toObject()["event"].toString(), "InputReused");
+        QCOMPARE(events[3].toObject()["timestamp"], events[1].toObject()["timestamp"]);
+    }
     void extensionDownload() {
         QTemporaryDir downloads;
         QVERIFY(downloads.isValid());
@@ -20,8 +36,10 @@ class ChannelTest final : public QObject {
         unzip.start(KOL_CMAKE, {"-E", "tar", "tf", first});
         QVERIFY(unzip.waitForFinished());
         QCOMPARE(unzip.exitCode(), 0);
-        const auto entries = QString::fromUtf8(unzip.readAllStandardOutput()).remove('\r').split('\n', Qt::SkipEmptyParts);
-        QCOMPARE(entries, QStringList({"manifest.json", "popup.html", "popup.js", "rules.js", "store.js", "style.css", "worker.js"}));
+        const auto entries =
+            QString::fromUtf8(unzip.readAllStandardOutput()).remove('\r').split('\n', Qt::SkipEmptyParts);
+        QCOMPARE(entries, QStringList({"manifest.json", "popup.html", "popup.js", "rules.js", "store.js",
+                                       "style.css", "worker.js"}));
         QCOMPARE(QDir(downloads.path()).entryList(QDir::Files).size(), 2);
     }
     void disconnectAndShutdown() {

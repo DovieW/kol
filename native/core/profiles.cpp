@@ -5,23 +5,29 @@
 
 namespace kol {
 QStringList cleanupKeys() {
-    return {"cleanupProvider", "cleanupModel", "cleanupPrompt", "serviceTier", "effort", "screenMode"};
+    static const QStringList keys{"cleanupProvider", "cleanupModel", "cleanupPrompt",
+                                  "serviceTier",     "effort",       "screenMode"};
+    return keys;
 }
 QStringList overlayKeys() {
-    return {"overlay",           "style",          "loadingStyle",      "scale",
-            "pillShape",         "timer",          "preview",           "meter",
-            "hoverControls",     "recordingColor", "loadingColor",      "visualSensitivity",
-            "visualSmoothness",  "statusWords",    "reduceMotion",      "followSystemMotion",
-            "overlayHeight",     "overlaySpeed",   "overlayBackground", "overlayBorder",
-            "overlayForeground", "overlayOpacity", "borderOpacity",     "borderWidth",
-            "overlayShadow",     "recordingDot",   "recordingLoop",     "loadingReactive",
-            "statusStages"};
+    static const QStringList keys{
+        "overlay",           "style",          "loadingStyle",      "scale",
+        "pillShape",         "timer",          "preview",           "meter",
+        "hoverControls",     "recordingColor", "loadingColor",      "visualSensitivity",
+        "visualSmoothness",  "statusWords",    "reduceMotion",      "followSystemMotion",
+        "overlayHeight",     "overlaySpeed",   "overlayBackground", "overlayBorder",
+        "overlayForeground", "overlayOpacity", "borderOpacity",     "borderWidth",
+        "overlayShadow",     "recordingDot",   "recordingLoop",     "loadingReactive",
+        "statusStages"};
+    return keys;
 }
 QStringList profileKeys() {
-    return QStringList{"provider",      "model",      "language",     "device",  "microphones",
-                       "micFallback",   "vocabulary", "replacements", "cleanup", "cleanupProfile",
-                       "overlayPreset", "allowQueue", "delivery"} +
-           cleanupKeys() + overlayKeys();
+    static const QStringList keys =
+        QStringList{"provider",      "model",      "language",     "device",  "microphones",
+                    "micFallback",   "vocabulary", "replacements", "cleanup", "cleanupProfile",
+                    "overlayPreset", "allowQueue", "delivery"} +
+        cleanupKeys() + overlayKeys();
+    return keys;
 }
 QJsonObject subset(const QJsonObject& values, const QStringList& keys) {
     QJsonObject result;
@@ -30,7 +36,7 @@ QJsonObject subset(const QJsonObject& values, const QStringList& keys) {
             result[key] = values.value(key);
     return result;
 }
-QJsonArray builtInOverlays() {
+static QJsonArray makeBuiltInOverlays() {
     auto studio = subset(defaults(), overlayKeys());
     studio["recordingColor"] = "#ffae52,#ee629c";
     studio["loadingColor"] = "#77d9eb,#58a6ff,#aa9aff";
@@ -49,6 +55,11 @@ QJsonArray builtInOverlays() {
     return {QJsonObject{{"id", "studio"}, {"name", "Studio"}, {"values", studio}},
             QJsonObject{{"id", "orbit"}, {"name", "Orbit"}, {"values", orbit}},
             QJsonObject{{"id", "minimal"}, {"name", "Minimal"}, {"values", minimal}}};
+}
+
+QJsonArray builtInOverlays() {
+    static const auto presets = makeBuiltInOverlays();
+    return presets;
 }
 
 namespace {
@@ -128,10 +139,10 @@ QString applyApp(const QJsonObject& base, Resolution& out, QJsonObject rule) {
     if (rule.contains("profile")) {
         if (!rule["profile"].isString() || rule["profile"].toString().isEmpty())
             return "Choose a settings profile for the app.";
-        const auto id=rule.take("profile").toString();
+        const auto id = rule.take("profile").toString();
         if (auto error = applyProfile(base, out, id); !error.isEmpty())
             return error;
-        out.values["activeProfile"]=id;
+        out.values["activeProfile"] = id;
     }
     if (rule.contains("autoEnter")) {
         if (!rule["autoEnter"].isBool())

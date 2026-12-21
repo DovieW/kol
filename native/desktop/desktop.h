@@ -40,7 +40,7 @@ class Desktop final : public QObject {
     QString resolveJob(const QString& id, const QString& action);
     QString configure(const QJsonObject& patch);
     QJsonObject status() const;
-    QJsonObject snapshot() const;
+    QJsonObject snapshot();
     void handle(QLocalSocket* socket, int id, const QString& command, const QJsonObject& params,
                 bool window);
     Settings settings_;
@@ -63,7 +63,7 @@ class Desktop final : public QObject {
     Capture audio_;
     DictationQueue dictation_;
     QHash<QString, std::function<bool()>> targets_;
-    void rememberTarget(const QString& id);
+    void rememberTarget(const QString& id, const QString& app, const QJsonObject& site);
     bool windowActive_ = false;
     bool inKol() const;
     void checkAccess();
@@ -87,9 +87,12 @@ class Desktop final : public QObject {
     bool warm_ = false;
     bool quickStart_ = false;
     QSet<QString> quietJobs_;
-    QString overlayJob_;
+    QString overlayJob_, livePreset_;
     QJsonObject startup_;
-    void refreshDevices();
+    void refreshDevices(bool hardwareChanged = false);
+    QJsonArray devices();
+    QJsonArray devices_;
+    bool devicesLoaded_ = false;
     QString root_, page_, notice_;
     QJsonObject lastRoute_;
     QString lastApp_, lastPasteFailure_, activeMic_, alertedId_;
