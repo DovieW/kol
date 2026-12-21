@@ -36,36 +36,67 @@ bool Normalizer::usable() const {
            format_.bytesPerFrame() > 0;
 }
 QByteArray Normalizer::convert(QByteArrayView input) {
-    if (!usable())
+    if (!usable() || input.isEmpty())
         return {};
-    pending_.append(input.data(), input.size());
     const auto stride = format_.bytesPerFrame();
-    const auto size = pending_.size() / stride * stride;
-    QByteArray result;
-    result.reserve((size / stride * SampleRate / format_.sampleRate() + 1) * 2);
-    for (qsizetype frame = 0; frame < size; frame += stride) {
-        double value = 0;
-        for (int ch = 0; ch < format_.channelCount(); ++ch) {
-            const auto sample = format_.normalizedSampleValue(pending_.constData() + frame +
-                                                              ch * format_.bytesPerSample());
-            if (std::isfinite(sample))
-                value += std::clamp(sample, -1.f, 1.f);
-        }
-        sum_ += value / format_.channelCount();
-        ++count_;
-        phase_ += SampleRate;
-        if (phase_ < format_.sampleRate())
-            continue;
-        const qint16 sample =
-            qToLittleEndian(qint16(std::clamp(std::lround(sum_ * 32767.0 / count_), -32768L, 32767L)));
-        do {
-            result.append(reinterpret_cast<const char*>(&sample), 2);
-            phase_ -= format_.sampleRate();
-        } while (phase_ >= format_.sampleRate());
-        sum_ = 0;
-        count_ = 0;
+    // Drivers generally supply aligned, complete frames. Only stage a block
+    // when carrying partial frames or aligning an unusual device read.
+    const bool staged = !pending_.isEmpty() || input.size() % stride ||
+                        quintptr(input.data()) % format_.bytesPerSample();
+    if (staged) {
+        pending_.append(input.data(), input.size());
+        input = QByteArrayView(pending_).first(pending_.size() / stride * stride);
     }
-    pending_.remove(0, size);
+    if (input.isEmpty())
+        return {};
+    const auto rate = format_.sampleRate();
+    const auto channels = format_.channelCount();
+#if Q_BYTE_ORDER == Q_LITTLE_ENDIAN
+    if (rate == SampleRate && channels == 1 && format_.sampleFormat() == QAudioFormat::Int16) {
+        QByteArray result(input.data(), input.size());
+        if (staged)
+            pending_.remove(0, input.size());
+        return result;
+    }
+#endif
+    // Include the fractional frame carried over from the previous block.
+    const auto samples = (phase_ + qint64(input.size() / stride) * SampleRate) / rate;
+    QByteArray result(samples * 2, Qt::Uninitialized);
+    auto* dest = result.data();
+    const auto sampleBytes = format_.bytesPerSample();
+    const auto convertFrames = [&](auto read) {
+        for (qsizetype frame = 0; frame < input.size(); frame += stride) {
+            double value = 0;
+            for (int ch = 0; ch < channels; ++ch) {
+                const auto sample = read(input.data() + frame + ch * sampleBytes);
+                if (std::isfinite(sample))
+                    value += std::clamp(sample, -1.f, 1.f);
+            }
+            sum_ += value / channels;
+            ++count_;
+            phase_ += SampleRate;
+            if (phase_ < rate)
+                continue;
+            const auto sample = qint16(std::clamp(std::lround(sum_ * 32767.0 / count_), -32768L, 32767L));
+            do {
+                qToLittleEndian(sample, dest);
+                dest += 2;
+                phase_ -= rate;
+            } while (phase_ >= rate);
+            sum_ = 0;
+            count_ = 0;
+        }
+    };
+    // Select the reader once per block for device and common WAV formats.
+    if (format_.sampleFormat() == QAudioFormat::Int16)
+        convertFrames([](const char* p) { return qFromUnaligned<qint16>(p) / 32767.f; });
+    else if (format_.sampleFormat() == QAudioFormat::Float)
+        convertFrames([](const char* p) { return qFromUnaligned<float>(p); });
+    else
+        convertFrames([this](const char* p) { return format_.normalizedSampleValue(p); });
+    Q_ASSERT(!samples || dest == result.constData() + result.size());
+    if (staged)
+        pending_.remove(0, input.size());
     return result;
 }
 

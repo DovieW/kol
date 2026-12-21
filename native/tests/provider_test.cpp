@@ -259,6 +259,16 @@ class ProviderTest final : public QObject {
         QCOMPARE(done.size(), 1);
         QCOMPARE(done[0][1].value<Outcome>().text, "Hi!");
     }
+    void liveSamples() {
+        // The final range can end on an odd sample. Avoid signed overflow
+        // when adjacent samples are at either limit of 16-bit PCM.
+        const auto input = QByteArray::fromHex("ff7fff7f008000800080ff7f3412");
+        const auto expected = QByteArray::fromHex("ff7fff7fff7f00800080008000800000ff7f3412");
+        QCOMPARE(Live::pcm24(input), expected);
+        QCOMPARE(Live::pcm24(input.first(8)) + Live::pcm24(input.sliced(8)), expected);
+        QCOMPARE(Live::pcm24(input.first(2)), input.first(2));
+        QVERIFY(Live::pcm24({}).isEmpty());
+    }
     void meetingReconnectsAcrossMidTurnLoss() {
         QWebSocketServer server("meeting", QWebSocketServer::NonSecureMode);
         QVERIFY(server.listen(QHostAddress::LocalHost));

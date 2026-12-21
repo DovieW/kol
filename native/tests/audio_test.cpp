@@ -95,6 +95,37 @@ class AudioTest final : public QObject {
         format.setSampleRate(8000);
         QCOMPARE(Normalizer(format).convert(raw).size(), raw.size());
     }
+    void deviceBlocks() {
+        // Have a channel, a sample and a non-integral resampling period
+        // straddle different reads. A chunk boundary cannot start a new clock.
+        QRandomGenerator random(1234);
+        for (const auto rate : {8000, 16000, 44100, 48000, 64000, 96000, 384000}) {
+            for (const auto type : {QAudioFormat::Int16, QAudioFormat::Float, QAudioFormat::Int32}) {
+                for (const int channels : {1, 2}) {
+                    QAudioFormat format;
+                    format.setSampleRate(rate);
+                    format.setSampleFormat(type);
+                    format.setChannelCount(channels);
+                    QByteArray data(format.bytesPerFrame() * (rate / 10), Qt::Uninitialized);
+                    for (qsizetype i = 0; i < data.size(); i += 4)
+                        qToUnaligned(random.generate(), data.data() + i);
+                    Normalizer whole(format), split(format);
+                    const auto reference = whole.convert(data);
+                    QCOMPARE(reference.size(), BytesPerSecond / 10);
+                    if (rate == SampleRate && channels == 1 && type == QAudioFormat::Int16)
+                        QCOMPARE(reference, data);
+                    QByteArray result;
+                    for (auto part = QByteArrayView(data); !part.isEmpty();) {
+                        const auto n = qMin(qsizetype(random.bounded(1, 2048)), part.size());
+                        result += split.convert(part.first(n));
+                        part = part.sliced(n);
+                    }
+                    QCOMPARE(result, reference);
+                    QVERIFY(!split.hasPartialFrame());
+                }
+            }
+        }
+    }
     void levels() {
         QByteArray pcm(1000, 0);
         QCOMPARE(waveform(pcm, 10), QVector<float>(10, 0));

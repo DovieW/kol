@@ -112,18 +112,21 @@ void Live::send(QJsonObject event) {
 }
 // Two mono 16 kHz samples become three at 24 kHz. Consume whole pairs until stop.
 QByteArray Live::pcm24(QByteArrayView pcm) {
-    QByteArray out;
-    out.reserve(pcm.size() * 3 / 2);
-    for (qsizetype i = 0; i + 1 < pcm.size(); i += 4) {
-        auto a = qFromLittleEndian<qint16>(pcm.data() + i);
-        out.append(pcm.data() + i, 2);
-        if (i + 3 >= pcm.size())
-            break;
-        auto b = qFromLittleEndian<qint16>(pcm.data() + i + 2);
-        qint16 mid = qToLittleEndian(qint16((int(a) + b) / 2));
-        out.append(reinterpret_cast<const char*>(&mid), 2);
-        out.append(pcm.data() + i + 2, 2);
+    const auto pairs = pcm.size() / 4;
+    const bool trailing = pcm.size() % 4 >= 2;
+    QByteArray out(6 * pairs + (trailing ? 2 : 0), Qt::Uninitialized);
+    auto* destination = out.data();
+    for (qsizetype i = 0; i < pairs; ++i) {
+        const auto* source = pcm.data() + i * 4;
+        const auto a = qFromLittleEndian<qint16>(source);
+        const auto b = qFromLittleEndian<qint16>(source + 2);
+        qToLittleEndian(a, destination);
+        qToLittleEndian(qint16((int(a) + b) / 2), destination + 2);
+        qToLittleEndian(b, destination + 4);
+        destination += 6;
     }
+    if (trailing)
+        qToLittleEndian(qFromLittleEndian<qint16>(pcm.data() + 4 * pairs), destination);
     return out;
 }
 void Live::pump(qint64 finalSize) {
