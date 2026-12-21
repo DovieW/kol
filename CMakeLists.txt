@@ -44,6 +44,7 @@ add_library(kol_core STATIC
   native/platform/shortcuts.cpp
   native/platform/insertion.cpp
   native/audio/wave.cpp
+  native/audio/wave_import.cpp
   native/audio/capture.cpp
 )
 target_include_directories(kol_core PUBLIC native)

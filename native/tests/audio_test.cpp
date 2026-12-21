@@ -1,5 +1,6 @@
 #include "audio/capture.h"
 #include "audio/wave.h"
+#include "audio/wave_import.h"
 #include <QTemporaryDir>
 #include <QtEndian>
 #include <QtTest>
@@ -9,6 +10,41 @@ using namespace kol;
 class AudioTest final : public QObject {
     Q_OBJECT
   private slots:
+    void kolbooWaveFormats() {
+        QTemporaryDir tmp;
+        const auto input=tmp.filePath("source.wav");
+        const auto out=tmp.filePath("converted.wav");
+        for (const auto rate:{16000,44100,48000,64000,96000}) for (int bits:{8,16,24,32,64}) {
+            const int stride=2*bits/8;
+            const int bytes=rate*stride;
+            auto header=waveHeader(bytes);
+            qToLittleEndian<quint16>(bits>=32?3:1,header.data()+20);
+            qToLittleEndian<quint16>(2,header.data()+22);
+            qToLittleEndian<quint32>(rate,header.data()+24);
+            qToLittleEndian<quint32>(bytes,header.data()+28);
+            qToLittleEndian<quint16>(stride,header.data()+32);
+            qToLittleEndian<quint16>(bits,header.data()+34);
+            header.insert(36,QByteArray("JUNK\x01\x00\x00\x00X\0",10));
+            qToLittleEndian<quint32>(header.size()+bytes-8,header.data()+4);
+            QFile data(input);
+            QVERIFY(data.open(QIODevice::WriteOnly));
+            QCOMPARE(data.write(header),header.size());
+            QCOMPARE(data.write(QByteArray(bytes,0)),bytes);
+            data.close();
+            const auto desc=inspectWave(input);
+            QVERIFY(!desc.canonical);
+            QCOMPARE(desc.format.sampleRate(),rate);
+            QCOMPARE(desc.pcmBytes,BytesPerSecond);
+            QVERIFY(convertWave(input,desc,out));
+            QCOMPARE(audioBytes(out),BytesPerSecond);
+            QVERIFY(!convertWave(input,desc,out));
+            QVERIFY(QFile::remove(out));
+            QVERIFY(!convertWave(input,desc,out,[]{return true;}));
+            QVERIFY(!QFileInfo::exists(out));
+            QVERIFY(data.resize(bytes-1));
+            QVERIFY(!inspectWave(input).valid());
+        }
+    }
     void preRollWindow() {
         PreRoll roll;
         roll.push(QByteArray(BytesPerSecond, 'a'));
