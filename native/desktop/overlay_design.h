@@ -21,6 +21,9 @@ struct OverlayCaption {
     QRectF pill;
     qreal overflow = 0;
 };
+struct OverlayIndicators {
+    bool timer, meter, marker;
+};
 struct OverlayDesign {
     QJsonObject values;
     QString position, shape, recordingColor, loadingColor, background, border, foreground;
@@ -34,6 +37,7 @@ struct OverlayDesign {
     QRectF controls() const { return QRectF((width - 242) / 2, body().center().y() - 30, 242, 62); }
     OverlayCaption caption(const QString& words) const;
     QString label(const QString& stage, const QString& detail) const;
+    OverlayIndicators indicators(bool recording, bool hasLabel) const;
 };
 struct OverlayScene {
     QString stage, detail, words;

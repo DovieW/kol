@@ -23,6 +23,9 @@ constexpr int baseWidth = 242, baseHeight = 62;
 constexpr int exitMs = 135;
 const QColor ink("#f8f8fc");
 constexpr QPointF finishCenter(161, 30);
+QString stageName(Dictation::State state) {
+    return QString::fromLatin1(QMetaEnum::fromType<Dictation::State>().valueToKey(int(state)));
+}
 QPointF cancelCenter(bool recording) {
     return {recording ? 81. : 121., 30};
 }
@@ -141,8 +144,13 @@ bool Overlay::recording() const {
 void Overlay::animation() {
     if (exit_.isValid())
         return;
-    if (demo_ && isVisible() && recording()) {
-        tick_.start(design_.reduced ? 50 : 17);
+    if (demo_ && isVisible() && status_ == Dictation::State::Recording) {
+        if (meter_)
+            tick_.start(design_.reduced ? 50 : 17);
+        else if (timer_)
+            tick_.start(1000);
+        else
+            tick_.stop();
         return;
     }
     if (!isVisible() || design_.reduced || !problem_.isEmpty() || status_ == Dictation::State::NeedsAttention) {
@@ -156,6 +164,14 @@ void Overlay::animation() {
             tick_.stop();
     } else if (status_ == Dictation::State::Selecting || (status_ == Dictation::State::Recording && (!meter_ || resting_))) {
         tick_.stop();
+    } else if (loading_) {
+        // The recorded duration stays fixed during processing. When the
+        // meter is hidden, only an explicit or fallback spinner needs ticks.
+        const auto indicators = design_.indicators(false, !design_.label(stageName(status_), detail_).isEmpty());
+        if (indicators.meter || indicators.marker)
+            tick_.start(17);
+        else
+            tick_.stop();
     } else {
         tick_.start(17);
     }
@@ -189,8 +205,8 @@ void Overlay::example(QJsonObject preferences, const QString& stage, const QJson
     if (preferences["overlay"] == "off") preferences["overlay"] = "bottom";
     configure(preferences);
     const auto index=QMetaEnum::fromType<Dictation::State>().keyToValue(stage.toLatin1().constData());
-    state(index<0 ? Dictation::State::Transcribing : Dictation::State(index));
     detail_ = stage;
+    state(index<0 ? Dictation::State::Transcribing : Dictation::State(index));
     preview(stage == "Starting" ? QString{} : captionSample);
     setFlag(Qt::WindowTransparentForInput,true);
 }
@@ -230,10 +246,15 @@ void Overlay::queue(const QJsonArray& jobs, Dictation::State current, const QStr
     // A cancelled job still emits a queue update before the device drains.
     // Dismiss the pixels we actually presented, including a wider recovery
     // prompt, before any resize or return to the meter.
-    if (current == Dictation::State::Idle || (current == Dictation::State::Cancelling && !isVisible()) ||
-        (current == Dictation::State::Cancelling && jobs.size() <= 1 &&
-         (inside_ || !issue_.isEmpty() || exit_.isValid() || design_.label("Cancelling", {}).isEmpty())))
+    if (current == Dictation::State::Idle)
         return state(Dictation::State::Idle);
+    if (current == Dictation::State::Cancelling) {
+        const auto& processing = loading_ ? design_ : alternate_;
+        const bool dismiss = inside_ || (!issue_.isEmpty() && activeId_ == blockedId_);
+        if (!isVisible() || exit_.isValid() || dismiss ||
+            (jobs.size() <= 1 && processing.label("Cancelling", {}).isEmpty()))
+            return state(Dictation::State::Idle);
+    }
     if (exit_.isValid())
         finishExit();
     const auto old = activeId_;
@@ -693,12 +714,12 @@ void Overlay::paint(QPainter& p) const {
         return;
     p.translate(bodyOffset());
     OverlayScene scene;
-    scene.stage = QString::fromLatin1(QMetaEnum::fromType<Dictation::State>().valueToKey(int(status_)));
+    scene.stage = stageName(status_);
     scene.detail = detail_;
     scene.words = text_;
     scene.scrollBack = scrollBack_;
     scene.ms = clock_.elapsed();
-    scene.duration = demo_ ? 60000+scene.ms : sample_.milliseconds();
+    scene.duration = demo_ ? 60000 + (recording() ? scene.ms : 0) : sample_.milliseconds();
     scene.audio = motion_.frame();
     scene.controls = inside_ && (hoverControls_ || imageAction_) && status_ != Dictation::State::Cancelling;
     scene.imageAction = imageAction_;

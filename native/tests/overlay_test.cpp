@@ -230,6 +230,45 @@ class OverlayTest final : public QObject {
         prefs["statusWords"] = true;
         QVERIFY(!OverlayDesign(prefs).label("Starting", {}).isEmpty());
     }
+    void staticLoading() {
+        auto prefs = defaults();
+        prefs["hoverControls"] = false;
+        prefs["loadingMeter"] = false;
+        prefs["loadingTimer"] = true;
+        const auto duration = OverlayDesign(prefs).indicators(false, false);
+        QVERIFY(duration.timer && !duration.meter && !duration.marker);
+        prefs["loadingTimer"] = false;
+        const OverlayDesign plain(prefs);
+        QVERIFY(!plain.indicators(false, true).marker);
+        QVERIFY(plain.indicators(false, false).marker); // Avoid a blank overlay.
+        prefs["loadingSpinner"] = true;
+        QVERIFY(OverlayDesign(prefs).indicators(false, true).marker);
+        prefs["loadingTimer"] = true;
+        // Optional measurement on a real surface. Compositor activity varies
+        // across platforms, so keep the counts out of pass/fail assertions.
+        if (!qEnvironmentVariableIsSet("KOL_MEASURE_OVERLAY"))
+            return;
+        struct Counter : QObject {
+            int frames = 0;
+            bool eventFilter(QObject*, QEvent* event) override {
+                if (event->type() == QEvent::UpdateRequest)
+                    ++frames;
+                return false;
+            }
+        } counter;
+        Overlay pill;
+        pill.installEventFilter(&counter);
+        for (const auto spinner : {false, true}) {
+            prefs["loadingSpinner"] = spinner;
+            pill.configure(prefs);
+            pill.state(Dictation::State::Transcribing);
+            QVERIFY(QTest::qWaitForWindowExposed(&pill));
+            QTest::qWait(100);
+            counter.frames = 0;
+            QTest::qWait(1000);
+            qInfo() << "Loading time, spinner" << spinner << "update requests in 1s" << counter.frames;
+        }
+    }
     void skipKeepsRecoveryFrame() {
         Overlay pill;
         pill.configure(defaults());
@@ -249,19 +288,30 @@ class OverlayTest final : public QObject {
         QVERIFY(image.pixelColor(332, 20).alpha() > 0);
         QTRY_VERIFY(!pill.isVisible());
     }
+    void trashDismissesWithoutAnotherAnimation_data() {
+        QTest::addColumn<bool>("queued");
+        QTest::newRow("single") << false;
+        QTest::newRow("queued") << true;
+    }
     void trashDismissesWithoutAnotherAnimation() {
+        QFETCH(bool, queued);
         Overlay pill;
         auto prefs = defaults();
         prefs["statusWords"] = true;
         pill.configure(prefs);
         QJsonObject job{{"id", "first"}, {"state", "Recording"}, {"active", true}};
-        pill.queue({job}, Dictation::State::Recording);
+        QJsonArray jobs;
+        if (queued)
+            jobs.append(QJsonObject{{"id", "previous"}, {"state", "Transcribing"}});
+        jobs.append(job);
+        pill.queue(jobs, Dictation::State::Recording);
         QVERIFY(QTest::qWaitForWindowExposed(&pill));
         connect(&pill, &Overlay::cancel, &pill, [&] {
             job["state"] = "Cancelling";
-            pill.queue({job}, Dictation::State::Cancelling);
+            jobs.replace(jobs.size() - 1, job);
+            pill.queue(jobs, Dictation::State::Cancelling);
         });
-        const QPoint trash(81, 30);
+        const QPoint trash(81, queued ? 52 : 30);
         QTest::mouseMove(&pill, {1, 1});
         QTest::mouseMove(&pill, trash);
         QTRY_COMPARE(pill.cursor().shape(), Qt::PointingHandCursor);
@@ -269,6 +319,12 @@ class OverlayTest final : public QObject {
         QCOMPARE(job["state"].toString(), QString("Cancelling"));
         // No Idle notification yet. Audio shutdown can take several seconds.
         QTRY_VERIFY(!pill.isVisible());
+        if (queued) {
+            pill.queue({QJsonObject{{"id", "previous"}, {"state", "Transcribing"}, {"active", true}}},
+                       Dictation::State::Transcribing);
+            QVERIFY(pill.isVisible());
+            QCOMPARE(pill.size(), QSize(242, 62));
+        }
     }
     void exitFrame() {
         Overlay pill;

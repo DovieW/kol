@@ -241,6 +241,13 @@ QString OverlayDesign::label(const QString& stage, const QString& detail) const 
         {"Inserting", "Pasting…"},        {"Copy", "Copying…"},         {"Cancelling", "Cancelling…"}};
     return labels.value(key);
 }
+OverlayIndicators OverlayDesign::indicators(bool recording, bool hasLabel) const {
+    const bool timer = values[recording ? "timer" : "loadingTimer"].toBool();
+    const bool meter = values[recording ? "meter" : "loadingMeter"].toBool(true);
+    const bool marker = values[recording ? "recordingDot" : "loadingSpinner"].toBool() ||
+                        (!meter && !timer && !hasLabel);
+    return {timer, meter, marker};
+}
 
 namespace {
 QPainterPath outline(const QRectF& box, const QString& shape, double amplitude) {
@@ -389,10 +396,7 @@ void drawContents(QPainter& p, const OverlayDesign& design, const OverlayScene& 
         p.drawText(rect, Qt::AlignCenter, label);
         return;
     }
-    const bool timer = v[playing ? "timer" : "loadingTimer"].toBool();
-    const bool meter = v[playing ? "meter" : "loadingMeter"].toBool(true);
-    const bool marker = v[playing ? "recordingDot" : "loadingSpinner"].toBool() ||
-                        (!meter && !timer && label.isEmpty());
+    const auto [timer, meter, marker] = design.indicators(playing, !label.isEmpty());
     const auto sec = scene.duration / 1000;
     const auto time = timer ? QString("%1:%2").arg(sec / 60).arg(sec % 60, 2, 10, QLatin1Char('0'))
                             : QString{};

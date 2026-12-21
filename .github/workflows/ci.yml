@@ -73,7 +73,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           KOL_MEASURE_OVERLAY: 1
         run: |
-          ./build/overlay_test indicators -o build/frames.txt,txt || { cat build/frames.txt; exit 1; }
+          ./build/overlay_test indicators staticLoading -o build/frames.txt,txt || { cat build/frames.txt; exit 1; }
           cat build/frames.txt
       - name: Record a meeting on isolated microphone and monitor sources
         if: runner.os == 'Linux'

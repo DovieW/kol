@@ -114,7 +114,7 @@ class IndicatorPreview final : public QQuickImageProvider {
             OverlayScene scene;
             scene.stage = parts.value(1);
             scene.ms = ms;
-            scene.duration = 60000 + ms;
+            scene.duration = 60000 + (recording ? ms : 0);
             scene.controls = parts.value(4) == "controls";
             scene.opacity = parts.value(5, "1").toDouble();
             if (prefs["preview"].toBool() && scene.stage != "Starting") {
