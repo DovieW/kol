@@ -26,31 +26,37 @@ if (request.op === "status") {
 } else if (request.op === "transcribe") {
   assert.equal(request.model, "gpt-transcribe")
   assert.equal(Buffer.from(request.data.audio, "base64").toString("ascii", 0, 4), "RIFF")
-  let index = 1
-  while (existsSync(join(dir, "start-" + index))) index++
-  writeFileSync(join(dir, "start-" + index), "", { flag: "wx" })
-  if (process.env.KOL_ISOLATED_X11 === "1" && index === 10) {
-    for (let i = 0; i < 400 && !existsSync(join(dir,"changed-target")); i++) await delay(20)
-    assert.ok(existsSync(join(dir,"changed-target")))
-    respond({ text:"do not submit" })
-  } else if (process.env.KOL_ISOLATED_X11 === "1" && index === 11) {
-    process.stdout.write(JSON.stringify({v:2,ok:false,code:"provider_429"}))
-  } else if (process.env.KOL_ISOLATED_X11 === "1" && index === 12) {
-    respond({ text:"recovered" })
-  } else if (process.env.KOL_ISOLATED_X11 === "1" && index === 13) {
-    respond({ text:"same destination" })
-  } else if (index === 1) {
-    // Fail the lead job after four more clips have reached cleanup.
-    for (let i = 0; i < 1500 && !existsSync(join(dir, "clean-5")); i++) await delay(20)
-    process.stdout.write(JSON.stringify({ v: 2, ok: false, code: "provider_429" }))
+  if (existsSync(join(dir,"meeting-mode"))) {
+    assert.equal(request.data.image,undefined)
+    assert.ok(Buffer.byteLength(request.data.audio,"base64")<=12*32000+44)
+    respond({text:"Synthetic meeting captions"})
   } else {
-    if (index === 10) {
-      // Keep the earlier crop waiting on transcription until the second
-      // area picker has been dismissed and its request was really text-only.
-      for (let i = 0; i < 750 && !existsSync(join(dir, "clean-11")); i++) await delay(20)
-      assert.ok(existsSync(join(dir, "clean-11")))
+    let index = 1
+    while (existsSync(join(dir, "start-" + index))) index++
+    writeFileSync(join(dir, "start-" + index), "", { flag: "wx" })
+    if (process.env.KOL_ISOLATED_X11 === "1" && index === 10) {
+      for (let i = 0; i < 400 && !existsSync(join(dir,"changed-target")); i++) await delay(20)
+      assert.ok(existsSync(join(dir,"changed-target")))
+      respond({ text:"do not submit" })
+    } else if (process.env.KOL_ISOLATED_X11 === "1" && index === 11) {
+      process.stdout.write(JSON.stringify({v:2,ok:false,code:"provider_429"}))
+    } else if (process.env.KOL_ISOLATED_X11 === "1" && index === 12) {
+      respond({ text:"recovered" })
+    } else if (process.env.KOL_ISOLATED_X11 === "1" && index === 13) {
+      respond({ text:"same destination" })
+    } else if (index === 1) {
+      // Fail the lead job after four more clips have reached cleanup.
+      for (let i = 0; i < 1500 && !existsSync(join(dir, "clean-5")); i++) await delay(20)
+      process.stdout.write(JSON.stringify({ v: 2, ok: false, code: "provider_429" }))
+    } else {
+      if (index === 10) {
+        // Keep the earlier crop waiting on transcription until the second
+        // area picker has been dismissed and its request was really text-only.
+        for (let i = 0; i < 750 && !existsSync(join(dir, "clean-11")); i++) await delay(20)
+        assert.ok(existsSync(join(dir, "clean-11")))
+      }
+      respond({ text: String(index === 6 ? 1 : index) })
     }
-    respond({ text: String(index === 6 ? 1 : index) })
   }
 } else {
   assert.equal(request.op, "text")

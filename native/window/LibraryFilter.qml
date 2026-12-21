@@ -11,7 +11,7 @@ Popup {
     required property var saved
     property var draft: ({})
     readonly property var constraints: Pages.criteria(draft)
-    readonly property var statuses: ["","completed","failed","interrupted","capturing","transcribing","cleaning","draft","paused","preparing","cancelled"]
+    readonly property var statuses: ["","completed","failed","interrupted","capturing","recording","transcribing","cleaning","draft","paused","preparing","cancelled"]
     signal apply(var data)
     parent:Overlay.overlay
     anchors.centerIn:parent

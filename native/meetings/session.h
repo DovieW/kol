@@ -18,6 +18,10 @@ class MeetingSession final : public QObject {
     QString retry(const QString& id, const QJsonObject& prefs);
     void stopTranscription();
     void devicesChanged();
+    void completed() {
+        phase_ = "completed";
+        emit changed();
+    }
     void forget(const QString& id);
     bool recording() const { return bool(input_); }
     bool working() const { return recording() || tx_.active(); }

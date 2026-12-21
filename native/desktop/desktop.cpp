@@ -181,6 +181,7 @@ void Desktop::setupTray() {
         }
         QApplication::clipboard()->setText(text);
     });
+    meetingAction_ = menu_->addAction("New meeting…", this, [this] { show("meeting"); });
     file_ = menu_->addAction("Transcribe a file…", this, [this] { show("file"); });
     youtube_ = menu_->addAction("Transcribe YouTube…", this, [this] { show("youtube"); });
     rules_ = menu_->addAction("Rule for last app…", this, [this] { show("appRules"); });
@@ -268,7 +269,7 @@ void Desktop::wire() {
                     quietJobs_.insert(job->id());
                 audio_.start(token, prefs, path, clock_);
                 updatePill();
-                keys_.recording(!screen_.selecting());
+                keys_.recording(true, !screen_.selecting());
                 publish();
             });
     screen_.inserting = [this] { return input_.busy(); };
@@ -276,7 +277,7 @@ void Desktop::wire() {
     // Esc belongs to the snipping surface while it is up, not the global
     // hold-to-cancel shortcut. Dropping a screenshot must not drop the audio.
     connect(&screen_, &ScreenContext::selectingChanged, this, [this](bool selecting) {
-        keys_.recording(!selecting && dictation_.capturing());
+        keys_.recording(dictation_.capturing(), !selecting);
         updatePill();
     });
     connect(&screen_, &ScreenContext::hidePill, &overlay_, &Overlay::suppress);
@@ -308,6 +309,12 @@ void Desktop::wire() {
     connect(&dictation_, &DictationQueue::endCapture, this, [this](quint64 generation) {
         audio_.stop(generation, dictation_.state() == State::Stopping &&
                                dictation_.mode() != Dictation::Mode::Test);
+    });
+    connect(&audio_, &Capture::suspended, this, [this] {
+        if (recordingMeeting()) {
+            meeting_->pause();
+            notify("Meeting paused. Resume the draft when you return.");
+        }
     });
     watchSession(&audio_);
     connect(&audio_, &Capture::warmChanged, this, [this](bool active) {
@@ -426,7 +433,7 @@ void Desktop::wire() {
             return; // beginCapture presents the first frame.
         if (!dictation_.capturing())
             activeMic_.clear();
-        keys_.recording(dictation_.capturing() && !screen_.selecting());
+        keys_.recording(dictation_.capturing(), !screen_.selecting());
         auto* head = dictation_.front();
         if (!head || head->state() != State::NeedsAttention)
             alertedId_.clear();
@@ -531,6 +538,8 @@ void Desktop::wire() {
     auto* devices = new QMediaDevices(this);
     connect(devices, &QMediaDevices::audioInputsChanged, this, [this] {
         audio_.devicesChanged();
+        if (meeting_)
+            meeting_->devicesChanged();
         refreshDevices();
     });
     connect(&audio_, &Capture::opened, this,
@@ -551,9 +560,9 @@ void Desktop::refreshDevices() {
         {"order", QJsonArray::fromStringList(Capture::candidates(devices, settings_.effective()))}});
 }
 void Desktop::show(const QString& page, const QString& activation) {
-    page_ = page;
+    page_ = recordingMeeting() ? "meeting:" + meeting_->id() : page;
     if (server_.hasWindow()) {
-        server_.notify("show", page);
+        server_.notify("show", page_);
         // Plasma grants focus to the tray process, but the window lives in kol-window.
         if (!activation.isEmpty())
             server_.notify("activate", activation);
@@ -575,6 +584,11 @@ void Desktop::show(const QString& page, const QString& activation) {
     events_.append(Code::WindowStarted);
 }
 void Desktop::quit() {
+    if (recordingMeeting()) {
+        show();
+        notify("Pause or finish the meeting before quitting.");
+        return;
+    }
     if (importing_) {
         notify("Wait for the local import to finish.");
         return;
@@ -603,17 +617,20 @@ void Desktop::notify(const QString& message) {
 }
 void Desktop::publish() {
     const auto& prefs = settings_.effective();
+    const bool meeting = recordingMeeting();
+    meetingAction_->setVisible(prefs["featureMeetings"].toBool());
+    meetingAction_->setText(meeting ? "Return to meeting" : "New meeting…");
     file_->setVisible(prefs["featureFiles"].toBool());
     youtube_->setVisible(prefs["featureYouTube"].toBool());
     rules_->setVisible(prefs["featureRules"].toBool());
     const auto recording = dictation_.capturing();
     const auto busy = dictation_.busy() || importing_;
     toggle_->setText(recording ? "Stop dictation" : "Start dictation");
-    toggle_->setEnabled(recording || (!importing_ && dictation_.canStart(prefs["allowQueue"].toBool())));
+    toggle_->setEnabled(recording || (!meeting && !importing_ && dictation_.canStart(prefs["allowQueue"].toBool())));
     send_->setEnabled(input_.pasteMode != "copy" && recording && dictation_.mode() == Dictation::Mode::Toggle &&
                       settings_.effective()["paste"].toBool());
     cancel_->setEnabled(dictation_.busy());
-    const QString tip = dictation_.state() == State::Starting ? "Kol · Starting microphone" :
+    const QString tip = meeting ? "Kol · Recording meeting" : dictation_.state() == State::Starting ? "Kol · Starting microphone" :
                         recording ? "Kol · Recording" : warm_ ? "Kol · Microphone warm" :
                         busy ? "Kol · Working" : "Kol";
 #ifdef KOL_KDE_TRAY
@@ -628,7 +645,8 @@ void Desktop::publish() {
 }
 QJsonObject Desktop::status() const {
     return {{"state", QMetaEnum::fromType<State>().valueToKey(int(dictation_.state()))},
-            {"canStart", !importing_ && dictation_.canStart(settings_.effective()["allowQueue"].toBool())},
+            {"meetingRecording", recordingMeeting()},
+            {"canStart", !recordingMeeting() && !importing_ && dictation_.canStart(settings_.effective()["allowQueue"].toBool())},
             {"jobs", dictation_.status()},
             {"capacity", settings_.effective()["allowQueue"].toBool() ? 5 : 1},
             {"busy", dictation_.busy() || importing_},
@@ -658,6 +676,7 @@ QJsonObject Desktop::snapshot() const {
         appearance[key] = initial[key];
     appearance["overlayPreset"]="studio";
     return {
+        {"meeting", meeting_ ? meeting_->status() : QJsonObject{}},
         {"modsInstalled", modsInstalled()},
         {"writing", writingModels()},
         {"imageCapable", cleanup.supportsImage()},
@@ -709,6 +728,8 @@ QString Desktop::action(const QString& command) {
         audio_.cool();
         return {};
     }
+    if (recordingMeeting())
+        return "Pause or finish the meeting first. Dictation shortcuts do not control meetings.";
     if (command == "cancel")
         return dictation_.cancel();
     if (command == "send")
@@ -808,6 +829,8 @@ QString Desktop::action(const QString& command) {
     return error;
 }
 QString Desktop::configure(const QJsonObject& patch) {
+    if (meeting_ && meeting_->working() && !patch["featureMeetings"].toBool(true))
+        return "Finish meeting capture and transcription before hiding Meetings.";
     // A stale settings window must not hide the only controls for an
     // active transcription, including a job started by another client.
     for (const auto& job : workbench_.jobs()) {
@@ -909,6 +932,11 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         return;
     }
     const auto key = args["id"].toString();
+    if (window && cmd.startsWith("meeting."))
+        return meetingCommand(cmd.mid(8), args, reply);
+    if (recordingMeeting() && (cmd == "quit" || cmd.startsWith("history.retry") ||
+                               cmd == "history.retranscribe" || cmd == "history.cleanup"))
+        return reply(problem("Pause or finish the meeting first."));
     if (cmd == "status") {
         reply(ok(status()));
         return;
@@ -1076,7 +1104,7 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
             example_.closeExample();
             return reply(ok());
         }
-        if (dictation_.busy() || importing_)
+        if (dictation_.busy() || importing_ || recordingMeeting())
             return reply(problem("Finish the active recording before showing a preview on screen."));
         auto prefs=settings_.effective();
         const auto patch=subset(args["settings"].toObject(),overlayKeys());

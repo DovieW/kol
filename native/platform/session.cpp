@@ -31,7 +31,7 @@ class SessionWindow final : public QWindow {
                         (event->wParam == WTS_SESSION_LOCK || event->wParam == WTS_REMOTE_DISCONNECT ||
                          event->wParam == WTS_CONSOLE_DISCONNECT)) ||
                        (event->message == WM_POWERBROADCAST && event->wParam == PBT_APMSUSPEND)))
-            audio_->cool();
+            audio_->sessionAway();
         return QWindow::nativeEvent(type, message, result);
     }
 
@@ -57,7 +57,7 @@ class SessionWatch final : public QObject {
   private slots:
     void change(bool active) {
         if (active)
-            audio_->cool();
+            audio_->sessionAway();
     }
 
   private:

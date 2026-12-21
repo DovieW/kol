@@ -88,6 +88,45 @@ ApplicationWindow {
         return out
     }
     property var levels: ({})
+    property var meeting: ({})
+    property var meetingLevels: ({})
+    property string liveCaption: ""
+    readonly property bool inMeeting: !!meeting.recording
+    signal meetingLine(var line)
+    signal meetingPicture(var picture)
+    function setMeeting(state) {
+        if (!state.recording || state.id!==meeting.id) {
+            meetingLevels={}
+            liveCaption=""
+        }
+        meeting=state
+    }
+    function muteMeeting(computer) {
+        call("meeting.mute",{id:meeting.id,computer,muted:computer?!meeting.computerMuted:!meeting.muted})
+    }
+    property bool capturingScreen: false
+    function takePicture() {
+        if (!inMeeting || capturingScreen) return
+        capturingScreen=true
+        call("meeting.screenshot",{id:meeting.id},()=>{
+            capturingScreen=false
+            flash("Screenshot saved to this meeting")
+        },()=>{capturingScreen=false})
+    }
+    property var mini: null
+    function updateMini() {
+        if (inMeeting && visibility===Window.Minimized && config.meetingMini) {
+            if (!mini) mini=miniWindow.createObject(app)
+            if (mini && !mini.hidden) mini.present()
+        } else if (mini) {
+            mini.hide()
+            mini.hidden=false
+            if (!inMeeting) { mini.destroy(); mini=null }
+        }
+    }
+    Component { id:miniWindow; MeetingMini { host:app } }
+    onVisibilityChanged: Qt.callLater(app.updateMini)
+    onInMeetingChanged: Qt.callLater(app.updateMini)
     property string view: ""
     property var libraryState: ({})
     property var opening: null
@@ -166,6 +205,7 @@ ApplicationWindow {
     function setSnapshot(data) {
         Theme.modsInstalled = !!data.modsInstalled
         status = data.state
+        setMeeting(data.meeting || {})
         liveMic = data.activeMic || ""
         fileJobs = data.fileJobs || []
         devices = data.devices
@@ -233,9 +273,17 @@ ApplicationWindow {
             if (parts[2]) item.scope=parts[2]
         }
         else if ((page==="file" && allowFiles) || (page==="youtube" && allowYouTube)) item={source:page,id:""}
-        const destination=["setup","settings"].includes(page) ? page : "library"
+        const meetingPage=config.featureMeetings && (page==="meeting" || page.startsWith("meeting:"))
+        if (meetingPage) item={source:"meeting",id:page.startsWith("meeting:")?page.slice(8):""}
+        const destination=meetingPage ? "meeting" : ["setup","settings"].includes(page) ? page : "library"
+        if (view==="meeting") {
+            if (meetingPage && currentPage.meetingId===item.id) return
+            if (inMeeting || currentPage.busy) { flash("Pause or finish the meeting first."); return }
+            if (currentPage.needsSave) { currentPage.flush(()=>app.switchTo(page)); return }
+        }
         if (destination===view) {
-            if (item?.id) currentPage.activate(item)
+            if (meetingPage) currentPage.openMeeting(item.id)
+            else if (item?.id) currentPage.activate(item)
             else if (item) currentPage.create(item.source)
             return
         }
@@ -263,6 +311,15 @@ ApplicationWindow {
     }
     property bool closingNow: false
     function finish(quitApp) {
+        if (inMeeting) {
+            if (quitApp) flash("Pause or finish the meeting before quitting.")
+            else showMinimized()
+            return
+        }
+        if (view==="meeting") {
+            if (currentPage.busy) { flash("Wait for the meeting to save."); return }
+            if (currentPage.needsSave) { currentPage.flush(()=>app.finish(quitApp)); return }
+        }
         if (view==="library" && currentPage?.locked) {
             flash("Wait for the current request to finish.")
             return
@@ -278,7 +335,7 @@ ApplicationWindow {
         else end()
     }
     onClosing: event => {
-        if (!closingNow && (view==="settings" || (view==="library" && currentPage?.locked) || currentPage?.dirty || Object.values(pending).some(cb=>cb.write))) {
+        if (!closingNow && (view==="meeting" || view==="settings" || (view==="library" && currentPage?.locked) || currentPage?.dirty || Object.values(pending).some(cb=>cb.write))) {
             event.accepted = false
             finish(false)
         }
@@ -302,6 +359,11 @@ ApplicationWindow {
             case "microphone": app.liveMic=data; break
             case "input": app.input = data; break
             case "levels": app.levels = data; break
+            case "meeting.status": app.setMeeting(data); break
+            case "meeting.levels": if (data.id===app.meeting.id) app.meetingLevels=data; break
+            case "meeting.line": app.meetingLine(data); break
+            case "meeting.picture": app.meetingPicture(data); break
+            case "meeting.preview": if (data.id===app.meeting.id) app.liveCaption=data.text; break
             case "notice": app.notice = data; break
             case "show": app.present(data); break
             case "workbench": app.fileJobs=data.jobs || []; if (data.notice) app.notice = data.notice; app.jobUpdate(data); break
@@ -314,7 +376,7 @@ ApplicationWindow {
         setSnapshot(data)
         if (Theme.modsInstalled && config.onboarded && (Theme.managed(config.provider) || Theme.managed(config.cleanupProvider)))
             call("mods.status",{},result=>Theme.discover(result),null,true)
-        present(config.onboarded ? (data.page || "history") : "setup")
+        present(config.onboarded ? (inMeeting ? "meeting:"+meeting.id : (data.page || "history")) : "setup")
     }, () => Qt.exit(1))
     Shortcut { sequences: [StandardKey.Close]; onActivated: app.close() }
     Shortcut { sequences: [StandardKey.Quit]; onActivated: app.finish(true) }
@@ -325,6 +387,7 @@ ApplicationWindow {
         spacing: 0
         Rectangle {
             Layout.fillWidth: true
+            visible: app.view!=="meeting"
             implicitHeight: 60
             color: Theme.paper
             RowLayout {
@@ -362,6 +425,12 @@ ApplicationWindow {
                                 tip:"Dictate without showing the recording overlay"
                                 enabled:!!app.status.canStart
                                 onClicked:{createMenu.close();app.call("record",{command:"quick"})}
+                            }
+                            Tap {
+                                visible:!!app.config.featureMeetings
+                                text:"Meeting"; glyph:"meeting"; alignLeft:true; kind:"quiet"; Layout.fillWidth:true
+                                enabled:!app.status.busy
+                                onClicked:{createMenu.close();app.switchTo("meeting")}
                             }
                             Tap {
                                 visible:app.allowFiles
@@ -539,7 +608,7 @@ ApplicationWindow {
             }
         }
         Rectangle {
-            visible: app.config.onboarded===true && !!app.config.paste && !app.copyOnly && !app.accessDismissed &&
+            visible: app.view!=="meeting" && app.config.onboarded===true && !!app.config.paste && !app.copyOnly && !app.accessDismissed &&
                      !app.input.ready && !app.input.pending && ["Wayland","macOS"].includes(app.input.backend) &&
                      (!app.blocked || !app.notice)
             Layout.fillWidth:true; implicitHeight:access.implicitHeight+14
@@ -556,9 +625,10 @@ ApplicationWindow {
             id: body
             Layout.fillHeight: true
             Layout.fillWidth: true
-            sourceComponent: app.view === "library" ? speechLibrary : app.view ? settings : null
+            sourceComponent: app.view === "library" ? speechLibrary : app.view === "meeting" ? meetingPage : app.view ? settings : null
         }
     }
+    Component { id: meetingPage; MeetingPage { host:app } }
     Component { id: speechLibrary; SpeechLibrary { host: app } }
     Component { id: settings; Preferences { host: app; setup: app.view === "setup" } }
     Popup {

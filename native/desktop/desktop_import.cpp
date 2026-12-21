@@ -48,8 +48,8 @@ void Desktop::importData(const QString& command, const QJsonObject& args,
     }
     if (apply && transferring && (!args["confirmKeys"].toBool() || walletBusy_))
         return reply(problem("Wait for the wallet and confirm the selected key transfers."));
-    if ((apply || restore) && dictation_.busy())
-        return reply(problem("Finish dictation before importing or returning recordings."));
+    if ((apply || restore) && (dictation_.busy() || recordingMeeting()))
+        return reply(problem("Finish recording before importing or returning recordings."));
     const auto stop = std::make_shared<std::atomic_bool>(false);
     importStop_ = stop;
     // Metadata inspection and previews are independent read-only tasks. Leave

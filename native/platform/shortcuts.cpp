@@ -158,7 +158,7 @@ Shortcuts::Shortcuts(std::unique_ptr<ShortcutBackend> platform) : platform_(std:
     escape_.setInterval(600);
     escape_.setTimerType(Qt::PreciseTimer);
     connect(&escape_, &QTimer::timeout, this, [this] {
-        if (recording_)
+        if (escapeArmed_)
             emit pressed("cancel");
     });
     connect(platform_.get(), &ShortcutBackend::assignment, this,
@@ -174,7 +174,7 @@ Shortcuts::Shortcuts(std::unique_ptr<ShortcutBackend> platform) : platform_(std:
         if (action == "cancel") {
             if (!down)
                 escape_.stop();
-            else if (recording_ && !escape_.isActive())
+            else if (escapeArmed_ && !escape_.isActive())
                 escape_.start();
             return;
         }
@@ -266,14 +266,18 @@ QString Shortcuts::update(const QJsonObject& preferences) {
     }
     return {};
 }
-void Shortcuts::recording(bool active) {
-    if (active == recording_)
-        return;
+void Shortcuts::recording(bool active, bool allowEscape) {
+    // A screenshot picker temporarily owns Escape. F3 and any other shared
+    // chords must still use their recording action during that interval.
     recording_ = active;
     if (active)
         editing_ = false;
+    const bool arm = active && allowEscape;
+    if (arm == escapeArmed_)
+        return;
+    escapeArmed_ = arm;
     escape_.stop();
-    platform_->armEscape(active);
+    platform_->armEscape(arm);
 }
 void Shortcuts::setEditing(bool enabled) {
     editing_ = enabled && !recording_;

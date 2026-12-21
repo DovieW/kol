@@ -60,7 +60,7 @@ target_link_libraries(kol_core PUBLIC Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Ne
 target_compile_definitions(kol_core PUBLIC KOL_VERSION="${PROJECT_VERSION}")
 target_link_libraries(kol_core PUBLIC Qt6::Concurrent)
 if(WIN32)
-  target_link_libraries(kol_core PRIVATE advapi32 ole32 oleaut32 user32 uuid uiautomationcore)
+  target_link_libraries(kol_core PRIVATE advapi32 ole32 oleaut32 user32 uuid ksuser uiautomationcore)
   target_sources(kol_core PRIVATE native/platform/windows_keys.cpp native/platform/windows_input.cpp native/platform/windows_audio.cpp)
 elseif(APPLE)
   enable_language(OBJCXX)
@@ -87,7 +87,7 @@ else()
   target_link_libraries(kol_core PRIVATE X11::X11 X11::Xtst)
   target_link_libraries(kol_core PUBLIC Qt6::DBus)
 endif()
-add_library(kol_desktop STATIC native/desktop/overlay.cpp native/desktop/desktop.cpp native/desktop/desktop_import.cpp native/desktop/runtime.cpp native/desktop/workbench.cpp native/ipc/channel.cpp native/ipc/browser.cpp
+add_library(kol_desktop STATIC native/desktop/overlay.cpp native/desktop/desktop.cpp native/desktop/desktop_import.cpp native/desktop/desktop_meeting.cpp native/desktop/runtime.cpp native/desktop/workbench.cpp native/ipc/channel.cpp native/ipc/browser.cpp
   native/desktop/screen_context.cpp native/platform/screen_grab.cpp native/platform/files.cpp)
 # Package only extension files. Chrome requires manifest.json at the ZIP root.
 set(kol_extension manifest.json popup.html popup.js rules.js store.js style.css worker.js)

@@ -13,11 +13,7 @@ Rectangle {
     radius: 11
     implicitHeight: 66
     function load() {
-        if (player) {
-            player.stop()
-            player.destroy()
-            player = null
-        }
+        stop()
         seekFraction = 0
         bars = []
         if (audio) host.bridge.waveformFor(audio)
@@ -35,6 +31,14 @@ Rectangle {
     function seek(fraction) {
         seekFraction = Math.max(0, Math.min(1, fraction))
         if (player && player.duration) player.setPosition(seekFraction * player.duration)
+    }
+    function stop() {
+        if (player) {
+            player.stop()
+            player.source = ""
+            player.destroy()
+            player = null
+        }
     }
     function play() {
         if (!player) player = backend.createObject(root, {source:audio})

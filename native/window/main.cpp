@@ -23,6 +23,8 @@
 #include <QQmlApplicationEngine>
 #include <QQuickImageProvider>
 #include <QQuickStyle>
+#include <QScreen>
+#include <QWindow>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QStyleHints>
@@ -159,6 +161,10 @@ class Bridge final : public QObject {
         design.values["reduceMotion"]=design.reduced;
         return QString::fromLatin1(QJsonDocument(design.values).toJson(QJsonDocument::Compact)
             .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+    }
+    Q_INVOKABLE QRect availableArea(QWindow* window) const {
+        auto* screen = window ? window->screen() : qApp->primaryScreen();
+        return screen ? screen->availableGeometry() : QRect{};
     }
     Q_INVOKABLE QString newId() const { return kol::newId(); }
     Q_INVOKABLE void watchLibrary(bool files, bool shared) { library.observe(files, shared); }

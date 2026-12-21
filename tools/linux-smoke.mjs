@@ -12,7 +12,7 @@ const work = mkdtempSync(join(tmpdir(), "kol-smoke-"))
 const profile = join(work, "profile")
 const env = {
   // Do not let the production window or workbench see any real user state.
-  ...process.env, KOL_HOME: profile, QT_AUDIO_BACKEND: "pulseaudio",
+  ...process.env, HOME: work, KOL_HOME: profile, QT_AUDIO_BACKEND: "pulseaudio",
   TRANSCRIBE_STATE_DIR: join(work,"library"), TRANSCRIBE_CONFIG_DIR: join(work,"preferences"),
   QT_QUICK_BACKEND: "software",
   QT_QPA_PLATFORM: "xcb", XDG_RUNTIME_DIR: work, XDG_CACHE_HOME: join(work, "cache"),
@@ -38,6 +38,11 @@ const terminate = async child => {
   if (!child || child.exitCode !== null || child.signalCode) return
   child.kill("SIGTERM")
   await until(() => child.exitCode !== null || child.signalCode, "cleanup")
+}
+const shot = async (id,name)=>{
+  if (!env.KOL_WINDOW_SHOTS) return
+  await delay(110)
+  execFileSync("import",["-window",id,join(env.KOL_WINDOW_SHOTS,name+".png")],{env,timeout:3000})
 }
 const run = (file, args) => spawn(file, args, { env, stdio: ["ignore", "ignore", "inherit"] })
 let sound, app, destination, alternate
@@ -137,12 +142,20 @@ try {
     const id = await open()
     const click = (a,b)=>x("mousemove","--window",id,a,b,"click",1)
     assert.doesNotMatch(children(), /transcribe/)
+    await delay(270)
+    await shot(id,"library")
     click(1020,90) // Dismiss the completed microphone test notice.
+    if (queue) {
+      const { meetingWindow }=await import("./meeting-window.mjs")
+      data.meeting=await meetingWindow({env,profile,work,executable,until,x,id,click,shot,status,processStats,pid:app.pid})
+    }
     click(153,30) // New → Transcribe a file.
-    click(171,80)
+    await shot(id,"new")
+    click(171,165)
+    await shot(id,"file-form")
     const dbPath = join(work,"library","library.sqlite3")
     await until(()=>existsSync(dbPath),"workbench database")
-    const db = new DatabaseSync(dbPath,{readOnly:true})
+    const db = new DatabaseSync(dbPath,{readOnly:true,timeout:1500})
     try {
       await until(()=>db.prepare("SELECT 1 FROM sqlite_master WHERE name='run_owners'").get(),"database initialization")
       await delay(200)
@@ -170,23 +183,26 @@ try {
             x("getwindowgeometry","--shell",w).includes("WIDTH=242"))
         } catch { return false }
       }
-      click(86,358) // Appearance.
-      click(841,420) // Style overlay.
+      await shot(id,"settings")
+      click(86,393) // Appearance.
+      await shot(id,"appearance")
+      click(841,400) // Style overlay.
+      await shot(id,"overlays")
       cli("recording","test")
       await until(()=>status().state==="Recording" && pillVisible(),"live recording pill")
-      click(944,420)
+      click(907,369)
       await until(()=>prefs().visualSmoothness===100,"change smoothness while recording")
-      click(958,119)
+      click(944,120)
       x("key","End","Return")
       await until(()=>prefs().overlay==="off" && !pillVisible(),"hide recording pill")
-      click(887,420)
+      click(852,369)
       await until(()=>prefs().visualSmoothness===50,"adjust hidden recording pill")
       assert.ok(!pillVisible())
-      click(958,119)
-      x("key","Up","Return")
+      click(944,120)
+      x("key","Up","Up","Return")
       await until(()=>prefs().overlay==="bottom" && pillVisible(),"restore recording pill")
       assert.equal(status().state,"Recording")
-      click(999,68)
+      click(960,68)
       cli("recording","stop")
       await until(()=>status().state==="Idle","end the same mic test")
       await close()
@@ -298,7 +314,8 @@ try {
           } catch { return null }
         }
         const expectClean = async i => {
-          await until(() => existsSync(join(work,"clean-" + i)), "validated cleanup " + i)
+          try { await until(() => existsSync(join(work,"clean-" + i)), "validated cleanup " + i) }
+          catch (error) { console.error("Synthetic queue state", status()); throw error }
           await until(() => status().state === "Idle", "completed " + i)
         }
         await begin("KolCrop")

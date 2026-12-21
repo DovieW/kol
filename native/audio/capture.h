@@ -43,7 +43,12 @@ class Capture final : public QObject {
     void devicesChanged();
     void stop(quint64 generation, bool allowWarm = false);
     void cool();
+    void sessionAway() {
+        cool();
+        emit suspended();
+    }
   signals:
+    void suspended();
     void received(quint64 generation, const kol::Levels& levels);
     void finished(quint64 generation, qint64 bytes, const QString& error);
     void meetingProgress(quint64 generation, qint64 flushed, bool speech);

@@ -8,6 +8,7 @@
 #include "desktop/screen_context.h"
 #include "desktop/workbench.h"
 #include "ipc/channel.h"
+#include "meetings/session.h"
 #include "platform/insertion.h"
 #include "platform/shortcuts.h"
 #include <QMenu>
@@ -44,6 +45,16 @@ class Desktop final : public QObject {
                 bool window);
     Settings settings_;
     History history_;
+    std::unique_ptr<MeetingStore> meetings_;
+    std::unique_ptr<MeetingSession> meeting_;
+    bool recordingMeeting() const { return meeting_ && meeting_->recording(); }
+    bool ensureMeetings();
+    bool takingPicture_ = false;
+    bool capturingMeeting_ = false;
+    bool transcribingMeeting_ = false;
+    using Reply = std::function<void(QJsonObject)>;
+    void meetingCommand(const QString& command, const QJsonObject& args, const Reply& reply);
+    void meetingPicture(const QString& id, const Reply& reply);
     QTimer retention_;
     qint64 nextExpiry_ = 0;
     bool pruneHistory();
@@ -85,6 +96,7 @@ class Desktop final : public QObject {
     QAction* toggle_ = nullptr;
     QAction* send_ = nullptr;
     QAction* cancel_ = nullptr;
+    QAction* meetingAction_ = nullptr;
     QAction* file_ = nullptr;
     QAction* youtube_ = nullptr;
     QAction* rules_ = nullptr;

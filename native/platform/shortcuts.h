@@ -34,7 +34,7 @@ class Shortcuts final : public QObject {
     explicit Shortcuts(std::unique_ptr<ShortcutBackend> platform = platformShortcuts());
     QString update(const QJsonObject& preferences);
     QString check(const QJsonObject& preferences) const;
-    void recording(bool active);
+    void recording(bool active, bool allowEscape = true);
     void setEditing(bool enabled);
     void configure();
     QJsonObject status() const;
@@ -52,7 +52,7 @@ class Shortcuts final : public QObject {
     Bindings desired_;
     QJsonObject assigned_;
     QString error_;
-    bool bound_ = false, recording_ = false, editing_ = false;
+    bool bound_ = false, recording_ = false, editing_ = false, escapeArmed_ = false;
     QMap<QString, QString> down_;
     QSet<QString> suppressed_;
     QTimer escape_, paste_;

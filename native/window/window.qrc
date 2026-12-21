@@ -23,6 +23,11 @@
     <file>KeySetup.qml</file>
     <file>ProviderPanel.qml</file>
     <file>Main.qml</file>
+    <file>MeetingMini.qml</file>
+    <file>MeetingSetup.qml</file>
+    <file>MeetingPage.qml</file>
+    <file>MeetingDetail.qml</file>
+    <file>MeetingTranscript.qml</file>
     <file>Panel.qml</file>
     <file>ProfilePicker.qml</file>
     <file>Player.qml</file>

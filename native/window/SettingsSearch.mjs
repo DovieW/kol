@@ -67,8 +67,12 @@ export function results(text,cfg,mods,platform,portal) {
     if(platform==="linux") add(3,"Keyboard & clipboard","permissions paste","Keyboard & clipboard|After dictation")
     if(platform==="osx") add(3,"Accessibility","permissions paste","Accessibility|After dictation")
     for(const [name,keywords] of [["Files","file transcription video"],["YouTube","links videos playlists captions"],
-        ["Meetings & shared","external transcripts"],["Cleanup","enable rewrite"],["App rules","enable websites"]])
+        ["Meetings","live captions computer audio draft"],["Shared transcripts","external transcripts"],["Cleanup","enable rewrite"],["App rules","enable websites"]])
         add(2,name,keywords)
+    if(cfg.featureMeetings) {
+        add(2,"Show when minimized","meeting toolbar mini controls")
+        add(2,"Meeting control position","floating window location")
+    }
     if(cfg.featureRules) {
         add(6,"App rules","application new match website")
         for(const name of ["Settings profile","Overlay preset","Delivery","Auto-enter","Microphone","Language hint","Transcription"])

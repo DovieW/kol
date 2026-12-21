@@ -129,6 +129,9 @@ QJsonObject defaults() {
             {"cleanup", false},
             {"featureFiles", true},
             {"featureYouTube", true},
+            {"featureMeetings", true},
+            {"meetingMini", true},
+            {"meetingPosition", "bottomRight"},
             {"featureShared", true},
             {"featureCleanup", true},
             {"featureRules", true},
@@ -390,6 +393,8 @@ QString validateValues(const QJsonObject& p) {
             return "Choose unique microphones with names up to 100 characters.";
         devices.insert(id);
     }
+    if (!choice("meetingPosition", overlayPositions) || p["meetingPosition"] == "off")
+        return "Choose a position for the meeting controls.";
     if (!choice("pillShape", overlayShapes) || !between("visualSensitivity", 50, 250))
         return "Choose a valid overlay shape and visual sensitivity.";
     if (!between("overlaySpeed",25,250) || !between("overlayOpacity",0,100) ||

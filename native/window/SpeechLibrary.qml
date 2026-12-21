@@ -357,10 +357,11 @@ Item {
             Layout.fillWidth:true
             Layout.fillHeight:true
             active:false
-            sourceComponent:panel.selected?.source==="shared" ? shared : !panel.selected || panel.selected.source==="history" ? dictation : job
+            sourceComponent:panel.selected?.source==="meeting" ? meeting : panel.selected?.source==="shared" ? shared : !panel.selected || panel.selected.source==="history" ? dictation : job
         }
     }
     Component { id:dictation; History { host:panel.host; workspace:panel } }
+    Component { id:meeting; MeetingDetail { host:panel.host; workspace:panel } }
     Component { id:job; Transcribe { host:panel.host; workspace:panel } }
     Component { id:shared; SharedDetail { host:panel.host; workspace:panel } }
 }

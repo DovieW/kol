@@ -165,6 +165,27 @@ class ShortcutTest final : public QObject {
         QTest::qWait(40);
         QCOMPARE(pressed.size(), 1);
     }
+    void pickerOnlyBorrowsEscape() {
+        auto* platform = new FakeShortcuts;
+        Shortcuts keys{std::unique_ptr<ShortcutBackend>(platform)};
+        auto prefs = defaults();
+        prefs["toggle"] = "F3";
+        QVERIFY(keys.update(prefs).isEmpty());
+        QSignalSpy pressed(&keys, &Shortcuts::pressed);
+        keys.recording(true);
+        QVERIFY(platform->escape);
+        keys.recording(true, false);
+        QVERIFY(!platform->escape);
+        emit platform->key("toggle", true);
+        emit platform->key("toggle", false);
+        QCOMPARE(pressed.size(), 1);
+        QCOMPARE(pressed.first().first().toString(), "stop");
+        keys.recording(true);
+        QVERIFY(platform->escape);
+        keys.recording(false);
+        emit platform->key("toggle", true);
+        QCOMPARE(pressed.last().first().toString(), "start");
+    }
     void holdAndEscape() {
         auto* platform = new FakeShortcuts;
         Shortcuts s{std::unique_ptr<ShortcutBackend>(platform)};

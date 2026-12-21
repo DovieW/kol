@@ -202,20 +202,43 @@ Item {
                             model:[
                                 ["featureFiles","Files","Transcribe local audio and video."],
                                 ["featureYouTube","YouTube","Transcribe videos and playlists, or use captions."],
-                                ["featureShared","Meetings & shared","Show transcripts from other apps and profiles."],
+                                ["featureMeetings","Meetings","Record a meeting, take notes and follow live captions."],
+                                ["featureShared","Shared transcripts","Show transcripts from other apps and profiles."],
                                 ["featureCleanup","Cleanup","Let a second model edit transcripts. Also enables screenshot options."],
                                 ["featureRules","App rules","Customize dictation for apps and websites."]
                             ]
                             delegate:Setting {
                                 id:feature
                                 required property var modelData
-                                readonly property bool working:root.host.fileJobs.some(j=>
+                                readonly property bool working:modelData[0]==="featureMeetings" ?
+                                    !!root.host.meeting?.transcription?.active : root.host.fileJobs.some(j=>
                                     modelData[0]===(j.kind==="file"?"featureFiles":"featureYouTube"))
                                 glyph:({featureFiles:"file",featureYouTube:"brand-youtube",featureShared:"shared",featureCleanup:"cleanup",featureRules:"rules",featureMeetings:"meeting"})[modelData[0]] || "features"
                                 label:modelData[1]
                                 active:!working
                                 help:working ? "Pause or finish your active transcriptions first." : modelData[2]
                                 Toggle { checked:!!root.cfg[feature.modelData[0]]; onClicked:root.host.save({[feature.modelData[0]]:checked}) }
+                            }
+                        }
+                    }
+                    Panel {
+                        visible:root.section===2 && !!root.cfg.featureMeetings
+                        title:"Meeting controls"
+                        Setting {
+                            glyph:"panel-top"
+                            label:"Show when minimized"
+                            help:"Keep a small, movable set of controls on screen while recording."
+                            Toggle { checked:root.cfg.meetingMini!==false; onClicked:root.host.save({meetingMini:checked}) }
+                        }
+                        Setting {
+                            label:"Meeting control position"
+                            glyph:"move"
+                            active:root.cfg.meetingMini!==false
+                            Choice {
+                                readonly property var positions:["topLeft","top","topRight","left","right","bottomLeft","bottom","bottomRight"]
+                                model:["Top left","Top","Top right","Middle left","Middle right","Bottom left","Bottom","Bottom right"]
+                                currentIndex:positions.indexOf(root.cfg.meetingPosition || "bottomRight")
+                                onActivated:index=>root.host.save({meetingPosition:positions[index]})
                             }
                         }
                     }
