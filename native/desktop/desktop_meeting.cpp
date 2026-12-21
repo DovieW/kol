@@ -43,10 +43,7 @@ bool Desktop::ensureMeetings() {
         if (!warning.isEmpty())
             notify(warning);
     });
-    connect(meeting_.get(), &MeetingSession::microphone, this, [this](const QString& device) {
-        if (history_.countMicrophone(device))
-            refreshDevices();
-    });
+    connect(meeting_.get(), &MeetingSession::microphone, this, &Desktop::noteMicrophoneUse);
     connect(meeting_.get(), &MeetingSession::meter, this,
             [this](const QJsonObject& levels) { server_.notify("meeting.levels", levels); });
     connect(meeting_.get(), &MeetingSession::line, this,

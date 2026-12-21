@@ -348,6 +348,14 @@ void Desktop::wire() {
                                                   const QJsonObject& timing) {
         if (!dictation_.ownsCapture(generation))
             return;
+        // A fallback device also emits ready. Count its use, but preserve the
+        // original time to first audio and sound the optional cue only once.
+        const auto* job = dictation_.current();
+        const bool test = job->mode() == Dictation::Mode::Test;
+        if (!test)
+            noteMicrophoneUse(id);
+        if (job->state() != State::Starting)
+            return;
         startup_ = timing;
         events_.append({{Code::CaptureDispatched, timing["dispatch"].toInteger()},
                         {Code::DevicesReady, timing["discovery"].toInteger()},
@@ -356,12 +364,8 @@ void Desktop::wire() {
                         {Code::FirstWrite, timing["saved"].toInteger()},
                         {Code::InputRate, timing["rate"].toInteger()},
                         {Code::InputReused, timing["reused"].toBool()}});
-        if (dictation_.mode() != Dictation::Mode::Test) {
-            if (history_.countMicrophone(id))
-                refreshDevices();
-            if (dictation_.capturing() && settings_.effective()["readySound"].toBool())
-                QApplication::beep();
-        }
+        if (!test && job->preferences()["readySound"].toBool())
+            QApplication::beep();
     });
     connect(&audio_, &Capture::received, &dictation_, &DictationQueue::received);
     connect(&audio_, &Capture::finished, &dictation_, &DictationQueue::captured);
@@ -597,6 +601,13 @@ QJsonObject Desktop::deviceSnapshot() {
     return {{"devices", devices_},
             {"microphoneOrder", QJsonArray::fromStringList(order)},
             {"automaticMic", automatic}};
+}
+void Desktop::noteMicrophoneUse(const QString& id) {
+    // Let the first audio notification and optional cue run before the SQLite write.
+    QTimer::singleShot(0, this, [this, id] {
+        if (history_.countMicrophone(id))
+            refreshDevices();
+    });
 }
 void Desktop::refreshDevices(bool hardwareChanged) {
     if (hardwareChanged || !server_.hasWindow())

@@ -326,8 +326,9 @@ Use F3 instead of F4 when you want to review before submitting.
 Use the **+** next to **Global settings** to create a settings profile.
 Choose its parent, then edit the settings you want to override. Use the
 pencil to change the parent or return individual settings to inheritance.
-A profile can choose the microphone and fallbacks, language, speech model,
-spelling, replacements, recording queue, delivery, cleanup and overlay.
+A profile can choose the microphone, fallbacks, input format, ready sound,
+language, speech model, spelling, replacements, recording queue, delivery,
+cleanup and overlay.
 Shortcuts, wallet access, permission switches, retention, warm microphone
 and app appearance stay global.
 

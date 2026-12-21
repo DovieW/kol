@@ -100,6 +100,21 @@ class ProfileTest final : public QObject {
         p["featureRules"] = false;
         QCOMPARE(resolveSettings(p, {"editor"}).values["language"].toString(), QString("he"));
     }
+    void microphonePreferences() {
+        auto p = sample();
+        QJsonObject patch{{"nativeInput", true}, {"readySound", true}};
+        QCOMPARE(editSettings(p, patch), QString{});
+        for (auto it = patch.begin(); it != patch.end(); ++it)
+            p.insert(it.key(), it.value());
+        QVERIFY(!p["nativeInput"].toBool());
+        QVERIFY(!p["readySound"].toBool());
+        p["appRules"] = QJsonArray{QJsonObject{{"app", "editor"}, {"readySound", false}}};
+        QCOMPARE(validate(p), QString{});
+        QVERIFY(resolveSettings(p).values["readySound"].toBool());
+        const auto local = resolveSettings(p, {"editor"});
+        QVERIFY(!local.values["readySound"].toBool());
+        QVERIFY(local.values["nativeInput"].toBool());
+    }
     void restrictOverrides() {
         auto p = sample();
         for (const auto* key : {"screenEnabled", "keepAudio", "openaiSource", "paste", "warmSeconds",

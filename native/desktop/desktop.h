@@ -92,6 +92,7 @@ class Desktop final : public QObject {
     QSet<QString> quietJobs_;
     QString overlayJob_, livePreset_;
     QJsonObject startup_;
+    void noteMicrophoneUse(const QString& id);
     void refreshDevices(bool hardwareChanged = false);
     QJsonObject deviceSnapshot();
     QJsonArray devices_;

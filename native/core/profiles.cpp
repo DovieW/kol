@@ -23,9 +23,9 @@ QStringList overlayKeys() {
 }
 QStringList profileKeys() {
     static const QStringList keys =
-        QStringList{"provider",      "model",      "language",     "device",  "microphones",
-                    "micFallback",   "vocabulary", "replacements", "cleanup", "cleanupProfile",
-                    "overlayPreset", "allowQueue", "delivery"} +
+        QStringList{"provider",    "model",          "language",      "device",     "microphones",
+                    "micFallback", "nativeInput",    "readySound",    "vocabulary", "replacements",
+                    "cleanup",     "cleanupProfile", "overlayPreset", "allowQueue", "delivery"} +
         cleanupKeys() + overlayKeys();
     return keys;
 }

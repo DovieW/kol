@@ -421,9 +421,14 @@ try {
         }
         cli("recording","test")
         await until(()=>connected(0) && status().state==="Recording","pinned virtual mic")
-        const sameId = status().id
+        const {id:sameId,startup} = status()
+        assert.ok(startup.rate > 0)
         pulse("unload-module",primary[0])
         await until(()=>connected(2) && !connected(1),"switch past disabled mic")
+        // Allow the backup input to deliver audio. Its first block belongs
+        // to the same recording and must not replace the startup timings.
+        await delay(350)
+        assert.deepEqual(status().startup,startup)
         assert.equal(status().id, sameId)
         assert.equal(status().state, "Recording")
         cli("recording","stop")
