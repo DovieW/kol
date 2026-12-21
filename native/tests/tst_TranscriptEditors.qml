@@ -7,6 +7,7 @@ Item {
     id: fixture
     width: 1060
     height: 720
+    property int visibility: Window.Windowed
     property var config: ({
         provider:"openai",model:"test",cleanupProvider:"openai",cleanupModel:"rewrite",
         keepText:true,featureCleanup:true,featureFiles:true,featureShared:true,featureYouTube:false
@@ -32,7 +33,8 @@ Item {
     property var bridge: QtObject {
         signal libraryChanged(bool filesChanged)
         signal waveformReady(string url, var data)
-        function watchLibrary(files,shared) {}
+        property var watching: []
+        function watchLibrary(files,shared) { watching=[files,shared] }
         function fitsEdit(text) { return text.length < 300 }
         function pretty(value) { return JSON.stringify(value) }
     }
@@ -105,6 +107,18 @@ Item {
             tryVerify(()=>view.item?.selected?.id==="entry-0")
         }
         function cleanup() { view.active=false }
+        function test_minimizedLibrary() {
+            compare(fixture.bridge.watching,[true,true])
+            fixture.visibility=Window.Minimized
+            compare(fixture.bridge.watching,[false,false])
+            const requests=fixture.pageRequests
+            fixture.refreshHistory()
+            wait(260)
+            compare(fixture.pageRequests,requests)
+            fixture.visibility=Window.Windowed
+            compare(fixture.bridge.watching,[true,true])
+            tryVerify(()=>fixture.pageRequests > requests)
+        }
         function test_cleanupCannotBeLost() {
             const panel=view.item
             const history=find(panel,item=>item instanceof History)

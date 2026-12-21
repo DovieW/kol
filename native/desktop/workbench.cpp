@@ -9,6 +9,9 @@
 #include <QJsonDocument>
 #include <QSet>
 #include <utility>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 namespace kol {
 namespace {
 // Match stateRoot() in src/config.ts. A dictation-only profile should not
@@ -24,8 +27,34 @@ QString libraryRoot() {
     const auto legacy = state + "/dotfiles/transcribe";
     return QFileInfo::exists(preferred) || !QFileInfo::exists(legacy) ? preferred : legacy;
 }
+#ifdef Q_OS_WIN
+// NTFS directory metadata and notifications can lag while SQLite holds
+// its WAL open. Read only the size and fixed header via a short-lived
+// shared handle. WAL resets change the header even if the size is reused.
+void journalStamp(const QString& path, qint64& bytes, qint64& revision) {
+    const auto native = QDir::toNativeSeparators(path);
+    HANDLE file = CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()), GENERIC_READ,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                              OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return;
+    LARGE_INTEGER size;
+    char header[32];
+    DWORD count = 0;
+    if (GetFileSizeEx(file, &size) && ReadFile(file, header, sizeof(header), &count, nullptr)) {
+        bytes = size.QuadPart;
+        revision = qHash(QByteArrayView(header, count));
+    }
+    CloseHandle(file);
+}
+#endif
 } // namespace
 LibraryMonitor::LibraryMonitor() {
+#ifdef Q_OS_WIN
+    openJournal_.setTimerType(Qt::VeryCoarseTimer);
+    openJournal_.setInterval(1000);
+    connect(&openJournal_, &QTimer::timeout, this, [this] { scan(true); });
+#endif
     pending_.setSingleShot(true);
     const auto schedule = [this] {
         if (!pending_.isActive())
@@ -44,6 +73,9 @@ void LibraryMonitor::observe(bool files, bool shared) {
 void LibraryMonitor::scan(bool notify) {
     QSet<QString> wanted;
     QList<qint64> next;
+#ifdef Q_OS_WIN
+    bool journalPresent = false;
+#endif
     const auto database = [&](const QString& path) {
         // The first external entry can create both the directory and database.
         // Watch their nearest existing parent and follow atomic replacements.
@@ -59,12 +91,16 @@ void LibraryMonitor::scan(bool notify) {
             const QFileInfo info(file);
             if (info.isFile() && !info.isSymLink())
                 wanted.insert(file);
-            if (!wanted.contains(file) || info.size() == 0) {
-                // A read-only listing can create and remove an empty WAL.
-                next << 0 << 0;
-                continue;
+            qint64 bytes = wanted.contains(file) ? info.size() : 0;
+            qint64 revision = bytes ? info.lastModified().toMSecsSinceEpoch() : 0;
+#ifdef Q_OS_WIN
+            if (file != path && wanted.contains(file)) {
+                journalPresent = true;
+                journalStamp(file, bytes, revision);
             }
-            next << info.size() << info.lastModified().toMSecsSinceEpoch();
+#endif
+            // A read-only listing can create and remove an empty WAL.
+            next << bytes << (bytes ? revision : 0);
         }
     };
     const auto root = libraryRoot();
@@ -73,6 +109,12 @@ void LibraryMonitor::scan(bool notify) {
     const bool filesChanged = files_ && next != stamp_.mid(0, next.size());
     if (shared_)
         database(root + "/speech/library.sqlite");
+#ifdef Q_OS_WIN
+    if (!journalPresent)
+        openJournal_.stop();
+    else if (!openJournal_.isActive())
+        openJournal_.start();
+#endif
     const auto paths = watcher_.files() + watcher_.directories();
     const QSet<QString> current(paths.begin(), paths.end());
     for (const auto& path : current - wanted)

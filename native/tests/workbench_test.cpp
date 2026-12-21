@@ -34,19 +34,25 @@ class WorkbenchTest final : public QObject {
         QCOMPARE(journal.write("update"), 6);
         QVERIFY(journal.flush());
         QTRY_COMPARE(changed.size(), 2);
+        // A checkpoint may reuse the WAL at the same size. A writer can
+        // keep this handle open for the lifetime of the other application.
+        QVERIFY(journal.seek(0));
+        QCOMPARE(journal.write("second"), 6);
+        QVERIFY(journal.flush());
+        QTRY_COMPARE(changed.size(), 3);
         journal.close();
         QVERIFY(journal.remove());
-        QTRY_COMPARE(changed.size(), 3);
+        QTRY_COMPARE(changed.size(), 4);
         monitor.observe(true, false);
         QVERIFY(files.open(QFile::Append));
         QCOMPARE(files.write("new run"), 7);
         files.close();
-        QTRY_COMPARE(changed.size(), 4);
+        QTRY_COMPARE(changed.size(), 5);
         QVERIFY(changed.last().first().toBool());
         monitor.observe(false, false);
         QVERIFY(files.remove());
         QTest::qWait(350);
-        QCOMPARE(changed.size(), 4);
+        QCOMPARE(changed.size(), 5);
     }
     void readingLibrariesDoesNotTriggerRefresh() {
         QTemporaryDir root;

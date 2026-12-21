@@ -168,8 +168,13 @@ Item {
         reloadPending=false
         refresh(false)
     }
+    readonly property bool minimized: host?.visibility === Window.Minimized
+    function watchSources() {
+        host.bridge.watchLibrary(!minimized && (!!host.config.featureFiles || !!host.config.featureYouTube),
+                                 !minimized && !!host.config.featureShared)
+    }
     Component.onCompleted: {
-        host.bridge.watchLibrary(!!host.config.featureFiles || !!host.config.featureYouTube, !!host.config.featureShared)
+        watchSources()
         const saved=host.libraryState
         const match=saved.sources===sources.map(s=>s.id).join(":")
         if (match) criteria=saved.criteria || {}
@@ -196,7 +201,13 @@ Item {
         target:panel.host
         function onRefreshHistory() { updateList.restart() }
         function onJobUpdate(data) { if (!updateList.running) updateList.start() }
-        function onActiveChanged() { if (panel.host.active) updateList.restart() }
+        function onActiveChanged() { if (panel.host.active && !panel.minimized) updateList.restart() }
+    }
+    onMinimizedChanged: {
+        if (detached || !host?.bridge) return
+        watchSources()
+        if (minimized) updateList.stop()
+        else updateList.restart()
     }
     LibraryFilter {
         id:filterDialog; sources:panel.sources; profiles:panel.host.config.profiles || []
@@ -213,7 +224,7 @@ Item {
     Timer {
         id: updateList; interval: 180
         onTriggered: {
-            if (delay.running) return
+            if (delay.running || panel.minimized) return
             if (panel.rowCount>3*Pages.batch && resultList.contentY-resultList.originY>72*Pages.batch) {
                 // The cursor still points to the right older page. Avoid
                 // fetching all earlier pages again behind an active reader.

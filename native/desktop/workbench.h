@@ -22,6 +22,9 @@ class LibraryMonitor final : public QObject {
     bool files_ = false, shared_ = false;
     QFileSystemWatcher watcher_;
     QTimer pending_;
+#ifdef Q_OS_WIN
+    QTimer openJournal_;
+#endif
     QList<qint64> stamp_;
 };
 class Workbench final : public QObject {
