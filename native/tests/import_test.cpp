@@ -269,6 +269,44 @@ class ImportTest final : public QObject {
         QVERIFY(returned.open(QIODevice::ReadOnly));
         QCOMPARE(returned.readAll(), bytes);
     }
+    void returningASharedRecordingKeepsIndependentCopies() {
+        QTemporaryDir src, dest;
+        QVERIFY(QDir(src.path()).mkdir("recordings"));
+        const auto path = src.filePath("recordings/clip.wav");
+        writeFile(path, waveHeader(4) + "abcd");
+        QJsonArray rows;
+        QJsonObject options{{"folder", src.path()}, {"history", true}, {"audio", true}};
+        History h(dest.path());
+        QVERIFY(h.open());
+        for (int i = 1; i <= 3; ++i) {
+            rows.append(QJsonObject{{"id", QString::number(i)},
+                                    {"timestamp", "2024-01-01T10:00:00Z"},
+                                    {"text", "retry"},
+                                    {"recording_request_id", "clip"}});
+            writeFile(src.filePath("history.json"),
+                      QJsonDocument(QJsonObject{{"entries", rows}}).toJson());
+            if (i > 1) {
+                options["transfer"] = "move";
+                const auto preview = importKolboo(dest.path(), defaults(), options);
+                const auto result = importKolboo(dest.path(), defaults(), options, true,
+                                                 preview.summary["token"].toString());
+                QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+                QCOMPARE(result.summary["moved"], 1);
+                QJsonObject report;
+                QVERIFY(KolbooStore(h).restore(report, {}).isEmpty());
+                QCOMPARE(report["restored"], 1);
+                QVERIFY(QFileInfo::exists(path));
+                int playable = 0;
+                for (const auto& entry : h.page())
+                    playable += h.get(entry.toObject()["id"].toString())["hasAudio"].toBool();
+                QCOMPARE(playable, i - 1);
+            }
+            options["transfer"] = "copy";
+            const auto copy = importKolboo(dest.path(), defaults(), options, true);
+            QVERIFY2(copy.error.isEmpty(), qPrintable(copy.error));
+            QCOMPARE(copy.summary["entries"], 1);
+        }
+    }
     void incrementalCopyAndRecovery() {
         QTemporaryDir src, dest;
         QVERIFY(QDir(src.path()).mkdir("recordings"));

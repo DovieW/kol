@@ -167,7 +167,9 @@ bool KolbooStore::put(const QJsonObject& row, QSqlQuery& upsert, QSqlQuery& orig
         return false;
     if (origin.lastQuery().isEmpty() &&
         !origin.prepare(R"(INSERT INTO kolboo_entries(id,source,seconds,mode) VALUES(?,?,?,?)
-           ON CONFLICT(id) DO UPDATE SET source=coalesce(excluded.source,source),seconds=coalesce(excluded.seconds,seconds))"))
+           ON CONFLICT(id) DO UPDATE SET
+              source=CASE WHEN ? THEN excluded.source ELSE source END,
+              seconds=coalesce(excluded.seconds,seconds))"))
         return false;
     const QVariantList fields{id,
                               row["created"].toInteger(),
@@ -185,6 +187,9 @@ bool KolbooStore::put(const QJsonObject& row, QSqlQuery& upsert, QSqlQuery& orig
     origin.addBindValue(row["source"].toVariant());
     origin.addBindValue(row["seconds"].toVariant());
     origin.addBindValue(row["mode"].toString());
+    // Keep the existing association when adding just the transcript, but clear
+    // a previous Move association when adding an independent playback copy.
+    origin.addBindValue(bytes > 0);
     return upsert.exec() && upsert.numRowsAffected() == 1 && origin.exec();
 }
 bool KolbooStore::reserve(const QList<QJsonObject>& audio) {

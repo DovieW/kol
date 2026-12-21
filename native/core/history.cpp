@@ -509,7 +509,7 @@ QJsonObject History::get(const QString& id) const {
         query.next()) {
         row["importedMode"] = query.value(0).toString();
         row["importedSeconds"] = query.value(1).toDouble();
-        row["moved"] = query.value(2).toBool();
+        row["moved"] = row["keepAudio"].toInt() && query.value(2).toBool();
     }
     return row;
 }

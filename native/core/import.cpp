@@ -518,7 +518,10 @@ ImportReport importKolboo(const QString& root, const QJsonObject& current, const
                     if (!format.canonical)
                         ++converted;
                     rates.insert(format.format.sampleRate());
-                    row["source"] = sourceId;
+                    // Only Move joins this entry to the return journal. A retry
+                    // can reference a WAV another entry imported with Copy.
+                    if (move)
+                        row["source"] = sourceId;
                     row["bytes"] = format.pcmBytes;
                     ++waves;
                     ++remaining[name];
