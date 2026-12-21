@@ -46,6 +46,12 @@ ApplicationWindow {
     property var devices: []
     property string liveMic: ""
     property var microphoneOrder: []
+    property string automaticMic: ""
+    function setDevices(data) {
+        devices = data.devices
+        microphoneOrder = data.microphoneOrder || devices.map(d=>d.id)
+        automaticMic = data.automaticMic ?? microphoneOrder[0] ?? ""
+    }
     function micName(device) {
         return config.microphones?.find(d=>d.id===device.id)?.name || device.name
     }
@@ -57,7 +63,8 @@ ApplicationWindow {
         return count + (count === 1 ? " use" : " uses")
     }
     readonly property var micOptions: ["Automatic"].concat(enabledMics.map(d=>micName(d)))
-    readonly property var micCounts: [config.device || !selectedMic ? "" : micUsage(selectedMic)]
+    readonly property var defaultMic: !config.device && liveMic ? selectedMic : devices.find(d=>d.id===automaticMic)
+    readonly property var micCounts: [defaultMic ? micUsage(defaultMic) : ""]
         .concat(enabledMics.map(d=>micUsage(d)))
     readonly property int micIndex: config.device ? enabledMics.findIndex(d=>d.id===config.device) : -1
     function selectMic(index) {
@@ -211,8 +218,7 @@ ApplicationWindow {
         setMeeting(data.meeting || {})
         liveMic = data.activeMic || ""
         fileJobs = data.fileJobs || []
-        devices = data.devices
-        microphoneOrder=data.microphoneOrder || devices.map(d=>d.id)
+        setDevices(data)
         Theme.writing = data.writing || []
         Theme.custom = data.settings.customProviders || []
         Theme.sources=data.settings
@@ -359,7 +365,7 @@ ApplicationWindow {
             case "settings": app.setSnapshot(data); break
             case "shortcuts": app.keys = data; break
             case "shortcuts.taken": app.shortcutCaptured(data); break
-            case "devices": app.devices = data.devices; app.microphoneOrder=data.order; break
+            case "devices": app.setDevices(data); break
             case "microphone": app.liveMic=data; break
             case "input": app.input = data; break
             case "levels": app.levels = data; break

@@ -37,7 +37,8 @@ class Capture final : public QObject {
     explicit Capture(QObject* parent = nullptr);
     ~Capture() override;
     static QJsonArray devices();
-    static QStringList candidates(const QJsonArray& devices, const QJsonObject& prefs);
+    static QStringList candidates(const QJsonArray& devices, const QJsonObject& prefs,
+                                  QString* automatic = nullptr);
     void start(quint64 generation, const QJsonObject& preferences, const QString& path,
                QElapsedTimer trigger = {}, std::shared_ptr<MeetingMix> mix = {});
     void compareFormats(quint64 generation, const QJsonObject& preferences);

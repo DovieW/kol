@@ -93,7 +93,7 @@ class Desktop final : public QObject {
     QString overlayJob_, livePreset_;
     QJsonObject startup_;
     void refreshDevices(bool hardwareChanged = false);
-    QJsonArray devices();
+    QJsonObject deviceSnapshot();
     QJsonArray devices_;
     bool devicesLoaded_ = false;
     QString root_, page_, notice_;

@@ -15,6 +15,8 @@ ColumnLayout {
     readonly property var choices: host.models.filter(m=>m.provider===provider)
     readonly property bool live: !!choices.find(m=>m.id===modelId)?.live
     readonly property bool valid: !captions.checked || choices.some(m=>m.id===modelId)
+    readonly property int micIndex: host.enabledMics.findIndex(d=>d.id===micId)
+    readonly property bool disconnected: !retryOnly && !!micId && micIndex < 0
     readonly property bool other: !!host.meeting?.transcription?.active && entry.id!==host.meeting.id
     signal start(var options)
     signal cancel()
@@ -44,12 +46,17 @@ ColumnLayout {
     Setting {
         visible:!form.retryOnly
         label:"Microphone"; glyph:"mic"
+        help:form.disconnected ? "Choose a connected mic or Automatic." :
+             !form.host.devices.length ? "Connect a mic and check microphone access." :
+             !form.host.enabledMics.length ? "Enable a mic in Settings → Dictation." : ""
         Choice {
             id:mic
+            objectName:"meetingMicrophone"
             Layout.preferredWidth:Math.min(320, form.width-170)
             model:form.host.micOptions
             details:form.host.micCounts
-            currentIndex:form.micId ? form.host.enabledMics.findIndex(d=>d.id===form.micId)+1 : 0
+            savedLabel:"Microphone disconnected"
+            currentIndex:!form.micId ? 0 : form.micIndex<0 ? -1 : form.micIndex+1
             onActivated:i=>form.micId=i ? form.host.enabledMics[i-1].id : ""
         }
     }
@@ -116,9 +123,9 @@ ColumnLayout {
         Tap {
             text:form.pending ? "Please wait…" : form.retryOnly ? "Transcribe" : form.entry.id ? "Resume recording" : "Start meeting"
             glyph:form.retryOnly ? "captions" : "mic"; kind:"primary"
-            enabled:!form.pending && !form.other && form.valid && (!!form.entry.id || !!name.text.trim())
+            enabled:!form.pending && !form.other && !form.disconnected && form.valid && (!!form.entry.id || !!name.text.trim())
             onClicked:form.start({id:form.entry.id || "",title:name.text.trim(),captions:captions.checked,computer:computer.checked,
-                                  device:mic.currentIndex>0?form.micId:"",provider:form.provider,model:form.modelId,confirmed:true})
+                                  device:form.micId,provider:form.provider,model:form.modelId,confirmed:true})
         }
     }
 }

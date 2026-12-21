@@ -587,12 +587,16 @@ void Desktop::wire() {
                     notify("Recording continues on the next available microphone.");
             });
 }
-QJsonArray Desktop::devices() {
+QJsonObject Desktop::deviceSnapshot() {
     if (!devicesLoaded_) {
         devices_ = history_.withUsage(Capture::devices());
         devicesLoaded_ = true;
     }
-    return devices_;
+    QString automatic;
+    const auto order = Capture::candidates(devices_, settings_.effective(), &automatic);
+    return {{"devices", devices_},
+            {"microphoneOrder", QJsonArray::fromStringList(order)},
+            {"automaticMic", automatic}};
 }
 void Desktop::refreshDevices(bool hardwareChanged) {
     if (hardwareChanged || !server_.hasWindow())
@@ -601,9 +605,7 @@ void Desktop::refreshDevices(bool hardwareChanged) {
         return;
     if (devicesLoaded_)
         devices_ = history_.withUsage(devices_);
-    const auto devices = this->devices();
-    server_.notify("devices", QJsonObject{{"devices", devices},
-        {"order", QJsonArray::fromStringList(Capture::candidates(devices, settings_.effective()))}});
+    server_.notify("devices", deviceSnapshot());
 }
 void Desktop::show(const QString& page, const QString& activation) {
     page_ = recordingMeeting() ? "meeting:" + meeting_->id() : page;
@@ -713,7 +715,7 @@ QJsonObject Desktop::status() const {
             {"version", KOL_VERSION}};
 }
 QJsonObject Desktop::snapshot() {
-    const auto devices = this->devices();
+    const auto devices = deviceSnapshot();
     auto state=status();
     state["route"]=lastRoute_;
     auto cleanupPrefs = settings_.effective();
@@ -743,8 +745,9 @@ QJsonObject Desktop::snapshot() {
         {"state", state},
         {"activeMic", activeMic_},
         {"fileJobs", workbench_.jobs()},
-        {"devices", devices},
-        {"microphoneOrder", QJsonArray::fromStringList(Capture::candidates(devices, settings_.effective()))},
+        {"devices", devices["devices"]},
+        {"microphoneOrder", devices["microphoneOrder"]},
+        {"automaticMic", devices["automaticMic"]},
         {"shortcuts", keys_.status()},
         {"input", input_.status()},
         {"models", dictationModels()},

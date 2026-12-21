@@ -14,7 +14,9 @@ Item {
     property var levels: ({})
     property string micLabel: "USB"
     property int micIndex: 0
-    property var micOptions: ["Automatic","USB","Built-in"]
+    property var enabledMics: devices
+    property var micOptions: ["Automatic"].concat(enabledMics.map(d=>d.name))
+    property var micCounts: []
     property var writes: []
     function save(patch,done) {
         writes.push(()=>{
@@ -23,6 +25,22 @@ Item {
         })
     }
     AudioSetup { id:panel; host:fixture; width:fixture.width }
+    Component {
+        id:meetingForm
+        MeetingSetup {
+            host: QtObject {
+                property var config: ({device:"usb",provider:"openai",model:"test"})
+                property var devices: fixture.devices
+                property var enabledMics: fixture.enabledMics
+                property var micOptions: fixture.micOptions
+                property var micCounts: []
+                property var models: [{provider:"openai",id:"test"}]
+                property var meeting: ({})
+            }
+            entry: ({})
+            width:fixture.width
+        }
+    }
     TestCase {
         name: "MicrophoneSettings"
         when: windowShown
@@ -44,6 +62,36 @@ Item {
             fixture.selectedMic=fixture.devices[0]
             fixture.formatReport={device:"usb",message:"Comparison stopped."}
             compare(panel.summary(),"Comparison stopped.")
+        }
+        function test_disconnectedMeetingMic() {
+            const meeting=createTemporaryObject(meetingForm,fixture)
+            const picker=findChild(meeting,"meetingMicrophone")
+            const start=find(meeting,item=>item.text==="Start meeting")
+            verify(start.enabled)
+            compare(picker.currentIndex,1)
+            const original=fixture.devices
+            fixture.devices=original.slice(1)
+            compare(picker.currentIndex,-1)
+            compare(meeting.micId,"usb")
+            verify(!start.enabled)
+            fixture.devices=original
+            compare(picker.currentIndex,1)
+            verify(start.enabled)
+            fixture.devices=original.slice(1)
+            picker.activated(0)
+            compare(meeting.micId,"")
+            verify(start.enabled)
+            fixture.devices=original
+        }
+        function test_missingInputHint() {
+            const label=findChild(panel,"microphoneStatus")
+            const original=fixture.devices
+            fixture.devices=[]
+            fixture.selectedMic=null
+            verify(label.text.includes("Connect a microphone"))
+            fixture.devices=original
+            fixture.selectedMic=original[0]
+            verify(label.text.includes("USB"))
         }
         function test_editAndReorder() {
             const expand=find(panel,item=>item.text==="Names & priority")

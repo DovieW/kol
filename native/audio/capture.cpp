@@ -415,7 +415,7 @@ QJsonArray describe(const QList<QAudioDevice>& inputs, bool labels) {
 QJsonArray Capture::devices() {
     return describe(QMediaDevices::audioInputs(), true);
 }
-QStringList Capture::candidates(const QJsonArray& devices, const QJsonObject& prefs) {
+QStringList Capture::candidates(const QJsonArray& devices, const QJsonObject& prefs, QString* automatic) {
     QStringList available, result, priority;
     QString system;
     for (const auto& value : devices) {
@@ -439,15 +439,22 @@ QStringList Capture::candidates(const QJsonArray& devices, const QJsonObject& pr
     };
     const auto selected = prefs["device"].toString();
     if (!prefs["micFallback"].toBool(true)) {
+        if (automatic)
+            *automatic = available.contains(system) ? system : QString{};
         add(selected.isEmpty() ? system : selected);
         return result;
     }
-    add(selected);
     for (const auto& id : priority)
         add(id);
     add(system);
     for (const auto& id : available)
         add(id);
+    // The Automatic entry still needs the actual default's usage count
+    // while a different input is pinned.
+    if (automatic)
+        *automatic = result.value(0);
+    if (!selected.isEmpty() && result.removeOne(selected))
+        result.prepend(selected);
     return result;
 }
 void Capture::compareFormats(quint64 generation, const QJsonObject& preferences) {

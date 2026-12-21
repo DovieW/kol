@@ -62,11 +62,16 @@ class AudioTest final : public QObject {
                       {"micFallback", true},
                       {"microphones", QJsonArray{QJsonObject{{"id", "b"}, {"enabled", true}},
                                                  QJsonObject{{"id", "d"}, {"enabled", false}}}}};
-        QCOMPARE(Capture::candidates(devices, p), QStringList({"c", "b", "a"}));
+        QString automatic;
+        QCOMPARE(Capture::candidates(devices, p, &automatic), QStringList({"c", "b", "a"}));
+        QCOMPARE(automatic, "b");
         p["device"] = "missing";
         QCOMPARE(Capture::candidates(devices, p), QStringList({"b", "a", "c"}));
         p["micFallback"] = false;
-        QVERIFY(Capture::candidates(devices, p).isEmpty());
+        QVERIFY(Capture::candidates(devices, p, &automatic).isEmpty());
+        QCOMPARE(automatic, "a");
+        QVERIFY(Capture::candidates({}, p, &automatic).isEmpty());
+        QVERIFY(automatic.isEmpty());
         p["device"] = "";
         QCOMPARE(Capture::candidates(devices, p), QStringList({"a"}));
     }

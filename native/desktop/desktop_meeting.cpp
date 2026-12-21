@@ -150,12 +150,8 @@ void Desktop::meetingCommand(const QString& cmd, const QJsonObject& args, const 
         if (!args["confirmed"].toBool())
             return reply(problem("Confirm the meeting and transcription options first."));
         auto selected = prefs;
-        if (cmd == "start" && args.contains("device")) {
-            const auto device = args["device"].toString();
-            selected["device"] = device;
-            if (!device.isEmpty() && !Capture::candidates(Capture::devices(), selected).contains(device))
-                return reply(problem("The selected microphone is unavailable. Check the input device."));
-        }
+        if (cmd == "start" && args.contains("device"))
+            selected["device"] = args["device"].toString();
         if (cmd == "retry" || args["captions"].toBool()) {
             for (auto key : {"provider", "model"})
                 if (args.contains(key))
@@ -182,6 +178,14 @@ void Desktop::meetingCommand(const QString& cmd, const QJsonObject& args, const 
         if (qApp->checkPermission(permission) != Qt::PermissionStatus::Granted)
             return reply(problem("Allow microphone access in System Settings."));
 #endif
+        // Check again after permission and before opening a draft or a provider
+        // connection. A mic can disappear while the setup page is open.
+        const auto device = selected["device"].toString();
+        const auto inputs = Capture::candidates(Capture::devices(), selected);
+        if (!device.isEmpty() && !inputs.contains(device))
+            return reply(problem("The selected microphone is unavailable. Choose another input."));
+        if (inputs.isEmpty())
+            return reply(problem("Connect a microphone or enable one in Settings → Dictation."));
         if (create) {
             id = newId();
             if (!meetings_->create(id, args["title"].toString(), QDateTime::currentMSecsSinceEpoch()))

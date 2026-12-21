@@ -87,8 +87,13 @@ Panel {
         Rectangle { height: parent.height; radius: 3; color: Theme.solid; width: parent.width * Math.min(1,Math.max(0,form.host.levels.peak || 0)) }
     }
     Info {
+        objectName:"microphoneStatus"
         Layout.fillWidth:true
-        text:(form.testing ? "Testing · " : "Current · ")+form.host.micLabel +
+        text:!form.host.selectedMic && !form.testing ?
+             (!form.host.devices.length ? "Connect a microphone or check microphone access, then try Test mic." :
+              !form.host.enabledMics.length ? "Enable a microphone under Names & priority." :
+              "This input is unavailable. Choose a connected mic or turn on Automatic fallback.") :
+             (form.testing ? "Testing · " : "Current · ")+form.host.micLabel +
              (form.host.status.recording ? ". Changes apply to the next recording." : "")
     }
     Setting {
@@ -166,7 +171,8 @@ Panel {
         }
     }
     Tap {
-        id:expand; objectName:text; visible:!form.host.config.onboarded ? false : form.mics.length>0
+        id:expand; objectName:text
+        visible:form.mics.length>0 && (!!form.host.config.onboarded || !form.host.selectedMic)
         text:"Names & priority"; glyph:checked?"down":"next"; alignLeft:true
         onPressed: if (checked) form.flush()
         checkable:true; kind:"quiet"
