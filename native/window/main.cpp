@@ -293,6 +293,10 @@ class Bridge final : public QObject {
         });
         task->setFuture(QtConcurrent::run(peaks, url.toLocalFile()));
     }
+    Q_INVOKABLE QString shortcutText(const QString& key) const {
+        return QKeySequence::fromString(key, QKeySequence::PortableText)
+            .toString(QKeySequence::NativeText);
+    }
     Q_INVOKABLE QString shortcut(int key, int modifiers) const {
         if (key >= Qt::Key_Shift && key <= Qt::Key_Alt)
             return {};

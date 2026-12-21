@@ -34,7 +34,7 @@ Panel {
                                        next[a[0]]?.includes(combo))
         if (!combo || !conflicts.length) { save(); return }
         for (const a of conflicts) next[a[0]]=next[a[0]].filter(value=>value!==combo)
-        host.ask("Move shortcut", "Move "+combo+" from "+conflicts.map(a=>a[1]).join(" and ")+" to "+action[1]+"?",save)
+        host.ask("Move shortcut", "Move "+Guide.keyLabel(combo,host.bridge)+" from "+conflicts.map(a=>a[1]).join(" and ")+" to "+action[1]+"?",save)
     }
     Info {
         Layout.fillWidth: true
@@ -89,6 +89,7 @@ Panel {
                             id: chip
                             required property int index
                             readonly property string combo: row.shortcuts[index] || ""
+                            readonly property string label: Guide.keyLabel(combo,panel.host.bridge)
                             readonly property string binding: Object.keys(panel.host.keys.requested || {}).find(
                                 id=>panel.host.keys.requested[id]===combo) || ""
                             readonly property string actual: panel.host.keys.assigned?.[binding] || ""
@@ -98,10 +99,10 @@ Panel {
                                 property bool listening: false
                                 compact:true
                                 glyph: !listening && !chip.combo ? "plus" : ""
-                                text: listening ? "Press keys…" : chip.actual || chip.combo || (row.shortcuts.length ? "" : "Add")
+                                text: listening ? "Press keys…" : chip.actual || chip.label || (row.shortcuts.length ? "" : "Add")
                                 tip: !chip.combo ? "Add a shortcut for "+row.modelData[1] :
-                                     chip.actual && chip.actual!==chip.combo ? "Requested "+chip.combo+" · System uses "+chip.actual :
-                                     "Change "+chip.combo
+                                     chip.actual && chip.actual!==chip.label ? "Requested "+chip.label+" · System uses "+chip.actual :
+                                     "Change "+chip.label
                                 kind: listening ? "active" : "normal"
                                 Accessible.name: row.modelData[1]+" · "+(text || "Add shortcut")
                                 function accept(combo) {
@@ -131,7 +132,7 @@ Panel {
                             }
                             Tap {
                                 visible: !!chip.combo
-                                glyph:"close"; tip:"Remove "+chip.combo+" from "+row.modelData[1]
+                                glyph:"close"; tip:"Remove "+chip.label+" from "+row.modelData[1]
                                 compact:true; kind:"quiet"
                                 onClicked: panel.assign(row.modelData,chip.index,"")
                             }
@@ -144,7 +145,7 @@ Panel {
                 text: panel.setup || row.unavailable ? "" : row.shortcuts.filter(c=>{
                     const id=Object.keys(panel.host.keys.requested || {}).find(k=>panel.host.keys.requested[k]===c)
                     return id && !panel.host.keys.assigned?.[id]
-                }).map(c=>c+" is waiting for system assignment.").join(" ")
+                }).map(c=>Guide.keyLabel(c,panel.host.bridge)+" is waiting for system assignment.").join(" ")
             }
         }
     }

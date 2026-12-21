@@ -101,6 +101,14 @@ class ShortcutTest final : public QObject {
         }
     }
     void trigger() {
+        for (const auto* key : {"Tab", "Backspace", "Del", "Home", "End", "Right", "Left", "Up", "Down",
+                                "PgUp", "PgDown", "Return"}) {
+            const auto sequence =
+                QKeySequence::fromString(QString("Alt+") + key, QKeySequence::PortableText);
+            QVERIFY2(platformShortcutSupported(sequence), key);
+        }
+        QCOMPARE(portalTrigger(QKeySequence("Ctrl+PgUp")), "CTRL+Page_Up");
+        QCOMPARE(portalTrigger(QKeySequence("Alt+Del")), "ALT+Delete");
         QCOMPARE(portalTrigger(QKeySequence("F3")), "F3");
         QCOMPARE(portalTrigger(QKeySequence("Alt+Shift+F3")), "ALT+SHIFT+F3");
         QCOMPARE(portalTrigger(QKeySequence("Ctrl+Shift+Space")), "CTRL+SHIFT+space");

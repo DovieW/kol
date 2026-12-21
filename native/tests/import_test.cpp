@@ -65,6 +65,9 @@ class ImportTest final : public QObject {
          {"type":"toggle","hotkey":{"key":"F6"}},
          {"type":"stop_and_send","hotkey":{"key":"F5"}},
          {"type":"paste_last","hotkey":{"key":"KeyG","modifiers":["control","alt"]}},
+         {"type":"show_window","hotkey":{"key":"KeyK","modifiers":["meta"]}},
+         {"type":"show_window","hotkey":{"key":"ArrowRight","modifiers":["alt"]}},
+         {"type":"hold","hotkey":{"key":"Enter","modifiers":["shift"]}},
          {"type":"quick_ask_toggle","hotkey":null},
          {"type":"quick_ask_hold","hotkey":{"key":"F7"}},
          {"type":"hold","hotkey":{"key":"A"}}]})");
@@ -77,9 +80,36 @@ class ImportTest final : public QObject {
         QCOMPARE(actions["start"].toArray(), (QJsonArray{"F5", "F6"}));
         QCOMPARE(actions["send"].toArray(), QJsonArray{"F5"});
         QCOMPARE(actions["stop"].toArray(), QJsonArray{"F6"});
-        QCOMPARE(actions["pasteLast"].toArray(), QJsonArray{"Ctrl+Alt+G"});
+        QCOMPARE(actions["hold"].toArray(), QJsonArray{"Shift+Return"});
+        const auto open = actions["open"].toArray();
+        QCOMPARE(open.size(), 2);
+        QCOMPARE(open[1].toString(), "Alt+Right");
+        const auto paste = QKeySequence::fromString(actions["pasteLast"].toArray().first().toString(),
+                                                    QKeySequence::PortableText);
+#ifdef Q_OS_MACOS
+        QCOMPARE(open[0].toString(), "Ctrl+K");
+        QCOMPARE(paste[0], QKeyCombination(Qt::MetaModifier | Qt::AltModifier, Qt::Key_G));
+#else
+        QCOMPARE(open[0].toString(), "Meta+K");
+        QCOMPARE(paste[0], QKeyCombination(Qt::ControlModifier | Qt::AltModifier, Qt::Key_G));
+#endif
         QVERIFY(validateShortcuts(result.patch).isEmpty());
     }
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    void unsupportedShortcutPreservesOtherChoices() {
+        QTemporaryDir from, to;
+        writeFile(from.filePath("settings.json"), R"({"theme":"light","hotkey_shortcuts":[
+          {"type":"show_window","hotkey":{"key":"F25"}},
+          {"type":"toggle","hotkey":{"key":"F9"}}]})");
+        const QJsonObject options{{"folder", from.path()}, {"shortcuts", true}, {"settings", true}};
+        const auto result = importKolboo(to.path(), defaults(), options);
+        QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+        QCOMPARE(result.summary["unsupported"], 1);
+        QCOMPARE(result.patch["theme"], "light");
+        QCOMPARE(result.patch["toggle"], "F9");
+        QVERIFY(!result.patch.contains("open"));
+    }
+#endif
     void selectProviders() {
         QTemporaryDir from, to;
         const QString base = "https://example.org/v1";

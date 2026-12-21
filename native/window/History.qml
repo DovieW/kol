@@ -23,7 +23,7 @@ Item {
     readonly property bool needsProvider: Theme.managed(host.config.provider)
         ? !Theme.options(host.config.provider,"transcribe").includes(host.config.model)
         : host.checkedKeys[host.config.provider]===false
-    readonly property var guide: Guide.guide(host.config,host.keys)
+    readonly property var guide: Guide.guide(host.config,host.keys,host.bridge)
     function choose(id, optional=false) {
         const token = ++detailId
         host.call("history.get", {id,optional}, data => {

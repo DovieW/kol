@@ -10,7 +10,7 @@ The [user guide](../README.md) explains the new controls and defaults.
 | --- | --- | --- |
 | Slow microphone startup | Previously a new capture could look ready while the device was still opening. **Starting mic…** lasts until audio reaches the writer. Diagnostics separate dispatch, discovery, opening, first buffer and first write. Compare native and 16 kHz formats locally. Sound, warm input and the optional half-second buffer start off. | `audio_test`, `tst_AudioSetup`, `tools/capture-perf.mjs` |
 | Recording controls | The timer has a reserved width. Stop and Cancel retain the recording ID from the press, including when a shortcut starts another recording before release. Usage counts follow the actual microphone, including automatic selection. A fallback keeps the first startup timing and avoids a second ready sound. A disconnected pinned meeting mic prompts for a working device before a new draft starts. Quick transcribe skips the floating overlay. | `dictation_test`, `library_test`, `tools/window-smoke.mjs` |
-| Shortcuts and delivery | Idle and recording actions can share keys. Conflicts within one state are explicit. Setup shows the assigned bindings. The queue preserves order across slow requests, clipboard contention and retries. Copy and save modes do not send Enter. | `shortcut_test`, `tst_ShortcutGuide`, `insertion_test`, `tools/linux-smoke.mjs` |
+| Shortcuts and delivery | Idle and recording actions can share keys. Conflicts within one state are explicit. Import preserves the physical Control and Command keys on macOS and skips unmappable keys individually. Setup shows the assigned bindings. The queue preserves order across slow requests, clipboard contention and retries. Copy and save modes do not send Enter. | `shortcut_test`, `tst_ShortcutGuide`, `insertion_test`, `tools/linux-smoke.mjs` |
 | Uneven animation | The recording meter and preview share a time-based response with 50% smoothness by default. Reusing the shell, bars and particle coverage reduces painting. Silent meters can rest. Reduced motion retains microphone feedback. | `overlay_test` covers syllables, silence, caching and fractional scaling |
 | Overlay editing | Three presets, separate recording and loading choices, matching, 21 styles, eight shapes, eight screen positions, independent width and height, backgrounds, borders and status stages. Advanced controls start closed. The stage picker keeps the preview visible. Re-enabling an empty selection restores the defaults. | `tst_OverlaySettings`, `overlay_test`, desktop preview and 760 × 540 window checks |
 | Settings and navigation | Circular swatches, linked or independent palettes, provider logos and library icons. Search opens the correct section and highlights the control. Desktop Mods stays hidden when absent. The scroll multiplier was removed. Wayland finger scrolling uses the system line distance when pixel deltas are tiny. | `tst_Theme`, `tst_ColorSetting`, `tst_SettingsSearch`, `tst_ProviderPanel`, `scroll_test` |
@@ -68,17 +68,18 @@ comes from a separate hosted VM, so expect some run-to-run variation.
 | macOS arm64 | 2.559 ms | 0.412 ms |
 | Linux x86-64 | 0.927 ms | 0.260 ms |
 
-The [packaged transfer check](https://github.com/DovieW/kol/actions/runs/50883087498)
+The [packaged transfer check](https://github.com/DovieW/kol/actions/runs/50885415881)
 used 1,000 three-second WAVs. Each run compared every returned file and
-the original history index. These timings predate the read-ahead fix.
+the original history index. The [previous run](https://github.com/DovieW/kol/actions/runs/50883087498)
+before the read-ahead fix took 712, 103 and 60 ms respectively to preview.
 The last column measures a second launch until the resident confirms
 the window connected, including polling and CLI process startup.
 
 | Platform | Preview | Move | Repeat preview | Return | Window connected |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Windows x64 | 712 ms | 7.26 s | 62 ms | 4.51 s | 529 ms |
-| macOS arm64 | 103 ms | 2.93 s | 28 ms | 1.90 s | 577 ms |
-| Linux x86-64 | 60 ms | 1.97 s | 29 ms | 1.29 s | 1,339 ms |
+| Windows x64 | 300 ms | 6.67 s | 56 ms | 4.18 s | 319 ms |
+| macOS arm64 | 72 ms | 2.97 s | 24 ms | 1.87 s | 680 ms |
+| Linux x86-64 | 44 ms | 1.70 s | 27 ms | 1.13 s | 420 ms |
 
 ## Checks that still require a device
 

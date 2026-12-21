@@ -11,6 +11,30 @@ UINT virtualKey(Qt::Key key) {
         return VK_F1 + key - Qt::Key_F1;
     if ((key >= Qt::Key_A && key <= Qt::Key_Z) || (key >= Qt::Key_0 && key <= Qt::Key_9))
         return UINT(key);
+    if (key == Qt::Key_Left)
+        return VK_LEFT;
+    if (key == Qt::Key_Right)
+        return VK_RIGHT;
+    if (key == Qt::Key_Up)
+        return VK_UP;
+    if (key == Qt::Key_Down)
+        return VK_DOWN;
+    if (key == Qt::Key_Tab)
+        return VK_TAB;
+    if (key == Qt::Key_Backspace)
+        return VK_BACK;
+    if (key == Qt::Key_Delete)
+        return VK_DELETE;
+    if (key == Qt::Key_Home)
+        return VK_HOME;
+    if (key == Qt::Key_End)
+        return VK_END;
+    if (key == Qt::Key_PageUp)
+        return VK_PRIOR;
+    if (key == Qt::Key_PageDown)
+        return VK_NEXT;
+    if (key == Qt::Key_Insert)
+        return VK_INSERT;
     if (key == Qt::Key_Space)
         return VK_SPACE;
     if (key == Qt::Key_Return)
@@ -46,7 +70,7 @@ class WindowsKeys final : public ShortcutBackend, public QAbstractNativeEventFil
         return QGuiApplication::queryKeyboardModifiers() != Qt::NoModifier;
     }
     bool supports(const QKeySequence& sequence) const override {
-        return sequence.count() == 1 && virtualKey(sequence[0].key()) != 0;
+        return platformShortcutSupported(sequence);
     }
     void bind(const Bindings& bindings) override {
         clear();
@@ -121,6 +145,9 @@ class WindowsKeys final : public ShortcutBackend, public QAbstractNativeEventFil
     QTimer release_;
 };
 } // namespace
+bool platformShortcutSupported(const QKeySequence& sequence) {
+    return sequence.count() == 1 && virtualKey(sequence[0].key()) != 0;
+}
 std::unique_ptr<ShortcutBackend> platformShortcuts() {
     return std::make_unique<WindowsKeys>();
 }

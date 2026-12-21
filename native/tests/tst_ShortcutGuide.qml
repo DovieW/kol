@@ -5,6 +5,15 @@ import "../window/ShortcutGuide.mjs" as Guide
 TestCase {
     name:"ShortcutGuide"
 
+    function test_nativeKeyLabels() {
+        const config={onboarded:false,paste:true,toggle:"Ctrl+K"}
+        const bridge={shortcutText:key=>key==="Ctrl+K" ? "⌘K" : key}
+        const keys={requested:{toggle:"Ctrl+K"},assigned:{toggle:"⌘J"}}
+        compare(Guide.guide(config,keys,bridge).key,"⌘K")
+        compare(Guide.bindings(config).start[0],"Ctrl+K")
+        config.onboarded=true
+        compare(Guide.guide(config,keys,bridge).key,"⌘J")
+    }
     function test_onboardingAndPortal() {
         const config={onboarded:false,paste:true,toggle:"F3",send:"F4"}
         const keys={requested:{toggle:"F3",send:"F4"},assigned:{send:"F4"}}

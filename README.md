@@ -155,6 +155,9 @@ For example, add F3 to **Stop and send**, then confirm moving it from
 **Stop dictation**. F3 will still start dictation. Assign a separate key
 to **Stop dictation** to finish without requesting Enter. **Quick transcribe**
 uses the same stop actions, provider, rules, cleanup and delivery preferences.
+Use a function key or combine a modifier with a letter, number, arrow or
+navigation key. Kol shows the system assignment once the shortcut is active.
+The import preview flags unsupported shortcuts and keeps the other choices.
 
 **Record while processing** is on by default. Once you stop, press F3
 again even while earlier messages are processing. Up to five dictations can be

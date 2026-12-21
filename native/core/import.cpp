@@ -41,18 +41,27 @@ QJsonObject readObject(const QString& path, qint64 limit, QCryptographicHash& ha
     hash.addData(bytes);
     return QJsonDocument::fromJson(bytes).object();
 }
-QString shortcut(QJsonObject h) {
+QString shortcut(const QJsonObject& h) {
+    // Kolboo stores physical modifiers. Qt maps portable Ctrl to Command
+    // and Meta to Control on Apple keyboards.
+#ifdef Q_OS_MACOS
+    constexpr auto control = "Meta", system = "Ctrl";
+#else
+    constexpr auto control = "Ctrl", system = "Meta";
+#endif
     QStringList keys;
     for (auto key : h["modifiers"].toArray()) {
         const auto mod = key.toString().toLower();
         if (mod == "ctrl" || mod == "control")
-            keys << "Ctrl";
+            keys << control;
         else if (mod == "shift")
             keys << "Shift";
         else if (mod == "alt" || mod == "option")
             keys << "Alt";
-        else if (mod == "super" || mod == "meta" || mod == "win" || mod == "cmd")
-            keys << "Meta";
+        else if (mod == "super" || mod == "meta" || mod == "win" || mod == "cmd" || mod == "command")
+            keys << system;
+        else if (mod == "mod")
+            keys << "Ctrl";
         else
             return {};
     }
@@ -61,6 +70,12 @@ QString shortcut(QJsonObject h) {
         code = code.right(1);
     if (code.startsWith("Arrow"))
         code = code.mid(5);
+    if (code == "Enter")
+        code = "Return";
+    else if (code == "PageUp")
+        code = "PgUp";
+    else if (code == "PageDown")
+        code = "PgDown";
     if (code.isEmpty() || code.contains('+') || code.contains(','))
         return {};
     keys << code;
@@ -167,6 +182,12 @@ QString preferences(const QJsonObject& old, const QJsonObject& current, const QJ
             QJsonObject check{{"shortcutBindings", QJsonObject{{action, QJsonArray{key}}}}};
             if (auto issue = validateShortcuts(check); !issue.isEmpty()) {
                 skip(shortcutLabel(action) + " · " + issue);
+                continue;
+            }
+            const auto sequence = QKeySequence::fromString(key, QKeySequence::PortableText);
+            if (!platformShortcutSupported(sequence)) {
+                skip(shortcutLabel(action) + " · " + sequence.toString(QKeySequence::NativeText) +
+                     " is unavailable on this system.");
                 continue;
             }
             auto& keys = incoming[action];

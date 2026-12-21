@@ -13,6 +13,8 @@ QJsonObject shortcutActions(const QJsonObject& preferences);
 QString validateShortcuts(const QJsonObject& preferences);
 Bindings shortcutsFor(const QJsonObject& preferences);
 QString portalTrigger(const QKeySequence& sequence);
+// Static key mapping only. A preview must never register or grab shortcuts.
+bool platformShortcutSupported(const QKeySequence& sequence);
 class ShortcutBackend : public QObject {
     Q_OBJECT
   public:

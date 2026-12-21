@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Dialogs
+import "ShortcutGuide.mjs" as Guide
 import QtQuick.Layouts
 
 Panel {
@@ -161,7 +162,7 @@ Panel {
             if(key==="shortcutBindings") {
                 for(const action in changes[key]) {
                     const values=changes[key][action]
-                    if(values.length) lines.push(labels[action]+" · "+values.join(", "))
+                    if(values.length) lines.push(labels[action]+" · "+values.map(c=>Guide.keyLabel(c,host.bridge)).join(", "))
                 }
             } else if (labels[key] && (!changes.shortcutBindings || !["send","open","hold","pasteLast"].includes(key)))
                 lines.push(labels[key]+" · "+display(key,changes[key]))

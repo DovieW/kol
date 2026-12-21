@@ -141,6 +141,10 @@ class XKeys final : public ShortcutBackend {
     QMap<unsigned, QString> held_;
 };
 } // namespace
+bool platformShortcutSupported(const QKeySequence& sequence) {
+    const auto key = portalTrigger(sequence).section('+', -1).toLatin1();
+    return !key.isEmpty() && XStringToKeysym(key.constData()) != NoSymbol;
+}
 std::unique_ptr<ShortcutBackend> xShortcuts() {
     return std::make_unique<XKeys>();
 }

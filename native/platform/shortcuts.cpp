@@ -130,6 +130,16 @@ QString portalTrigger(const QKeySequence& sequence) {
         result << "Return";
     else if (key == Qt::Key_Escape)
         result << "Escape";
+    else if (key == Qt::Key_PageUp)
+        result << "Page_Up";
+    else if (key == Qt::Key_PageDown)
+        result << "Page_Down";
+    else if (key == Qt::Key_Backspace)
+        result << "BackSpace";
+    else if (key == Qt::Key_Delete)
+        result << "Delete";
+    else if (key == Qt::Key_Insert)
+        result << "Insert";
     else if (key >= Qt::Key_A && key <= Qt::Key_Z)
         result << QChar(int(key)).toLower();
     else

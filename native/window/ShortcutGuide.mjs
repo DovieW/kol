@@ -14,16 +14,22 @@ export function delivery(config) {
     return config.plasmaPaste==="copy" || config.delivery==="copy" ? "copy" : "paste"
 }
 
+// Persist Qt portable strings but show the local physical key names.
+export function keyLabel(combo, bridge) {
+    return combo && bridge?.shortcutText ? bridge.shortcutText(combo) || combo : combo
+}
+
 // The desktop can remap or decline a request. Before onboarding, Kol
 // deliberately hasn't registered anything yet, so show the planned keys.
-export function guide(config,keys) {
+export function guide(config,keys,bridge) {
     const map=bindings(config)
     const actual=new Map()
     for (const [id,combo] of Object.entries(keys.requested || {}))
         if (keys.assigned?.[id]) actual.set(combo,keys.assigned[id])
     function active(action) {
         const combos=map[action] || []
-        return config.onboarded ? combos.map(combo=>actual.get(combo)).filter(Boolean) : combos
+        return config.onboarded ? combos.map(combo=>actual.get(combo)).filter(Boolean) :
+            combos.map(combo=>keyLabel(combo,bridge))
     }
     const start=active("start")[0]
     const quick=active("quick")[0]

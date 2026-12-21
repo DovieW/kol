@@ -21,6 +21,28 @@ int virtualKey(Qt::Key key) {
         return chars[key - Qt::Key_A];
     if (key >= Qt::Key_0 && key <= Qt::Key_9)
         return digits[key - Qt::Key_0];
+    if (key == Qt::Key_Left)
+        return kVK_LeftArrow;
+    if (key == Qt::Key_Right)
+        return kVK_RightArrow;
+    if (key == Qt::Key_Up)
+        return kVK_UpArrow;
+    if (key == Qt::Key_Down)
+        return kVK_DownArrow;
+    if (key == Qt::Key_Tab)
+        return kVK_Tab;
+    if (key == Qt::Key_Backspace)
+        return kVK_Delete;
+    if (key == Qt::Key_Delete)
+        return kVK_ForwardDelete;
+    if (key == Qt::Key_Home)
+        return kVK_Home;
+    if (key == Qt::Key_End)
+        return kVK_End;
+    if (key == Qt::Key_PageUp)
+        return kVK_PageUp;
+    if (key == Qt::Key_PageDown)
+        return kVK_PageDown;
     if (key == Qt::Key_Space)
         return kVK_Space;
     if (key == Qt::Key_Return)
@@ -46,7 +68,7 @@ class MacKeys final : public ShortcutBackend {
         return QGuiApplication::queryKeyboardModifiers() != Qt::NoModifier;
     }
     bool supports(const QKeySequence& sequence) const override {
-        return sequence.count() == 1 && virtualKey(sequence[0].key()) >= 0;
+        return platformShortcutSupported(sequence);
     }
     void bind(const Bindings& keys) override {
         clear();
@@ -109,6 +131,9 @@ class MacKeys final : public ShortcutBackend {
     QMap<UInt32, QPair<QString, EventHotKeyRef>> hotkeys_;
 };
 } // namespace
+bool platformShortcutSupported(const QKeySequence& sequence) {
+    return sequence.count() == 1 && virtualKey(sequence[0].key()) >= 0;
+}
 std::unique_ptr<ShortcutBackend> platformShortcuts() {
     return std::make_unique<MacKeys>();
 }
