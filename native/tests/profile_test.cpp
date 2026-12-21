@@ -37,6 +37,50 @@ class ProfileTest final : public QObject {
         return p;
     }
   private slots:
+    void sharedVocabulary() {
+        auto p = defaults();
+        QJsonArray words, rules;
+        const QStringList models{"gpt-transcribe", "gpt-live-transcribe", "gpt-realtime-whisper",
+                                 "custom-voice"};
+        for (int i = 0; i < 1000; ++i)
+            words.append(QJsonObject{{"word", QString("w%1").arg(i)}, {"model", models[i % 4]}});
+        for (int i = 0; i < 100; ++i)
+            rules.append(QJsonObject{{"app", QString("editor-%1").arg(i)}, {"language", "de"}});
+        p["vocabulary"] = words;
+        p["appRules"] = rules;
+        QElapsedTimer timer;
+        timer.start();
+        QCOMPARE(validate(p), QString{});
+        const auto saveUs = timer.nsecsElapsed() / 1000;
+        timer.restart();
+        const auto local = resolveSettings(p, {"editor-99"});
+        QCOMPARE(local.error, QString{});
+        QCOMPARE(local.values["language"].toString(), QString("de"));
+        QCOMPARE(validateValues(local.values), QString{});
+        const auto request = requestSnapshot(local.values);
+        qInfo() << "100 rules / 1000 words, validate (us)" << saveUs << "route and snapshot (us)"
+                << timer.nsecsElapsed() / 1000;
+        QVERIFY(request["hint"].toString().contains("w996"));
+        QVERIFY(!request["hint"].toString().contains("w997"));
+        words.append(QJsonObject{{"word", "overflow"}, {"model", ""}});
+        rules.replace(99, QJsonObject{{"app", "editor-99"}, {"vocabulary", words}});
+        p["appRules"] = rules;
+        QVERIFY(!validate(p).isEmpty());
+    }
+    void routeSpecificCleanupBudget() {
+        auto p = defaults();
+        QJsonArray words;
+        for (int i = 0; i < 130; ++i)
+            words.append(QJsonObject{{"word", QString(124, 'x') + QString::number(i)},
+                                     {"model", "gpt-realtime-whisper"}});
+        p["vocabulary"] = words;
+        p["featureCleanup"] = true;
+        QCOMPARE(validate(p), QString{});
+        p["appRules"] = QJsonArray{QJsonObject{{"app", "editor"},
+                                               {"provider", "openai"},
+                                               {"model", "gpt-realtime-whisper"}}};
+        QVERIFY(validate(p).contains("Shorten cleanup instructions"));
+    }
     void composition() {
         auto p = sample();
         QCOMPARE(validate(p), QString{});

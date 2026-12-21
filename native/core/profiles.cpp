@@ -135,7 +135,8 @@ QString applyProfile(const QJsonObject& base, Resolution& out, QString id) {
     }
     return {};
 }
-QString applyApp(const QJsonObject& base, Resolution& out, QJsonObject rule) {
+QString applyApp(const QJsonObject& base, Resolution& out, QJsonObject rule,
+                 SettingsValidation* checks = nullptr) {
     if (rule.contains("profile")) {
         if (!rule["profile"].isString() || rule["profile"].toString().isEmpty())
             return "Choose a settings profile for the app.";
@@ -151,7 +152,7 @@ QString applyApp(const QJsonObject& base, Resolution& out, QJsonObject rule) {
     }
     if (auto error = applyValues(base, out, rule, "App rule"); !error.isEmpty())
         return error;
-    return validateValues(out.values);
+    return checks ? checks->check(out.values) : validateValues(out.values);
 }
 } // namespace
 
@@ -170,9 +171,10 @@ Resolution resolveSettings(const QJsonObject& base, const QStringList& apps) {
             continue;
         for (const auto& entry : base["appRules"].toArray()) {
             auto rule = entry.toObject();
-            const auto key = rule.take("app").toString().trimmed();
+            const auto key = rule.value("app").toString().trimmed();
             if (key.compare(app, Qt::CaseInsensitive))
                 continue;
+            rule.remove("app");
             out.app = key;
             out.error = applyApp(base, out, rule);
             return out;
@@ -190,7 +192,7 @@ QString applyOverride(QJsonObject& prefs, bool& enter, const QJsonObject& rule) 
     enter = out.enter;
     return {};
 }
-QString validateProfiles(const QJsonObject& p) {
+QString SettingsValidation::profiles(const QJsonObject& p) {
     for (const auto* group : {"cleanupProfiles", "overlayPresets", "profiles"}) {
         const bool profile = QString::fromLatin1(group) == "profiles";
         const bool overlay = QString::fromLatin1(group) == "overlayPresets";
@@ -223,14 +225,14 @@ QString validateProfiles(const QJsonObject& p) {
             const auto resolved = resolveSettings(base);
             if (!resolved.error.isEmpty())
                 return resolved.error;
-            if (auto error = validateValues(resolved.values); !error.isEmpty())
+            if (auto error = check(resolved.values); !error.isEmpty())
                 return row["name"].toString() + " · " + error;
         }
     }
     const auto current = resolveSettings(p);
     if (!current.error.isEmpty())
         return current.error;
-    if (auto error = validateValues(current.values); !error.isEmpty())
+    if (auto error = check(current.values); !error.isEmpty())
         return error;
     const auto rules = p["appRules"].toArray();
     if (rules.size() > 100)
@@ -243,7 +245,7 @@ QString validateProfiles(const QJsonObject& p) {
             return "Each app needs one unique name and at least one override.";
         apps.insert(app);
         auto copy = current;
-        if (auto error = applyApp(p, copy, rule); !error.isEmpty())
+        if (auto error = applyApp(p, copy, rule, this); !error.isEmpty())
             return item.toObject()["app"].toString() + " · " + error;
     }
     return {};

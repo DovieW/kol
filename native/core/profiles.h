@@ -1,4 +1,5 @@
 #pragma once
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QStringList>
@@ -18,7 +19,17 @@ QJsonArray builtInOverlays();
 QJsonObject subset(const QJsonObject& values, const QStringList& keys);
 Resolution resolveSettings(const QJsonObject& settings, const QStringList& appIds = {});
 QString validateValues(const QJsonObject& settings);
-QString validateProfiles(const QJsonObject& settings);
+// Local to one validation pass. Presets and rules generally share their
+// provider and vocabulary arrays, even when other settings differ.
+class SettingsValidation {
+  public:
+    QString check(const QJsonObject& values);
+    QString profiles(const QJsonObject& settings);
+
+  private:
+    QJsonObject previous_;
+    QHash<QString, QJsonObject> providers_;
+};
 // Translate one settings-window edit into an atomic patch of global settings,
 // the selected profile and any explicitly edited named presets.
 QString editSettings(const QJsonObject& settings, QJsonObject& patch);
