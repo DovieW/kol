@@ -4,8 +4,49 @@
 #include "core/settings.h"
 #include <QPainter>
 #include <QtTest>
+#include <algorithm>
+#include <array>
 
 using namespace kol;
+namespace {
+// Optional wall-clock probe for the same renderer and caches as the live pill.
+// Keep timing out of correctness assertions and normal CI.
+void measureFrames(QJsonObject prefs) {
+    prefs["recordingColor"] = prefs["loadingColor"] = QStringLiteral("#23aa93,#56d778,#c0ec68");
+    const OverlayDesign design(prefs);
+    for (const auto dpr : {1., 2.}) {
+        QImage image((design.contentSize(false) * dpr * design.scale).toSize(),
+                     QImage::Format_ARGB32_Premultiplied);
+        image.setDevicePixelRatio(dpr);
+        for (const auto* stage : {"Recording", "Transcribing"}) {
+            OverlayScene scene;
+            scene.stage = stage;
+            OverlayBackdrop cache;
+            IndicatorMotion motion;
+            std::array<qint64, 180> times;
+            for (int i = -10; i < int(times.size()); ++i) {
+                scene.ms = (i + 10) * 17;
+                motion.advance(simulatedLevels(scene.ms), 17, 50);
+                scene.audio = motion.frame();
+                QElapsedTimer clock;
+                clock.start();
+                image.fill(Qt::transparent);
+                QPainter painter(&image);
+                painter.scale(design.scale, design.scale);
+                drawOverlay(painter, design, scene, &cache);
+                painter.end();
+                if (i >= 0)
+                    times[i] = clock.nsecsElapsed();
+            }
+            std::sort(times.begin(), times.end());
+            qInfo().noquote() << prefs["style"].toString() << stage << "DPR" << dpr << "us p50"
+                              << times[times.size() / 2 - 1] / 1000. << "p95"
+                              << times[times.size() * 95 / 100 - 1] / 1000.;
+        }
+    }
+}
+} // namespace
+
 class OverlayTest final : public QObject {
     Q_OBJECT
   private slots:
@@ -471,6 +512,8 @@ class OverlayTest final : public QObject {
             QVERIFY(frame(0) != frame(0, true));
             QVERIFY(frame(0) != frame(750));
             QCOMPARE(frame(0), frame(3000));
+            if (qEnvironmentVariableIsSet("KOL_MEASURE_OVERLAY"))
+                measureFrames(prefs);
         }
     }
     void particleRendering() {

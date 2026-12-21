@@ -119,6 +119,15 @@ the recordings and the original index. For a cross-volume test, set
 with sufficient free space. Keep all of these tests isolated from real
 profiles.
 
+Run `QT_QPA_PLATFORM=offscreen KOL_MEASURE_OVERLAY=1 build/overlay_test indicators`
+in an optimized build to compare all 21 styles during recording and loading.
+For each pixel ratio (1× and 2×), it warms the raster cache for ten frames and
+prints median and 95th percentile draw time in microseconds over the next 180
+frames. These numbers exclude capture, audio analysis and the OS compositor.
+Each native CI job logs the same measurements under **Measure recording and
+loading frames**. Compare like builds on the same runner type. A busy shared
+runner can change times and there is no hard cutoff.
+
 The native tests cover fractional audio blocks, a live WebSocket dropped
 mid-utterance, multi-hour meeting metadata, 10,000 history rows, overlay
 rendering at multiple scales and profiles sharing a large vocabulary.
