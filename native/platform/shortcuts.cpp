@@ -1,22 +1,112 @@
 #include "shortcuts.h"
 
 namespace kol {
-QString shortcutLabel(const QString& action) {
-    static const QMap<QString, QString> labels{{"toggle", "Start or stop dictation"},
-                                               {"send", "Stop, paste and send"},
-                                               {"hold", "Hold to dictate"},
-                                               {"open", "Show Kol"},
-                                               {"pasteLast", "Paste last text"}};
-    return labels.value(action);
+namespace {
+const QStringList idleActions{"start", "quick", "hold", "pasteLast"};
+const QStringList recordingActions{"stop", "send", "cancel"};
+// The portal persists IDs. Keep the original IDs for a 3.x toggle, send, hold,
+// open or paste-last shortcut, and register a shared chord only once.
+QStringList route(const QString& id) {
+    const auto parts = id.section('_', 0, 0).split('-');
+    if (parts.size() == 2)
+        return parts;
+    const auto action = parts.first() == "discard" ? QStringLiteral("cancel") : parts.first();
+    if (action == "open")
+        return {action, action};
+    if (action == "toggle")
+        return {"start", "stop"};
+    if (idleActions.contains(action))
+        return {action, {}};
+    return {{}, action};
+}
+QString canonical(const QString& text) {
+    return QKeySequence::fromString(text, QKeySequence::PortableText)
+        .toString(QKeySequence::PortableText);
+}
+} // namespace
+QString shortcutLabel(const QString& id) {
+    static const QMap<QString, QString> labels{
+        {"start", "Start dictation"},  {"stop", "Stop dictation"},      {"send", "Stop, paste and send"},
+        {"quick", "Quick transcribe"}, {"cancel", "Cancel recording"},  {"hold", "Hold to dictate"},
+        {"open", "Show Kol"},          {"pasteLast", "Paste last text"}};
+    const auto actions = route(id);
+    if (actions.first() == "start" && actions.last() == "stop")
+        return "Start or stop dictation";
+    QStringList names;
+    for (const auto& action : actions)
+        if (labels.contains(action) && !names.contains(labels[action]))
+            names.append(labels[action]);
+    return names.join(" / ");
+}
+QJsonObject shortcutActions(const QJsonObject& prefs) {
+    const auto configured = prefs["shortcutBindings"].toObject();
+    if (!configured.isEmpty())
+        return configured;
+    QJsonObject result;
+    for (const auto& action : idleActions + recordingActions + QStringList{"open"}) {
+        const auto value = prefs[action == "start" || action == "stop" ? "toggle" : action].toString();
+        result[action] = value.isEmpty() ? QJsonArray{} : QJsonArray{value};
+    }
+    return result;
+}
+QString validateShortcuts(const QJsonObject& prefs) {
+    const auto actions = shortcutActions(prefs);
+    QSet<QString> idle, recording;
+    for (auto it = actions.begin(); it != actions.end(); ++it) {
+        const auto keys = it.value().toArray();
+        const bool anytime = it.key() == "open";
+        const bool start = anytime || idleActions.contains(it.key());
+        const bool stop = anytime || recordingActions.contains(it.key());
+        if ((!start && !stop) || !it.value().isArray() || keys.size() > 8)
+            return "Choose up to eight shortcuts per action.";
+        for (const auto& key : keys) {
+            const auto value = key.toString();
+            const auto sequence = QKeySequence::fromString(value, QKeySequence::PortableText);
+            const auto text = canonical(value);
+            if (value.size() > 80 || sequence.count() != 1 || text.isEmpty() ||
+                sequence[0].key() == Qt::Key_unknown || sequence[0].key() == Qt::Key_Escape ||
+                (sequence[0].keyboardModifiers() == Qt::NoModifier &&
+                 (sequence[0].key() < Qt::Key_F1 || sequence[0].key() > Qt::Key_F35)))
+                return "Use a function key or a key with a modifier. Escape is reserved for cancelling.";
+            if ((start && idle.contains(text)) || (stop && recording.contains(text)))
+                return QStringLiteral(
+                           "%1 is already used %2. Choose another shortcut or move the existing one.")
+                    .arg(text, start && idle.contains(text) ? "while idle" : "while recording");
+            if (start)
+                idle.insert(text);
+            if (stop)
+                recording.insert(text);
+        }
+    }
+    return {};
 }
 Bindings shortcutsFor(const QJsonObject& prefs) {
-    Bindings out;
-    for (const auto* key : {"toggle", "hold", "send", "open", "pasteLast"}) {
-        if (QString::fromLatin1(key) == "pasteLast" && !prefs["paste"].toBool(true))
+    const auto configured = shortcutActions(prefs);
+    // Stable order matters when the desktop assigns its own accelerators.
+    QStringList order;
+    QMap<QString, QString> idle, recording;
+    for (const auto& action : idleActions + recordingActions + QStringList{"open"}) {
+        if (action == "pasteLast" && !prefs["paste"].toBool(true))
             continue;
-        const auto value = prefs[key].toString();
-        if (!value.isEmpty())
-            out[key] = QKeySequence::fromString(value, QKeySequence::PortableText);
+        for (const auto& value : configured[action].toArray()) {
+            const auto combo = canonical(value.toString());
+            if (!order.contains(combo))
+                order.append(combo);
+            (recordingActions.contains(action) ? recording : idle)[combo] = action;
+        }
+    }
+    Bindings out;
+    for (const auto& combo : order) {
+        auto before = idle.value(combo), after = recording.value(combo);
+        auto id = before.isEmpty() ? after : before;
+        if (!before.isEmpty() && !after.isEmpty())
+            id = before == "start" && after == "stop" ? "toggle" : before + "-" + after;
+        if (id == "cancel")
+            id = "discard";
+        const auto sequence = QKeySequence::fromString(combo, QKeySequence::PortableText);
+        if (out.contains(id))
+            id += "_" + QString::number(sequence[0].toCombined(), 16);
+        out[id] = sequence;
     }
     return out;
 }
@@ -59,7 +149,7 @@ Shortcuts::Shortcuts(std::unique_ptr<ShortcutBackend> platform) : platform_(std:
             return;
         }
         paste_.stop();
-        if (!editing_ && !down_.contains("pasteLast")) {
+        if (!editing_ && !down_.values().contains("pasteLast")) {
             emit pressed("pasteLast");
             emit released("pasteLast");
         }
@@ -108,15 +198,19 @@ Shortcuts::Shortcuts(std::unique_ptr<ShortcutBackend> platform) : platform_(std:
         if (down) {
             if (down_.contains(action))
                 return;
-            down_.insert(action);
-            if (action != "pasteLast")
-                emit pressed(action);
-        } else if (down_.remove(action)) {
-            if (action == "pasteLast") {
+            // Store the action as of key-down. A hold can start recording
+            // synchronously and its release still belongs to the same action.
+            const auto command = route(action).at(recording_ ? 1 : 0);
+            down_.insert(action, command);
+            if (!command.isEmpty() && command != "pasteLast")
+                emit pressed(command);
+        } else if (down_.contains(action)) {
+            const auto command = down_.take(action);
+            if (command == "pasteLast") {
                 releaseChecks_ = 0;
                 paste_.start();
-            } else {
-                emit released(action);
+            } else if (!command.isEmpty()) {
+                emit released(command);
             }
         }
     });
@@ -124,13 +218,15 @@ Shortcuts::Shortcuts(std::unique_ptr<ShortcutBackend> platform) : platform_(std:
 void Shortcuts::reset() {
     paste_.stop();
     escape_.stop();
-    const bool held = down_.contains("hold");
+    const bool held = down_.values().contains("hold");
     down_.clear();
     suppressed_.clear();
     if (held)
         emit interrupted();
 }
 QString Shortcuts::check(const QJsonObject& preferences) const {
+    if (const auto issue = validateShortcuts(preferences); !issue.isEmpty())
+        return issue;
     const auto keys = shortcutsFor(preferences);
     for (auto it = keys.begin(); it != keys.end(); ++it) {
         if (it.value() != desired_.value(it.key()) && !platform_->supports(it.value()))
@@ -139,6 +235,8 @@ QString Shortcuts::check(const QJsonObject& preferences) const {
     return {};
 }
 QString Shortcuts::update(const QJsonObject& preferences) {
+    if (const auto issue = validateShortcuts(preferences); !issue.isEmpty())
+        return issue;
     const auto keys = shortcutsFor(preferences);
     if (bound_ && keys == desired_)
         return {};
@@ -186,6 +284,12 @@ void Shortcuts::configure() {
     platform_->configure();
 }
 QJsonObject Shortcuts::status() const {
-    return {{"backend", platform_->name()}, {"assigned", assigned_}, {"error", error_}};
+    QJsonObject requested;
+    for (auto it = desired_.cbegin(); it != desired_.cend(); ++it)
+        requested[it.key()] = it.value().toString(QKeySequence::PortableText);
+    return {{"backend", platform_->name()},
+            {"assigned", assigned_},
+            {"requested", requested},
+            {"error", error_}};
 }
 } // namespace kol

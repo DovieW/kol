@@ -495,7 +495,7 @@ void Desktop::wire() {
     connect(&keys_, &Shortcuts::pasteTimedOut, this,
             [this] { notify("Paste cancelled. Release the modifier keys and try the shortcut again."); });
     connect(&keys_, &Shortcuts::taken, this,
-            [this](const QString& id) { server_.notify("shortcuts.taken", shortcutLabel(id)); });
+            [this](const QString& id) { server_.notify("shortcuts.taken", keys_.status()["requested"].toObject()[id]); });
     connect(&keys_, &Shortcuts::released, this, [this](const QString& id) {
         if (id == "hold" && dictation_.mode() == Dictation::Mode::Hold && dictation_.capturing())
             dictation_.stop();
@@ -806,7 +806,7 @@ QString Desktop::configure(const QJsonObject& patch) {
     // such as an in-flight clipboard transaction need a save barrier.
     if (dictation_.busy()) {
         for (const auto* key : {"paste", "plasmaPaste", "protectPasteFocus", "keepAudio", "keepText",
-                                "audioDays", "textDays", "toggle", "send", "hold", "open", "pasteLast"}) {
+                                "audioDays", "textDays", "shortcutBindings", "toggle", "send", "hold", "open", "pasteLast"}) {
             if (patch.contains(key) && patch[key] != settings_.values()[key])
                 return "Finish pending dictations before changing this setting.";
         }

@@ -1,5 +1,5 @@
-#include "platform/shortcuts.h"
 #include "core/settings.h"
+#include "platform/shortcuts.h"
 #include <QtTest>
 using namespace kol;
 
@@ -39,6 +39,66 @@ class ShortcutTest final : public QObject {
         QCOMPARE(pressed.count(), 1);
         QCOMPARE(released.count(), 1);
         QCOMPARE(platform->calls, 1);
+    }
+    void separateStartStopAndSend() {
+        auto* platform = new FakeShortcuts;
+        Shortcuts hotkeys{std::unique_ptr<ShortcutBackend>(platform)};
+        QSignalSpy pressed(&hotkeys, &Shortcuts::pressed), released(&hotkeys, &Shortcuts::released);
+        auto prefs = defaults();
+        auto bindings = shortcutActions(prefs);
+        QCOMPARE(bindings["start"], bindings["stop"]);
+        bindings["start"] = QJsonArray{"F3", "Ctrl+K", "F6"};
+        bindings["stop"] = QJsonArray{"Ctrl+K", "F5"};
+        bindings["send"] = QJsonArray{"F3", "F4"};
+        bindings["quick"] = QJsonArray{"F7"};
+        bindings["cancel"] = QJsonArray{"F7"};
+        bindings["hold"] = QJsonArray{"F8", "F9"};
+        prefs["shortcutBindings"] = bindings;
+        QVERIFY(validate(prefs).isEmpty());
+        QVERIFY(hotkeys.update(prefs).isEmpty());
+        QCOMPARE(platform->requested.size(), 8);
+        auto key = [&](const QString& shortcut, bool down) {
+            const auto id = platform->requested.key(QKeySequence(shortcut));
+            QVERIFY(!id.isEmpty());
+            emit platform->key(id, down);
+        };
+        key("F4", true);
+        key("F4", false);
+        QVERIFY(pressed.isEmpty());
+        key("F3", true);
+        QCOMPARE(pressed.last().first().toString(), "start");
+        hotkeys.recording(true);
+        key("F3", true);
+        key("F3", false);
+        QCOMPARE(pressed.size(), 1);
+        QCOMPARE(released.last().first().toString(), "start");
+        key("F3", true);
+        key("F3", false);
+        QCOMPARE(pressed.last().first().toString(), "send");
+        key("Ctrl+K", true);
+        key("Ctrl+K", false);
+        QCOMPARE(pressed.last().first().toString(), "stop");
+        key("F7", true);
+        key("F7", false);
+        QCOMPARE(pressed.last().first().toString(), "cancel");
+        hotkeys.recording(false);
+        key("F7", true);
+        key("F7", false);
+        QCOMPARE(pressed.last().first().toString(), "quick");
+        key("F9", true);
+        hotkeys.recording(true);
+        key("F9", false);
+        QCOMPARE(released.last().first().toString(), "hold");
+        bindings["stop"] = QJsonArray{"F3"};
+        prefs["shortcutBindings"] = bindings;
+        QVERIFY(!validate(prefs).isEmpty());
+        QVERIFY(!hotkeys.update(prefs).isEmpty());
+        QCOMPARE(platform->calls, 1);
+        for (auto action : {"unknown", "open", "start"}) {
+            prefs["shortcutBindings"] =
+                QJsonObject{{action, QJsonArray{"F3"}}, {"hold", QJsonArray{"F3"}}};
+            QVERIFY(!validate(prefs).isEmpty());
+        }
     }
     void trigger() {
         QCOMPARE(portalTrigger(QKeySequence("F3")), "F3");

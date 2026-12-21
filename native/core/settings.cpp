@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "platform/shortcuts.h"
 #include <QCryptographicHash>
 #include <QUrl>
 #include <QDir>
@@ -163,6 +164,7 @@ QJsonObject defaults() {
             {"keepText", true},
             {"audioDays", 0},
             {"textDays", 0},
+            {"shortcutBindings", QJsonObject{}},
             {"toggle", "F3"},
             {"send", "F4"},
             {"hold", ""},
@@ -411,24 +413,7 @@ QString validate(const QJsonObject& p) {
     withCleanup["cleanup"]=true;
     if(requestSnapshot(withCleanup)["cleanupPrompt"].toString().size()>16384)
         return "Shorten cleanup instructions or vocabulary.";
-    QSet<QString> seen;
-    for (const auto* key : {"toggle", "hold", "send", "open", "pasteLast"}) {
-        const auto value = p[key].toString();
-        if (value.isEmpty())
-            continue;
-        const auto sequence = QKeySequence::fromString(value, QKeySequence::PortableText);
-        const auto text = sequence.toString(QKeySequence::PortableText);
-        if (sequence.count() != 1 || text.isEmpty() || sequence[0].key() == Qt::Key_unknown ||
-            sequence[0].key() == Qt::Key_Escape ||
-            (sequence[0].keyboardModifiers() == Qt::NoModifier &&
-             (sequence[0].key() < Qt::Key_F1 || sequence[0].key() > Qt::Key_F35)))
-            return "Use one shortcut with a modifier or a function key. Escape is reserved for "
-                   "cancelling.";
-        if (seen.contains(text))
-            return "Assign each shortcut to only one action.";
-        seen.insert(text);
-    }
-    return {};
+    return validateShortcuts(p);
 }
 QString replaceTerms(const QString& text, const QJsonArray& rules) {
     if (rules.isEmpty()) return text;

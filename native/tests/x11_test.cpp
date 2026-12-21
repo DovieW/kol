@@ -43,6 +43,10 @@ class X11Test final : public QObject {
         keys.update(defaults());
         QCOMPARE(keys.status()["backend"].toString(), "X11");
         QCOMPARE(keys.status()["assigned"].toObject().size(), 2);
+        connect(&keys, &Shortcuts::pressed, &keys, [&](const QString& action) {
+            if (action == "start")
+                keys.recording(true);
+        });
         QSignalSpy received(&keys, &Shortcuts::pressed);
         QSignalSpy released(&keys, &Shortcuts::released);
         QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
@@ -57,7 +61,7 @@ class X11Test final : public QObject {
         XCloseDisplay(x);
         QTRY_COMPARE_WITH_TIMEOUT(received.count(), 2, 1000);
         QCOMPARE(released.count(), 2);
-        QCOMPARE(received.first()[0].toString(), "toggle");
+        QCOMPARE(received.first()[0].toString(), "start");
         QCOMPARE(received.last()[0].toString(), "send");
         Shortcuts conflict;
         conflict.update(defaults());
@@ -152,7 +156,7 @@ class X11Test final : public QObject {
         Shortcuts keys;
         keys.update(defaults());
         connect(&keys, &Shortcuts::pressed, &keys, [&](const QString& action) {
-            if (action == "toggle")
+            if (action == "start")
                 keys.recording(true);
         });
         QSignalSpy received(&keys, &Shortcuts::pressed);

@@ -50,6 +50,7 @@ ApplicationWindow {
     property var checkedKeys: ({})
     property var fileJobs:[]
     property var keys: ({})
+    signal shortcutCaptured(string combo)
     property var input: ({})
     property bool imageCapable:false
     property var appearanceDefaults: ({})
@@ -265,7 +266,7 @@ ApplicationWindow {
             case "history": app.refreshHistory(); break
             case "settings": app.setSnapshot(data); break
             case "shortcuts": app.keys = data; break
-            case "shortcuts.taken": app.flash("Already assigned to “" + data + "”. Clear it there first."); break
+            case "shortcuts.taken": app.shortcutCaptured(data); break
             case "devices": app.devices = data.devices; app.microphoneOrder=data.order; break
             case "microphone": app.liveMic=data; break
             case "input": app.input = data; break

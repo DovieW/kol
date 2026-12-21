@@ -1,13 +1,16 @@
 #pragma once
+#include <QJsonArray>
 #include <QJsonObject>
+#include <QKeySequence>
 #include <QSet>
 #include <QTimer>
-#include <QKeySequence>
 #include <memory>
 
 namespace kol {
 using Bindings = QMap<QString, QKeySequence>;
 QString shortcutLabel(const QString& action);
+QJsonObject shortcutActions(const QJsonObject& preferences);
+QString validateShortcuts(const QJsonObject& preferences);
 Bindings shortcutsFor(const QJsonObject& preferences);
 QString portalTrigger(const QKeySequence& sequence);
 class ShortcutBackend : public QObject {
@@ -50,7 +53,8 @@ class Shortcuts final : public QObject {
     QJsonObject assigned_;
     QString error_;
     bool bound_ = false, recording_ = false, editing_ = false;
-    QSet<QString> down_, suppressed_;
+    QMap<QString, QString> down_;
+    QSet<QString> suppressed_;
     QTimer escape_, paste_;
     int releaseChecks_ = 0;
 };

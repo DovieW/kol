@@ -79,7 +79,7 @@ class WindowsKeys final : public ShortcutBackend, public QAbstractNativeEventFil
         if (held_.contains(id))
             return true;
         const auto action = keys_.value(id).first;
-        if (action == "hold" || action == "cancel" || action == "pasteLast") {
+        if (action.startsWith("hold") || action == "cancel" || action.startsWith("pasteLast")) {
             held_.insert(id);
             release_.start();
             emit key(action, true);

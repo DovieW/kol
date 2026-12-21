@@ -7,68 +7,158 @@ Panel {
     property bool setup: false
     readonly property bool portal: host.keys.backend === "Wayland portal"
     title: "Shortcuts"
+    readonly property var actions: [
+        ["start","Start dictation","idle"],
+        ["quick","Quick transcribe","idle"],
+        ["hold","Hold to dictate","idle"],
+        ["pasteLast",host.copyOnly ? "Copy last text" : "Paste last text","idle"],
+        ["stop","Stop dictation","recording"],
+        ["send","Stop and send","recording"],
+        ["cancel","Cancel dictation","recording"],
+        ["open","Open Kol","any"]
+    ]
+    readonly property var bindings: {
+        const cfg=host.config
+        if (Object.keys(cfg.shortcutBindings || {}).length) return cfg.shortcutBindings
+        const result={}
+        for (const action of actions) {
+            const key=action[0]
+            const combo=cfg[key==="start" || key==="stop" ? "toggle" : key]
+            result[key]=combo ? [combo] : []
+        }
+        return result
+    }
+    function assign(action,index,combo) {
+        const key=action[0]
+        const next=Object.assign({},bindings)
+        const before=(bindings[key] || []).slice()
+        if (index>=0) before.splice(index,1)
+        if (combo) {
+            if (before.includes(combo)) return
+            before.splice(index<0 ? before.length : index,0,combo)
+        }
+        next[key]=before
+        const save=()=>host.save({shortcutBindings:next})
+        const conflicts=actions.filter(a=>a[0]!==key && (a[2]===action[2] || a[2]==="any" || action[2]==="any") &&
+                                       next[a[0]]?.includes(combo))
+        if (!combo || !conflicts.length) { save(); return }
+        for (const a of conflicts) next[a[0]]=next[a[0]].filter(value=>value!==combo)
+        host.ask("Move shortcut", "Move "+combo+" from "+conflicts.map(a=>a[1]).join(" and ")+" to "+action[1]+"?",save)
+    }
+    Info {
+        Layout.fillWidth: true
+        text: "You can reuse a key in different states. For example, assign F3 to Start dictation and Stop and send."
+    }
     Repeater {
-        model: [
-            ["toggle","Start or stop"],
-            ["send","Stop and send"],
-            ["hold","Hold to dictate"],
-            ["open","Open Kol"],
-            ["pasteLast","Paste last text"]
-        ]
-        delegate: Setting {
-            id: setting
+        model: panel.actions
+        delegate: ColumnLayout {
+            id: row
             required property var modelData
             required property int index
             property string key: modelData[0]
-            property string requested: panel.host.config[key] || ""
-            property string actual: panel.host.keys.assigned?.[key] || ""
-            visible: !panel.setup || index < 2
+            readonly property var shortcuts: panel.bindings[key] || []
+            visible: !panel.setup || ["start","stop","send"].includes(key)
             readonly property bool unavailable: key==="pasteLast" && !panel.host.config.paste
-            label: key==="pasteLast" && panel.host.copyOnly ? "Copy last text" : modelData[1]
-            help: unavailable ? "Unavailable in history-only mode. Copy saved text from the Library." :
-                  key==="pasteLast" && panel.host.copyOnly ? "Copy the most recent saved transcript to the clipboard." :
-                  !panel.setup && requested && requested !== actual ? (actual ? "Requested: " + requested : "Not assigned by your system") : key === "send" ? "Use the same paste settings, then send Enter. Copy and save modes never send." : ""
-            Tap {
-                id: capture
-                property bool listening: false
-                text: listening ? "Press shortcut…" : setting.actual || setting.requested || "Set shortcut"
-                enabled: !panel.host.status.busy && !setting.unavailable
-                onListeningChanged: panel.host.call("shortcuts.editing", {active:listening})
-                Component.onDestruction: if (listening && panel.host) panel.host.call("shortcuts.editing", {active:false})
-                onEnabledChanged: if (!enabled) listening = false
-                onVisibleChanged: if (!visible) listening = false
-                Connections {
-                    target: panel.host
-                    function onActiveChanged() {
-                        if (!panel.host.active) capture.listening = false
+            Layout.fillWidth: true
+            spacing: 6
+            Type {
+                visible: row.index===0 || row.index===4 || row.index===7
+                size: 13; color: Theme.accent; strong: true
+                text: row.index===0 ? "While idle" : row.index===4 ? "While recording" : "Any time"
+            }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: width<450 ? 1 : 2
+                rowSpacing: 6; columnSpacing: 10
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 166
+                    spacing: 4
+                    Type { Layout.fillWidth:true; text: row.modelData[1]; strong:true; wrapMode:Text.Wrap }
+                    Info {
+                        Layout.fillWidth:true
+                        visible: !!text
+                        text: row.unavailable ? "Unavailable in history-only mode." :
+                              row.key==="send" ? "Send Enter after pasting. Copy and save modes never send." :
+                              row.key==="quick" ? "Dictate without the overlay." : ""
                     }
                 }
-                kind: listening ? "active" : "normal"
-                Accessible.name: setting.label + ": " + text
-                onClicked: {
-                    listening = !listening
-                    if (listening) forceActiveFocus()
-                }
-                onActiveFocusChanged: if (!activeFocus) listening = false
-                Keys.onPressed: event => {
-                    if (!listening) return
-                    event.accepted = true
-                    if (event.isAutoRepeat) return
-                    if (event.key === Qt.Key_Escape) { listening = false; return }
-                    const combo = panel.host.bridge.shortcut(event.key, event.modifiers)
-                    if (combo) {
-                        listening = false
-                        panel.host.save({[setting.key]:combo})
+                Flow {
+                    id: chips
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: Math.max(180,Math.min(330,row.width-190))
+                    Layout.minimumWidth: 170
+                    spacing: 4
+                    enabled: !row.unavailable && !panel.host.status.busy
+                    Repeater {
+                        model: row.shortcuts.length + (row.shortcuts.length<8 ? 1 : 0)
+                        delegate: Row {
+                            id: chip
+                            required property int index
+                            readonly property string combo: row.shortcuts[index] || ""
+                            readonly property string binding: Object.keys(panel.host.keys.requested || {}).find(
+                                id=>panel.host.keys.requested[id]===combo) || ""
+                            readonly property string actual: panel.host.keys.assigned?.[binding] || ""
+                            spacing: 0
+                            Tap {
+                                id: capture
+                                property bool listening: false
+                                compact:true
+                                glyph: !listening && !chip.combo ? "plus" : ""
+                                text: listening ? "Press keys…" : chip.actual || chip.combo || (row.shortcuts.length ? "" : "Add")
+                                tip: !chip.combo ? "Add a shortcut for "+row.modelData[1] :
+                                     chip.actual && chip.actual!==chip.combo ? "Requested "+chip.combo+" · System uses "+chip.actual :
+                                     "Change "+chip.combo
+                                kind: listening ? "active" : "normal"
+                                Accessible.name: row.modelData[1]+" · "+(text || "Add shortcut")
+                                function accept(combo) {
+                                    if (!listening || !combo) return
+                                    listening=false
+                                    panel.assign(row.modelData,chip.combo ? chip.index : -1,combo)
+                                }
+                                onListeningChanged: panel.host.call("shortcuts.editing",{active:listening})
+                                Component.onDestruction: if (listening && panel.host) panel.host.call("shortcuts.editing",{active:false})
+                                onEnabledChanged: if (!enabled) listening=false
+                                onVisibleChanged: if (!visible) listening=false
+                                Connections {
+                                    target: panel.host
+                                    function onActiveChanged() { if (!panel.host.active) capture.listening=false }
+                                    function onShortcutCaptured(combo) { capture.accept(combo) }
+                                }
+                                onClicked: { listening=!listening; if (listening) forceActiveFocus() }
+                                onActiveFocusChanged: if (!activeFocus) listening=false
+                                Keys.priority: Keys.BeforeItem
+                                Keys.onPressed: event => {
+                                    if (!listening) return
+                                    event.accepted=true
+                                    if (event.isAutoRepeat) return
+                                    if (event.key===Qt.Key_Escape) { listening=false; return }
+                                    accept(panel.host.bridge.shortcut(event.key,event.modifiers))
+                                }
+                            }
+                            Tap {
+                                visible: !!chip.combo
+                                glyph:"close"; tip:"Remove "+chip.combo+" from "+row.modelData[1]
+                                compact:true; kind:"quiet"
+                                onClicked: panel.assign(row.modelData,chip.index,"")
+                            }
+                        }
                     }
                 }
             }
-            Tap { glyph: "close"; tip: "Clear " + setting.label; kind: "quiet"; enabled: !!setting.requested && !panel.host.status.busy; onClicked: panel.host.save({[setting.key]:""}) }
+            Info {
+                Layout.fillWidth:true; visible:!!text; color:Theme.warn
+                text: panel.setup || row.unavailable ? "" : row.shortcuts.filter(c=>{
+                    const id=Object.keys(panel.host.keys.requested || {}).find(k=>panel.host.keys.requested[k]===c)
+                    return id && !panel.host.keys.assigned?.[id]
+                }).map(c=>c+" is waiting for system assignment.").join(" ")
+            }
         }
     }
     Info { visible: !!panel.host.keys.error; color: Theme.warn; text: panel.host.keys.error || ""; Layout.fillWidth: true }
     Info {
         Layout.fillWidth: true
-        text: panel.portal ? "Wayland controls global shortcuts. Hover over the pill and click the red trash can, or cancel in Kol." : "Hold Escape for 0.6 seconds during recording to cancel."
+        text: panel.portal ? "Wayland controls global shortcuts. You can also cancel in Kol or on the recording overlay." : "Hold Escape for 0.6 seconds during recording to cancel."
     }
     Tap { visible: panel.portal && !panel.setup; text: "System shortcuts"; onClicked: panel.host.call("shortcuts.configure") }
     Setting {
