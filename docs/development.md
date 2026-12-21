@@ -157,9 +157,10 @@ and assembles a draft release for review.
   windeployqt), PowerShell 7 and Inno Setup on PATH, then
   `pwsh -File tools/package-windows.ps1`. The installer is per user. The
   console binary is `kol.exe`. The Start menu launches `kol-desktop.exe`.
-  On a fresh hosted runner `tools/test-installer-windows.ps1` installs,
-  opens the actual window from the tray, checks the CLI, upgrades and uninstalls. Keep this
-  installer test off everyday Windows accounts.
+  On a fresh hosted runner `tools/test-installer-windows.ps1` installs Kol,
+  checks that the synthetic library paints without a resize, opens the
+  actual window from the tray, checks the CLI, upgrades and uninstalls.
+  Keep this installer test off everyday Windows accounts.
 - macOS arm64: use Xcode command-line tools, Ninja, Qt and macdeployqt,
   then `bash tools/package-macos.sh`. The disk image contains Kol.app.
   The console executable inside the bundle is `Contents/MacOS/kol-cli`;

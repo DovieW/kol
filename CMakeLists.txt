@@ -216,6 +216,12 @@ if(BUILD_TESTING)
   kol_test(insertion_test)
   kol_test(overlay_test)
   target_link_libraries(overlay_test PRIVATE kol_desktop)
+  if(WIN32)
+    # Invoked with the installed window's PID by the installer smoke test.
+    add_executable(window_paint_test native/tests/window_paint_test.cpp)
+    set_target_properties(window_paint_test PROPERTIES AUTOMOC OFF)
+    target_link_libraries(window_paint_test PRIVATE user32 gdi32)
+  endif()
   if(WIN32 OR APPLE)
     # This check needs a native panel. The remaining window tests use offscreen.
     add_executable(floating_test native/tests/floating_test.cpp)

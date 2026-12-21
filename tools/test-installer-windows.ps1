@@ -19,7 +19,7 @@ try {
   if ((& "$dir\kol.exe" --version) -ne "kol $version") { throw "Installed Kol version mismatch" }
   if ((& "$dir\kol.exe" workbench version) -ne "transcribe $version") { throw "Installed workbench version mismatch" }
   $env:KOL_TEST_WINDOW = "package"
-  node tools/window-smoke.mjs "$dir\kol-window.exe"
+  node tools/window-smoke.mjs "$dir\kol-window.exe" "build\window_paint_test.exe"
   node tools/import-smoke.mjs "$dir\kol.exe"
   node tools/tray-smoke.mjs "$dir\kol-desktop.exe" "$dir\kol.exe"
   $legacy = @("icuuc.dll", "vc_redist.x64.exe", "sqldrivers\qsqlodbc.dll")

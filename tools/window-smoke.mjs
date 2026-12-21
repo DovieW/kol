@@ -170,6 +170,12 @@ const shot = async name => {
 // No capture, user settings, real file engine, or OS-level input is involved.
 async function exercisePackage() {
   await until(()=>events.includes("history.get"), "opening a dictation")
+  if (process.platform === "win32" && process.argv[3]) {
+    // Keep serving the mock resident while the installed library renders.
+    const probe = spawn(resolve(process.argv[3]), [String(child.pid)], {env, stdio:"inherit", windowsHide:true, timeout:8000})
+    const [code] = await once(probe, "exit")
+    assert.equal(code, 0, "Windows did not paint the installed library on launch")
+  }
   for (const page of ["appRules","meeting","file","history:example-1"]) {
     send({event:"show",data:page})
     await delay(240)
