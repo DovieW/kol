@@ -8,6 +8,23 @@ Panel {
         if (group==="startup") startup.checked=true
         if (group==="mic" && expand.visible) expand.checked=true
     }
+    readonly property bool comparing: !!host.status.comparing
+    readonly property var report: host.formatReport || ({})
+    readonly property bool sameMic: !!report.device && report.device===host.selectedMic?.id
+    function median(samples) {
+        return Array.from(samples).sort((a,b)=>a-b)[1]
+    }
+    function summary() {
+        if (comparing) return "Opening the microphone · " + ((report.step || 0) + 1) + " of 6"
+        if (!sameMic) return !report.device && !host.selectedMic ? report.message || "" : ""
+        if (report.message) return report.message
+        if (report.direct?.length!==3 || report.native?.length!==3) return ""
+        const speech=median(report.direct), preferred=median(report.native)
+        const times="Median startup · 16 kHz " + speech + " ms     Native (" + report.rate/1000 + " kHz) " + preferred + " ms"
+        const delta=Math.abs(speech-preferred)
+        if (delta < Math.max(15,Math.min(speech,preferred)*.1)) return times+"\nBoth formats started at a similar speed."
+        return times+"\n"+(preferred < speech ? "Native format" : "16 kHz")+" started "+delta+" ms faster in this test."
+    }
     readonly property bool testing: !!host.status.test && !!host.status.recording
     // An edit can lose focus on the same click that reorders the device.
     // Keep the latest write until acknowledged so neither change is lost.
@@ -57,16 +74,16 @@ Panel {
             onActivated: index => form.host.selectMic(index)
         }
         Tap {
-            text: form.testing ? "Stop test" : "Test mic"
-            glyph: form.testing ? "stop" : "mic"
-            enabled: form.testing || !form.host.status.busy
+            text: form.testing && !form.comparing ? "Stop test" : "Test mic"
+            glyph: form.testing && !form.comparing ? "stop" : "mic"
+            enabled: !form.comparing && (form.testing || !form.host.status.busy)
             onClicked: form.host.call("record", {command:form.testing ? "stop" : "test"})
         }
     }
     Rectangle {
         color: Theme.line; radius: 3; implicitHeight: 6
         Layout.fillWidth: true
-        visible: form.testing
+        visible: form.testing && !form.comparing
         Rectangle { height: parent.height; radius: 3; color: Theme.solid; width: parent.width * Math.min(1,Math.max(0,form.host.levels.peak || 0)) }
     }
     Info {
@@ -83,6 +100,7 @@ Panel {
         id: startup; objectName:text
         visible: !!form.host.config.onboarded
         text: "Microphone startup"
+        onPressed: if (checked && form.comparing) form.host.call("test.end")
         glyph: checked ? "down" : "next"
         alignLeft: true; checkable: true; kind: "quiet"
     }
@@ -115,6 +133,27 @@ Panel {
             label: "Use the microphone’s native format"
             help: "Try this if your microphone starts slowly. Kol still saves 16 kHz speech audio."
             Toggle { checked: !!form.host.config.nativeInput; onClicked: form.host.save({nativeInput:checked}) }
+        }
+        Setting {
+            label:"Compare startup"
+            help:"Time the first audio from this mic three times per format. No audio is saved or sent. Settings stay unchanged."
+            Tap {
+                text:form.comparing ? "Stop" : "Compare"
+                glyph:form.comparing ? "stop" : "timer"
+                enabled:form.comparing || !form.host.status.busy
+                onClicked:{
+                    if (form.comparing) form.host.call("test.end")
+                    else {
+                        form.host.formatReport={}
+                        form.host.call("test.formats")
+                    }
+                }
+            }
+        }
+        Info {
+            Layout.fillWidth:true
+            visible:!!text
+            text:form.summary()
         }
         Info {
             Layout.fillWidth: true

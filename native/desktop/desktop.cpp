@@ -269,7 +269,13 @@ void Desktop::wire() {
                     quietJobs_.insert(job->id());
                     prefs["skipWaveform"] = true;
                 }
-                audio_.start(token, prefs, path, clock_);
+                if (compareStart_ && job->mode() == Dictation::Mode::Test) {
+                    comparisonId_ = job->id();
+                    comparisonToken_ = token;
+                    quietJobs_.insert(comparisonId_);
+                    audio_.compareFormats(token, prefs);
+                } else
+                    audio_.start(token, prefs, path, clock_);
                 updatePill();
                 keys_.recording(true, !screen_.selecting());
                 publish();
@@ -316,7 +322,13 @@ void Desktop::wire() {
         }
         screen_.stopped(dictation_.id());
     });
+    connect(&audio_, &Capture::formatResult, this, [this](quint64 token, const QJsonObject& result) {
+        if (!comparisonId_.isEmpty() && token == comparisonToken_)
+            server_.notify("test.formats", result);
+    });
     connect(&audio_, &Capture::suspended, this, [this] {
+        if (!comparisonId_.isEmpty() && dictation_.capturing())
+            dictation_.cancel();
         if (recordingMeeting()) {
             meeting_->pause();
             notify("Meeting paused. Resume the draft when you return.");
@@ -466,6 +478,12 @@ void Desktop::wire() {
             [this](const QString& id, const QString& message, bool cancelled) {
                 targets_.remove(id);
                 const bool quiet = quietJobs_.remove(id);
+                if (!comparisonId_.isEmpty() && id == comparisonId_) {
+                    comparisonId_.clear();
+                    if (!message.isEmpty() && !message.startsWith("Microphone test complete."))
+                        notify(message);
+                    return;
+                }
                 screen_.cancel(id);
                 if (!cancelled || !message.isEmpty())
                     events_.append(message.isEmpty() ? Code::Completed : Code::Problem);
@@ -680,6 +698,7 @@ QJsonObject Desktop::status() const {
             {"warm", warm_},
             {"startup", startup_},
             {"test", dictation_.mode() == Dictation::Mode::Test},
+            {"comparing", !comparisonId_.isEmpty()},
             {"lastApp", lastApp_},
             {"pasteMode", settings_.effective()["plasmaPaste"]},
             {"pasteStatus", input_.status()},
@@ -988,6 +1007,11 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
     if (cmd == "queue.resolve") {
         const auto op = args["action"].toString();
         reply(checked(resolveJob(key, op)));
+        return;
+    }
+    if (window && cmd == "test.formats") {
+        QScopedValueRollback comparing(compareStart_, true);
+        reply(checked(action("test")));
         return;
     }
     if (cmd == "record") {

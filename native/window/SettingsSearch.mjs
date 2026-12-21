@@ -34,6 +34,7 @@ export function results(text,cfg,mods,platform,portal) {
     if(cfg.warmSeconds) add(0,"Include the last half second","pre roll buffer audio microphone",undefined,"startup")
     add(0,"Ready sound","microphone startup chime",undefined,"startup")
     add(0,"Native mic format","startup latency sample rate kHz audio","Use the microphone’s native format","startup")
+    add(0,"Compare startup","microphone format speed latency benchmark native sample rate",undefined,"startup")
     add(0,"Microphone timings","startup diagnostics delay latency","Microphone startup","startup")
     add(0,"Language hint","automatic detect locale")
     add(0,"Names & spelling","dictionary vocabulary phrases replacements")

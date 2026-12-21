@@ -20,7 +20,8 @@ ColumnLayout {
         Layout.fillWidth:true
         placeholderText:"Find a setting"
         Accessible.name:"Find a setting"
-        leftPadding:31; rightPadding:side.searching?31:4
+        font.pixelSize:13
+        leftPadding:28; rightPadding:side.searching?29:4
         onTextChanged: if (side.searching) results.currentIndex=0
         Keys.onEscapePressed:event=>{
             event.accepted=side.searching
@@ -35,7 +36,7 @@ ColumnLayout {
             if (event.accepted) results.decrementCurrentIndex()
         }
         onAccepted:results.pick(Math.max(0,results.currentIndex))
-        Glyph { name:"search"; width:16; x:9; anchors.verticalCenter:parent.verticalCenter }
+        Glyph { name:"search"; width:15; x:8; anchors.verticalCenter:parent.verticalCenter }
         Tap {
             visible: side.searching; glyph:"close"; tip:"Clear search"; compact:true
             kind:"quiet"; anchors.right:parent.right; anchors.verticalCenter:parent.verticalCenter

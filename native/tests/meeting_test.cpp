@@ -53,7 +53,9 @@ class MeetingTest final : public QObject {
             "-L",
             "module-null-source source_name=kol_meeting_input rate=16000 channels=1 max_latency_msec=10",
             "-L",
-            "module-null-sink sink_name=kol_meeting_output rate=16000 channels=1"};
+            "module-null-sink sink_name=kol_meeting_output rate=16000 channels=1",
+            "-L",
+            "module-null-source source_name=kol_format_input rate=48000 channels=1 max_latency_msec=10"};
         const auto modules = qEnvironmentVariable("KOL_PULSE_MODULES");
         if (!modules.isEmpty())
             args.prepend("--dl-search-path=" + modules);
@@ -68,6 +70,37 @@ class MeetingTest final : public QObject {
                                {"provider", "openai"},
                                {"model", "gpt-transcribe"}};
         QTRY_VERIFY(!Capture::candidates(Capture::devices(), opts).isEmpty());
+        const auto other =
+            QString::fromLatin1(QByteArray("kol_format_input").toBase64(QByteArray::Base64UrlEncoding));
+        const QJsonObject chosen{{"device", other}, {"micFallback", false}};
+        QTRY_VERIFY(!Capture::candidates(Capture::devices(), chosen).isEmpty());
+        {
+            Capture input;
+            QSignalSpy done(&input, &Capture::finished);
+            QSignalSpy samples(&input, &Capture::formatResult);
+            QSignalSpy active(&input, &Capture::received);
+            input.compareFormats(1, chosen);
+            QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 17000);
+            QCOMPARE(done.last()[1].toLongLong(), 0);
+            QVERIFY(!samples.isEmpty());
+            const auto result = samples.last()[1].toJsonObject();
+            QVERIFY2(result["message"].toString().isEmpty(), qPrintable(result["message"].toString()));
+            QCOMPARE(result["rate"].toInt(), 48000);
+            QCOMPARE(result["native"].toArray().size(), 3);
+            QCOMPARE(result["direct"].toArray().size(), 3);
+            QCOMPARE(result["device"].toString(), other);
+            QVERIFY(active.isEmpty());
+            samples.clear();
+            input.compareFormats(2, chosen);
+            QTRY_VERIFY(!samples.isEmpty());
+            input.stop(2);
+            QTRY_COMPARE(done.size(), 2);
+            QVERIFY(samples.last()[1].toJsonObject()["message"].toString().contains("stopped"));
+            const auto count = samples.size();
+            QTest::qWait(300);
+            QCOMPARE(samples.size(), count);
+            QVERIFY(active.isEmpty());
+        }
         MeetingStore store(dir.path());
         QVERIFY(store.open());
         const auto id = newId();

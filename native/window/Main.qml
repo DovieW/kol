@@ -65,6 +65,7 @@ ApplicationWindow {
         const name=device ? micName(device) : "Automatic"
         save({device:device?.id || ""}, ()=>flash((status.recording ? "Next recording · " : "Microphone · ") + name))
     }
+    property var formatReport: ({})
     property var importProgress: ({})
     property var checkedKeys: ({})
     property var fileJobs:[]
@@ -350,6 +351,7 @@ ApplicationWindow {
                 app.status = data
                 if (!data.recording) { app.levels = {}; app.liveMic = "" }
                 break
+            case "test.formats": app.formatReport=data; break
             case "import.progress": app.importProgress=data; break
             case "history": app.refreshHistory(); break
             case "settings": app.setSnapshot(data); break
@@ -537,22 +539,24 @@ ApplicationWindow {
                             horizontalAlignment: Text.AlignHCenter
                             color: Theme.accent
                             size: 13
-                            text: app.status.state === "Starting" ? "Starting…" :
+                            text: app.status.comparing ? "Testing…" :
+                                  app.status.state === "Starting" ? "Starting…" :
                                   app.status.recording ? Theme.duration((app.levels.ms || 0) / 1000) :
                                   app.status.jobs?.length>1 ? app.status.jobs.length+" queued" :
                                   app.blocked ? "Paused" : app.status.state || ""
                             strong: true
                         }
                         Tap {
-                            visible: !!app.status.busy && (!app.blocked || !!app.status.recording)
+                            visible: !!app.status.busy && (!app.status.test || !app.config.onboarded) && (!app.blocked || !!app.status.recording)
                             text: app.width<900 ? "" : "Cancel"
-                            glyph:"close"; tip:"Cancel dictation"; kind: "quiet"; compact:app.width<860
+                            glyph:"close"; tip:app.status.test ? "Cancel microphone test" : "Cancel dictation"; kind: "quiet"; compact:app.width<860
                             onClicked: app.call("record", {command:"cancel"})
                         }
                         Tap {
                             visible: app.config.onboarded === true && (!!app.status.recording || (!!app.config.showDictate && !!app.status.canStart))
                             compact:app.width<860
-                            text: app.status.recording ? (app.status.route?.enter ? "Stop & send" : app.copyOnly ? "Stop & copy" : "Stop") : "Dictate"
+                            text: app.status.test ? "Stop test" :
+                                  app.status.recording ? (app.status.route?.enter ? "Stop & send" : app.copyOnly ? "Stop & copy" : "Stop") : "Dictate"
                             glyph: app.status.recording ? "stop" : "mic"
                             kind: "primary"
                             onClicked: app.call("record", {command:"toggle"})

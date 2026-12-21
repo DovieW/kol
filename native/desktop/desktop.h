@@ -85,7 +85,9 @@ class Desktop final : public QObject {
     QElapsedTimer clock_;
     qint64 lastTimerSecond_ = -1;
     bool warm_ = false;
-    bool quickStart_ = false;
+    bool quickStart_ = false, compareStart_ = false;
+    QString comparisonId_;
+    quint64 comparisonToken_ = 0;
     QSet<QString> quietJobs_;
     QString overlayJob_, livePreset_;
     QJsonObject startup_;

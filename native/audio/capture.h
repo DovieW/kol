@@ -40,6 +40,7 @@ class Capture final : public QObject {
     static QStringList candidates(const QJsonArray& devices, const QJsonObject& prefs);
     void start(quint64 generation, const QJsonObject& preferences, const QString& path,
                QElapsedTimer trigger = {}, std::shared_ptr<MeetingMix> mix = {});
+    void compareFormats(quint64 generation, const QJsonObject& preferences);
     void devicesChanged();
     void stop(quint64 generation, bool allowWarm = false);
     void cool();
@@ -55,6 +56,7 @@ class Capture final : public QObject {
     void checkpoint(quint64 generation, qint64 bytes, bool speech);
     void warmChanged(bool active);
     void ready(quint64 generation, QString id, QJsonObject timings);
+    void formatResult(quint64 generation, QJsonObject result);
     void opened(quint64 generation, QString id, bool fallback);
 
   private:
