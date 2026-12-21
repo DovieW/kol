@@ -14,20 +14,26 @@ assert.match(process.env.DISPLAY, /^:\d{2,}$/)
 const screenshots = process.env.KOL_WINDOW_SHOTS
 const work = mkdtempSync(join(tmpdir(), "kol-ui-"))
 let sharedRevision = 1, fileRevision = 1
-const env = { ...process.env, XDG_RUNTIME_DIR: work, XDG_STATE_HOME: work, XDG_CACHE_HOME: work, XDG_CONFIG_HOME: work,
+const env = { ...process.env, HOME:work, XDG_RUNTIME_DIR: work, XDG_STATE_HOME: work, XDG_CACHE_HOME: work, XDG_CONFIG_HOME: work,
   TRANSCRIBE_STATE_DIR: join(work, "transcribe"),
   QT_QUICK_BACKEND:"software", QT_QPA_PLATFORM:"xcb", WAYLAND_DISPLAY:"", QT_MEDIA_BACKEND:"ffmpeg", PULSE_SERVER:"unix:" + work + "/none" }
 for (const key of Object.keys(env)) if (key.endsWith("_API_KEY") || key.startsWith("AZURE_SPEECH")) delete env[key]
 const settings = {
-  featureFiles:true, featureYouTube:true, featureShared:true, featureCleanup:true, featureRules:true,
-  screenEnabled:false, screenMode:"off", showDictate:false, micFallback:true, microphones:[], scrollSpeed:100, allowQueue:true,
+  featureMeetings:true, featureFiles:true, featureYouTube:true, featureShared:true, featureCleanup:true, featureRules:true,
+  screenEnabled:false, screenMode:"off", showDictate:false, micFallback:true, microphones:[], allowQueue:true,
+  activeProfile:"",profiles:[],cleanupProfiles:[],overlayPresets:[],overlayHeight:0,overlaySpeed:100,
+  visualSmoothness:50,visualSensitivity:100,accentColor:"#48bc78",pillShape:"capsule",statusWords:true,
+  statusStages:["Transcribing","Cleaning","Inserting"],recordingColor:"#23aa93,#56d778,#c0ec68",loadingColor:"#ef5468,#ff984d,#ffe064",
   appRules:[], loadingStyle:"wave", onboarded: false, customProviders:[], timer:true,meter:true,style:"wave", provider:"openai", model:"gpt-transcribe", openaiSource:"mods",groqSource:"local", language:"auto", device:"",
   preview:true,autoCatalog:false,effort:"auto",serviceTier:"default",cleanup:false, cleanupProvider:"openai", cleanupModel:"gpt-6-luna", cleanupPrompt:"Correct spelling and punctuation.",
   vocabulary:[],keepAudio:true,keepText:true,audioDays:0,textDays:0,toggle:"F3",send:"F4",hold:"",open:"",pasteLast:"",
   theme:process.env.KOL_TEST_THEME === "dark" ? "dark" : "light",overlay:"bottom",scale:100,reduceMotion:false,paste:true,protectPasteFocus:false,startAtLogin:false
 }
 const models = JSON.parse(readFileSync("src/catalog.json")).filter(m=>["groq","openai"].includes(m.provider) && !m.diarization)
-const init = {writing:JSON.parse(readFileSync("src/writing.json")),settings, models, page:"", notice:"",imageCapable:true,state:{state:"Idle",canStart:true,jobs:[],version:JSON.parse(readFileSync("package.json")).version,busy:false,recording:false},devices:[{id:"usb1",name:"Wireless #1",default:true},{id:"usb2",name:"Wireless #2",default:false}],
+const overlayKeys = "scale style overlay pillShape overlaySpeed overlayHeight meter timer visualSensitivity visualSmoothness recordingDot recordingColor loadingColor hoverControls preview loadingStyle overlayBackground overlayOpacity statusWords statusStages".split(" ")
+const init = {modsInstalled:true,overlayKeys,overlayInitial:Object.fromEntries(overlayKeys.map(key=>[key,settings[key]])),
+  overlayDefaults:[{id:"studio",name:"Studio"},{id:"orbit",name:"Orbit"},{id:"minimal",name:"Minimal"}],
+  writing:JSON.parse(readFileSync("src/writing.json")),settings, models, page:"", notice:"",imageCapable:true,state:{state:"Idle",canStart:true,jobs:[],version:JSON.parse(readFileSync("package.json")).version,busy:false,recording:false},devices:[{id:"usb1",name:"Wireless #1",default:true},{id:"usb2",name:"Wireless #2",default:false}],
   shortcuts:{backend:"Wayland portal",assigned:{toggle:"F3",send:"F4"},error:""},input:{backend:"Wayland",ready:true,pending:false,error:""}}
 const text = [
   "We should move the design review to Thursday morning. That gives us a day to check the new shortcuts and make sure the export works on all three platforms.",
@@ -95,7 +101,8 @@ const server = createServer(client=>{
       heldSave = {id, params}
       return
     }
-    if(action === "settings.save") { Object.assign(settings,params); init.microphoneOrder=[settings.device || "usb1"]; data = init }
+    if(action === "meeting.list") data = []
+    if(action === "settings.save") { const {profileScope,...patch}=params; Object.assign(settings,patch); init.microphoneOrder=[settings.device || "usb1"]; data = init }
     if(action === "overlay.levels") data = [0,42,110,182,64,12,86,124,12,0]
     if(action === "history.usage") data={bytes:512000,audioDays:1,textDays:1}
     if(action === "history.page") {
@@ -158,43 +165,48 @@ try {
   await click(1023,30)
   await shot("dictation")
   for (const [i,name] of ["cleanup","providers","shortcuts","rules","appearance","features","data"].entries()) {
-    await click(86,182+i*44)
+    await click(86,217+i*44)
     await shot(name)
     if (name === "appearance") {
-      await click(841,416)
+      await click(841,400)
       await shot("styles")
-      await click(944,420)
+      await click(908,369)
       await until(()=>settings.visualSmoothness===100,"smoothest simulated preview")
       x("key","Left")
       await until(()=>settings.visualSmoothness===95,"smoothness keyboard step")
-      await click(862,70)
+      await click(152,326)
       await until(()=>events.includes("overlay.levels"),"sample previous levels")
-      await click(827,420)
+      await click(791,369)
       await until(()=>settings.visualSmoothness===0,"raw recording preview")
       await shot("raw-recording")
-      await click(894,210)
+      await click(165,398) // Open the style gallery only when editing.
+      await shot("style-gallery")
+      await click(215,475) // Sine wave
+      await click(443,316)
+      await click(208,529) // Pulsing dots
+      await click(875,265)
       await shot("palette")
-      await click(820,502) // Mix colors.
-      await click(783,330) // Add a second stop.
+      await click(820,553) // Mix colors.
+      await click(936,382) // Remove one stop from Forest.
       await shot("custom")
-      await click(976,266)
-      await click(274,400)
-      await click(476,450)
-      await click(898,258)
-      await click(949,436) // Aurora
-      await click(999,68) // Close immediately; pending changes must be saved.
+      await click(936,318)
+      await click(897,316)
+      await click(907,494) // Aurora
+      await click(959,68) // Close immediately. Pending changes must be saved.
       await until(()=>settings.style === "sine" && settings.loadingStyle === "dots"
         && settings.recordingColor?.split(",").length===2
         && settings.loadingColor === "#77d9eb,#58a6ff,#aa9aff","independent overlay autosaves")
       assert.equal(settings.visualSmoothness,0)
-      await click(841,416)
-      await click(88,652)
-      await click(999,68)
+      await click(841,400)
+      await click(118,652)
+      await shot("reset")
+      await click(622,405)
+      await click(959,68)
       await until(()=>settings.visualSmoothness===50,"reset recording smoothness")
     }
   }
-  await click(85,404)
-  for (const y of [206,268,330,392,454]) await click(896,y)
+  await click(85,437)
+  for (const y of [206,268,330,392,454,516]) await click(896,y)
   await until(()=>!settings.featureRules,"saving feature preferences")
   const before = events.length
   await click(36,31)
@@ -204,20 +216,20 @@ try {
   await click(93,215)
   await until(()=>opened.at(-1)==="example-1","no source filter for dictations alone")
   await click(1023,30)
-  await click(86,314) // Cleanup & App rules no longer appear.
-  for (const y of [206,268,330,392,454]) await click(896,y)
+  await click(86,349) // Cleanup & App rules no longer appear.
+  for (const y of [206,268,330,392,454,516]) await click(896,y)
   await until(()=>settings.featureRules,"restoring feature preferences")
   await click(36,31)
   await until(()=>events.slice(before).includes("workbench.libraryFiles"),"combined library")
   await click(151,30)
-  await click(171,80)
+  await click(171,165)
   await until(()=>events.includes("workbench.providers"),"file form")
   await shot("file")
   await click(151,30)
-  await click(166,119)
+  await click(166,202)
   await until(()=>events.filter(a=>a==="workbench.init").length>=2,"YouTube form")
   await shot("youtube")
-  await click(92,332)
+  await click(92,284)
   await until(()=>opened.at(-1)==="test-shared","shared meeting")
   await shot("library-entry")
   // Emulate a separate writer, with no window activation or refresh message.
@@ -240,7 +252,7 @@ try {
   assert.equal(opened.length, initialOpens+1, "do not replace an unsaved edit")
   x("key","BackSpace")
   await until(()=>opened.length===initialOpens+2,"resume external updates after undo")
-  await click(92,261)
+  await click(92,215)
   await until(()=>opened.at(-1)==="draft","matching file editor")
   await shot("run")
   const updateFile = () => writeFileSync(join(env.TRANSCRIBE_STATE_DIR,"library.sqlite3"),"run".repeat(++fileRevision))
@@ -259,7 +271,7 @@ try {
   await click(981,677)
   await until(()=>events.includes("workbench.completed"),"compare transcripts")
   await shot("compare")
-  await click(92,406)
+  await click(92,359)
   await until(()=>opened.at(-1)==="example-1","matching dictation editor")
   Object.assign(items[2],{audio:items[0].audio,provider:"groq",status:"failed",error:"Rate limit"})
   send({event:"show",data:"history:example-2"})
@@ -290,7 +302,7 @@ try {
   await delay(200)
   await click(800,225)
   const saves=events.filter(a=>a==="settings.save").length
-  await click(891,386)
+  await click(891,576)
   x("key","Up","Return")
   await until(()=>events.filter(a=>a==="settings.save").length>saves,"autosave existing rule")
   assert.deepEqual(settings.appRules,[{...rule,autoEnter:false}])
@@ -304,12 +316,12 @@ try {
   // save leaves the window open with the durable value and an actionable error.
   x("windowsize",wid,1060,720)
   send({event:"settings",data:init})
-  await click(85,404)
+  await click(85,437)
   holdSave = true
   for (const succeed of [false,true]) {
     await click(896,206)
     await until(()=>!!heldSave, "pending preference write")
-    assert.deepEqual(heldSave.params, {featureFiles:false})
+    assert.deepEqual(heldSave.params, {profileScope:"",featureFiles:false})
     x("key","ctrl+w")
     await delay(100)
     assert.equal(child.exitCode, null)
