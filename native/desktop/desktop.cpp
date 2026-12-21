@@ -478,7 +478,7 @@ void Desktop::wire() {
         auto* head = dictation_.front();
         if (!head || head->state() != State::NeedsAttention)
             alertedId_.clear();
-        else if (head->id() != alertedId_ && (quietJobs_.contains(head->id()) || head->preferences()["overlay"] == "off") &&
+        else if (head->id() != alertedId_ && (quietJobs_.contains(head->id()) || loadingValues(head->preferences())["overlay"] == "off") &&
                  !server_.hasWindow()) {
             alertedId_ = head->id();
             notify("Dictation paused. Open Kol to retry or skip.");
@@ -757,6 +757,7 @@ QJsonObject Desktop::snapshot() {
         {"profileKeys", QJsonArray::fromStringList(profileKeys())},
         {"cleanupKeys", QJsonArray::fromStringList(cleanupKeys())},
         {"overlayKeys", QJsonArray::fromStringList(overlayKeys())},
+        {"loadingKeys", QJsonArray::fromStringList(loadingKeys())},
         {"overlayDefaults", builtInOverlays()},
         {"overlayInitial",subset(initial,overlayKeys())},
         {"systemReducedMotion", systemReducedMotion()},
@@ -890,8 +891,10 @@ QString Desktop::action(const QString& command) {
     if (!prefs["paste"].toBool() || prefs["plasmaPaste"] == "copy")
         enter = false;
     QScopedValueRollback quick(quickStart_, command == "quick");
-    if (quickStart_)
+    if (quickStart_) {
         prefs["overlay"] = "off";
+        prefs["loadingOverrides"] = QJsonObject{};
+    }
     const auto delivery = !prefs["paste"].toBool()         ? "history"
                           : prefs["plasmaPaste"] == "copy" ? "copy"
                                                            : "paste";
@@ -1001,7 +1004,9 @@ QString Desktop::configure(const QJsonObject& patch) {
         (before["accentColor"] != prefs["accentColor"] ||
          subset(before, overlayKeys()) != subset(prefs, overlayKeys()))) {
         overlay_.configure(prefs);
-        if (before["overlay"] != prefs["overlay"])
+        if (before["overlay"] != prefs["overlay"] ||
+            (before["loadingOverrides"] != prefs["loadingOverrides"] &&
+             loadingValues(before)["overlay"] != loadingValues(prefs)["overlay"]))
             updatePill();
     }
     const bool inputChanged = onboarding || before["paste"] != prefs["paste"] ||

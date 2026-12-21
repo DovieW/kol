@@ -37,6 +37,37 @@ class ProfileTest final : public QObject {
         return p;
     }
   private slots:
+    void loadingOverridesFollowAppPreset() {
+        auto p = defaults();
+        QCOMPARE(loadingValues(p), p);
+        const auto preset = newId();
+        const QJsonObject loading{{"overlaySpeed", 225}, {"overlayHeight", 150},
+                                  {"overlay", "topLeft"}, {"borderWidth", 3}, {"preview", true}};
+        const QJsonObject settings{{"loadingOverrides", loading}, {"loadingSpinner", true},
+                                   {"overlaySpeed", 75}, {"scale", 125}};
+        p["overlayPresets"] = QJsonArray{QJsonObject{{"id", preset}, {"name", "Custom"}, {"values", settings}}};
+        p["appRules"] = QJsonArray{QJsonObject{{"app", "editor"}, {"overlayPreset", preset}}};
+        QCOMPARE(validate(p), QString{});
+        const auto recording = resolveSettings(p, {"editor"}).values;
+        const auto processing = loadingValues(recording);
+        QCOMPARE(recording["overlaySpeed"].toInt(), 75);
+        QCOMPARE(processing["overlaySpeed"].toInt(), 225);
+        QCOMPARE(processing["scale"].toInt(), 125);
+        QCOMPARE(processing["overlayHeight"].toInt(), 150);
+        QCOMPARE(processing["overlay"].toString(), QString("topLeft"));
+        QVERIFY(!recording["preview"].toBool());
+        QVERIFY(processing["preview"].toBool());
+        QVERIFY(processing["loadingSpinner"].toBool());
+        QVERIFY(!resolveSettings(p, {"different"}).values["loadingSpinner"].toBool());
+        for (const auto& invalid : {QJsonObject{{"delivery", "copy"}}, QJsonObject{{"scale", false}},
+                                    QJsonObject{{"overlaySpeed", 0}}, QJsonObject{{"overlayBackground", "bad"}},
+                                    QJsonObject{{"statusStages", QJsonArray{"other"}}},
+                                    QJsonObject{{"loadingOverrides", loading}}}) {
+            auto bad = p;
+            bad["loadingOverrides"] = invalid;
+            QVERIFY(!validate(bad).isEmpty());
+        }
+    }
     void sharedVocabulary() {
         auto p = defaults();
         QJsonArray words, rules;
@@ -197,15 +228,17 @@ class ProfileTest final : public QObject {
         QCOMPARE(change({{"visualSmoothness", 85}, {"cleanupPrompt", "Hello."}}), QString{});
         QVERIFY(validId(settings.effective()["overlayPreset"].toString()));
         QCOMPARE(settings.values()["overlayPresets"].toArray().size(), 1);
-        QCOMPARE(change({{"scale", 135}}), QString{});
+        QCOMPARE(change({{"scale", 135}, {"loadingOverrides", QJsonObject{{"scale", 90}}}}), QString{});
         Settings reloaded(dir.path());
         QCOMPARE(reloaded.load(), QString{});
         QCOMPARE(reloaded.effective(), settings.effective());
         QCOMPARE(reloaded.effective()["scale"].toInt(), 135);
+        QCOMPARE(loadingValues(reloaded.effective())["scale"].toInt(), 90);
         QCOMPARE(reloaded.effective()["visualSmoothness"].toInt(), 85);
         QCOMPARE(reloaded.effective()["cleanupPrompt"].toString(), QString("Hello."));
         QCOMPARE(reloaded.values()["overlayPresets"].toArray().size(), 1);
         QCOMPARE(change({{"overlayPreset", "orbit"}}), QString{});
+        QVERIFY(settings.effective()["loadingOverrides"].toObject().isEmpty());
         QCOMPARE(settings.effective()["visualSmoothness"].toInt(), 50);
     }
 };

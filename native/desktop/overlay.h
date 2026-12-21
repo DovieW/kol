@@ -53,7 +53,9 @@ class Overlay final : public QRasterWindow {
     void clearHover();
     int button(QPointF point) const;
     bool recording() const;
-    OverlayDesign design_;
+    void activateDesign(bool loading);
+    OverlayDesign design_, alternate_;
+    bool loading_ = false;
     bool demo_ = false;
     QJsonArray peaks_;
     QString detail_;

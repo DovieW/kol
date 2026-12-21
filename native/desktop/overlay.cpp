@@ -1,4 +1,5 @@
 #include "overlay.h"
+#include "core/profiles.h"
 #include "icons.h"
 #include <QCursor>
 #include <QGuiApplication>
@@ -98,12 +99,28 @@ void Overlay::configure(const QJsonObject& preferences) {
     if (!problem_.isEmpty())
         state(Dictation::State::Idle);
     design_ = OverlayDesign(preferences);
+    alternate_ = preferences["loadingOverrides"].toObject().isEmpty()
+                     ? design_ : OverlayDesign(loadingValues(preferences));
+    loading_ = false;
+    activateDesign(status_ != Dictation::State::Idle && !recording());
+    if (isVisible()) {
+        if (design_.position == "off")
+            return state(Dictation::State::Idle);
+        animation();
+        update();
+    }
+}
+void Overlay::activateDesign(bool loading) {
+    if (loading != loading_) {
+        std::swap(design_, alternate_);
+        loading_ = loading;
+    }
+    const auto& preferences = design_.values;
     smoothness_ = preferences["visualSmoothness"].toInt(50);
     timer_ = preferences["timer"].toBool();
     hoverControls_ = preferences["hoverControls"].toBool(true);
     if (!hoverControls_ && !imageAction_)
         clearHover();
-    setFlag(Qt::WindowTransparentForInput, !hoverControls_);
     meter_ = preferences["meter"].toBool(true);
     // These meters have no time-based movement between syllables. Other
     // styles (and the optional loop mode) keep animating through pauses.
@@ -115,11 +132,8 @@ void Overlay::configure(const QJsonObject& preferences) {
     previewEnabled_ = preferences["preview"].toBool();
     setWords(previewEnabled_ ? text_ : QString{});
     layoutQueue();
-    if (isVisible()) {
+    if (isVisible())
         position();
-        animation();
-        update();
-    }
 }
 bool Overlay::recording() const {
     return status_ == Dictation::State::Recording || status_ == Dictation::State::Starting;
@@ -273,8 +287,10 @@ void Overlay::queue(const QJsonArray& jobs, Dictation::State current, const QStr
             lastFrame_ = 0;
         }
     }
-    layoutQueue();
-    state(focusPicker ? Dictation::State::Selecting : current);
+    const auto next = focusPicker ? Dictation::State::Selecting : current;
+    if (loading_ == (next != Dictation::State::Starting && next != Dictation::State::Recording))
+        layoutQueue(); // A phase change will lay out the new design in state().
+    state(next);
 }
 bool Overlay::showCapacity() {
     if (!isVisible() || stacked_.isEmpty())
@@ -415,6 +431,11 @@ void Overlay::state(Dictation::State next) {
         if (next == Dictation::State::Idle)
             return;
         finishExit();
+    }
+    if (next != Dictation::State::Idle) {
+        const bool loading = next != Dictation::State::Starting && next != Dictation::State::Recording;
+        if (loading != loading_)
+            activateDesign(loading);
     }
     if (next == Dictation::State::Idle || design_.position == "off") {
         const bool fadeOut = isVisible() && !design_.reduced && design_.position != "off" &&

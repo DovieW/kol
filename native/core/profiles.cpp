@@ -9,17 +9,37 @@ QStringList cleanupKeys() {
                                   "serviceTier",     "effort",       "screenMode"};
     return keys;
 }
-QStringList overlayKeys() {
-    static const QStringList keys{
-        "overlay",           "style",          "loadingStyle",      "scale",
-        "pillShape",         "timer",          "preview",           "meter",
-        "hoverControls",     "recordingColor", "loadingColor",      "visualSensitivity",
-        "visualSmoothness",  "statusWords",    "reduceMotion",      "followSystemMotion",
-        "overlayHeight",     "overlaySpeed",   "overlayBackground", "overlayBorder",
-        "overlayForeground", "overlayOpacity", "borderOpacity",     "borderWidth",
-        "overlayShadow",     "recordingDot",   "recordingLoop",     "loadingReactive",
-        "statusStages"};
+// Loading inherits these fields until a preset explicitly overrides them.
+// The style, color, movement, indicator and activity controls start independent.
+QStringList loadingKeys() {
+    static const QStringList keys{"overlay",           "pillShape",          "scale",
+                                  "preview",           "hoverControls",      "statusWords",
+                                  "visualSensitivity", "statusStages",       "overlayShadow",
+                                  "reduceMotion",      "followSystemMotion", "overlayHeight",
+                                  "overlaySpeed",      "overlayBackground",  "overlayBorder",
+                                  "overlayForeground", "overlayOpacity",     "borderOpacity",
+                                  "borderWidth"};
     return keys;
+}
+QStringList overlayKeys() {
+    static const QStringList keys =
+        loadingKeys() +
+        QStringList{
+            "style",          "loadingStyle",   "meter",         "loadingMeter",    "visualSmoothness",
+            "recordingColor", "loadingColor",   "recordingLoop", "loadingReactive", "loadingOverrides",
+            "recordingDot",   "loadingSpinner", "timer",         "loadingTimer"};
+    return keys;
+}
+QJsonObject loadingValues(const QJsonObject& values) {
+    auto result = values;
+    const auto overrides = values["loadingOverrides"].toObject();
+    if (overrides.isEmpty())
+        return result;
+    const auto keys = loadingKeys();
+    for (auto it = overrides.begin(); it != overrides.end(); ++it)
+        if (keys.contains(it.key()))
+            result.insert(it.key(), it.value());
+    return result;
 }
 QStringList profileKeys() {
     static const QStringList keys =

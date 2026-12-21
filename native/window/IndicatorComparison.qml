@@ -34,7 +34,7 @@ Popup {
     property bool retry:false
     readonly property bool liveAdjustment: !!host.status?.recording && changes.visualSmoothness!==undefined
     readonly property bool blocked: !!host.status?.busy
-    readonly property var previewInfo: visible && Theme.nativeIcons ? host.bridge.configurePreview(renderSettings(), levels) : ({})
+    readonly property var previewInfo: visible && Theme.nativeIcons ? host.bridge.configurePreview(renderSettings(), levels,!showRecording) : ({})
     readonly property int token: previewInfo.revision || 0
     function renderSettings() {
         const subset={accentColor:config.accentColor || "#48bc78"}
@@ -55,7 +55,7 @@ Popup {
     }
     function play(mode) {
         stage=mode
-        showRecording=mode==="Recording"
+        showRecording=mode==="Recording" || mode==="Starting"
     }
     function toggleStatus(enabled) {
         const patch={statusWords:enabled}

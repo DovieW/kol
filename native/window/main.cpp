@@ -71,25 +71,29 @@ class GlyphProvider final : public QQuickImageProvider {
 class IndicatorPreview final : public QQuickImageProvider {
   public:
     IndicatorPreview() : QQuickImageProvider(Image) {}
-    QVariantMap configure(const QVariantMap& options, const QVariantList& peaks) {
+    QVariantMap configure(const QVariantMap& options, const QVariantList& peaks, bool loading) {
         QMutexLocker lock(&mutex_);
-        design_ = OverlayDesign(QJsonObject::fromVariantMap(options));
+        const auto prefs = QJsonObject::fromVariantMap(options);
+        recordingDesign_ = OverlayDesign(prefs);
+        loadingDesign_ = prefs["loadingOverrides"].toObject().isEmpty()
+                             ? recordingDesign_ : OverlayDesign(loadingValues(prefs));
+        const auto& design = loading ? loadingDesign_ : recordingDesign_;
         const auto levels = QJsonArray::fromVariantList(peaks);
         if (levels != levels_) {
             levels_ = levels;
             resetMotion();
         }
-        const auto caption = design_.caption(captionSample);
+        const auto caption = design.caption(captionSample);
         return {{"revision", ++revision_},
                 {"caption", caption.pill},
                 {"overflow", caption.overflow},
-                {"scale", design_.scale},
-                {"body", design_.body()},
+                {"scale", design.scale},
+                {"body", design.body()},
                 {"controlDwell", controlDwellMs},
                 {"controlLeave", controlLeaveMs},
                 {"controlFade", controlFadeMs},
-                {"normal", design_.contentSize(false) * design_.scale},
-                {"words", design_.contentSize(true) * design_.scale}};
+                {"normal", design.contentSize(false) * design.scale},
+                {"words", design.contentSize(true) * design.scale}};
     }
     void release() {
         QMutexLocker lock(&mutex_);
@@ -102,7 +106,10 @@ class IndicatorPreview final : public QQuickImageProvider {
         QMutexLocker lock(&mutex_);
         const auto parts = id.split('/');
         const auto ms = parts.value(2).toLongLong();
-        const auto& prefs = design_.values;
+        const bool recording = parts.value(1) == "record" || parts.value(1) == "Recording" ||
+                               parts.value(1) == "Starting";
+        const auto& design = recording ? recordingDesign_ : loadingDesign_;
+        const auto& prefs = design.values;
         if (parts.first() == "frame") {
             OverlayScene scene;
             scene.stage = parts.value(1);
@@ -116,8 +123,8 @@ class IndicatorPreview final : public QQuickImageProvider {
             }
             if (scene.stage == "Recording")
                 scene.audio = recordingFrame(ms);
-            const auto logical = design_.contentSize(!scene.words.isEmpty());
-            const auto factor = requested.isEmpty() ? design_.scale :
+            const auto logical = design.contentSize(!scene.words.isEmpty());
+            const auto factor = requested.isEmpty() ? design.scale :
                 qMin(requested.width() / logical.width(), requested.height() / logical.height());
             QImage image((logical * factor).toSize(), QImage::Format_ARGB32_Premultiplied);
             image.fill(Qt::transparent);
@@ -125,13 +132,12 @@ class IndicatorPreview final : public QQuickImageProvider {
                 *size = image.size();
             QPainter p(&image);
             p.scale(factor, factor);
-            drawOverlay(p, design_, scene, &backdrop_);
+            drawOverlay(p, design, scene, &backdrop_);
             return image;
         }
 
-        const bool recording = parts.value(1) == "record";
         const bool reactive = !recording && prefs["loadingReactive"].toBool();
-        const auto elapsed = design_.reduced ? 0 : ms * prefs["overlaySpeed"].toInt(100) / 100;
+        const auto elapsed = design.reduced ? 0 : ms * prefs["overlaySpeed"].toInt(100) / 100;
         IndicatorFrame frame;
         if (recording)
             frame = recordingFrame(ms);
@@ -146,7 +152,7 @@ class IndicatorPreview final : public QQuickImageProvider {
         p.scale(factor, factor);
         p.setRenderHint(QPainter::Antialiasing);
         drawIndicator(p, parts.first(), {6, 2, 134, 28}, elapsed, recording || reactive ? &frame : nullptr,
-                      recording ? design_.recordingColor : design_.loadingColor,
+                      recording ? design.recordingColor : design.loadingColor,
                       prefs["visualSensitivity"].toInt(100), recording && prefs["recordingLoop"].toBool(),
                       recording ? &recordingCache_ : &loadingCache_);
         return image;
@@ -162,13 +168,13 @@ class IndicatorPreview final : public QQuickImageProvider {
             resetMotion();
         if (ms != lastFrame_) {
             motion_.advance(simulatedLevels(ms, levels_), lastFrame_ < 0 ? 17 : ms - lastFrame_,
-                            design_.values["visualSmoothness"].toInt(50));
+                            recordingDesign_.values["visualSmoothness"].toInt(50));
             lastFrame_ = ms;
         }
         return motion_.frame();
     }
     QMutex mutex_;
-    OverlayDesign design_;
+    OverlayDesign recordingDesign_, loadingDesign_;
     OverlayBackdrop backdrop_;
     IndicatorCache recordingCache_, loadingCache_;
     QJsonArray levels_;
@@ -186,8 +192,9 @@ class Bridge final : public QObject {
     ScrollFilter scroll;
     LibraryMonitor library;
     IndicatorPreview* preview = nullptr; // Owned by the QML engine.
-    Q_INVOKABLE QVariantMap configurePreview(const QVariantMap& options, const QVariantList& levels) {
-        return preview->configure(options, levels);
+    Q_INVOKABLE QVariantMap configurePreview(const QVariantMap& options, const QVariantList& levels,
+                                            bool loading) {
+        return preview->configure(options, levels, loading);
     }
     Q_INVOKABLE void releasePreview() { preview->release(); }
     Q_INVOKABLE void showMeetingControls(QWindow* window) {

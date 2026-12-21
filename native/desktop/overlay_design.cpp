@@ -340,7 +340,7 @@ void drawContents(QPainter& p, const OverlayDesign& design, const OverlayScene& 
             p.drawText(QRectF(16, 5, 164, 50), Qt::AlignCenter, "Skip screenshot");
         return;
     }
-    const QString label = design.label(scene.stage, scene.detail);
+    auto label = design.label(scene.stage, scene.detail);
     if (scene.stage == "Selecting" || scene.stage == "Starting") {
         if (scene.stage == "Starting") {
             p.setPen(QPen(gradient(design.foreground, rect), 1.8, Qt::SolidLine, Qt::RoundCap));
@@ -353,26 +353,38 @@ void drawContents(QPainter& p, const OverlayDesign& design, const OverlayScene& 
         p.drawText(rect, Qt::AlignCenter, label);
         return;
     }
-    const bool dot = playing && v["recordingDot"].toBool();
-    const bool timer = playing && v["timer"].toBool();
-    const bool meter = !playing || v["meter"].toBool(true);
+    const bool timer = v[playing ? "timer" : "loadingTimer"].toBool();
+    const bool meter = v[playing ? "meter" : "loadingMeter"].toBool(true);
+    const bool marker = v[playing ? "recordingDot" : "loadingSpinner"].toBool() ||
+                        (!meter && !timer && label.isEmpty());
     const auto sec = scene.duration / 1000;
-    const auto time = QString("%1:%2").arg(sec / 60).arg(sec % 60, 2, 10, QLatin1Char('0'));
-    const int textWidth = label.isEmpty() ? 0 : p.fontMetrics().horizontalAdvance(label) + 2;
+    const auto time = timer ? QString("%1:%2").arg(sec / 60).arg(sec % 60, 2, 10, QLatin1Char('0'))
+                            : QString{};
     const int timeWidth = timer ? qMax(44, p.fontMetrics().horizontalAdvance(time) + 2) : 0;
-    const int infoWidth = textWidth + timeWidth + (timer && textWidth ? 10 : 0);
+    const bool standalone = marker && !meter && !timer && label.isEmpty();
+    const double markerWidth = !marker ? 0. : standalone ? (playing ? 10. : 14.) : (playing ? 25. : 29.);
     const auto inset = (scene.imageAction || scene.attached) ? 35. : 23.;
-    constexpr double dotSpace = 25;
-    const double space = rect.width() - inset * 2 - (dot ? dotSpace : 0);
-    const double visualWidth = meter ? qMax(22., space - infoWidth - (infoWidth ? 10 : 0)) : 0.;
-    double x = mid.x() - (visualWidth + infoWidth + (infoWidth && meter ? 10 : 0) + (dot ? dotSpace : 0)) * .5;
-    if (dot || (!meter && !infoWidth)) {
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor("#ff656d"));
-        p.drawEllipse(QPointF(dot ? x + 5 : mid.x(), mid.y()), 4.5, 4.5);
-        x += dotSpace;
+    const auto space = rect.width() - inset * 2 - markerWidth;
+    if (!label.isEmpty())
+        label = p.fontMetrics().elidedText(label, Qt::ElideRight, int(space) - timeWidth - (timer ? 12 : 2));
+    const int textWidth = label.isEmpty() ? 0 : p.fontMetrics().horizontalAdvance(label) + 2;
+    const int infoWidth = textWidth + timeWidth + (timer && textWidth ? 10 : 0);
+    const double room = space - infoWidth - (infoWidth ? 10 : 0);
+    const double visualWidth = meter && room >= 22 ? room : 0.;
+    double x = mid.x() - (visualWidth + infoWidth + (infoWidth && visualWidth ? 10 : 0) + markerWidth) * .5;
+    if (marker) {
+        if (playing) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor("#ff656d"));
+            p.drawEllipse(QPointF(x + 5, mid.y()), 4.5, 4.5);
+        } else {
+            const QRectF spinner(x, mid.y() - 7, 14, 14);
+            p.setPen(QPen(gradient(design.loadingColor, spinner), 2., Qt::SolidLine, Qt::RoundCap));
+            p.drawArc(spinner, -int(elapsed % 1000 * 5760 / 1000), 16 * 255);
+        }
+        x += markerWidth;
     }
-    if (meter) {
+    if (visualWidth > 0) {
         p.save();
         p.translate(x, mid.y());
         // The waveform fills the chosen height, without stretching the status or buttons.

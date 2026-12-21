@@ -14,6 +14,8 @@ struct Resolution {
 };
 QStringList cleanupKeys();
 QStringList overlayKeys();
+QStringList loadingKeys();
+QJsonObject loadingValues(const QJsonObject& values);
 QStringList profileKeys();
 QJsonArray builtInOverlays();
 QJsonObject subset(const QJsonObject& values, const QStringList& keys);

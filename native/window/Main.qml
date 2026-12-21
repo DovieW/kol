@@ -234,7 +234,7 @@ ApplicationWindow {
         defaultPasteMode=data.defaultPasteMode || "standard"
         needsPasteAccess=data.needsPasteAccess ?? (data.settings.paste && data.settings.plasmaPaste!=="copy")
         profileData = {sources:data.profileSources, profileKeys:data.profileKeys, cleanupKeys:data.cleanupKeys,
-                       overlayKeys:data.overlayKeys, overlayDefaults:data.overlayDefaults}
+                       overlayKeys:data.overlayKeys, loadingKeys:data.loadingKeys, overlayDefaults:data.overlayDefaults}
         config = data.settings
         notice = data.notice
     }

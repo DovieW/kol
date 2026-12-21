@@ -173,6 +173,10 @@ QJsonObject defaults() {
             {"recordingDot", false},
             {"recordingLoop", false},
             {"loadingReactive", false},
+            {"loadingSpinner", false},
+            {"loadingTimer", false},
+            {"loadingMeter", true},
+            {"loadingOverrides", QJsonObject{}},
             {"followSystemMotion", false},
             {"colorsLinked", true},
             {"backgroundColor", ""},
@@ -331,6 +335,44 @@ QString validate(const QJsonObject& p) {
 QString validateValues(const QJsonObject& p) {
     return SettingsValidation{}.check(p);
 }
+static QString validateAppearance(const QJsonObject& p) {
+    const auto between = [&](QString key, int min, int max) {
+        const auto value = p[key].toInt(-1);
+        return value >= min && value <= max;
+    };
+    static const QRegularExpression color(R"(\A#[0-9a-fA-F]{6}\z)");
+    for (const auto* key : {"accentColor", "backgroundColor", "foregroundColor", "recordingColor",
+                            "loadingColor", "overlayBackground", "overlayBorder", "overlayForeground"}) {
+        const auto value = p[key].toString();
+        if (value.isEmpty() && QString::fromLatin1(key) != "accentColor")
+            continue;
+        const auto stops = value.split(',');
+        if (stops.size() > 3)
+            return "Too many gradient colors.";
+        for (const auto& stop : stops)
+            if (!color.match(stop).hasMatch())
+                return "Choose a valid indicator color.";
+    }
+    if (!overlayShapes.contains(p["pillShape"].toString()) || !between("visualSensitivity", 50, 250))
+        return "Choose a valid overlay shape and visual sensitivity.";
+    if (!between("overlaySpeed", 25, 250) || !between("overlayOpacity", 0, 100) ||
+        !between("borderOpacity", 0, 100) || !between("borderWidth", 0, 4) ||
+        (p["overlayHeight"] != 0 && !between("overlayHeight", 75, 200)))
+        return "Check the overlay speed, height, opacity and border.";
+    QSet<QString> stages;
+    for (const auto& stage : p["statusStages"].toArray()) {
+        if (!overlayStages.contains(stage.toString()) || stages.contains(stage.toString()))
+            return "Choose unique overlay status labels.";
+        stages.insert(stage.toString());
+    }
+    if (!between("visualSmoothness", 0, 100) || p["visualSmoothness"].toInt() % 5 != 0)
+        return "Choose overlay smoothness from 0 to 100 in steps of 5.";
+    if (!indicatorStyles.contains(p["style"].toString()) ||
+        !indicatorStyles.contains(p["loadingStyle"].toString()) ||
+        !overlayPositions.contains(p["overlay"].toString()) || !between("scale", 75, 200))
+        return "Check the overlay style, position and scale.";
+    return {};
+}
 QString SettingsValidation::check(const QJsonObject& p) {
     static const auto spec = defaults();
     for (auto it = p.begin(); it != p.end(); ++it) {
@@ -400,15 +442,18 @@ QString SettingsValidation::check(const QJsonObject& p) {
     };
     if (!between("audioDays", 0, 36500) || !between("textDays", 0, 36500))
         return "Choose a retention period between 0 and 36500 days.";
-    static const QRegularExpression color(R"(\A#[0-9a-fA-F]{6}\z)");
-    for (const auto* key : {"accentColor", "backgroundColor", "foregroundColor", "recordingColor",
-                            "loadingColor","overlayBackground","overlayBorder","overlayForeground"}) {
-        const auto value = p[key].toString();
-        if (value.isEmpty() && QString::fromLatin1(key) != "accentColor") continue;
-        const auto stops = value.split(',');
-        if (stops.size() > 3) return "Too many gradient colors.";
-        for (const auto& stop : stops)
-            if (!color.match(stop).hasMatch()) return "Choose a valid indicator color.";
+    if (!choice("theme", {"system", "dark", "light"}))
+        return "Choose a valid theme.";
+    if (const auto error = validateAppearance(p); !error.isEmpty())
+        return error;
+    const auto loading = p["loadingOverrides"].toObject();
+    if (!loading.isEmpty()) {
+        const auto allowed = loadingKeys();
+        for (auto it = loading.begin(); it != loading.end(); ++it)
+            if (!allowed.contains(it.key()) || spec.value(it.key()).type() != it.value().type())
+                return "Unsupported loading overlay override.";
+        if (const auto error = validateAppearance(loadingValues(p)); !error.isEmpty())
+            return error;
     }
     if (!choice("screenMode", {"off", "window", "display", "areaDuring", "areaAfter"}))
         return "Choose a screen capture mode.";
@@ -427,23 +472,6 @@ QString SettingsValidation::check(const QJsonObject& p) {
     }
     if (!choice("meetingPosition", overlayPositions) || p["meetingPosition"] == "off")
         return "Choose a position for the meeting controls.";
-    if (!choice("pillShape", overlayShapes) || !between("visualSensitivity", 50, 250))
-        return "Choose a valid overlay shape and visual sensitivity.";
-    if (!between("overlaySpeed",25,250) || !between("overlayOpacity",0,100) ||
-        !between("borderOpacity",0,100) || !between("borderWidth",0,4) ||
-        (p["overlayHeight"] != 0 && !between("overlayHeight",75,200)))
-        return "Check the overlay speed, height, opacity and border.";
-    QSet<QString> stages;
-    for (const auto& stage : p["statusStages"].toArray()) {
-        if (!overlayStages.contains(stage.toString()) || stages.contains(stage.toString()))
-            return "Choose unique overlay status labels.";
-        stages.insert(stage.toString());
-    }
-    if (!between("visualSmoothness", 0, 100) || p["visualSmoothness"].toInt() % 5 != 0)
-        return "Choose overlay smoothness from 0 to 100 in steps of 5.";
-    if (!choice("style", indicatorStyles) || !choice("loadingStyle", indicatorStyles) || !choice("theme", {"system", "dark", "light"}) || !choice("overlay", overlayPositions) ||
-        !between("scale", 75, 200))
-        return "Check the theme, overlay position and scale.";
     const auto replacements = p["replacements"].toArray();
     if (replacements.size() > 128)
         return "Keep at most 128 exact replacements.";

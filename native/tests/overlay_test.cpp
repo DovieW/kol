@@ -339,6 +339,43 @@ class OverlayTest final : public QObject {
         pill.preview("draft");
         QCOMPARE(pill.size(), QSize(242, 62));
     }
+    void switchDesigns() {
+        auto prefs = defaults();
+        prefs["reduceMotion"] = true;
+        prefs["loadingOverrides"] = QJsonObject{{"scale", 140}, {"overlayHeight", 200},
+                                                {"overlay", "topRight"}, {"preview", true},
+                                                {"pillShape", "ticket"}, {"hoverControls", false}};
+        prefs["loadingSpinner"] = true;
+        Overlay pill;
+        pill.configure(prefs);
+        for (int repeat = 0; repeat < 2; ++repeat) {
+            pill.state(Dictation::State::Starting);
+            QCOMPARE(pill.size(), QSize(242, 62));
+            pill.state(Dictation::State::Recording);
+            QVERIFY(!(pill.flags() & Qt::WindowTransparentForInput));
+            pill.state(Dictation::State::Transcribing);
+            QCOMPARE(pill.size(), QSize(339, 124));
+            QVERIFY(pill.flags() & Qt::WindowTransparentForInput);
+            pill.preview("Hi");
+            QCOMPARE(pill.size(), QSize(339, 174));
+            pill.state(Dictation::State::Cleaning);
+            QCOMPARE(pill.size(), QSize(339, 174));
+            pill.state(Dictation::State::Idle);
+        }
+        prefs["loadingOverrides"] = QJsonObject{{"overlay", "off"}};
+        pill.configure(prefs);
+        pill.state(Dictation::State::Recording);
+        QVERIFY(pill.isVisible());
+        pill.state(Dictation::State::Transcribing);
+        QVERIFY(!pill.isVisible());
+        prefs["overlay"] = "off";
+        prefs["loadingOverrides"] = QJsonObject{{"overlay", "top"}};
+        pill.configure(prefs);
+        pill.state(Dictation::State::Recording);
+        QVERIFY(!pill.isVisible());
+        pill.state(Dictation::State::Transcribing);
+        QVERIFY(pill.isVisible());
+    }
     void scrollCaption() {
         auto prefs = defaults();
         prefs["preview"] = true;
