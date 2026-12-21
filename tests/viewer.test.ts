@@ -19,3 +19,10 @@ describe("transcript viewer helpers", () => {
     ])
   })
 })
+
+test("search keeps source offsets, treats patterns literally and scales to dense results", () => {
+  expect(findTextMatches("İstanbul\n[a]*", "[A]*")).toEqual([{index:9,line:1,column:0}])
+  const found=findTextMatches("a".repeat(38).concat("\n").repeat(6000),"a")
+  expect(found).toHaveLength(228000)
+  expect(found.at(-1)).toEqual({index:233998,line:5999,column:37})
+})

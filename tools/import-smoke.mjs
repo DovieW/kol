@@ -31,7 +31,15 @@ try {
     const prefs = readFileSync(join(env.KOL_HOME,"settings.json"),"utf8")
     assert.equal(JSON.parse(prefs).language,"yi")
     assert.ok(!prefs.includes("never-copy"))
-    console.log("Read-only preview, filtered import, idempotency and offline search OK")
+    const entry=run("history","list","--limit","1")[0]
+    assert.deepEqual(run("history","list","--offset","1"),[])
+    assert.equal(run("history","show",entry.id).text,"hello")
+    writeFileSync(join(env.KOL_HOME,"settings.json"),JSON.stringify({...JSON.parse(prefs),textDays:7,audioDays:7}))
+    assert.deepEqual(run("history","list"),[])
+    assert.throws(()=>run("history","show",entry.id))
+    writeFileSync(join(env.KOL_HOME,"settings.json"),prefs)
+    assert.equal(run("history","show",entry.id).text,"hello")
+    console.log("Read-only preview, filtered import, idempotency, paging and offline retention OK")
 } finally {
     rmSync(root,{recursive:true,force:true})
 }

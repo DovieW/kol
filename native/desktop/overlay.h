@@ -8,9 +8,20 @@
 #include <QTimer>
 
 namespace kol {
-struct WaveEnvelope {
-    float level = 0, amplitude = 0;
-    void advance(const Levels& sample, qint64 elapsed);
+// One audio snapshot feeds every visual, including the side-by-side previews.
+struct IndicatorFrame {
+    QVector<float> bars;
+    float amplitude = 0;
+    float peak = 0;
+};
+class IndicatorMotion {
+  public:
+    void advance(const Levels& sample, qint64 elapsedMs, int smoothness);
+    const IndicatorFrame& frame() const { return display_; }
+
+  private:
+    IndicatorFrame envelope_, display_;
+    qint64 bytes_ = 0;
 };
 class Overlay final : public QRasterWindow {
     Q_OBJECT
@@ -54,7 +65,7 @@ class Overlay final : public QRasterWindow {
     int button(QPointF point) const;
     bool recording() const;
     QString loadingStyle_;
-    int radius_ = 25, sensitivity_ = 100;
+    int radius_ = 25, sensitivity_ = 100, smoothness_ = 50;
     Dictation::State status_ = Dictation::State::Idle;
     QString text_;
     QString style_;
@@ -68,21 +79,20 @@ class Overlay final : public QRasterWindow {
     bool statusWords_ = false;
     bool previewEnabled_ = false;
     QString recordingColor_, loadingColor_;
-    WaveEnvelope envelope_;
+    IndicatorMotion motion_;
     qint64 lastFrame_ = 0;
     bool reduced_ = false;
     QString placement_ = "bottom";
     qreal scale_ = 1;
-    Levels sample_, waveform_;
+    Levels sample_;
     QTimer problemTimeout_, capacityTimeout_;
     QString problem_, reviewId_;
     QTimer tick_;
     QElapsedTimer clock_;
     int hover_ = 0, pressed_ = 0;
 };
-void smoothWaveform(Levels& display, const Levels& input, qint64 elapsed);
-void drawIndicator(QPainter&, const QString&, QRectF, qint64, const Levels*, const QString& palette,
-                   int sensitivity = 100);
+void drawIndicator(QPainter&, const QString&, QRectF, qint64, const IndicatorFrame*,
+                   const QString& palette, int sensitivity = 100);
 void drawControls(QPainter&, bool recording, int hover, int pressed);
 QIcon appIcon();
 } // namespace kol

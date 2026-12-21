@@ -40,18 +40,23 @@ ColumnLayout {
     property bool advanced: false
     property bool authOpen: false
     readonly property bool external: config.access === "mods"
-    readonly property bool unsupported: subs ? !!config.cleanup && !accounts[rewriteId]?.models?.text?.includes(config.rewriteModel) : !selected
+    readonly property bool unsupported: external && (subs ?
+        !!config.cleanup && (!textIds.includes(rewriteId) || !accounts[rewriteId]?.models?.text?.includes(config.rewriteModel || "gpt-6-luna")) :
+        !providers.includes(config.provider) || !selected)
+    readonly property bool canSubmit: validSource && (subs || !!selected) && !unsupported
     readonly property bool subs: config.provider === "youtube-transcript"
     readonly property var choices: external && !subs ? (accounts[config.provider]?.models?.transcribe || []).map(id=>
         work.models.find(m=>m.provider===accounts[config.provider].kind && m.id===id) || {id,label:id,languageField:"language",prompt:false}) : work.models.filter(m=>m.provider === config.provider)
     readonly property var selected: choices.find(m=>m.id === config.model)
     function change(values) {
+        if (["provider","access","rewriteProvider"].some(k => values[k] !== undefined && values[k] !== config[k]))
+            values.prompt = ""
         config = Object.assign({},config,values)
         dirty = true
     }
     property var preview:null
     function submit(start) {
-        if (!validSource) return
+        if (!canSubmit) return
         const url=youtube
         if(url && !preview){
             work.loading=true
@@ -79,14 +84,14 @@ ColumnLayout {
         if (!start) { go(); return }
         const what = subs ? (config.cleanup ? "Download captions and send them to "+nameFor(rewriteId)+" for cleanup." : "Download available captions.") :
             "Send audio to " + nameFor(config.provider) + " for transcription. Provider charges may apply."
-        host.ask("Start transcription",what + (subs && !config.cleanup ? "" : external ? " Uses Desktop Mods." : " Uses local credentials.") + (preview?.count>1 ? " Items "+first.text+"–"+last.text+" of "+preview.count+"." : ""),go)
+        host.ask("Start transcription",what + (subs && !config.cleanup ? "" : external ? " Uses Desktop Mods." : " Uses local credentials.") + (preview?.count>1 ? " Items "+first.text+"–"+last.text+" of "+preview.count+"." : "") + (preview?.skipped?.length ? " Unavailable items are skipped." : ""),go)
     }
     FileDialog {
         id: select
         title: "Choose media"
         onAccepted: { source.text = form.host.bridge.path(selectedFile); form.dirty = true }
     }
-    ScrollView {
+    FocusScroll {
     id: scroller
     Layout.fillWidth:true; Layout.fillHeight:true
     contentWidth: availableWidth
@@ -128,7 +133,7 @@ ColumnLayout {
             Setting {
                 visible:form.preview?.count>1
                 label:(form.preview?.count || 0)+" items · select range"
-                help:form.preview?.title || ""
+                help:(form.preview?.title || "") + (form.preview?.skipped?.length ? "\nUnavailable positions skipped: " + form.preview.skipped.join(", ") : "")
                 Field { id:first; implicitWidth:70; Accessible.name:"First item"; validator:IntValidator{bottom:1} }
                 Type { text:"to" }
                 Field { id:last; implicitWidth:70; Accessible.name:"Last item"; validator:IntValidator{bottom:1} }
@@ -235,6 +240,7 @@ ColumnLayout {
                 }
                 Tap {
                     text: "Save defaults"; kind: "quiet"
+                    enabled:(form.subs || !!form.selected) && !form.unsupported
                     onClicked: form.work.action("settings",{kind:form.youtube?"youtube":"file",settings:form.config}, data=>{
                         form.work.defaults = data
                         form.dirty = !!source.text || !!nameField.text
@@ -297,7 +303,7 @@ ColumnLayout {
             enabled:!form.work.loading
             Layout.fillWidth: true
             Info { Layout.fillWidth: true; text: form.work.loading ? "Preparing…" : form.youtube ? "Review the link before starting." : "Save a draft to finish later." }
-            Tap { text: "Save draft"; enabled: form.validSource; onClicked: form.submit(false) }
-            Tap { text: form.youtube && !form.preview ? "Review link" : "Start"; kind: "primary"; enabled: form.validSource && (form.subs || !!form.selected) && !(form.external && form.unsupported); onClicked: form.submit(true) }
+            Tap { text: "Save draft"; enabled: form.canSubmit; onClicked: form.submit(false) }
+            Tap { text: form.youtube && !form.preview ? "Review link" : "Start"; kind: "primary"; enabled: form.canSubmit; onClicked: form.submit(true) }
         }
 }

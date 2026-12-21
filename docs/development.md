@@ -7,12 +7,12 @@ clipboard tests in a disposable graphical session, never on a live desktop.
 ## Local builds
 
 Use Node 24 with npm, CMake ≥3.22, Ninja, C++20 and Qt ≥6.5 (Core, Gui,
-Widgets, Network, Sql/SQLite, Multimedia, Concurrent, Quick, QML, Quick
+Widgets, Network, WebSockets, Sql/SQLite, Multimedia, Concurrent, Quick, QML, Quick
 Controls, Test; include Svg and the SVG image plugin for Kol's app icon). The terminal build
 uses its pinned Bun and TypeScript dependencies. There is no Cargo, webview
 or Node runtime dependency for the tray.
 
-Linux: install Qt DBus, the runtime QML modules, X11/XTest, XComposite for
+Linux: install Qt DBus, Qt WebSockets development files (`qt6-websockets-dev` on Ubuntu), the runtime QML modules, X11/XTest, XComposite for
 active-window screenshots, AT-SPI and GLib.
 For Plasma Wayland include KWayland, LayerShellQt, KF6StatusNotifierItem
 (6.14+) and KF6WindowSystem when configuring. Kol uses the KDE notifier to
@@ -26,6 +26,8 @@ PipeWire's Pulse compatibility instead of the PulseAudio daemon.
 ```sh
 npm ci
 npm run check
+npm --prefix sdk run build
+npm --prefix sdk test
 npm test
 npm run build
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -36,6 +38,9 @@ ctest --test-dir build --output-on-failure
 ./build/kol --version
 ./build/kol desktop
 ```
+
+The terminal and meeting code import the speech primitives from `sdk/index.ts`
+in this checkout. The SDK build above also checks the standalone package.
 
 The real file-engine test depends on `stage-terminal` (copy the compiled
 `dist/transcribe` beside the native binaries). Rerun that target after a
@@ -67,7 +72,9 @@ KOL_SAMPLES=30 KOL_IDLE_SECONDS=300 xvfb-run -a dbus-run-session -- env KOL_ISOL
 
 The editor test needs pactl and xdotool. It exercises out-of-order provider
 responses, retries, ordered paste, microphone removal, cropped images, app
-overrides and Escape on an isolated display. For Plasma, stage an install
+overrides, switching editors before auto-enter and recovery when Kol has
+focus. It also checks Escape and graceful shutdown on an isolated display.
+For Plasma, stage an install
 in an empty directory outside your PATH and run
 `node tools/kwin-smoke.mjs /absolute/path/to/staged/prefix`. This requires
 kwin_wayland, kdialog, software OpenGL, dbus-daemon and pulseaudio. It uses
@@ -113,7 +120,10 @@ The release workflow assembles a draft and checksums, not automatic publication.
 
 - Ubuntu 26.04 x86-64: `node tools/package-linux.mjs build`. Requires
   dpkg-dev, squashfs-tools, patchelf, curl, qtpaths6 and the system runtime
-  packages. Inspect the control file and test both extracted layouts with
+  packages. After extracting the AppImage, run
+  `node tools/meetings-smoke.mjs build/squashfs-root/AppRun` to verify Chrome
+  registration and the library handshake. Inspect the Debian control file and
+  test both extracted layouts with
   the offline commands above. Include the DEB's `usr/share` in XDG_DATA_DIRS
   when testing desktop entry discovery. Verify actual installation in a
   throwaway KDE Wayland session before broad distribution. The AppImage

@@ -62,3 +62,20 @@ test("exact account, engine and history only", () => {
   assert.equal(retention("voice").audio, false);
   assert.equal(segments([{ text: "hi", start: 1 }], 2)[0].start, 3);
 });
+
+test("a final reply consisting only of overlap is not emitted again", async () => {
+  const out = [];
+  let n = 0;
+  const session = createBatch({
+    chunkSeconds: 2,
+    overlapSeconds: 1,
+    minWords: 2,
+    transcribe: async () => (n++ ? "Two three." : "One two three"),
+    text: (t) => out.push(t),
+    fail: assert.fail,
+  });
+  session.write(new Int16Array(50000).fill(400));
+  await session.finish();
+  assert.equal(n, 2);
+  assert.deepEqual(out, ["One two three"]);
+});

@@ -1,4 +1,4 @@
-import { createBatch, wave } from "@doview/kol-speech"
+import { createBatch, wave } from "../sdk/index"
 import type { Events, Session } from "./meeting-services"
 import { mods } from "./mods"
 

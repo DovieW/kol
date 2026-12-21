@@ -47,11 +47,36 @@ Desktop::~Desktop() {
     }
     events_.append(Code::Exit);
 }
+bool Desktop::pruneHistory() {
+    const auto now = QDateTime::currentMSecsSinceEpoch();
+    const auto& prefs = settings_.values();
+    const bool success = history_.prune(prefs, now);
+    nextExpiry_ = history_.nextExpiry(prefs);
+    retention_.stop();
+    if (nextExpiry_)
+        retention_.start(int(qBound<qint64>(success ? 1LL : 60000LL, nextExpiry_ - now, 60000LL)));
+    return success;
+}
+void Desktop::checkRetention() {
+    if (!nextExpiry_)
+        return;
+    const auto left = nextExpiry_ - QDateTime::currentMSecsSinceEpoch();
+    if (left > 0 || importing_) {
+        if (!retention_.isActive())
+            retention_.start(importing_ ? 1000 : int(qMin<qint64>(left, 60000)));
+        return;
+    }
+    if (!pruneHistory())
+        notice_ = "Some expired items could not be removed.";
+    server_.notify("history");
+}
 QString Desktop::start(bool trayOnly) {
+    retention_.setSingleShot(true);
+    retention_.setTimerType(Qt::PreciseTimer);
+    connect(&retention_, &QTimer::timeout, this, &Desktop::checkRetention);
     if (auto error = settings_.load(); !error.isEmpty())
         return error;
-    if (!history_.open() || !history_.recover() ||
-        !history_.prune(settings_.values(), QDateTime::currentMSecsSinceEpoch()))
+    if (!history_.open() || !history_.recover() || !pruneHistory())
         return "Unable to open the private dictation library. Check permissions, available disk space "
                "and file format.";
     if (!server_.listen(root_))
@@ -97,12 +122,20 @@ QString Desktop::start(bool trayOnly) {
         show();
     return {};
 }
+bool Desktop::inKol() const {
+    if (!server_.hasWindow())
+        return false;
+    const auto app = input_.application().toLower();
+    return windowActive_ || app == "kol-window" || app == "kol-window.exe" ||
+           app == "app.kol.dictation" || app == "kol";
+}
 void Desktop::rememberTarget(const QString& id) {
     const auto check = input_.focusCheck();
     const bool browser = settings_.values()["featureRules"].toBool() && chromiumApp(input_.application());
     const auto site = browser ? siteContext(root_) : QJsonObject{};
-    targets_[id] = [this, check, site] {
-        return check() && !site["error"].toBool() &&
+    const auto app = input_.application();
+    targets_[id] = [this, check, site, app] {
+        return app == input_.application() && check() && !site["error"].toBool() &&
                (site["token"].toString().isEmpty() || siteContext(root_) == site);
     };
 }
@@ -134,6 +167,7 @@ void Desktop::setupTray() {
     cancel_ = menu_->addAction("Cancel", this, [this] { action("cancel"); });
     menu_->addSeparator();
     menu_->addAction("Copy last text", this, [this] {
+        checkRetention();
         const auto text = history_.lastText();
         if (text.isEmpty()) {
             notify("No saved text yet.");
@@ -196,6 +230,7 @@ void Desktop::wire() {
         notify("The Kol window is unavailable. Check the installation.");
     });
     connect(&ui_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+        windowActive_ = false;
         if (quitting_)
             return;
         if (code || status != QProcess::NormalExit) {
@@ -235,7 +270,10 @@ void Desktop::wire() {
         if (dictation_.state() == State::Stopping && dictation_.mode() != Dictation::Mode::Test) {
             if (!screen_.selecting()) {
                 lastApp_ = input_.application();
-                if (settings_.values()["protectPasteFocus"].toBool())
+                // Automatic Enter belongs only to the destination that opted
+                // in at the start, even when ordinary paste follows the cursor.
+                if (settings_.values()["protectPasteFocus"].toBool() &&
+                    !dictation_.current()->automaticEnter())
                     rememberTarget(dictation_.id());
             }
             screen_.stopped(dictation_.id());
@@ -256,13 +294,31 @@ void Desktop::wire() {
     });
     connect(&dictation_, &DictationQueue::insert, this,
             [this](quint64 tag, const QString& text, bool send) {
+                const auto* job = dictation_.front();
+                if (job->copyOnly() && input_.pasteMode != "copy") {
+                    auto* clipboard = QApplication::clipboard();
+                    clipboard->setText(text);
+                    dictation_.inserted(tag, clipboard->text() == text ? QString{}
+                                                                       : "Unable to copy the dictation.");
+                    return;
+                }
+                if (!job->copyOnly() && inKol()) {
+                    dictation_.inserted(tag, "Kol has focus. Paste paused.");
+                    return;
+                }
                 input_.mark();
-                input_.contextValid = targets_.value(dictation_.front()->id());
-                input_.paste(tag, text, send, dictation_.front()->automaticEnter());
+                input_.contextValid = targets_.value(job->id());
+                bool automatic = job->automaticEnter();
+                if (automatic && !settings_.values()["protectPasteFocus"].toBool() &&
+                    (!input_.contextValid || !input_.contextValid())) {
+                    automatic = send = false;
+                    notify("Auto-enter skipped because the destination changed.");
+                }
+                input_.paste(tag, text, send, automatic);
             });
     connect(&dictation_, &DictationQueue::retryEnter, this, [this](const QString& id) {
         if (auto* job = dictation_.find(id))
-            job->enterResult(input_.retryEnter());
+            job->enterResult(!inKol() && input_.retryEnter());
     });
     connect(&dictation_, &DictationQueue::cancelInsertion, &input_, &Insertion::cancel);
     connect(&input_, &Insertion::finished, this,
@@ -329,6 +385,8 @@ void Desktop::wire() {
         // ended decides whether to dismiss the pill or keep the failure visible.
         if (state != State::Idle)
             updatePill();
+        if (state == State::NeedsAttention)
+            server_.notify("history");
         publish();
     });
     connect(&dictation_, &DictationQueue::ended, this,
@@ -337,7 +395,7 @@ void Desktop::wire() {
                 screen_.cancel(id);
                 if (!cancelled || !message.isEmpty())
                     events_.append(message.isEmpty() ? Code::Completed : Code::Problem);
-                history_.prune(settings_.values(), QDateTime::currentMSecsSinceEpoch());
+                pruneHistory();
                 if (dictation_.busy()) {
                     if (!message.isEmpty())
                         notify(message);
@@ -384,6 +442,8 @@ void Desktop::wire() {
         if (!error.isEmpty())
             notify(error);
     });
+    connect(&keys_, &Shortcuts::pasteTimedOut, this,
+            [this] { notify("Paste cancelled. Release the modifier keys and try the shortcut again."); });
     connect(&keys_, &Shortcuts::taken, this,
             [this](const QString& id) { server_.notify("shortcuts.taken", shortcutLabel(id)); });
     connect(&keys_, &Shortcuts::released, this, [this](const QString& id) {
@@ -466,7 +526,7 @@ void Desktop::quit() {
         return;
     }
     if (dictation_.busy()) {
-        notify("Stop or cancel the active recording first.");
+        notify(dictation_.quitReason());
         return;
     }
     if (server_.hasWindow()) {
@@ -535,7 +595,8 @@ QJsonObject Desktop::snapshot() const {
     const Submission cleanup{true, requestSnapshot(cleanupPrefs), {}, {}};
     const auto initial = defaults();
     QJsonObject appearance;
-    for (const auto* key : {"theme", "accentColor", "style", "loadingStyle", "recordingColor", "loadingColor"})
+    for (const auto* key : {"theme", "accentColor", "style", "loadingStyle", "recordingColor",
+                            "loadingColor", "visualSmoothness"})
         appearance[key] = initial[key];
     return {
         {"writing", writingModels()},
@@ -589,8 +650,11 @@ QString Desktop::action(const QString& command) {
         return dictation_.stop();
     }
     if (command == "pasteLast") {
-        if (dictation_.busy())
+        if (!settings_.values()["paste"].toBool())
+            return "Paste last text is unavailable in history-only mode. Copy the text from the Library.";
+        if (dictation_.busy() || input_.busy())
             return "Finish the current recording first.";
+        checkRetention();
         const auto text = history_.lastText();
         if (text.isEmpty())
             return "There is no saved text to paste.";
@@ -660,7 +724,8 @@ QString Desktop::action(const QString& command) {
     const auto error =
         dictation_.start(prefs, command == "hold" ? Dictation::Mode::Hold : Dictation::Mode::Toggle,
                          enter && input_.pasteMode != "simple" && input_.pasteMode != "copy");
-    if (error.isEmpty() && prefs["protectPasteFocus"].toBool())
+    if (error.isEmpty() &&
+        (prefs["protectPasteFocus"].toBool() || dictation_.current()->automaticEnter()))
         rememberTarget(dictation_.id());
     if (error.isEmpty() && dictation_.capturing() && dictation_.current()->wantsImage())
         screen_.prepare(dictation_.id(), prefs,
@@ -685,14 +750,28 @@ QString Desktop::configure(const QJsonObject& patch) {
         }
     }
     const auto before = settings_.values();
+    if ((patch.contains("paste") || patch.contains("keepText")) &&
+        !patch["paste"].toBool(before["paste"].toBool()) &&
+        !patch["keepText"].toBool(before["keepText"].toBool()))
+        return "History-only dictation requires Save text. Choose paste or copy before turning it off.";
     if (!before["screenEnabled"].toBool() && patch["screenEnabled"].toBool() && !requestScreenAccess())
         return "Allow Screen Recording for Kol in System Settings, then enable screenshot context again.";
     if (auto error = settings_.update(patch); !error.isEmpty())
         return error;
     const auto& prefs = settings_.values();
+    if (shortcutsFor(before) != shortcutsFor(prefs)) {
+        const auto problem = prefs["onboarded"].toBool() ? keys_.update(prefs) : keys_.check(prefs);
+        if (!problem.isEmpty()) {
+            if (const auto error = settings_.update(before); !error.isEmpty())
+                return problem + " " + error;
+            return problem + " The previous shortcut settings were kept.";
+        }
+    }
     if (before["startAtLogin"] != prefs["startAtLogin"]) {
         if (auto error = loginItem(prefs["startAtLogin"].toBool()); !error.isEmpty()) {
             settings_.update(before);
+            if (before["onboarded"].toBool())
+                keys_.update(before);
             return error;
         }
     }
@@ -710,6 +789,8 @@ QString Desktop::configure(const QJsonObject& patch) {
         updatePill();
     }
     overlay_.configure(prefs);
+    if (before["overlay"] != prefs["overlay"])
+        updatePill();
     if (prefs["onboarded"].toBool()) {
         keys_.update(prefs);
         if (!dictation_.busy()) {
@@ -721,7 +802,7 @@ QString Desktop::configure(const QJsonObject& patch) {
         }
     }
     if (before["audioDays"] != prefs["audioDays"] || before["textDays"] != prefs["textDays"]) {
-        if (!history_.prune(prefs, QDateTime::currentMSecsSinceEpoch()))
+        if (!pruneHistory())
             return "Settings saved. Some expired items could not be removed.";
         server_.notify("history");
     }
@@ -757,6 +838,8 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         reply(error.isEmpty() ? ok(status()) : problem(error));
         return;
     }
+    if (cmd.startsWith("history."))
+        checkRetention();
     if (cmd == "diagnostics") {
         reply(ok(events_.diagnostics()));
         return;
@@ -772,10 +855,18 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
     }
     if (cmd == "history.get") {
         auto row = history_.get(key);
-        row.remove("request");
         if (row.isEmpty()) {
+            // A selected temporary row can disappear on successful delivery.
+            if (window && args["optional"].toBool())
+                return reply(ok(QJsonObject{}));
             reply(problem("Dictation not found."));
             return;
+        }
+        const auto previous = row.take("request").toObject();
+        if (window && (row["status"] == "interrupted" || row["status"] == "failed")) {
+            const auto prefs = requestSnapshot(settings_.values());
+            row["retryUploads"] = !Dictation::reuseSpeech(previous, prefs) ||
+                                  history_.parts(key).size() * ChunkBytes < row["bytes"].toInteger();
         }
         if (row["hasAudio"].toBool() && window)
             row["audio"] = QUrl::fromLocalFile(history_.audioPath(key)).toString();
@@ -825,6 +916,13 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
             reply(problem("Dictation settings changed. Check the selected provider and try again."));
             return;
         }
+        if (window && !args["confirmedUpload"].toBool()) {
+            const auto row = history_.get(key);
+            if (!Dictation::reuseSpeech(row["request"].toObject(), requestSnapshot(prefs)) ||
+                history_.parts(key).size() * ChunkBytes < row["bytes"].toInteger())
+                return reply(
+                    problem("Retry now requires an audio upload. Reopen the recording to confirm."));
+        }
         const auto error = dictation_.retryCurrent(key, prefs);
         reply(error.isEmpty() ? ok(dictation_.id()) : problem(error));
         return;
@@ -856,8 +954,10 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
             importing_ = false;
             publish();
             const auto result = watcher->result();
-            if (apply)
+            if (apply) {
+                pruneHistory();
                 server_.notify("history");
+            }
             if (!result.error.isEmpty()) {
                 reply(problem(result.error));
                 return;
@@ -1009,6 +1109,10 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         reply(ok(input_.status()));
         return;
     }
+    if (cmd == "window.active") {
+        windowActive_ = args["active"].toBool();
+        return reply(ok());
+    }
     if (cmd == "shortcuts.editing") {
         keys_.setEditing(args["active"].toBool());
         reply(ok());
@@ -1039,7 +1143,7 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
     }
     if (cmd == "quit") {
         if (dictation_.busy()) {
-            reply(problem("Stop or cancel the recording first."));
+            reply(problem(dictation_.quitReason()));
             return;
         }
         quitting_ = true;

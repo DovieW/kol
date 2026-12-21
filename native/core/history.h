@@ -13,7 +13,7 @@ class History final {
     ~History();
     Q_DISABLE_COPY_MOVE(History)
     bool open();
-    bool openReadOnly();
+    bool openReadOnly(const QJsonObject& preferences = {}, qint64 now = 0);
     bool recover();
     bool importEntry(const QJsonObject& row, const QString& audio);
     QString audioPath(const QString& id) const;
@@ -24,10 +24,11 @@ class History final {
     bool setRaw(const QString& id, const QString& text);
     bool finish(const QString& id, const QString& cleaned, const QString& error = {});
     bool edit(const QString& id, const QString& text);
-    bool retry(const QString& id);
+    bool retry(const QString& id, const QJsonObject& request);
     bool erase(const QString& id);
     QJsonObject usage(int days, qint64 now) const;
     bool prune(const QJsonObject& preferences, qint64 now);
+    qint64 nextExpiry(const QJsonObject& preferences) const;
     QJsonArray page(const QString& search = {}, int offset = 0, int limit = 50) const;
     QJsonObject get(const QString& id) const;
     QJsonArray lastLevels() const;

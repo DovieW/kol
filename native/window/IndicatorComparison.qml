@@ -9,16 +9,19 @@ Popup {
     readonly property var styles: ["studio","wave","sine","dots","level","line","ribbon","echo","fireflies","scope","prism"]
     readonly property var names: ["Studio bars","Waveform","Sine wave","Pulsing dots","Level meter","Dotted line","Ribbon","Echo","Fireflies","Oscilloscope","Prism"]
     property var changes: ({})
-    readonly property var config: Object.assign({pillShape:"capsule",visualSensitivity:100,hoverControls:true,
+    readonly property var config: Object.assign({pillShape:"capsule",visualSensitivity:100,visualSmoothness:50,hoverControls:true,
         loadingStyle:"studio",meter:true,timer:false,style:"studio",scale:100},host.config,changes)
     readonly property real rounding: config.pillShape==="square" ? .08 : config.pillShape==="rounded" ? .28 : .5
     property bool previewFailure:false
     property bool showRecording: true
-    property int frame: 0
+    property int loadingMs: 0
+    property int recordingMs: 0
+    readonly property bool animate: visible && host.active && !config.reduceMotion
     property var levels: []
     property string notice: ""
     property int request: 0
-    Timer { id:autosave; interval:190; onTriggered:panel.commit() }
+    readonly property bool liveAdjustment: !!host.status?.recording && changes.visualSmoothness!==undefined
+    Timer { id:autosave; interval:panel.liveAdjustment ? 80 : 190; onTriggered:panel.commit() }
     function flush() {
         recordingColor.flush()
         loadingColor.flush()
@@ -34,7 +37,8 @@ Popup {
     }
     function save(patch) {
         changes = Object.assign({}, changes, patch)
-        autosave.restart()
+        // Let a long drag reach the live pill without writing on every mouse event.
+        if (!liveAdjustment || !autosave.running) autosave.restart()
         if (patch.timer!==undefined || patch.meter!==undefined || patch.recordingColor!==undefined) showRecording=true
         if (patch.statusWords!==undefined || patch.loadingColor!==undefined) showRecording=false
     }
@@ -49,9 +53,11 @@ Popup {
             notice = data.length ? "Last dictation · local levels only" : "No saved audio. Using simulation."
         },()=>{if (token===request) notice="Audio unavailable. Using simulation."},true)
     }
-    readonly property string peaks: {
-        if (!levels.length || !visible) return ""
-        const pos = (frame * .084) % levels.length
+    // Publish time and levels together so each preview sees one sample per frame.
+    readonly property var recordingFrame: {
+        const ms = recordingMs
+        if (!levels.length || !visible || config.reduceMotion) return {ms, peaks:"sim"}
+        const pos = (ms * .084) % levels.length
         let result = ""
         for (let i=0; i<28; ++i) {
             const t = pos + i
@@ -60,13 +66,16 @@ Popup {
             const b = levels[(left+1) % levels.length]
             result += Math.round(a+(b-a)*(t-left)).toString(16).padStart(2,"0")
         }
-        return result
+        return {ms, peaks:result}
     }
     function source(style, recording) {
         if (!visible) return ""
         const color = (recording ? config.recordingColor : config.loadingColor) || Theme.baseAccent.toString()
-        return "image://indicator/"+style+(recording?"/record/":"/load/")+frame+"/"
-            +color.replace(/#/g,"x")+"/wide/"+config.visualSensitivity+"/"+(recording ? peaks : "")
+        const mode = !recording ? "load" : config.reduceMotion ? "still" : "record"
+        const ms = recording ? (config.reduceMotion ? 0 : recordingFrame.ms) : loadingMs
+        const sample = mode==="record" ? recordingFrame.peaks+"/"+config.visualSmoothness : ""
+        return "image://indicator/"+style+"/"+mode+"/"+ms+"/"
+            +color.replace(/#/g,"x")+"/wide/"+config.visualSensitivity+"/"+sample
     }
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -75,6 +84,7 @@ Popup {
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     onAboutToShow: {
         changes = {}; notice = ""; showRecording = true; previewFailure=false
+        recordingMs = 0
         options.contentItem.contentY = 0
     }
     function revealStyle() {
@@ -89,10 +99,17 @@ Popup {
     })
     onAboutToHide: flush()
     onClosed: { request++; levels = [] }
+    FrameAnimation {
+        running: panel.animate
+        onTriggered: {
+            const ms = Math.round(elapsedTime*1000)
+            if (ms < panel.recordingMs || ms-panel.recordingMs >= 15) panel.recordingMs=ms
+        }
+    }
     Timer {
-        running:panel.visible && panel.host.active && !panel.config.reduceMotion
+        running:panel.animate
         interval:42; repeat:true
-        onTriggered:panel.frame=(panel.frame+interval)%12000
+        onTriggered:panel.loadingMs=(panel.loadingMs+interval)%12000
     }
     background: Rectangle { color: Theme.paper; radius: 16; border.color: Theme.line }
     component SwitchSetting: Setting {
@@ -156,7 +173,7 @@ Popup {
                                     id: status
                                     color:"white"; strong:true
                                     visible:!pill.controls && (panel.showRecording ? !!panel.config.timer : !!panel.config.statusWords)
-                                    text:panel.showRecording ? "0:"+String(Math.floor(panel.frame/1000)).padStart(2,"0") : "Transcribing…"
+                                    text:panel.showRecording ? "0:"+String(Math.floor(panel.recordingMs/1000)%12).padStart(2,"0") : "Transcribing…"
                                 }
                             }
                         }
@@ -237,11 +254,12 @@ Popup {
                 }
             }
             Rectangle { Layout.fillHeight:true; implicitWidth:1; color:Theme.line }
-            ScrollView {
+            FocusScroll {
                 id:options
                 Layout.preferredWidth:Math.min(366,panel.width*.45); Layout.fillHeight:true
                 clip:true; contentWidth:availableWidth
                 ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
+                ScrollBar.vertical.policy:options.contentHeight>options.availableHeight ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
                 ColumnLayout {
                     width:options.availableWidth-13; spacing:9
                     Setting {
@@ -265,20 +283,31 @@ Popup {
                     ColorSetting { id:recordingColor; host:panel; label:"Recording color"; key:"recordingColor" }
                     ColorSetting { id:loadingColor; host:panel; label:"Loading color"; key:"loadingColor" }
                     Repeater {
-                        model:["scale","visualSensitivity"]
+                        model:[
+                            {key:"scale", label:"Pill size", min:75, max:200},
+                            {key:"visualSensitivity", label:"Visual sensitivity", min:50, max:250},
+                            {key:"visualSmoothness", label:"Smoothness", min:0, max:100}
+                        ]
                         delegate: Setting {
                             id: adjustment
-                            required property string modelData
-                            label:modelData==="scale" ? "Pill size" : "Visual sensitivity"
+                            required property var modelData
+                            label:modelData.label
+                            help:modelData.key==="visualSmoothness" ? "Higher values soften sudden changes." : ""
                             Slider {
                                 id:slider
-                                implicitWidth:136; from:adjustment.modelData==="scale"?75:50
-                                to:adjustment.modelData==="scale"?200:250; stepSize:5
-                                value:panel.config[adjustment.modelData]
+                                implicitWidth:options.availableWidth < 350 ? 112 : 136
+                                from:adjustment.modelData.min
+                                to:adjustment.modelData.max
+                                stepSize:5
+                                snapMode:adjustment.modelData.key==="visualSmoothness" ? Slider.SnapAlways : Slider.NoSnap
+                                value:panel.config[adjustment.modelData.key]
                                 Accessible.name:adjustment.label
+                                Accessible.description:adjustment.help
+                                onPressedChanged: if (!pressed && panel.liveAdjustment && autosave.running) panel.commit()
                                 onMoved:{
-                                    if (adjustment.modelData==="visualSensitivity") panel.showRecording=true
-                                    panel.save({[adjustment.modelData]:Math.round(value)})
+                                    const key=adjustment.modelData.key
+                                    if (key!=="scale") panel.showRecording=true
+                                    panel.save({[key]:Math.round(value)})
                                 }
                             }
                             Type { text:Math.round(slider.value)+"%"; Layout.preferredWidth:44 }
@@ -294,7 +323,7 @@ Popup {
             }
         }
         RowLayout {
-            Tap { text:"Reset"; onClicked:{panel.previewFailure=false;panel.save({style:"studio",loadingStyle:"studio",overlay:"bottom",scale:100,visualSensitivity:100,pillShape:"capsule",timer:false,meter:true,recordingColor:"#ffae52,#ee629c",loadingColor:"#77d9eb,#58a6ff,#aa9aff",hoverControls:true,preview:false,statusWords:false})} }
+            Tap { text:"Reset"; onClicked:{panel.previewFailure=false;panel.save({style:"studio",loadingStyle:"studio",overlay:"bottom",scale:100,visualSensitivity:100,visualSmoothness:50,pillShape:"capsule",timer:false,meter:true,recordingColor:"#ffae52,#ee629c",loadingColor:"#77d9eb,#58a6ff,#aa9aff",hoverControls:true,preview:false,statusWords:false})} }
             Tap { text:panel.previewFailure?"Show visual":"Preview error"; onClicked:panel.previewFailure=!panel.previewFailure }
             Item { Layout.fillWidth:true }
             Info { text:"Changes save automatically" }

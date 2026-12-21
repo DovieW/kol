@@ -12,6 +12,8 @@ QString shortcutLabel(const QString& action) {
 Bindings shortcutsFor(const QJsonObject& prefs) {
     Bindings out;
     for (const auto* key : {"toggle", "hold", "send", "open", "pasteLast"}) {
+        if (QString::fromLatin1(key) == "pasteLast" && !prefs["paste"].toBool(true))
+            continue;
         const auto value = prefs[key].toString();
         if (!value.isEmpty())
             out[key] = QKeySequence::fromString(value, QKeySequence::PortableText);
@@ -45,6 +47,23 @@ QString portalTrigger(const QKeySequence& sequence) {
     return result.join('+');
 }
 Shortcuts::Shortcuts(std::unique_ptr<ShortcutBackend> platform) : platform_(std::move(platform)) {
+    // A passive X11 grab remains active until the action key is up. A
+    // modifier can remain down longer, so allow a short grace period too.
+    paste_.setInterval(15);
+    connect(&paste_, &QTimer::timeout, this, [this] {
+        if (platform_->modifiersDown()) {
+            if (++releaseChecks_ >= 100) {
+                paste_.stop();
+                emit pasteTimedOut();
+            }
+            return;
+        }
+        paste_.stop();
+        if (!editing_ && !down_.contains("pasteLast")) {
+            emit pressed("pasteLast");
+            emit released("pasteLast");
+        }
+    });
     escape_.setSingleShot(true);
     escape_.setInterval(600);
     escape_.setTimerType(Qt::PreciseTimer);
@@ -60,6 +79,8 @@ Shortcuts::Shortcuts(std::unique_ptr<ShortcutBackend> platform) : platform_(std:
             });
     connect(platform_.get(), &ShortcutBackend::lost, this, &Shortcuts::reset);
     connect(platform_.get(), &ShortcutBackend::key, this, [this](const QString& action, bool down) {
+        if (down)
+            paste_.stop();
         if (action == "cancel") {
             if (!down)
                 escape_.stop();
@@ -88,12 +109,20 @@ Shortcuts::Shortcuts(std::unique_ptr<ShortcutBackend> platform) : platform_(std:
             if (down_.contains(action))
                 return;
             down_.insert(action);
-            emit pressed(action);
-        } else if (down_.remove(action))
-            emit released(action);
+            if (action != "pasteLast")
+                emit pressed(action);
+        } else if (down_.remove(action)) {
+            if (action == "pasteLast") {
+                releaseChecks_ = 0;
+                paste_.start();
+            } else {
+                emit released(action);
+            }
+        }
     });
 }
 void Shortcuts::reset() {
+    paste_.stop();
     escape_.stop();
     const bool held = down_.contains("hold");
     down_.clear();
@@ -101,16 +130,43 @@ void Shortcuts::reset() {
     if (held)
         emit interrupted();
 }
-void Shortcuts::update(const QJsonObject& preferences) {
-    auto keys = shortcutsFor(preferences);
+QString Shortcuts::check(const QJsonObject& preferences) const {
+    const auto keys = shortcutsFor(preferences);
+    for (auto it = keys.begin(); it != keys.end(); ++it) {
+        if (it.value() != desired_.value(it.key()) && !platform_->supports(it.value()))
+            return "That key is not supported on this system. Try a letter, digit or function key.";
+    }
+    return {};
+}
+QString Shortcuts::update(const QJsonObject& preferences) {
+    const auto keys = shortcutsFor(preferences);
     if (bound_ && keys == desired_)
-        return;
+        return {};
+    const bool changing = bound_;
+    const auto previous = desired_;
+    if (changing) {
+        if (const auto issue = check(preferences); !issue.isEmpty())
+            return issue;
+    }
     reset();
     desired_ = keys;
     assigned_ = {};
     error_.clear();
     bound_ = true;
     platform_->bind(desired_);
+    // Local backends report registration synchronously. Portal shortcuts
+    // are assigned later by the desktop and keep their own saved grants.
+    if (changing && !error_.isEmpty()) {
+        for (auto it = keys.begin(); it != keys.end(); ++it) {
+            if (it.value() != previous.value(it.key()) && !assigned_.contains(it.key())) {
+                const auto reason = error_;
+                desired_ = previous;
+                platform_->bind(desired_);
+                return reason;
+            }
+        }
+    }
+    return {};
 }
 void Shortcuts::recording(bool active) {
     if (active == recording_)
@@ -123,6 +179,8 @@ void Shortcuts::recording(bool active) {
 }
 void Shortcuts::setEditing(bool enabled) {
     editing_ = enabled && !recording_;
+    if (editing_)
+        paste_.stop();
 }
 void Shortcuts::configure() {
     platform_->configure();

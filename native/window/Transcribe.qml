@@ -19,6 +19,7 @@ Item {
     property string leftId: ""
     property string rightId: ""
     readonly property var currentPage: content.item
+    readonly property bool saving: !!currentPage?.saving
     readonly property bool dirty: !!currentPage?.dirty
     readonly property var job: jobs.find(j => j.id === detail.run?.id)
     function action(name, args, complete=null, fail=null) {
@@ -29,7 +30,7 @@ Item {
         })
     }
     function list() { workspace.refresh() }
-    readonly property bool canRefresh: mode==="detail" && !dirty && !job && !currentPage?.editing && !currentPage?.more
+    readonly property bool canRefresh: mode==="detail" && !saving && !dirty && !job && !currentPage?.editing && !currentPage?.more
     onCanRefreshChanged: {
         if (canRefresh && !detached && detail.run && fileRevision!==workspace.fileRevision)
             refreshRow({id:detail.run.id})
@@ -61,7 +62,7 @@ Item {
             else mode = "new"
         })
     }
-    function show(id) {
+    function show(id, fail=null) {
         const token = ++selection
         const revision=workspace.fileRevision
         action("detail", {id}, data => {
@@ -75,7 +76,7 @@ Item {
             fileRevision=revision
             detail = data
             mode = "detail"
-        })
+        },fail)
     }
     function choose(page, id="") {
         function change() {

@@ -14,6 +14,8 @@ class ShortcutBackend : public QObject {
     Q_OBJECT
   public:
     virtual void bind(const Bindings& keys) = 0;
+    virtual bool supports(const QKeySequence&) const { return true; }
+    virtual bool modifiersDown() const { return false; }
     virtual void armEscape(bool) {}
     virtual void configure() {}
     virtual QString name() const = 0;
@@ -27,7 +29,8 @@ class Shortcuts final : public QObject {
     Q_OBJECT
   public:
     explicit Shortcuts(std::unique_ptr<ShortcutBackend> platform = platformShortcuts());
-    void update(const QJsonObject& preferences);
+    QString update(const QJsonObject& preferences);
+    QString check(const QJsonObject& preferences) const;
     void recording(bool active);
     void setEditing(bool enabled);
     void configure();
@@ -37,6 +40,7 @@ class Shortcuts final : public QObject {
     void pressed(const QString& action);
     void released(const QString& action);
     void interrupted();
+    void pasteTimedOut();
     void taken(const QString& action);
 
   private:
@@ -47,6 +51,7 @@ class Shortcuts final : public QObject {
     QString error_;
     bool bound_ = false, recording_ = false, editing_ = false;
     QSet<QString> down_, suppressed_;
-    QTimer escape_;
+    QTimer escape_, paste_;
+    int releaseChecks_ = 0;
 };
 } // namespace kol

@@ -223,39 +223,101 @@ class OverlayTest final : public QObject {
         QCOMPARE(pill.size(), QSize(242, 62));
     }
     void speechMotion() {
-        WaveEnvelope envelope;
-        Levels loud{{1.f, 1.f, 1.f}, 0};
-        envelope.advance(loud, 16);
-        QVERIFY(envelope.amplitude > 0 && envelope.amplitude < .05f);
+        IndicatorMotion motion;
+        const Levels loud{{1.f, 1.f, 1.f}, 0}, quiet{{0.f, 0.f, 0.f}, 0};
+        motion.advance(loud, 16, 50);
+        const auto& frame = motion.frame();
+        QVERIFY(frame.amplitude > 0 && frame.amplitude < .05f);
+        QVERIFY(frame.peak > frame.amplitude && frame.peak < .1f);
         for (int i = 0; i < 30; ++i)
-            envelope.advance(loud, 16);
-        QVERIFY(envelope.amplitude > .95f);
-        envelope.advance({}, 16);
-        QVERIFY(envelope.amplitude > .9f);
+            motion.advance(loud, 16, 50);
+        QVERIFY(frame.amplitude > .95f);
+        QVERIFY(frame.bars.first() > .95f);
+        motion.advance(quiet, 16, 50);
+        QVERIFY(frame.amplitude > .9f && frame.peak > .9f);
+        motion.advance({}, 16, 50);
+        QVERIFY(frame.amplitude > .85f && frame.bars.first() > .85f);
         for (int i = 0; i < 60; ++i)
-            envelope.advance({}, 16);
-        QVERIFY(envelope.amplitude < .05f);
+            motion.advance(quiet, 16, 50);
+        QVERIFY(frame.amplitude < .05f && frame.peak < .05f);
+        QVERIFY(frame.bars.first() < .05f);
+    }
+    void rapidSpeech() {
+        const auto movement = [](int smoothness) {
+            IndicatorMotion motion;
+            float distance = 0;
+            for (int i = 0; i < 120; ++i) {
+                // Alternating high and low peaks every other repaint.
+                const auto before = motion.frame().peak;
+                motion.advance({{i % 4 < 2 ? 1.f : 0.f}, 0}, 17, smoothness);
+                distance += qAbs(motion.frame().peak - before);
+            }
+            return distance;
+        };
+        const auto balanced = movement(50);
+        QVERIFY(balanced < movement(0) / 4);
+        QVERIFY(balanced > movement(100));
+
+        IndicatorMotion syllable;
+        syllable.advance({{1.f}, 0}, 120, 50);
+        QVERIFY(syllable.frame().peak > .65f);
+        syllable.advance({{0.f}, 0}, 200, 50);
+        QVERIFY(syllable.frame().peak > .3f && syllable.frame().peak < .5f);
     }
     void waveformMotion() {
-        Levels fast, slow;
         const Levels peak{{0.f, 1.f, 0.f}, 0};
-        smoothWaveform(fast, peak, 16);
-        QVERIFY(fast.bars[1] > fast.bars[0] && fast.bars[1] < .3f);
-        smoothWaveform(fast, peak, 16);
-        smoothWaveform(slow, peak, 32);
-        QVERIFY(qAbs(fast.bars[1] - slow.bars[1]) < .00001f);
-        smoothWaveform(fast, Levels{{0.f, 0.f, 0.f}, 0}, 16);
-        QVERIFY(fast.bars[1] < slow.bars[1] && fast.bars[1] > slow.bars[1] * .8f);
+        IndicatorMotion fast, slow;
+        fast.advance(peak, 16, 50);
+        const float first = fast.frame().bars[1];
+        QVERIFY(first > fast.frame().bars[0] && first < .3f);
+        fast.advance(peak, 16, 50);
+        slow.advance(peak, 32, 50);
+        QVERIFY(fast.frame().bars[1] > first); // Continue moving between audio buffers.
+        QVERIFY(qAbs(fast.frame().bars[1] - slow.frame().bars[1]) < .00001f);
+        QVERIFY(qAbs(fast.frame().peak - slow.frame().peak) < .00001f);
+        QVERIFY(qAbs(fast.frame().amplitude - slow.frame().amplitude) < .00001f);
+        for (int i = 0; i < 6; ++i)
+            fast.advance({{0.f, 0.f, 0.f}, 0}, 16, 50);
+        slow.advance({{0.f, 0.f, 0.f}, 0}, 96, 50);
+        QVERIFY(qAbs(fast.frame().bars[1] - slow.frame().bars[1]) < .00001f);
+        QVERIFY(qAbs(fast.frame().peak - slow.frame().peak) < .00001f);
+        QVERIFY(qAbs(fast.frame().amplitude - slow.frame().amplitude) < .00001f);
+    }
+    void smoothnessRange() {
+        const Levels peak{{0.f, 1.f, 0.f, 0.f}, 0};
+        IndicatorMotion raw;
+        raw.advance(peak, 0, 0);
+        QCOMPARE(raw.frame().bars, peak.bars);
+        QCOMPARE(raw.frame().peak, 1.f);
+        QCOMPARE(raw.frame().amplitude, .5f);
+        auto previous = raw.frame();
+        for (int value = 5; value <= 100; value += 5) {
+            IndicatorMotion motion;
+            motion.advance(peak, 48, value);
+            const auto& frame = motion.frame();
+            QVERIFY(frame.peak > 0 && frame.peak < previous.peak);
+            QVERIFY(frame.amplitude > 0 && frame.amplitude < previous.amplitude);
+            QVERIFY(frame.bars[1] > 0 && frame.bars[1] < previous.bars[1]);
+            previous = frame;
+            motion.advance(peak, 0, 0); // Moving the slider to zero takes effect immediately.
+            QCOMPARE(frame.bars, peak.bars);
+            QCOMPARE(frame.peak, 1.f);
+        }
     }
     void speechFollowsScrollingWindow() {
-        Levels display{{0.f, 0.f, 1.f, 0.f}, WaveWindowBytes};
+        const Levels initial{{0.f, 0.f, 1.f, 0.f}, WaveWindowBytes};
         const Levels input{{0.f, 1.f, 0.f, 0.f}, WaveWindowBytes + WaveWindowBytes / 4};
-        smoothWaveform(display, input, 33);
-        QVERIFY(display.bars[1] > .85f);
-        QVERIFY(display.bars[2] < .1f);
-        smoothWaveform(display, input, 16);
-        QVERIFY(display.bars[1] > .75f); // Repaint without another audio buffer.
-        QCOMPARE(display.bytes, input.bytes);
+        IndicatorMotion motion;
+        motion.advance(initial, 0, 0);
+        motion.advance(input, 16, 50);
+        const auto& display = motion.frame();
+        // Follow the shifted peak, but ease each pixel into place over multiple paints.
+        QVERIFY(display.bars[1] > .3f && display.bars[1] < .5f);
+        QVERIFY(display.bars[2] > .5f);
+        motion.advance(input, 80, 50);
+        QVERIFY(display.bars[1] > .8f);
+        QVERIFY(display.bars[2] < .2f);
+        QVERIFY(display.bars[0] < .2f);
         const auto trace = [&](int time) {
             QImage image(144, 32, QImage::Format_ARGB32_Premultiplied);
             image.fill(Qt::transparent);
@@ -265,6 +327,97 @@ class OverlayTest final : public QObject {
         };
         QVERIFY(trace(0) != trace(125));
         QCOMPARE(trace(0), trace(3000));
+    }
+    void recordingStyles() {
+        const Levels loud{QVector<float>(28, 1.f), WaveWindowBytes};
+        IndicatorMotion raw, balanced, smooth;
+        raw.advance(loud, 90, 0);
+        balanced.advance(loud, 90, 50);
+        smooth.advance(loud, 90, 100);
+        for (const auto* style : {"wave", "sine", "dots", "level", "studio", "line", "ribbon", "echo",
+                                  "fireflies", "scope", "prism"}) {
+            const auto render = [&](const IndicatorMotion& motion) {
+                QImage image(164, 32, QImage::Format_ARGB32_Premultiplied);
+                image.fill(Qt::transparent);
+                QPainter painter(&image);
+                painter.setRenderHint(QPainter::Antialiasing);
+                drawIndicator(painter, style, {2, 2, 160, 28}, 0, &motion.frame(), "#48bc78");
+                return image;
+            };
+            QVERIFY2(render(raw) != render(balanced), style);
+            QVERIFY2(render(smooth) != render(balanced), style);
+        }
+    }
+    void liveMotion() {
+        // Dots and the level meter used to repaint only when a new buffer arrived.
+        for (const auto* style : {"dots", "level"}) {
+            Overlay pill;
+            auto prefs = defaults();
+            prefs["style"] = style;
+            prefs["hoverControls"] = false;
+            prefs["visualSmoothness"] = 0;
+            pill.configure(prefs);
+            QJsonObject job{{"id", "first"}, {"state", "Recording"}, {"active", true}};
+            pill.queue({job}, Dictation::State::Recording);
+            QVERIFY(QTest::qWaitForWindowExposed(&pill));
+            const auto capture = [&] {
+                QImage image(pill.size(), QImage::Format_ARGB32_Premultiplied);
+                QPainter painter(&image);
+                pill.paint(painter);
+                painter.end();
+                return image;
+            };
+            const auto silent = capture();
+            const Levels loud{QVector<float>(28, 1.f), WaveWindowBytes};
+            pill.levels(loud);
+            QTRY_VERIFY(capture() != silent);
+            const auto full = capture();
+
+            prefs["visualSmoothness"] = 100;
+            pill.configure(prefs);
+            pill.levels({QVector<float>(28, 0.f), WaveWindowBytes});
+            QTRY_VERIFY(capture() != full);
+            const auto falling = capture();
+            QVERIFY(falling != silent);
+            QTRY_VERIFY(capture() != falling);
+            QVERIFY(capture() != silent);
+
+            job["id"] = "second";
+            pill.queue({job}, Dictation::State::Recording);
+            QCOMPARE(capture(), silent);
+            pill.suppress(true);
+            QVERIFY(!pill.isVisible());
+            pill.levels(loud);
+            pill.suppress(false);
+            QTRY_VERIFY(capture() != silent);
+            prefs["reduceMotion"] = true;
+            pill.configure(prefs);
+            QCOMPARE(capture(), silent);
+            pill.state(Dictation::State::Idle);
+            QVERIFY(!pill.isVisible());
+        }
+    }
+    void smoothnessSettings() {
+        QTemporaryDir root;
+        QFile file(root.filePath("settings.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(R"({"style":"dots","loadingStyle":"prism","visualSensitivity":135})");
+        file.close();
+        Settings prefs(root.path());
+        QCOMPARE(prefs.load(), QString{});
+        QCOMPARE(prefs.values()["visualSmoothness"].toInt(), 50);
+        const auto request = requestSnapshot(prefs.values());
+        for (int value : {0, 100, 65})
+            QCOMPARE(prefs.update({{"visualSmoothness", value}}), QString{});
+        for (double invalid : {-5., 105., 42., 99.5})
+            QVERIFY(!prefs.update({{"visualSmoothness", invalid}}).isEmpty());
+        Settings saved(root.path());
+        QCOMPARE(saved.load(), QString{});
+        QCOMPARE(saved.values()["visualSmoothness"].toInt(), 65);
+        QCOMPARE(saved.values()["visualSensitivity"].toInt(), 135);
+        QCOMPARE(saved.values()["style"].toString(), QString("dots"));
+        QCOMPARE(saved.values()["loadingStyle"].toString(), QString("prism"));
+        QCOMPARE(requestSnapshot(saved.values()), request);
     }
     void accentSettings() {
         QTemporaryDir root;

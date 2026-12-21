@@ -118,3 +118,57 @@ test("Desktop Mods grants are used for the exact Groq model, with overlap only o
   expect(calls).toEqual(Array(2).fill(["whisper-large-v3", "groq", "RIFF"]))
   expect(output).toEqual(["we agreed on the date", "is Tuesday"])
 })
+
+test("large final events preserve every word and UTF-16 pair before done", async () => {
+  for (const final of ["a".repeat(18800), "a" + "🚀".repeat(91000), "\t".repeat(130000)]) {
+    const text = final + " MOTION APPROVED"
+    const frames: Record<string, unknown>[] = []
+    await serve(
+      messages({ ...start, chunkSeconds: 480 }, { action: "stop", flush: true }),
+      (m) => frames.push(m),
+      async (_model, _n, _k, events) => ({
+        audio() {},
+        flush() {},
+        close() {},
+        async stop() {
+          events.text(text, false, 45)
+        },
+      }),
+    )
+    expect(frames[0]?.event).toBe("started")
+    expect(frames.at(-1)?.event).toBe("done")
+    for (const frame of frames.slice(1, -1)) {
+      expect(frame.event).toBe("transcript")
+      expect(frame.at).toBe(45)
+      expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThan(256000)
+      expect(String(frame.text).isWellFormed()).toBeTrue()
+    }
+    expect(frames.map((f) => f.text).join("")).toBe(text)
+  }
+})
+
+test("stop requires a final acknowledgement and never reports success on timeout", async () => {
+  const { waitForFinal } = await import("../src/meeting-services")
+  await waitForFinal(Promise.resolve(true))
+  await expect(waitForFinal(Promise.resolve(false))).rejects.toThrow("did not confirm")
+  const frames: unknown[] = []
+  let closed = false
+  await expect(
+    serve(
+      messages(start, { action: "stop", flush: true }),
+      (m) => frames.push(m.event),
+      async () => ({
+        audio() {},
+        flush() {},
+        close() {
+          closed = true
+        },
+        stop() {
+          return waitForFinal(new Promise(() => {}), 20)
+        },
+      }),
+    ),
+  ).rejects.toThrow("did not confirm")
+  expect(frames).toEqual(["started"])
+  expect(closed).toBeTrue()
+})

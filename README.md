@@ -47,7 +47,7 @@ manual. The old standalone installer only installs the terminal workbench.
    submitting or adding a history item. No microphone stays open when idle.
 3. Put your cursor in a text field. **F3** starts and stops a dictation.
    To submit as well, use **F4 instead of the second F3**. Kol sends Enter
-   only for a toggled recording. Focus checks are optional.
+   only in paste mode for a toggled recording. Focus checks are optional.
    Some apps cannot accept automatic paste. Copy from your saved transcript
    if needed. F4 never starts a recording.
 4. Hover over the pill and click the red trash can, or run `kol recording cancel`. Outside
@@ -73,10 +73,12 @@ kol desktop --tray            # stay in the tray
 kol dictate                   # toggle
 kol recording status --json   # also: start, stop, send, cancel, test
 kol recording retry ID        # retry the paused stage (may incur charges)
+kol recording copy ID         # copy a paused paste instead of retrying it
 kol recording use-original ID # after cleanup failure
 kol recording omit-image ID   # continue without the screenshot
 kol recording skip ID         # skip a paused dictation and unblock later ones
-kol history list
+kol history list              # newest 50, optionally filtered by a search term
+kol history list SEARCH --offset 50 --limit 50  # older matches, limit 1–100
 kol history show ID           # prints private content
 kol history retry ID          # resume with original settings
 kol history retry ID --current # use current dictation settings
@@ -117,9 +119,11 @@ again even while earlier messages are processing. Up to five dictations can be
 pending (including the one recording). Paste runs in recording order, at the
 cursor when each is ready. If the first item fails, later results wait until
 you choose **Retry** or **Skip** on the pill or in Kol. Retrying a provider call
-may cost money. A failed paste retries only delivery; if only Enter failed,
-retry sends just Enter. Check the destination before retrying an uncertain
-paste. **Use original** skips a failed cleanup. Turn off **Record while
+may cost money. A failed paste retries only delivery. If only Enter failed,
+retry sends just Enter. Kol pauses paste while its own window has focus.
+Use **Minimize Kol**, focus the destination and click **Retry** on the pill.
+For a paused paste you can also choose **Copy instead** and paste manually.
+**Use original** skips a failed cleanup. Turn off **Record while
 processing** to wait for each dictation to finish before starting another.
 Use `kol recording status --json` to see `capacity`, `canStart` and `jobs`
 in delivery order. Each job reports its ID, stage, issue and image status.
@@ -129,13 +133,14 @@ The pending paste queue is discarded on exit and never replayed on startup.
 
 In the dictation editor, search, play back, copy, edit, retry, start another transcription,
 export or delete a dictation. Text and audio are retained locally by default
-with no time limit. Set each independently in Settings. Disabling retention
-limits recovery. New recordings use the selected input and settings at start;
-recovery never submits interrupted recordings automatically. A provider may
-already have processed an interrupted request. **Retry with** uses current settings and asks before switching
-providers or models. **Model…** lets you choose a non-live model for a new copy
-without changing the default. Matching settings reuse completed chunks. Changing
-providers or models starts a new version and keeps the original. Both Retry
+with no time limit. Set each independently in Settings. Expired text and
+recordings disappear from the window and history commands, even when the tray
+app is closed. Disabling retention limits recovery. Each recording uses the
+input and settings selected at start. Recovery never submits interrupted
+recordings automatically. A provider may already have processed a request.
+**Retry with** uses current settings, reuses matching speech chunks and asks
+before uploading audio. **Model…** lets you choose a non-live model for a new
+copy without changing the default. Both Retry
 and Transcribe again can incur charges. Click a notice to open the saved
 dictation without resending it, or click × to dismiss it immediately.
 
@@ -175,7 +180,11 @@ In **Appearance → Style overlay**, choose shape, position, size, timer and
 hover controls. For each state, choose **App accent**, one of eight
 colors or six gradients, or **Mix colors…** to combine two or three colors
 with a picker or hex values. Compare all eleven styles
-for recording and loading independently. Sensitivity changes only the visual.
+for recording and loading independently. **Visual sensitivity** changes how
+strongly the display responds to sound. **Smoothness** sets how quickly all
+recording styles follow changes in volume. At 0% the display responds directly.
+The 50% default follows speech with a soft falloff. Increase it toward 100%
+for gentler movement. Both settings affect only the visual.
 **Use last recording** previews up to 12 seconds of local volume levels from
 a saved dictation without playing or sending audio. Changes save automatically. **Show status words**
 adds labels like “Pasting…” while **Show dictated words** displays up to two lines
@@ -250,8 +259,10 @@ speech protocols still require a Kol update.
 ### After dictation
 
 Choose **Paste at cursor**, **Copy to clipboard** or **Save to history only** under **Settings →
-Shortcuts**. F3 and F4 use the same paste settings. Copy and save modes never
-send Enter. Turn on text retention to keep a readable transcript in history.
+Shortcuts**. F3 and F4 both stop a toggled recording. Copy and save modes
+never send Enter. History-only mode requires text retention. In copy mode,
+paste each queued result before choosing **Copy next**. The **Paste last
+text** shortcut is available in paste mode.
 **Check focus before pasting** is off by default. Turn it on to stop delivery
 if the app or supported browser context changes before paste or Enter. It may
 not distinguish panes in one terminal. Clipboard history can retain text.
@@ -293,10 +304,13 @@ Only regular web tabs are supported. The tabs permission lets Kol match locally;
 no page scripts are injected. The helper receives matched overrides and an opaque
 target token, not URLs, titles, page contents or credentials.
 
-Auto-enter is opt-in for toggled dictation and requires confirmed insertion.
-F4 explicitly requests send. With focus checks off, F4 follows F3 and does
-not require the editor to expose its text. With checks on, switching tabs
-or navigating can cancel insertion; recover the result from the main window.
+Auto-enter is opt-in for toggled dictation. It requires confirmed insertion
+and a matching destination. Even with focus checks off, switching destinations
+can suppress automatic Enter. F4 explicitly requests send in paste mode.
+With focus checks off, F4 does not require the editor to expose its text.
+With checks on, switching tabs or navigating can pause delivery.
+Unsaved rule edits stay in the extension while the popup is open. Save
+before closing the popup to use them on the next dictation.
 Without the helper, Chrome uses desktop settings and app rules
 with automatic Enter suppressed. If the helper reports a rule error, reconnect
 or change storage before dictating. File jobs and retries do not use live rules.
@@ -326,9 +340,10 @@ YouTube and playlists. They support OpenAI, Groq, Fireworks AI, Microsoft MAI
 and available English YouTube captions. Create named alternative runs, pause
 or resume, compare results, edit text and export TXT or JSON. File model choices
 do not switch your global dictation model. Drop a file in the source field, or
-review a YouTube link to select a playlist range. Compare defaults to a local
-word diff ([-removed-] and {+added+}); opt into OpenAI analysis to send both
-texts after confirmation.
+review a YouTube link to select a playlist range. Ranges use original playlist
+positions, including unavailable entries. The desktop Compare view opens with
+a local word diff ([-removed-] and {+added+}). Opt into OpenAI analysis to send
+both texts after confirmation.
 
 - `ffmpeg` and `ffprobe` for local media and audio preparation
 - `yt-dlp` for YouTube URLs and subtitles
@@ -392,6 +407,11 @@ and scrolling work alongside keyboard navigation. **Ctrl-Q** quits safely.
 run name, provider, model, language, speaker labels, and advanced options.
 **Quick Transcribe** starts a local file with remembered defaults. **Library**
 shows all runs with status filtering and an optional source-grouped view.
+
+In the viewer, **Ctrl-E** opens a run’s TXT file in your editor. **Ctrl-Y**
+copies the saved text, including edits, or the comparison you’re reading.
+Terminal comparisons send both texts to OpenAI after confirmation.
+Reopen a pending or finished result from **Compare** during the same session.
 
 Runs continue while you browse, copy, export, or start more runs. A playlist
 starts at most two runs at once in the graphical or terminal workbench.
@@ -525,7 +545,14 @@ transcribe settings
 transcribe doctor
 ```
 
-Run `transcribe --help` for every job setting.
+Use `--no-prompt` to clear a saved prompt. Changing provider, access method
+or prompt task clears inherited instructions. A paused run, resume or restart
+exits with status 130. Use `--help` to inspect options without starting a job.
+
+`transcribe compare` accepts completed runs or TXT files. Use `./name.txt`
+to disambiguate a file from a run. Both texts go to OpenAI using the selected
+access method. The default model is `gpt-6-luna`. Override it with
+`--rewrite-model` or change access with `--access local` or `--access mods`.
 
 ## Data and privacy
 
@@ -554,8 +581,9 @@ new configuration path.
 
 Local media is normalized on your machine, then audio chunks are uploaded to
 the provider you select. YouTube mode also sends the URL to `yt-dlp`/YouTube.
-Transcript comparison and optional subtitle cleanup use OpenAI. Review the
-chosen provider's data policies before processing sensitive recordings.
+Online comparisons use OpenAI. Optional subtitle cleanup sends text to the
+selected cleanup provider. Review each provider's data policies before
+processing sensitive recordings.
 
 ## Development
 

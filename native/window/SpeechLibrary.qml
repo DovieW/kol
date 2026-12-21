@@ -24,10 +24,12 @@ Item {
     readonly property string query: search.text.trim()
     readonly property bool dirty: !!detail.item?.dirty
     readonly property bool locked: !!detail.item?.saving || !!detail.item?.loading
-    onDirtyChanged: {
-        if (deferred && !dirty && !detached) {
+    onDirtyChanged: resumeRefresh()
+    onLockedChanged: resumeRefresh()
+    function resumeRefresh() {
+        if (!locked && deferred && !dirty && !detached) {
             deferred=false
-            if (!locked) updateList.restart()
+            updateList.restart()
         }
     }
 
@@ -95,12 +97,12 @@ Item {
             const index=result.rows.findIndex(r=>panel.same(r,panel.selected))
             const retain=keep && panel.selected && (!panel.selected.id || index>=0 ||
                          restore || incomplete || panel.pages.length>1)
-            panel.deferred=panel.dirty
+            panel.deferred=panel.dirty || panel.locked
             if (!panel.dirty && !panel.locked && !retain) {
                 const first=result.rows[0] || null
                 if (!panel.same(first,panel.selected) || !detail.active) panel.open(first)
             } else if (retain && index>=0 && !panel.dirty && !panel.locked &&
-                       panel.selected.source!=="history" && detail.item) {
+                       detail.item) {
                 detail.item.refreshRow(result.rows[index])
             }
             resultList.currentIndex=panel.rows.findIndex(row=>panel.same(row,panel.selected))
@@ -125,6 +127,8 @@ Item {
     function page(back) {
         if (loading || locked) return
         navigate(()=>{
+            // An accepted discard must unload the editor before refresh checks dirty.
+            if (panel.dirty) panel.open(null)
             panel.pages=back ? panel.pages.slice(0,-1) : panel.pages.concat([panel.nextPage])
             panel.refresh(false)
         })
@@ -200,8 +204,8 @@ Item {
                             kind:"quiet"; onClicked:{search.clear();panel.reset()}
                         }
                     }
-                    Tap { compact:true; kind:"quiet"; glyph:"back"; tip:"Previous page"; enabled:!panel.loading && panel.pages.length>1; onClicked:panel.page(true) }
-                    Tap { compact:true; kind:"quiet"; glyph:"next"; tip:"Next page"; enabled:!panel.loading && !!panel.nextPage; onClicked:panel.page(false) }
+                    Tap { compact:true; kind:"quiet"; glyph:"back"; tip:"Previous page"; enabled:!panel.loading && !panel.locked && panel.pages.length>1; onClicked:panel.page(true) }
+                    Tap { compact:true; kind:"quiet"; glyph:"next"; tip:"Next page"; enabled:!panel.loading && !panel.locked && !!panel.nextPage; onClicked:panel.page(false) }
                 }
                 Choice {
                     Layout.fillWidth:true

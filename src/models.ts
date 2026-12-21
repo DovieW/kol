@@ -89,13 +89,17 @@ export const validModsModel = (id:string) => /^[\p{L}\p{N}_.:-][\p{L}\p{N}_./:-]
 const validFileModel = (id:string) => validModsModel(id) && !["gpt-live-transcribe","gpt-realtime-whisper"].includes(id)
 export function validateSettings(settings: Settings): string[] {
   const errors: string[] = []
-  try {
-    if (settings.rewriteProvider && settings.rewriteProvider!=="openai" &&
-        (settings.access!=="mods" || !bridgeId(settings.rewriteProvider))) errors.push("Select a Desktop Mods rewrite account.")
-    if (settings.access!=="mods" || rewriteModels.includes(settings.rewriteModel || "gpt-6-luna")) writingOptions(settings)
-    else if (!validModsModel(settings.rewriteModel || "")) errors.push("Invalid rewrite model.")
-  } catch (error) {
-    errors.push((error as Error).message)
+  if (settings.cleanup && settings.provider === "youtube-transcript") {
+    if (settings.rewriteProvider && settings.rewriteProvider !== "openai" &&
+        (settings.access !== "mods" || !bridgeId(settings.rewriteProvider)))
+      errors.push("Select a Desktop Mods rewrite account.")
+    try {
+      if (settings.access !== "mods" || rewriteModels.includes(settings.rewriteModel || "gpt-6-luna"))
+        writingOptions(settings)
+      else if (!validModsModel(settings.rewriteModel || "")) errors.push("Invalid rewrite model.")
+    } catch (error) {
+      errors.push((error as Error).message)
+    }
   }
   if (settings.access !== undefined && !["local", "mods"].includes(settings.access))
     errors.push("Choose local or mods access.")

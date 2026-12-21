@@ -11,6 +11,7 @@
     <file>Compare.qml</file>
     <file>DataPanel.qml</file>
     <file>Field.qml</file>
+    <file>FocusScroll.qml</file>
     <file>Glyph.qml</file>
     <file>SpeechLibrary.qml</file>
     <file>SharedDetail.qml</file>

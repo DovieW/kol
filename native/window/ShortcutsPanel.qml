@@ -23,13 +23,16 @@ Panel {
             property string requested: panel.host.config[key] || ""
             property string actual: panel.host.keys.assigned?.[key] || ""
             visible: !panel.setup || index < 2
-            label: modelData[1]
-            help: !panel.setup && requested && requested !== actual ? (actual ? "Requested: " + requested : "Not assigned by your system") : key === "send" ? "Use the same paste settings, then send Enter. Copy and save modes never send." : ""
+            readonly property bool unavailable: key==="pasteLast" && !panel.host.config.paste
+            label: key==="pasteLast" && panel.host.copyOnly ? "Copy last text" : modelData[1]
+            help: unavailable ? "Unavailable in history-only mode. Copy saved text from the Library." :
+                  key==="pasteLast" && panel.host.copyOnly ? "Copy the most recent saved transcript to the clipboard." :
+                  !panel.setup && requested && requested !== actual ? (actual ? "Requested: " + requested : "Not assigned by your system") : key === "send" ? "Use the same paste settings, then send Enter. Copy and save modes never send." : ""
             Tap {
                 id: capture
                 property bool listening: false
                 text: listening ? "Press shortcut…" : setting.actual || setting.requested || "Set shortcut"
-                enabled: !panel.host.status.busy
+                enabled: !panel.host.status.busy && !setting.unavailable
                 onListeningChanged: panel.host.call("shortcuts.editing", {active:listening})
                 Component.onDestruction: if (listening && panel.host) panel.host.call("shortcuts.editing", {active:false})
                 onEnabledChanged: if (!enabled) listening = false
@@ -70,8 +73,8 @@ Panel {
     Tap { visible: panel.portal && !panel.setup; text: "System shortcuts"; onClicked: panel.host.call("shortcuts.configure") }
     Setting {
         label: "After dictation"
-        help: !panel.host.config.paste ? "Keep the result in Kol." : panel.host.copyOnly ?
-              "Copy the result. Paste it manually when ready." : "Paste at the cursor in the active app."
+        help: !panel.host.config.paste ? "Keep the result in Kol. Requires Save text in Data & privacy." : panel.host.copyOnly ?
+              "Paste manually. For queued dictations, paste each result before choosing Copy next." : "Paste at the cursor in the active app."
         active: !panel.host.status.busy
         Choice {
             model: ["Paste at cursor", "Copy to clipboard", "Save to history only"]

@@ -16,6 +16,7 @@ export function mergePage(start, results) {
         for (const item of results[source] || []) {
             if (source === "history") {
                 rows.push({id:item.id, source, workflow:"Dictation", started:item.created, status:item.status,
+                           keepAudio:item.keepAudio, keepText:item.keepText, preview:item.preview,
                            title:item.preview?.trim() || item.error || (item.status==="completed" ? "Audio only" : item.status)})
             } else {
                 rows.push(Object.assign({},item,{source, workflow:source==="shared" ? item.workflow :

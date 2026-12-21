@@ -222,6 +222,15 @@ describe("workbench", () => {
     await choose(setup, "Quick Transcribe"); setup.mockInput.pressEnter(); await setup.flush()
     await input(setup, path); setup.mockInput.pressEnter(); await setup.waitForFrame((frame) => frame.includes("Fast transcript output."))
     expect(library.listRuns()).toHaveLength(2)
+    const quick=library.listRuns().find(item=>item.name!=="First pass")!
+    await command(setup,"Jobs")
+    await choose(setup,quick.name)
+    await choose(setup,"Delete permanently")
+    await input(setup,quick.name)
+    setup.mockInput.pressEnter(); await setup.flush()
+    expect(library.runByReference(quick.id)).toBeNull()
+    await command(setup,"Jobs")
+    expect(setup.captureCharFrame()).toContain("No jobs this session")
   })
 })
 
@@ -270,4 +279,85 @@ test("pasting an absolute media path replaces the remembered folder", async () =
   setup.mockInput.pressEnter(); await setup.flush()
   expect(setup.captureCharFrame()).toContain("New transcription · setup")
   expect(setup.captureCharFrame()).toContain("meeting notes")
+})
+
+test("the viewer searches the saved revision and scrolls a wrapped match into view", async () => {
+  const { setup, run } = await app({},80,24)
+  const text = "Old paragraph ".repeat(250)+"\nFindMe in revision\n"
+  writeFileSync(join(run.artifactDir,"transcript.txt"),text)
+  await choose(setup,"Library")
+  await choose(setup,"First pass")
+  await choose(setup,"View transcript")
+  expect(setup.captureCharFrame()).toContain("saved TXT")
+  expect(setup.captureCharFrame()).not.toContain(" / compare")
+  await input(setup,"findme")
+  setup.mockInput.pressEnter(); await setup.flush()
+  expect(setup.captureCharFrame()).toContain("FindMe in revision")
+  const copy=spyOn(setup.renderer,"copyToClipboardOSC52").mockReturnValue(true)
+  try {
+    setup.mockInput.pressKey("y",{ctrl:true}); await setup.flush()
+    expect(copy).toHaveBeenCalledWith(text)
+  } finally { copy.mockRestore() }
+})
+
+test("comparison requires confirmation, keeps each reply and copies only the active pair", async () => {
+  const replies:Array<(value:string)=>void>=[]
+  const {setup,library,run} = await app({compare:async (...args)=>{
+    expect(args[5]?.rewriteProvider).toBeUndefined()
+    expect(args[5]?.rewriteModel).toBe("gpt-6-luna")
+    return new Promise<string>(resolve=>replies.push(resolve))
+  }})
+  for (const name of ["Sarah","David","Linda"]) {
+    const r=library.duplicateRun(run.id,name)
+    writeFileSync(join(r.artifactDir,"transcript.txt"),name+" draft")
+    library.updateRun(r.id,{status:"completed"})
+  }
+  await choose(setup,"Library")
+  await choose(setup,"First pass")
+  async function compareTo(name:string) {
+    await command(setup,"Compare")
+    await choose(setup,"Library runs")
+    await choose(setup,"Example recording")
+    await choose(setup,"David")
+    const n=replies.length
+    await choose(setup,name)
+    const frame=setup.captureCharFrame()
+    expect(frame).toContain("Compare transcripts?")
+    expect(frame).toContain("OpenAI")
+    expect(frame).toContain("Charges may apply")
+    expect(frame).toContain("A · David")
+    expect(frame).toContain("B · "+name)
+    expect(replies).toHaveLength(n)
+    setup.mockInput.pressArrow("down"); await setup.flush()
+    setup.mockInput.pressEnter(); await setup.flush()
+    expect(replies).toHaveLength(n+1)
+  }
+  await compareTo("Sarah")
+  await back(setup)
+  await compareTo("Linda")
+  replies[1]!("Result for second pair")
+  await setup.flush()
+  replies[0]!("Result for old pair")
+  await setup.flush()
+  expect(setup.captureCharFrame()).toContain("Result for second pair")
+  expect(setup.captureCharFrame()).not.toContain("Result for old pair")
+  const copy=spyOn(setup.renderer,"copyToClipboardOSC52").mockReturnValue(true)
+  try {
+    await command(setup,"Copy comparison")
+    expect(copy).toHaveBeenCalledWith("Result for second pair")
+  } finally {copy.mockRestore()}
+  await command(setup,"Compare")
+  await choose(setup,"David vs Sarah")
+  expect(setup.captureCharFrame()).toContain("Result for old pair")
+  expect(replies).toHaveLength(2)
+})
+
+test("an exact menu search takes priority over previous selection", async () => {
+  const {setup}=await app()
+  await choose(setup,"Settings")
+  await choose(setup,"Transcription")
+  await back(setup)
+  await choose(setup,"Save and return")
+  expect(setup.captureCharFrame()).not.toContain("Settings · transcription")
+  expect(setup.captureCharFrame()).toContain(" / home")
 })

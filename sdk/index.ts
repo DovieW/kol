@@ -62,19 +62,22 @@ export function mergeOverlap(
     Array.from(t.matchAll(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu));
   const a = words(previous),
     b = words(current);
-  for (
-    let n = Math.min(a.length, b.length - 1, Math.ceil(seconds * 5));
-    n >= Math.max(2, minWords);
-    n--
-  ) {
-    if (
-      a
-        .slice(-n)
-        .every((word, i) => word[0].toLowerCase() === b[i]?.[0].toLowerCase())
-    )
-      return current.slice(b[n]!.index);
+  const limit = Math.min(a.length, b.length, Math.ceil(seconds * 5));
+  if (limit < Math.max(1, minWords)) return current;
+  // Longest suffix of the previous chunk matching a prefix of this one.
+  // The separator cannot match a word, even when the entire reply repeats.
+  const matches = [...b.slice(0, limit), null, ...a.slice(-limit)].map((word) =>
+    word?.[0].toLowerCase(),
+  );
+  const lengths = new Uint32Array(matches.length);
+  for (let i = 1; i < matches.length; i++) {
+    let n = lengths[i - 1]!;
+    while (n && matches[n] !== matches[i]) n = lengths[n - 1]!;
+    if (matches[n] === matches[i]) lengths[i] = n + 1;
   }
-  return current;
+  const shared = lengths[lengths.length - 1]!;
+  if (shared < Math.max(1, minWords)) return current;
+  return shared === b.length ? "" : current.slice(b[shared]!.index);
 }
 export type BatchOptions = {
   chunkSeconds: number;
@@ -143,11 +146,13 @@ export function createBatch(opts: BatchOptions) {
         if (signal.aborted) return;
         const text = (await opts.transcribe(data, signal)).trim();
         if (signal.aborted) return;
-        if (text)
-          opts.text(
-            mergeOverlap(last, text, carry / sampleRate, opts.minWords),
-            at,
-          );
+        const fresh = mergeOverlap(
+          last,
+          text,
+          carry / sampleRate,
+          opts.minWords,
+        );
+        if (fresh) opts.text(fresh, at);
         last = text;
       })
       .catch(fail)

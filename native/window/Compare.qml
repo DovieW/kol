@@ -11,7 +11,7 @@ Item {
     property var paths: ["",""]
     property bool waiting: false
     property int picking: 0
-    readonly property bool dirty: waiting
+    readonly property bool saving: waiting
     Component.onCompleted: work.action("completed",{files:work.host.config.featureFiles,
         youtube:work.host.config.featureYouTube},result => choices = result)
     function selected(index) { return index === 0 ? work.leftId : work.rightId }
@@ -22,6 +22,16 @@ Item {
         next[index] = path
         paths = next
         work.compareResult = ""
+    }
+    function label(run) {
+        // Keep the distinguishing ID visible even when a long title is elided.
+        const fields=[run.id.slice(-8),run.sourceTitle,run.name,run.model]
+        return fields.filter((value,i)=>!!value && fields.indexOf(value)===i).join("  ·  ")
+    }
+    function description(index) {
+        const run=choices.find(r=>r.id===selected(index))
+        if (!run) return paths[index]
+        return label(run)+(run.locator ? "\n"+run.locator : "")
     }
     function markup(value){
         let escaped=value.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
@@ -39,7 +49,10 @@ Item {
             },()=>root.waiting=false)
             return
         }
-        work.host.ask("Compare transcripts","Send both texts to OpenAI using " + (access === "mods" ? "Desktop Mods" : "your local key") + " for a comparison? Provider charges may apply. The comparison is not added to your library.",()=>{
+        const destination = "OpenAI · " + writing.selected + " using " + (access === "mods" ? "Desktop Mods" : "your local key")
+        const message = "Send both texts to " + destination + "? Provider charges may apply. The comparison is not added to your library." +
+                        "\n\nA   "+description(0)+"\n\nB   "+description(1)
+        work.host.ask("Compare transcripts",message,()=>{
             root.waiting = true
             work.action("compare",{access:root.access,rewriteModel:writing.selected,serviceTier:writing.tier,effort:writing.effort, confirmed:true,left:work.leftId,right:work.rightId,firstPath:paths[0],secondPath:paths[1]},result=>{
                 root.waiting = false
@@ -53,7 +66,7 @@ Item {
         nameFilters:["Text files (*.txt)"]
         onAccepted:root.pick(root.picking,"",root.work.host.bridge.path(selectedFile))
     }
-    ScrollView {
+    FocusScroll {
         anchors.fill:parent; clip:true
         contentWidth:availableWidth
         contentHeight:body.implicitHeight+40
@@ -83,32 +96,46 @@ Item {
             }
             Repeater {
                 model: 2
-                delegate: RowLayout {
+                delegate: ColumnLayout {
                     id: pickRow
                     required property int index
                     Layout.fillWidth:true
+                    readonly property var source:root.choices.find(x=>x.id===root.selected(index))
+                    RowLayout {
                     Type { text:pickRow.index ? "B" : "A"; strong:true }
                     Choice {
                         Layout.fillWidth:true
-                        model: root.choices.map(x=>x.name + "  ·  " + x.model)
+                        model: root.choices.map(x=>root.label(x))
                         currentIndex: root.choices.findIndex(x=>x.id === root.selected(pickRow.index))
                         displayText: currentIndex < 0 ? (root.paths[pickRow.index] || "Choose completed run") : currentText
                         onActivated: i => root.pick(pickRow.index,root.choices[i].id,"")
                     }
                     Tap { text:"TXT file"; glyph:"file"; onClicked:{root.picking = pickRow.index;select.open()} }
+                    }
+                    Info {
+                        Layout.fillWidth:true
+                        text:pickRow.source ? pickRow.source.locator || "" : root.paths[pickRow.index] || ""
+                        visible:!!text
+                    }
                 }
             }
             RowLayout {
                 Layout.fillWidth:true
-                RewriteChoices { id:writing; visible:root.online; modelLabel:"Comparison model"; selected:root.work.defaults.rewriteModel || "gpt-6-luna"; tier:root.work.defaults.serviceTier || "default"; effort:root.work.defaults.effort || "auto"; onPicked:(name,speed,level)=>{selected=name;tier=speed;effort=level} }
+                RewriteChoices {
+                    id:writing
+                    visible:root.online
+                    modelLabel:"Comparison model"
+                    onPicked:(name,speed,level)=>{selected=name;tier=speed;effort=level}
+                }
                 Tap {
                     text:root.waiting ? "Comparing…" : "Compare"; kind:"primary"
-                    enabled: !!(root.work.leftId || root.paths[0]) && !!(root.work.rightId || root.paths[1])
+                    enabled: !!(root.work.leftId || root.paths[0]) && !!(root.work.rightId || root.paths[1]) &&
+                             (root.work.leftId || root.paths[0]) !== (root.work.rightId || root.paths[1])
                     onClicked:root.compare()
                 }
             }
         }
-        ScrollView {
+        FocusScroll {
             Layout.preferredHeight:Math.max(200,root.height-396); Layout.fillWidth:true; clip:true
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
             Area {

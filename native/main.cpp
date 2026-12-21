@@ -1,11 +1,12 @@
+#include "core/import.h"
 #include "desktop/desktop.h"
 #include "ipc/browser.h"
-#include "core/import.h"
-#include <QApplication>
 #include "providers/mods.h"
+#include <QApplication>
+#include <QDateTime>
 #include <QFileInfo>
-#include <QJsonDocument>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QLockFile>
 #include <QThread>
 #include <iostream>
@@ -22,8 +23,10 @@ constexpr auto help = R"(Kol — dictation and transcription
   kol desktop [--tray]             Open the native app or start in the tray
   kol dictate                      Start or stop a toggled dictation
   kol recording start|stop|send|cancel|status|test
-  kol recording retry|skip|use-original|omit-image ID
-  kol history [list [SEARCH]|show ID|retry ID [--current]]
+  kol recording retry|skip|use-original|omit-image|copy ID
+  kol history list [SEARCH] [--offset N] [--limit 1-100]
+                                 Default 50. Increase offset for older matches.
+  kol history show ID | history retry ID [--current]
   kol import [DIR] --settings|--shortcuts|--words|--history|--audio
                                  Preview any combination. Add --apply to copy.
   kol diagnostics                  Export content-free events to stdout
@@ -43,12 +46,26 @@ QJsonObject schema() {
         {"version", 1},
         {"product", "kol"},
         {"build", KOL_VERSION},
-        {"desktop",
-         QJsonArray{"desktop", "dictate", "recording start", "recording stop", "recording send",
-                    "recording cancel", "recording status", "recording test", "recording retry",
-                    "recording skip", "recording use-original", "recording omit-image", "history list",
-                    "history show", "history retry", "diagnostics", "providers status", "import",
-                    "browser install"}},
+        {"desktop", QJsonArray{"desktop",
+                               "dictate",
+                               "recording start",
+                               "recording stop",
+                               "recording send",
+                               "recording cancel",
+                               "recording status",
+                               "recording test",
+                               "recording retry",
+                               "recording skip",
+                               "recording copy",
+                               "recording use-original",
+                               "recording omit-image",
+                               "history list",
+                               "history show",
+                               "history retry",
+                               "diagnostics",
+                               "providers status",
+                               "import",
+                               "browser install"}},
         {"workbench",
          QJsonArray{"run", "resume", "restart", "compare", "export", "settings", "migrate", "doctor"}},
         {"models", dictationModels()},
@@ -140,7 +157,10 @@ QJsonObject dispatch(const QString& root, const QString& command, const QJsonObj
         if (!QFileInfo::exists(root + "/dictations.sqlite3"))
             return command == "history.page" ? ok(QJsonArray{}) : problem("Dictation not found.");
         History library(root);
-        if (!library.openReadOnly())
+        Settings settings(root);
+        if (const auto error = settings.load(); !error.isEmpty())
+            return problem(error);
+        if (!library.openReadOnly(settings.values(), QDateTime::currentMSecsSinceEpoch()))
             return problem("Cannot read private history.");
         if (command == "history.page")
             return ok(library.page(params["search"].toString(), params["offset"].toInt(),
@@ -170,6 +190,10 @@ QJsonObject dispatch(const QString& root, const QString& command, const QJsonObj
 }
 int terminal(QStringList args) {
     const auto command = args.value(0);
+    // The AppImage path is stable across mounts. Dispatch its meeting host
+    // separately from the site-rule extension.
+    if (command == "chrome-extension://heohbljjdnlklnheaohejlgkakcbfdhe/")
+        return forward(args);
     if (command.startsWith("chrome-extension://"))
         return browserHost();
     if (args == QStringList{"browser", "install"}) {
@@ -181,8 +205,14 @@ int terminal(QStringList args) {
         std::cout << "Registered Kol. Open the Kol extension and reconnect.\n";
         return 0;
     }
-    if (command == "library" && args.size() == 2 && validId(QString(args[1]).remove('-')))
-        return report(dispatch(dataRoot(), "show", {{"page", "library:" + args[1]}}), true);
+    if (command == "library" && args.size() == 2 && validId(QString(args[1]).remove('-'))) {
+        const auto scope = qEnvironmentVariable("KOL_OPEN_COLLECTION");
+        qunsetenv("KOL_OPEN_COLLECTION");
+        if (!scope.isEmpty() && (!validId(scope.left(32)) || !validId(scope.mid(32))))
+            return report(problem("Invalid collection."), true);
+        const auto page = "library:" + args[1] + (scope.isEmpty() ? QString{} : ":" + scope);
+        return report(dispatch(dataRoot(), "show", {{"page", page}}), true);
+    }
     if (command == "schema") {
         std::cout << frame(schema()).constData();
         return 0;
@@ -259,7 +289,7 @@ int terminal(QStringList args) {
             return report(dispatch(root, "record", {{"command", sub}}), json);
     }
     if (command == "recording" && args.size() == 2 && validId(args[1])) {
-        if (QStringList{"retry", "skip", "use-original", "omit-image"}.contains(sub)) {
+        if (QStringList{"retry", "skip", "use-original", "omit-image", "copy"}.contains(sub)) {
             const auto action = sub == "use-original" ? QStringLiteral("raw")
                                 : sub == "omit-image" ? QStringLiteral("omit")
                                                       : sub;
@@ -267,8 +297,27 @@ int terminal(QStringList args) {
         }
     }
     if (command == "history") {
-        if (args.isEmpty() || (sub == "list" && args.size() <= 2))
-            return report(dispatch(root, "history.page", {{"search", args.value(1)}}), json);
+        if (args.isEmpty() || sub == "list") {
+            QJsonObject params;
+            for (int i = 1; i < args.size(); ++i) {
+                const auto arg = args[i];
+                if (arg == "--limit" || arg == "--offset") {
+                    bool valid = false;
+                    const int n = args.value(++i).toInt(&valid);
+                    const auto name = arg.mid(2);
+                    if (!valid || params.contains(name) || n < 0 ||
+                        (name == "limit" && (n == 0 || n > 100)))
+                        return report(problem("Use a nonnegative offset and a limit from 1 to 100."),
+                                      json);
+                    params[name] = n;
+                } else if (arg.startsWith("--") || params.contains("search")) {
+                    return report(problem("Use history list [SEARCH] [--offset N] [--limit N]."), json);
+                } else {
+                    params["search"] = arg;
+                }
+            }
+            return report(dispatch(root, "history.page", params), json);
+        }
         if (args.size() == 3 && sub == "retry" && validId(args[1]) && args[2] == "--current")
             return report(dispatch(root, "history.retryCurrent", {{"id", args[1]}}), json);
         if (args.size() == 2 && (sub == "show" || sub == "retry") && validId(args[1]))

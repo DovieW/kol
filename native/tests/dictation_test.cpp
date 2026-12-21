@@ -164,6 +164,7 @@ class DictationTest final : public QObject {
         f.providers[0]->done("original");
         f.providers[0]->done({}, "Unavailable");
         QCOMPARE(first->issue(), Dictation::Issue::Cleanup);
+        QVERIFY(f.q.quitReason().contains("Use original"));
         QVERIFY(f.q.resolve(first->id(), "retry").isEmpty());
         QCOMPARE(f.providers[0]->sent.size(), 3);
         QVERIFY(f.providers[0]->sent.last().cleanup);
@@ -337,6 +338,100 @@ class DictationTest final : public QObject {
         QCOMPARE(f.insert.first()[1].toString(),"Kol notes");
         QCOMPARE(f.history.get(id)["raw"].toString(),"coal notes");
         QCOMPARE(f.history.get(id)["text"].toString(),"Kol notes");
+    }
+    void stopAndSendWithoutPaste() {
+        Fixture f;
+        QVERIFY(f.history.open());
+        auto prefs = defaults();
+        prefs["paste"] = false;
+        QVERIFY(f.d.start(prefs).isEmpty());
+        QVERIFY(f.d.stop(true).isEmpty());
+        QVERIFY(!f.d.capturing());
+        f.audio();
+        f.api.done("keep this");
+        QVERIFY(f.insert.isEmpty());
+        QCOMPARE(f.history.lastText(), "keep this");
+        prefs["keepText"] = false;
+        for (const bool keepAudio : {false, true}) {
+            prefs["keepAudio"] = keepAudio;
+            QVERIFY(f.d.start(prefs).contains("Save text"));
+            QVERIFY(!f.d.busy());
+        }
+        QCOMPARE(f.capture.size(), 1);
+        QCOMPARE(f.api.sent.size(), 1);
+    }
+    void clipboardQueue() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        auto prefs = defaults();
+        prefs["plasmaPaste"] = "copy";
+        prefs["keepAudio"] = prefs["keepText"] = false;
+        f.record(prefs, true);
+        f.providers[0]->done({}, "Rate limit");
+        f.record(prefs);
+        f.record(prefs);
+        f.providers[2]->done("three");
+        f.providers[1]->done("two");
+        QVERIFY(f.q.resolve(f.q.id(), "retry").isEmpty());
+        f.providers[0]->done("one");
+        f.delivered(0, "one");
+        QVERIFY(!f.insert[0][2].toBool());
+        for (int i = 1; i < 3; ++i) {
+            QTRY_COMPARE(f.q.front()->issue(), Dictation::Issue::Clipboard);
+            QCOMPARE(f.insert.size(), i);
+            QVERIFY(f.q.quitReason().contains("clipboard", Qt::CaseInsensitive) ||
+                    f.q.quitReason().contains("copy"));
+            QVERIFY(f.history.page().isEmpty());
+            QVERIFY(f.q.resolve(f.q.id(), "retry").isEmpty());
+            f.delivered(i, i == 1 ? "two" : "three");
+        }
+        QVERIFY(!f.q.busy());
+    }
+    void copyAfterBlockedPaste() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        auto prefs = defaults();
+        prefs["keepAudio"] = prefs["keepText"] = false;
+        f.record(prefs, true);
+        f.providers[0]->done("recover me");
+        f.delivered(0, "recover me", "Kol has focus.");
+        QVERIFY(f.q.resolve(f.q.id(), "copy").isEmpty());
+        QVERIFY(f.q.front()->copyOnly());
+        QTRY_COMPARE(f.insert.size(), 2);
+        QVERIFY(!f.insert[1][2].toBool());
+        f.delivered(1, "recover me", "Clipboard busy");
+        QCOMPARE(f.q.front()->issue(), Dictation::Issue::Copy);
+        QVERIFY(f.q.resolve(f.q.id(), "retry").isEmpty());
+        f.delivered(2, "recover me");
+        QVERIFY(!f.q.busy());
+        QVERIFY(f.history.page().isEmpty());
+    }
+    void reuseCompletedSpeech() {
+        Fixture f;
+        QVERIFY(f.history.open());
+        auto prefs = defaults();
+        prefs["cleanup"] = true;
+        QVERIFY(f.d.start(prefs).isEmpty());
+        const auto id = f.d.id();
+        QVERIFY(f.d.stop().isEmpty());
+        f.audio();
+        f.api.done("already transcribed");
+        f.d.cancel();
+        QCOMPARE(f.history.parts(id).size(), 1);
+        const auto base = requestSnapshot(prefs);
+        prefs["groqSource"] = "mods";
+        prefs["cleanupPrompt"] = "Updated instructions";
+        QVERIFY(Dictation::reuseSpeech(base, requestSnapshot(prefs)));
+        auto other = base;
+        other["openaiSource"] = "mods";
+        QVERIFY(!Dictation::reuseSpeech(base, other));
+        QVERIFY(f.d.retryCurrent(id, prefs).isEmpty());
+        QCOMPARE(f.d.id(), id);
+        QCOMPARE(f.api.sent.size(), 3);
+        QVERIFY(f.api.sent.last().cleanup);
+        QCOMPARE(f.api.sent.last().request["cleanupPrompt"].toString(), "Updated instructions");
+        f.api.done("recovered");
+        QCOMPARE(f.history.lastText(), "recovered");
     }
     void automaticEnter() {
         for (auto mode : {Dictation::Mode::Toggle, Dictation::Mode::Hold}) {

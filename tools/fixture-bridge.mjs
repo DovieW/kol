@@ -29,7 +29,17 @@ if (request.op === "status") {
   let index = 1
   while (existsSync(join(dir, "start-" + index))) index++
   writeFileSync(join(dir, "start-" + index), "", { flag: "wx" })
-  if (index === 1) {
+  if (process.env.KOL_ISOLATED_X11 === "1" && index === 10) {
+    for (let i = 0; i < 400 && !existsSync(join(dir,"changed-target")); i++) await delay(20)
+    assert.ok(existsSync(join(dir,"changed-target")))
+    respond({ text:"do not submit" })
+  } else if (process.env.KOL_ISOLATED_X11 === "1" && index === 11) {
+    process.stdout.write(JSON.stringify({v:2,ok:false,code:"provider_429"}))
+  } else if (process.env.KOL_ISOLATED_X11 === "1" && index === 12) {
+    respond({ text:"recovered" })
+  } else if (process.env.KOL_ISOLATED_X11 === "1" && index === 13) {
+    respond({ text:"same destination" })
+  } else if (index === 1) {
     // Fail the lead job after four more clips have reached cleanup.
     for (let i = 0; i < 1500 && !existsSync(join(dir, "clean-5")); i++) await delay(20)
     process.stdout.write(JSON.stringify({ v: 2, ok: false, code: "provider_429" }))

@@ -48,14 +48,32 @@ bool History::exec(const QString& sql, const QVariantList& args) {
         return false;
     return !sql.startsWith("UPDATE ") || query.numRowsAffected() == 1;
 }
-bool History::openReadOnly() {
+bool History::openReadOnly(const QJsonObject& prefs, qint64 now) {
     const auto path = root_ + "/dictations.sqlite3";
     if (db_.isValid() || QFileInfo(path).isSymLink() || !QFileInfo(path).isFile())
         return false;
     db_ = QSqlDatabase::addDatabase("QSQLITE", "kol-" + newId());
     db_.setDatabaseName(path);
     db_.setConnectOptions("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=1000");
-    return db_.open() && exec("PRAGMA trusted_schema=OFF");
+    if (!db_.open() || !exec("PRAGMA trusted_schema=OFF"))
+        return false;
+    const auto text = prefs["textDays"].toInt(), audio = prefs["audioDays"].toInt();
+    if (text <= 0 && audio <= 0)
+        return true;
+    // Apply the resident's retention rules to every offline read, including
+    // search and previews, without changing the database on disk.
+    const auto cutoff = [now](int days) { return days > 0 ? now - 86400000LL * days : 0LL; };
+    return exec(QStringLiteral(R"(CREATE TEMP VIEW dictations AS
+        SELECT id,created,status,provider,model,bytes,error,hasText AS keepText,hasAudio AS keepAudio,
+               CASE WHEN hasText THEN request ELSE '{}' END AS request,
+               CASE WHEN hasText THEN raw END AS raw,CASE WHEN hasText THEN cleaned END AS cleaned,
+               CASE WHEN hasText THEN edited END AS edited
+        FROM (SELECT *,keepText AND (status!='completed' OR created>=%1) AS hasText,
+                       keepAudio AND (status!='completed' OR created>=%2) AS hasAudio
+              FROM main.dictations)
+        WHERE status!='completed' OR hasText OR hasAudio)")
+                    .arg(cutoff(text))
+                    .arg(cutoff(audio)));
 }
 bool History::open() {
     const auto path = root_ + "/dictations.sqlite3";
@@ -152,12 +170,12 @@ bool History::edit(const QString& id, const QString& text) {
     return exec("UPDATE dictations SET edited=? WHERE id=? AND keepText AND status='completed'",
                 {text, id});
 }
-bool History::retry(const QString& id) {
+bool History::retry(const QString& id, const QJsonObject& request) {
     if (audioBytes(audioPath(id)) <= 0)
         return false;
-    return exec("UPDATE dictations SET status='transcribing',error='' WHERE id=? AND status IN "
+    return exec("UPDATE dictations SET status='transcribing',error='',request=? WHERE id=? AND status IN "
                 "('failed','interrupted') AND keepText AND keepAudio",
-                {id});
+                {QJsonDocument(request).toJson(QJsonDocument::Compact), id});
 }
 bool History::removeAudio(const QString& id) {
     if (!validId(id))
@@ -249,6 +267,27 @@ QJsonObject History::usage(int days, qint64 now) const {
     return {{"bytes",query.value(0).toLongLong()}, {"audioDays",query.value(1).toInt()},
             {"textDays",query.value(2).toInt()}};
 }
+qint64 History::nextExpiry(const QJsonObject& prefs) const {
+    const auto text = prefs["textDays"].toInt(), audio = prefs["audioDays"].toInt();
+    if (text <= 0 && audio <= 0)
+        return 0;
+    QSqlQuery query(db_);
+    if (!query.exec(
+            "SELECT min(CASE WHEN keepText THEN created END),"
+            "min(CASE WHEN keepAudio THEN created END) FROM dictations WHERE status='completed'") ||
+        !query.next())
+        return 0;
+    qint64 next = 0;
+    for (int i = 0; i < 2; ++i) {
+        const int days = i == 0 ? text : audio;
+        if (days <= 0 || query.isNull(i))
+            continue;
+        const qint64 expiry = query.value(i).toLongLong() + 86400000LL * days + 1;
+        if (!next || expiry < next)
+            next = expiry;
+    }
+    return next;
+}
 bool History::prune(const QJsonObject& prefs, qint64 now) {
     const auto text = prefs["textDays"].toInt();
     const auto audio = prefs["audioDays"].toInt();
@@ -284,15 +323,36 @@ bool History::prune(const QJsonObject& prefs, qint64 now) {
 QJsonArray History::page(const QString& search, int offset, int limit) const {
     QSqlQuery query(db_);
     QJsonArray result;
-    const auto term = nonNull(search.left(256).trimmed());
-    if (!bind(query, R"(SELECT id,created,status,model,provider,bytes,error,keepAudio,keepText,
-        substr(coalesce(edited,cleaned,raw,''),1,260) AS preview
-        FROM dictations WHERE status NOT IN ('deleting','importing') AND (?='' OR instr(lower(coalesce(raw,'')||' '||coalesce(cleaned,'')||' '||coalesce(edited,'')||' '||model),lower(?))>0)
-        ORDER BY created DESC,id DESC LIMIT ? OFFSET ?)",
-              {term, term, qBound(1, limit, 100), qMax(0, offset)}))
+    const auto term = search.left(256).trimmed().normalized(QString::NormalizationForm_C);
+    // SQLite lower() only folds ASCII. Stream candidates, stop at a full page
+    // and never put the full searchable text into the result packet.
+    query.setForwardOnly(true);
+    const auto columns = term.isEmpty()
+                             ? QString{}
+                             : QStringLiteral(",coalesce(raw,'')||' '||coalesce(cleaned,'')||' "
+                                              "'||coalesce(edited,'')||' '||model AS content");
+    if (!bind(query,
+              R"(SELECT id,created,status,model,provider,bytes,error,keepAudio,keepText,
+        substr(coalesce(edited,cleaned,raw,''),1,260) AS preview)" +
+                  columns +
+                  " FROM dictations WHERE status NOT IN ('deleting','importing') ORDER BY created "
+                  "DESC,id DESC",
+              {}))
         return {};
-    while (query.next())
-        result.append(unpack(query));
+    while (result.size() < qBound(1, limit, 100) && query.next()) {
+        if (!term.isEmpty() && !query.value("content")
+                                    .toString()
+                                    .normalized(QString::NormalizationForm_C)
+                                    .contains(term, Qt::CaseInsensitive))
+            continue;
+        if (offset > 0) {
+            --offset;
+            continue;
+        }
+        auto row = unpack(query);
+        row.remove("content");
+        result.append(row);
+    }
     return result;
 }
 QJsonObject History::get(const QString& id) const {

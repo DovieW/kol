@@ -35,6 +35,20 @@ class XKeys final : public ShortcutBackend {
             XCloseDisplay(display_);
     }
     QString name() const override { return "X11"; }
+    bool supports(const QKeySequence& sequence) const override {
+        const auto key = portalTrigger(sequence).section('+', -1).toLatin1();
+        const auto symbol = XStringToKeysym(key.constData());
+        return display_ && symbol != NoSymbol && XKeysymToKeycode(display_, symbol) != 0;
+    }
+    bool modifiersDown() const override {
+        Window root, child;
+        int x, y, wx, wy;
+        unsigned state = 0;
+        return display_ &&
+               XQueryPointer(display_, DefaultRootWindow(display_), &root, &child, &x, &y, &wx, &wy,
+                             &state) &&
+               (state & (ControlMask | ShiftMask | Mod1Mask | Mod4Mask));
+    }
     void bind(const Bindings& bindings) override {
         if (!display_) {
             emit assignment({}, "Cannot connect to X11.");

@@ -1,6 +1,6 @@
-import { mkdirSync, renameSync, writeFileSync, writeSync } from "node:fs"
+import { accessSync, constants, mkdirSync, renameSync, writeFileSync, writeSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, join } from "node:path"
+import { basename, isAbsolute, join } from "node:path"
 import { connect, realtime, type Events, type Session } from "./meeting-services"
 import { batches, viaMods } from "./meeting-chunks"
 import { mods, modsStatus } from "./mods"
@@ -9,8 +9,11 @@ export const origin = "chrome-extension://heohbljjdnlklnheaohejlgkakcbfdhe/"
 const host = "app.kol.meetings"
 const models = [...Object.keys(realtime), ...Object.keys(realtime).map((id) => "mods:" + id), ...viaMods]
 function register() {
-  const exe = process.execPath
-  if (!/^transcribe(\.exe)?$/i.test(basename(exe))) throw Error("Register the installed executable")
+  if (!/^transcribe(\.exe)?$/i.test(basename(process.execPath)))
+    throw Error("Register the installed executable")
+  const exe = process.platform === "linux" && process.env.APPIMAGE ? process.env.APPIMAGE : process.execPath
+  if (!isAbsolute(exe)) throw Error("Choose a permanent location for Kol before registering it.")
+  accessSync(exe, constants.X_OK)
   const dir =
     process.platform === "win32"
       ? join(process.env.LOCALAPPDATA!, "Kol", "NativeMessagingHosts")
@@ -132,8 +135,22 @@ export async function serve(
   const failure = Promise.withResolvers<never>()
   const events: Events = {
     text(text, draft, at) {
-      if (!controller.signal.aborted && text.trim())
-        emit({ event: draft ? "draft" : "transcript", text: text.slice(0, 16000), at })
+      if (controller.signal.aborted || !text.trim()) return
+      const frame = { event: draft ? "draft" : "transcript", text, at }
+      if (Buffer.byteLength(JSON.stringify(frame)) < 256000) return emit(frame)
+      // A draft replaces its predecessor, so only finals can span frames.
+      // Even a JSON-escaped control character takes at most six bytes per unit.
+      if (draft) return
+      for (let offset = 0; offset < text.length;) {
+        let end = Math.min(text.length, offset + 40000)
+        if (end < text.length) {
+          const space = text.lastIndexOf(" ", end - 1)
+          if (space > offset + 20000) end = space + 1
+          else if (/[\uD800-\uDBFF]/.test(text[end - 1]!)) end--
+        }
+        emit({ ...frame, text: text.slice(offset, end) })
+        offset = end
+      }
     },
     fail() {
       failure.reject(Error("Service unavailable"))
@@ -210,7 +227,7 @@ export async function serve(
       } else if (msg.action === "flush") session.flush()
       else if (msg.action === "stop" && typeof msg.flush === "boolean") {
         await session.stop(msg.flush)
-        emit({ event: "done" })
+        if (!controller.signal.aborted) emit({ event: "done" })
         return
       } else throw Error("Unknown operation")
     }

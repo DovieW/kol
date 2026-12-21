@@ -10,8 +10,8 @@ ApplicationWindow {
     title: "Kol"
     width: Math.min(1060, Screen.desktopAvailableWidth)
     height: Math.min(720, Screen.desktopAvailableHeight)
-    minimumWidth: 760
-    minimumHeight: 540
+    minimumWidth: Math.min(760, Screen.desktopAvailableWidth)
+    minimumHeight: Math.min(540, Screen.desktopAvailableHeight)
     color: Theme.canvas
     font.pixelSize: 14
     palette.window: Theme.paper
@@ -67,6 +67,7 @@ ApplicationWindow {
     readonly property bool allowYouTube: !!config.featureYouTube
     readonly property bool showNew: config.onboarded===true && (allowFiles || allowYouTube)
     readonly property var blocked: status.jobs?.[0]?.state==="NeedsAttention" ? status.jobs[0] : null
+    readonly property bool retryInEditor: blocked?.issue === "Paste" || blocked?.issue === "Enter"
     property bool accessDismissed:false
     property int settingsPage: 0
     function configurePage(index) {
@@ -92,6 +93,7 @@ ApplicationWindow {
     signal jobUpdate(var job)
     signal profileSaved()
     onActiveChanged: {
+        if (bridge) call("window.active",{active},null,null,true)
         if (active && input.backend === "macOS")
             call("paste.status",{},state => input = state)
     }
@@ -104,6 +106,7 @@ ApplicationWindow {
     function ask(label, message, action, destructive=false) {
         confirmTitle.text = label
         confirmMessage.text = message
+        confirmScroll.contentItem.contentY = 0
         accept.text = label
         accept.kind = destructive ? "delete" : "primary"
         confirmAction = action
@@ -158,20 +161,40 @@ ApplicationWindow {
         if (blocked) call("queue.resolve",{id:blocked.id,action})
     }
     function copy(text) { bridge.copy(text); flash("Copied to clipboard") }
+    function exportTo(file, suffix, save) {
+        const target = bridge.exportTarget(file, suffix)
+        if (!target.path) {
+            notice = "Choose a local file to export."
+            return
+        }
+        if (target.exists)
+            ask("Replace file", "Replace the existing file at " + target.path + "?", () => save(target, true), true)
+        else save(target, false)
+    }
     function exportAs(name, text) {
         exportText = text
-        exportDialog.currentFile = name
+        exportDialog.defaultSuffix = name.includes(".") ? name.split(".").pop() : "txt"
+        exportDialog.nameFilters = [exportDialog.defaultSuffix.toUpperCase() + " files (*." + exportDialog.defaultSuffix + ")"]
+        exportDialog.selectedFile = bridge.suggestedFile(name)
         exportDialog.open()
     }
     function switchTo(page) {
         if (!page) return
+        if (view==="library" && currentPage?.locked) {
+            flash("Wait for the current request to finish.")
+            return
+        }
         if (!config.onboarded) page="setup"
         if (page==="transcribe") page=allowFiles ? "file" : "youtube"
         let item=null
         if (page.startsWith("history:")) item={source:"history",id:page.substring(8)}
         else if ((page.startsWith("file:") && allowFiles) || (page.startsWith("youtube:") && allowYouTube))
             item={source:page.split(":")[0], id:page.substring(page.indexOf(":")+1)}
-        else if (page.startsWith("library:") && config.featureShared) item={source:"shared",id:page.substring(8)}
+        else if (page.startsWith("library:") && config.featureShared) {
+            const parts = page.split(":")
+            item={source:"shared",id:parts[1]}
+            if (parts[2]) item.scope=parts[2]
+        }
         else if ((page==="file" && allowFiles) || (page==="youtube" && allowYouTube)) item={source:page,id:""}
         const destination=["setup","settings"].includes(page) ? page : "library"
         if (destination===view) {
@@ -203,6 +226,10 @@ ApplicationWindow {
     }
     property bool closingNow: false
     function finish(quitApp) {
+        if (view==="library" && currentPage?.locked) {
+            flash("Wait for the current request to finish.")
+            return
+        }
         if (view==="settings") currentPage.flush()
         function end() {
             app.whenSaved(()=>{
@@ -214,7 +241,7 @@ ApplicationWindow {
         else end()
     }
     onClosing: event => {
-        if (!closingNow && (view==="settings" || currentPage?.dirty || Object.values(pending).some(cb=>cb.write))) {
+        if (!closingNow && (view==="settings" || (view==="library" && currentPage?.locked) || currentPage?.dirty || Object.values(pending).some(cb=>cb.write))) {
             event.accepted = false
             finish(false)
         }
@@ -274,9 +301,9 @@ ApplicationWindow {
                     source:"qrc:/kol.svg"
                     sourceSize.width:64; sourceSize.height:64
                     Layout.preferredWidth:32; Layout.preferredHeight:32
-                    visible:app.view!=="settings"
+                    visible:app.view!=="settings" && (app.width>=800 || !app.status.busy)
                 }
-                Type { text:"Kol"; size:21; strong:true; font.letterSpacing:-.7 }
+                Type { visible:app.width>=800 || !app.status.busy; text:"Kol"; size:21; strong:true; font.letterSpacing:-.7 }
                 Item { Layout.preferredWidth:10 }
                 Tap {
                     id:newButton
@@ -308,7 +335,7 @@ ApplicationWindow {
                 }
                 Tap {
                     id:jobsButton
-                    visible:app.fileJobs.length>0 && !app.status.busy
+                    visible:app.fileJobs.length>0
                     compact:true; text:app.fileJobs.length+" active"
                     tip:"Show active transcriptions"
                     onClicked:jobsMenu.open()
@@ -321,7 +348,7 @@ ApplicationWindow {
                         contentItem:ColumnLayout {
                             ListView {
                                 Layout.fillWidth:true
-                                Layout.preferredHeight:Math.min(count,6)*54
+                                Layout.preferredHeight:Math.min(app.height-165,Math.min(count,6)*54)
                                 clip:true
                                 model:app.fileJobs
                                 onCountChanged:if (!count) jobsMenu.close()
@@ -348,7 +375,7 @@ ApplicationWindow {
                 Item { Layout.fillWidth: true }
                 Choice {
                     id: micPicker
-                    visible: app.config.onboarded === true
+                    visible: app.config.onboarded === true && !(app.status.busy && app.fileJobs.length && app.width < 850)
                     Layout.preferredWidth: Math.max(96, Math.min(248, app.width - (app.status.busy ? 670 : 470)))
                     Layout.minimumWidth: 62
                     Accessible.name: "Microphone · " + app.micLabel
@@ -413,8 +440,19 @@ ApplicationWindow {
             RowLayout {
                 id:recovery
                 anchors.centerIn:parent; width:parent.width-36
-                Info { Layout.fillWidth:true; color:Theme.warn; text:app.blocked?.message || "" }
-                Tap { text:app.blocked?.hasImage && app.blocked?.issue==="Screenshot" ? "Use screenshot" : "Retry"; compact:true; kind:"active"; onClicked:app.resolve("retry") }
+                Info {
+                    Layout.fillWidth:true
+                    color:Theme.warn
+                    text:(app.blocked?.message || "") + (app.retryInEditor ? " Focus your editor and click Retry on the recording bar." : "")
+                }
+                Tap {
+                    text:app.retryInEditor ? "Minimize Kol" :
+                         app.blocked?.issue==="Clipboard" ? "Copy next" :
+                         app.blocked?.hasImage && app.blocked?.issue==="Screenshot" ? "Use screenshot" : "Retry"
+                    compact:true; kind:"active"
+                    onClicked:app.retryInEditor ? app.showMinimized() : app.resolve("retry")
+                }
+                Tap { text:"Copy instead"; compact:true; visible:app.blocked?.issue==="Paste"; onClicked:app.resolve("copy") }
                 Tap { text:"Continue without screenshot"; compact:true; visible:app.blocked?.issue==="Screenshot"; onClicked:app.resolve("omit") }
                 Tap { text:"Use original"; compact:true; visible:app.blocked?.issue==="Cleanup"; onClicked:app.resolve("raw") }
                 Tap { text:"Skip"; compact:true; onClicked:app.resolve("skip") }
@@ -445,6 +483,7 @@ ApplicationWindow {
     Component { id: settings; Preferences { host: app; setup: app.view === "setup" } }
     Popup {
         id: confirm
+        onAboutToHide: app.confirmAction = null
         anchors.centerIn: parent
         width: 400; padding: 24
         modal: true; focus: true
@@ -453,7 +492,16 @@ ApplicationWindow {
         contentItem: ColumnLayout {
             spacing: 14
             Type { id: confirmTitle; strong: true; size: 18 }
-            Info { id: confirmMessage; Layout.fillWidth: true; size: 14; color: Theme.ink }
+            ScrollView {
+                id: confirmScroll
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(confirmMessage.implicitHeight, Math.max(84, app.height-180))
+                contentWidth: availableWidth
+                contentHeight: confirmMessage.implicitHeight
+                clip: true
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                Info { id: confirmMessage; width: confirmScroll.availableWidth-8; size: 14; color: Theme.ink }
+            }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 Tap { text: "Cancel"; onClicked: confirm.close() }
@@ -473,10 +521,14 @@ ApplicationWindow {
         id: exportDialog
         title: "Export"
         fileMode: FileDialog.SaveFile
+        options: FileDialog.DontConfirmOverwrite
         onAccepted: {
-            if (app.bridge.saveText(selectedFile, app.exportText)) app.flash("File saved")
-            else app.notice = "Could not save the file. Check the destination."
+            const text = app.exportText
             app.exportText = ""
+            app.exportTo(selectedFile, defaultSuffix, target => {
+                if (app.bridge.saveText(target.url, text)) app.flash("File saved")
+                else app.notice = "Could not save the file. Check the destination."
+            })
         }
         onRejected: app.exportText = ""
     }

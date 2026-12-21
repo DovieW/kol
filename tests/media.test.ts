@@ -36,8 +36,9 @@ test("conflicting CLI options cannot substitute a different provider or overwrit
     for (const [provider, model] of [["microsoft","MAI-Transcribe-2"]] as const) {
       await expect(runCli(["run",join(root,"unavailable.wav"),"--diarize","--provider",provider],library))
         .rejects.toThrow("Media file not found")
-      const settings = loadSettings()
-      expect(settings).toMatchObject({provider,model,diarize:true})
+      expect(existsSync(config)).toBeFalse()
+      expect(loadSettings().diarize).toBeFalse()
+      const settings = normalizeSettings({provider,model,diarize:true})
       expect(suggestedRunName("source.wav",settings)).toBe(`source — ${model}`)
     }
   } finally {
@@ -67,6 +68,9 @@ test("pausing a playlist stops after the current item without reporting a nonexi
     expect(output).not.toHaveBeenCalled()
     expect(status.mock.calls.at(-1)?.[0]).toContain("Resume with transcribe resume")
     expect(library.listRuns().map(r=>r.status).sort()).toEqual(["draft","paused"])
+    const paused = library.listRuns().find(run=>run.status==="paused")!
+    for (const action of ["resume","restart"])
+      expect(await runCli([action,paused.id],library)).toBe(130)
   } finally {
     command.mockRestore(); output.mockRestore(); status.mockRestore(); library.close()
     if (saved === undefined) delete process.env.TRANSCRIBE_CONFIG_DIR
@@ -231,4 +235,53 @@ test("resuming uses pending chunks without re-reading the source or re-paying fo
     expect((await Bun.file(join(run.artifactDir,"transcript.txt")).text()).trim()).toBe("first\n\nsecond")
     expect(existsSync(pending)).toBeFalse()
   } finally { upload.mockRestore(); library.close() }
+})
+
+test("subtitle blocks retain numeric and NOTE-prefixed speech and exclude metadata", () => {
+  const raw = "WEBVTT\nKind: captions\nLanguage: en\n\nNOTE test\nnot speech\n\n5\n00:00:01.000 --> 00:00:03.000\n2026\n\n00:00:04.000 --> 00:00:05.000 align:start\nNOTES for <b>Tom</b> &amp; Sue"
+  expect(media.captionText(raw)).toBe("2026\nNOTES for Tom & Sue")
+})
+
+test("overlap never adds a wholly redundant tail, and a shared word is merged", async () => {
+  let length = 9.2
+  const cmd = spyOn(processTools,"command").mockImplementation(async args => {
+    if (args[0] === "ffprobe") return String(length)
+    writeFileSync(args.at(-1)!, "encoded")
+    return ""
+  })
+  const db = new Library(join(root,"state"))
+  const settings = normalizeSettings({chunkSeconds:10, chunkOverlapSeconds:2})
+  const upload = spyOn(providers,"transcribeChunk").mockImplementation(async path => ({
+    text:path.endsWith("00001.mp3") ? "Opening remarks" : "remarks continue",
+    segments:path.endsWith("00001.mp3")
+      ? [{start:0,end:10,speaker:"A",text:"Opening remarks"}]
+      : [{start:0,end:2,speaker:"A",text:"remarks"}, {start:2,end:5,speaker:"B",text:"continue"}],
+    usage:{seconds:9}, raw:{},
+  }))
+  try {
+    expect(await media.createChunks("sample",join(root,"chunks"),settings)).toHaveLength(1)
+    length = 17
+    const path = join(root,"speech.wav")
+    writeFileSync(path,"local")
+    const run = db.createRun(db.sourceFor("local",path),"speech",settings)
+    await new JobRunner(db).run(run.id)
+    expect(upload).toHaveBeenCalledTimes(2)
+    expect(await Bun.file(join(run.artifactDir,"transcript.txt")).text()).toBe("Opening remarks\n\ncontinue\n")
+    const doc = await Bun.file(join(run.artifactDir, "transcript.json")).json()
+    expect(doc.segments).toEqual([{start:0,end:10,speaker:"A",text:"Opening remarks"},
+      {start:10,end:13,speaker:"B",text:"continue"}])
+    expect(doc.usage.seconds).toBe(18)
+  } finally { cmd.mockRestore(); upload.mockRestore(); db.close() }
+})
+
+test("silent audio cannot create a completed, empty transcript or silently retry a paid upload", async () => {
+  const db = new Library(join(root,"state"))
+  const run = db.createRun(db.sourceFor("local",join(root,"input.wav")),"silence",normalizeSettings())
+  db.setChunks(run.id,[{path:"none",position:0,durationSeconds:2,startSeconds:0,status:"completed"}])
+  db.updateChunk(db.listChunks(run.id)[0]!.id, {text:"  "})
+  try {
+    await expect(new JobRunner(db).run(run.id)).rejects.toThrow("No speech")
+    expect(db.requireRun(run.id).status).toBe("failed")
+    expect(() => db.exportRun(run.id,"txt",join(root,"copy"))).toThrow("not completed")
+  } finally {db.close()}
 })

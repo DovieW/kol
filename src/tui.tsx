@@ -7,7 +7,7 @@ import { theme, icon, actionIcon, statusIcon } from "./theme"
 import { requireMediaFile } from "./media"
 import { authentication, AUTH_PROVIDERS, type Authentication, type AuthProvider, type AuthStatus } from "./auth"
 import { render, useKeyboard, usePaste, useRenderer, useTerminalDimensions } from "@opentui/solid"
-import type { InputRenderable, ScrollBoxRenderable, SelectOption, SelectRenderable } from "@opentui/core"
+import type { TextRenderable, InputRenderable, ScrollBoxRenderable, SelectOption, SelectRenderable } from "@opentui/core"
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { basename, dirname, join, resolve, sep } from "node:path"
@@ -33,6 +33,7 @@ function options(entries: Array<[string, string, unknown?]>): SelectOption[] {
 
 type TuiRunner = Pick<JobRunner, "requestPause" | "run" | "restart">
 export interface TuiDependencies {
+  compare?: typeof compareTranscripts
   createRuns?: typeof createRuns
   createRunner?: (library: Library, notify: (event: JobEvent) => void) => TuiRunner
   authentication?: Pick<Authentication, "status" | "save" | "remove">
@@ -128,6 +129,11 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
     const [compareSelected, setCompareSelected] = createSignal<string[]>([])
     const [menuQuery, setMenuQuery] = createSignal("")
     const [pathQuery, setPathQuery] = createSignal("")
+    type Comparison = { key: number, title: string, text: string, status: "Comparing" | "Ready" | "Failed" }
+    const [comparisons, setComparisons] = createSignal<Comparison[]>([])
+    const [activeComparison, setActiveComparison] = createSignal<number | null>(null)
+    const comparisonReady = () => comparisons().some(c => c.key === activeComparison() && c.status === "Ready")
+    let nextComparison = 0
     const [viewerQuery, setViewerQuery] = createSignal("")
     const [viewerText, setViewerText] = createSignal("")
     const [viewerRawText, setViewerRawText] = createSignal("")
@@ -184,7 +190,7 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
         if (busyJobs().length) { controller.pauseAll(); setNotification("Pausing all active runs…") } else quit()
         key.preventDefault(); key.stopPropagation(); return
       }
-      if (key.ctrl && key.name === "p" && screen() !== "auth-key") { setPalette(!palette()); key.preventDefault(); key.stopPropagation(); return }
+      if (key.ctrl && key.name === "p" && screen() !== "auth-key" && !confirmation()) { setPalette(!palette()); key.preventDefault(); key.stopPropagation(); return }
       if ((palette() || confirmation()) && key.name !== "escape") return
       if (key.name === "f1") { go("help"); key.preventDefault(); key.stopPropagation(); return }
       if (key.name === "f6") {
@@ -274,13 +280,14 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
     const prepareViewer = (title: string, text: string, run: RunRecord | null, document: TranscriptDocument | null, returnTo: Screen) => {
       viewerReturn = returnTo
       setViewerTitle(title)
-      setViewerRawText(document?.text || text)
-      setViewerText(document ? formatTranscript(document) : text)
+      setActiveComparison(null)
+      setViewerRawText(text)
+      setViewerText(document?.segments?.length ? formatTranscript(document) : text)
       setViewerDocument(document)
       setViewerRunId(run?.id || null)
       setViewerNotice("")
       setViewerQuery("")
-      go("compare-result")
+      if (screen() !== "compare-result") go("compare-result")
     }
 
     const openRunViewer = (run: RunRecord, returnTo: Screen) => {
@@ -291,7 +298,12 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
       if (existsSync(jsonPath)) {
         try { document = JSON.parse(readFileSync(jsonPath, "utf8")) as TranscriptDocument } catch {}
       }
-      prepareViewer(run.name, readFileSync(textPath, "utf8"), run, document, returnTo)
+      const saved = readFileSync(textPath, "utf8")
+      // Timings belong to the original transcription. Show the edited TXT
+      // verbatim if the two versions have diverged.
+      if (document?.text?.trimEnd() !== saved.trimEnd()) document = null
+      const version = document?.segments?.length ? "timed transcript" : "saved TXT"
+      prepareViewer(run.name + " · " + version, saved, run, document, returnTo)
     }
 
     const launchRun = (run: RunRecord, restart = false, showViewer = false, playlist = false) => {
@@ -342,16 +354,45 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
       void startRuns(true, true, "quick-input")
     }
 
-    const compare = async (first: string, second: string) => {
-      try {
-        const returnTo = screen()
-        prepareViewer("comparison", "Comparing with OpenAI…", null, null, returnTo)
-        const firstText = readFileSync(first, "utf8"), secondText = readFileSync(second, "utf8")
-        const expectedTitle = viewerTitle()
-        const result = await compareTranscripts(basename(first), firstText, basename(second), secondText, settings.access,settings)
-        if (screen() === "compare-result" && viewerTitle() === expectedTitle) { setViewerRawText(result); setViewerText(result) }
-        else setNotification("Transcript comparison finished. Open Compare to run another comparison.")
-      } catch (reason) { showFailure(reason, viewerReturn) }
+    const showComparison = (item: Comparison, returnTo: Screen) => {
+      prepareViewer(item.title, item.text, null, null, returnTo)
+      setActiveComparison(item.key)
+    }
+    const compare = (first: string, second: string, runs?: [RunRecord, RunRecord]) => {
+      if (resolve(first) === resolve(second)) return fail("Choose two different transcripts.")
+      const left = runs?.[0].name || first, right = runs?.[1].name || second
+      const access = settings.access
+      const destination = "OpenAI · gpt-6-luna" + (access === "mods" ? " via Desktop Mods" : " via local key")
+      const title = left + " vs " + right
+      setConfirmation({
+        title: "Compare transcripts?",
+        description: "Send both texts to " + destination + "? Charges may apply.\nA · " + left + "\nB · " + right,
+        action: async () => {
+          const key = ++nextComparison
+          const item: Comparison = { key, title, text: "Comparing with " + destination + "…", status: "Comparing" }
+          setCompareSelected([])
+          setComparisons(old => [item, ...old])
+          showComparison(item, screen())
+          let result: Comparison
+          try {
+            if (runs?.some(r => library.requireRun(r.id).status !== "completed"))
+              throw Error("Choose two completed runs.")
+            const a = readFileSync(first, "utf8"), b = readFileSync(second, "utf8")
+            if (!a.trim() || !b.trim()) throw Error("Choose two nonempty transcripts.")
+            const text = await (dependencies.compare || compareTranscripts)(
+              basename(first), a, basename(second), b, access, {rewriteModel: "gpt-6-luna"}
+            )
+            result = {...item, text, status: "Ready"}
+          } catch (reason) {
+            result = {...item, text: (reason as Error).message, status: "Failed"}
+          }
+          setComparisons(old => old.map(entry => entry.key === key ? result : entry))
+          if (screen() === "compare-result" && activeComparison() === key) {
+            setViewerRawText(result.text)
+            setViewerText(result.text)
+          } else setNotification(title + " · " + result.status + ". Reopen in Compare.")
+        },
+      })
     }
 
     const settingRows = (): SelectOption[] => options([
@@ -381,6 +422,15 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
       }
       if (key === "access") {
         settings.access = settings.access === "mods" ? "local" : "mods"
+        settings.prompt = ""
+        if (settings.access === "local") {
+          settings.rewriteProvider = "openai"
+          if (!rewriteModels.includes(settings.rewriteModel || "")) {
+            settings.rewriteModel = "gpt-6-luna"
+            settings.effort = "auto"
+            settings.serviceTier = "default"
+          }
+        }
         setSettingsVersion((value) => value + 1)
         return
       }
@@ -389,6 +439,11 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
       if (["diarize", "cleanup", "keepAudio", "keepChunks"].includes(key)) {
         if (key === "diarize" && !settings.diarize && settings.model !== "MAI-Transcribe-2")
           return fail(new Error("For speaker labels, first select Microsoft MAI-Transcribe-2."))
+        if (key === "cleanup") {
+          if (settings.provider !== "youtube-transcript" && !settings.cleanup)
+            return fail(new Error("Select YouTube transcript to clean up captions."))
+          settings.prompt = ""
+        }
         ;(settings as any)[key] = !(settings as any)[key]
         setSettingsVersion((value) => value + 1); return
       }
@@ -425,9 +480,13 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
       const filtered = createMemo(() => fuzzyOptions(menuQuery(), props.items))
       const visible = createMemo(() => filtered().length ? filtered() : options([["No matches", "Backspace to broaden the search", "__no_match__"]]))
       const decorated = createMemo(() => visible().map((option) => ({ ...option, name: `${String(option.value).startsWith("run_") || String(option.value).startsWith("recent:") ? "" : glyph(actionIcon(option.value, option.name)) + "  "}${option.name}${["review", "settings-group", "appearance", "auth"].includes(screen()) ? "  ·  " + option.description : ""}` })))
+      let lastQuery = menuQuery()
       createEffect(() => {
         const items = visible()
-        const index = Math.max(0, items.findIndex((item) => item.value === currentSelection))
+        const changed = lastQuery !== menuQuery()
+        lastQuery = menuQuery()
+        const index = changed ? 0 : Math.max(0, items.findIndex((item) => item.value === currentSelection))
+        currentSelection = items[index]?.value
         list?.setSelectedIndex(index)
         setSelected(items[index] || null)
       })
@@ -532,7 +591,9 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
         release = library.claim(runId)
         const path = join(library.writableRun(runId).artifactDir,"transcript.txt")
         const exitCode = await Bun.spawn([...command, path], { stdin: "inherit", stdout: "inherit", stderr: "inherit" }).exited
-        setViewerNotice(exitCode === 0 ? "Editor closed." : `Editor exited with status ${exitCode}.`)
+        previewCache.delete(runId)
+        openRunViewer(library.requireRun(runId),viewerReturn)
+        setViewerNotice(exitCode === 0 ? "Editor closed. Reloaded saved TXT." : `Editor exited with status ${exitCode}.`)
       } catch (reason) { setViewerNotice(`Could not open editor: ${(reason as Error).message}`) }
       finally { release?.(); renderer.resume() }
     }
@@ -541,25 +602,35 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
       let scroller: ScrollBoxRenderable | undefined
       const [matchIndex, setMatchIndex] = createSignal(0)
       const matches = createMemo(() => findTextMatches(viewerText(), viewerQuery()))
+      let body: TextRenderable | undefined
+      const hit = createMemo(() => matches()[matchIndex()] ?? matches()[0])
       const jump = (next: number) => {
-        const available = matches()
-        if (!available.length) return
-        const index = (next + available.length) % available.length
-        setMatchIndex(index)
-        scroller?.scrollTo({ x: 0, y: Math.max(0, available[index]!.line - 2) })
+        const total = matches().length
+        if (total) setMatchIndex((next + total) % total)
       }
+      createEffect(() => { matches(); setMatchIndex(0) })
       createEffect(() => {
-        viewerQuery()
-        const available = matches()
-        setMatchIndex(0)
-        if (available[0]) scroller?.scrollTo({ x: 0, y: Math.max(0, available[0].line - 2) })
+        dimensions()
+        const match = hit()
+        if (!match || !body) return
+        const {lineSources,lineStartCols} = body.lineInfo
+        const col = Bun.stringWidth(viewerText().slice(match.index-match.column,match.index))
+        let row = lineSources.indexOf(match.line)
+        if (row < 0) return
+        const target = lineStartCols[row]! + col
+        while (lineSources[row+1] === match.line && lineStartCols[row+1]! <= target) row++
+        scroller?.scrollTo({x:0,y:Math.max(0,row-2)})
       })
       useKeyboard((key) => {
         if (!contentFocused()) return
         if (key.ctrl && key.name === "e") { void openViewerEditor(); key.preventDefault(); return }
         if (key.ctrl && key.name === "y") {
-          const copied = renderer.copyToClipboardOSC52(viewerRawText())
-          setViewerNotice(copied ? "Transcript copied to the terminal clipboard." : "This terminal did not accept clipboard copy.")
+          if (!viewerRunId() && !comparisonReady()) setViewerNotice("No comparison result to copy yet.")
+          else {
+            const copied = renderer.copyToClipboardOSC52(viewerRawText())
+            const label = viewerRunId() ? "Transcript" : "Comparison"
+            setViewerNotice(copied ? label + " copied to the terminal clipboard." : "This terminal did not accept clipboard copy.")
+          }
           key.preventDefault(); return
         }
         if (key.ctrl && key.name === "u") { setViewerQuery(""); key.preventDefault(); return }
@@ -575,11 +646,20 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
         setViewerQuery((value) => value + new TextDecoder().decode(event.bytes).replace(/\s+/g, " "))
         event.preventDefault()
       })
-      const metadata = () => viewerMetadata(viewerRunId() ? library.requireRun(viewerRunId()!) : null, viewerDocument())
+      const metadata = () => viewerMetadata(viewerRunId() ? library.runByReference(viewerRunId()!) : null, viewerDocument())
       const searchStatus = () => viewerQuery()
-        ? matches().length ? `${matchIndex() + 1}/${matches().length} · line ${matches()[matchIndex()]!.line + 1}` : "no matches"
+        ? matches().length ? `${matchIndex() + 1}/${matches().length} · line ${hit()!.line + 1}` : "no matches"
         : ""
-      return <box flexDirection="column" width="100%" height="100%" padding={1}><Header title={viewerTitle()} subtitle="Type=find  Enter=next  Shift-Enter=prev  ^Y=copy  ^E=editor  Esc=back"/><box height={1}><text fg={muted}>{metadata()}</text></box><box height={2}><text fg={blue}>Find › {viewerQuery() || "type to search…"}  {searchStatus()}</text></box><Show when={viewerNotice()}><box height={1}><text fg={green}>{viewerNotice()}</text></box></Show><scrollbox ref={(value) => scroller = value} focused={contentFocused()} border borderColor={theme.border} padding={1} flexGrow={1}><text selectable>{viewerText()}</text></scrollbox></box>
+      const shortcuts = () => "Type=find  Enter=next  Shift-Enter=prev  ^Y=copy  " + (viewerRunId() ? "^E=editor  " : "") + "Esc=back"
+      return <box flexDirection="column" width="100%" height="100%" padding={1}>
+        <Header title={viewerTitle()} subtitle={shortcuts()}/>
+        <box height={1}><text fg={muted}>{metadata()}</text></box>
+        <box height={2}><text fg={blue}>Find › {viewerQuery() || "type to search…"}  {searchStatus()}</text></box>
+        <Show when={viewerNotice()}><box height={1}><text fg={green}>{viewerNotice()}</text></box></Show>
+        <scrollbox ref={value => scroller = value} focused={contentFocused()} border borderColor={theme.border} padding={1} flexGrow={1}>
+          <text ref={value => body = value} selectable wrapMode="word">{viewerText().slice(0, hit()?.index)}<span style={{bg:theme.amber, fg:theme.background}}>{hit() ? viewerText().slice(hit()!.index, hit()!.index + viewerQuery().length) : ""}</span>{hit() ? viewerText().slice(hit()!.index + viewerQuery().length) : ""}</text>
+        </scrollbox>
+      </box>
     }
 
     const mediaChoices = () => mediaCache ??= discoverFiles(MEDIA_EXTENSIONS)
@@ -604,13 +684,29 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
       else if (target === "compare") go("compare-mode")
       else go(target as Screen)
     }
-    const section = () => screen().startsWith("auth") ? "auth" : ["library", "sources", "runs", "run", "export-folder", "export-name"].includes(screen()) ? "library" : ["jobs", "active"].includes(screen()) ? "jobs" : screen().startsWith("compare") ? "compare" : ["settings", "settings-group", "appearance", "setting-input"].includes(screen()) ? "settings" : screen() === "home" ? "home" : "new"
+    const section = () => {
+      const page = screen()
+      if (page === "compare-result" && viewerRunId())
+        return viewerReturn === "jobs" || (viewerReturn === "run" && runReturn === "jobs") ? "jobs" : "library"
+      if (page.startsWith("auth")) return "auth"
+      if (["library", "sources", "runs", "run", "export-folder", "export-name"].includes(page)) return "library"
+      if (["jobs", "active"].includes(page)) return "jobs"
+      if (page.startsWith("compare")) return "compare"
+      if (["settings", "settings-group", "appearance", "setting-input"].includes(page)) return "settings"
+      return page === "home" ? "home" : "new"
+    }
     const CommandPalette = () => {
       const [query, setQuery] = createSignal("")
+      const targetRun = () => {
+        const id = viewerRunId()
+        if (screen() === "compare-result") return id ? library.runByReference(id) : null
+        return screen() === "run" ? selectedRun() : null
+      }
       const commands = () => [
         ...navigation(), { name: "Quick Transcribe", description: "Start with remembered settings", value: "quick-input" },
         { name: "Help", description: "Keyboard reference", value: "help" }, { name: "Quit", description: "Close the app safely", value: "quit" },
-        ...(selectedRun()?.status === "completed" && ["run", "compare-result"].includes(screen()) ? options([["Copy transcript", "Copy selected run", "copy-current"], ["Export TXT", "Export selected run", "export-current"]]) : []),
+        ...(screen() === "compare-result" && comparisonReady() ? options([["Copy comparison","Copy the displayed result","copy-result"]]) : []),
+        ...(targetRun()?.status === "completed" ? options([["Copy transcript", "Copy selected run", "copy-current"], ["Export TXT", "Export selected run", "export-current"]]) : []),
       ]
       const found = () => fuzzyOptions(query(), commands())
       useKeyboard((key) => {
@@ -623,10 +719,18 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
         if (!option) return
         setPalette(false)
         if (option.value === "quit") quit()
-        else if (option.value === "copy-current") {
-          try { const text = readFileSync(join(selectedRun()!.artifactDir, "transcript.txt"), "utf8"); if (!renderer.copyToClipboardOSC52(text)) throw new Error("This terminal did not accept clipboard copy."); setNotification("Transcript copied to clipboard.") } catch (reason) { fail(reason) }
-        } else if (option.value === "export-current") { exportFormat = "txt"; go("export-folder") }
-        else navigate(String(option.value))
+        else if (option.value === "copy-current" || option.value === "copy-result") {
+          try {
+            const text = screen() === "compare-result" ? viewerRawText() :
+              readFileSync(join(targetRun()!.artifactDir, "transcript.txt"), "utf8")
+            if (!renderer.copyToClipboardOSC52(text)) throw new Error("This terminal did not accept clipboard copy.")
+            setNotification((option.value === "copy-result" ? "Comparison" : "Transcript") + " copied to clipboard.")
+          } catch (reason) { fail(reason) }
+        } else if (option.value === "export-current") {
+          setSelectedRun(targetRun())
+          exportFormat = "txt"
+          go("export-folder")
+        } else navigate(String(option.value))
       }}/><text fg={muted}>Enter choose · Esc close</text></box>
     }
     const Confirmation = () => <box position="absolute" top="20%" left="10%" width="80%" border borderColor={theme.amber} backgroundColor={panel} padding={1} flexDirection="column"><text fg={theme.amber}><strong>{confirmation()!.title}</strong></text><text fg={theme.text} wrapMode="word">{confirmation()!.description}</text><ChoiceList {...selectStyle} focused height={3} options={options([["Keep working / Cancel", "", "cancel"], ["Confirm", "", "confirm"]])} onSelect={(_, option) => { const pending = confirmation(); setConfirmation(null); if (option?.value === "confirm") pending?.action() }}/></box>
@@ -661,7 +765,8 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
       <Show when={screen() === "new-location"}><PathEntry title="new transcription · exact location" placeholder="path or URL" extensions={MEDIA_EXTENSIONS} initialValue={`${preferences.mediaDirectory}${sep}`} submit={acceptInput} allowUrls/></Show>
       <Show when={screen() === "new-provider"}><Menu title="provider" items={options([
         ["OpenAI", "GPT transcription models", "openai"], ["Microsoft", "MAI transcription models", "microsoft"], ["Groq", "Whisper Large v3", "groq"], ["Fireworks", "Whisper v3", "fireworks"], ["YouTube transcript", "Use existing English subtitles", "youtube-transcript"],
-      ])} select={(option) => { settings.provider = option.value as Provider; settings.diarize = false; settings.model = modelsFor(settings.provider).find((model) => model.default)?.id || "youtube"; setSettingsVersion((value) => value + 1); go(pickerReturn) }}/></Show>
+      ])} select={(option) => { if (settings.provider !== option.value) { settings.prompt = ""; settings.cleanup = false }
+        settings.provider = option.value as Provider; settings.diarize = false; settings.model = modelsFor(settings.provider).find((model) => model.default)?.id || "youtube"; setSettingsVersion((value) => value + 1); go(pickerReturn) }}/></Show>
       <Show when={screen() === "new-model"}><Menu title="model" items={settings.provider === "youtube-transcript" ? options([["YouTube subtitles", "Use the best available English subtitles", "youtube"]]) : modelsFor(settings.provider).map((model) => ({ name: model.label, description: `${model.id}${model.diarization ? " · speaker labels" : ""}`, value: model.id }))} select={(option) => { settings.model = String(option.value); settings.diarize = false; setSettingsVersion((value) => value + 1); go(pickerReturn) }}/></Show>
       <Show when={screen() === "review"}><Menu title="New transcription · setup" subtitle="Choose a file and adjust the settings below. Changes stay in this draft." items={(settingsVersion(), options([
         ["Start transcription", input ? `${settings.provider} / ${settings.model} · ${settings.access === "mods" ? "Desktop Mods" : "local"}` : "Choose a file first", "start"],
@@ -705,7 +810,15 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
         ...(!jobRows().length ? [["No jobs this session", "Your past runs are in Library", "library"] as [string, string, string]] : []),
       ])} select={(option) => {
         if (option.value === "pause-all") controller.pauseAll()
-        else if (String(option.value).startsWith("run_")) { runReturn = "jobs"; setSelectedRun(library.requireRun(String(option.value))); go("run") }
+        else if (String(option.value).startsWith("run_")) {
+          const run = library.runByReference(String(option.value))
+          if (!run) {
+            controller.entries.delete(String(option.value))
+            setJobsVersion(n=>n+1)
+            return fail("That run was deleted.")
+          }
+          runReturn = "jobs"; setSelectedRun(run); go("run")
+        }
         else navigate(String(option.value))
       }}/></Show>
       <Show when={screen() === "library"}><Menu title="Library · all runs" subtitle="Recent runs first · select a run to view its transcript and actions" items={(sourcesVersion(), options([
@@ -793,17 +906,41 @@ export function createTranscribeApp(library: Library, dependencies: TuiDependenc
           const action = message(), run = selectedRun()!
           if (action === "duplicate") setSelectedRun(library.duplicateRun(run.id, value))
           else if (action === "rename") setSelectedRun(library.updateRun(run.id, { name: value }))
-          else if (action === "delete") { if (controller.isActive(run.id)) throw new Error("Pause the run before deleting it."); if (value !== run.name) throw new Error("Confirmation did not match the run name."); library.deleteRun(run.id); setSelectedRun(null); setSourcesVersion((v) => v + 1); return go("library") }
+          else if (action === "delete") {
+            if (controller.isActive(run.id)) throw new Error("Pause the run before deleting it.")
+            if (value !== run.name) throw new Error("Confirmation did not match the run name.")
+            library.deleteRun(run.id)
+            controller.entries.delete(run.id)
+            initialCompleted.delete(run.id)
+            previewCache.delete(run.id)
+            viewState.delete(viewKey("jobs"))
+            setJobsVersion(v => v + 1)
+            setSelectedRun(null)
+            setSourcesVersion(v => v + 1)
+            return go("library")
+          }
           setSourcesVersion((v) => v + 1); go("run")
         } catch (reason) { fail(reason) }
       }}/><ErrorLine/></box></Show>
 
-      <Show when={screen() === "compare-mode"}><Menu title="compare transcripts" items={options([["Library runs", "Choose a source, then exactly two completed runs", "library"], ["External TXT files", "Enter two text-file paths", "external"]])} select={(option) => go(option.value === "library" ? "compare-source" : "compare-external-a")}/></Show>
+      <Show when={screen() === "compare-mode"}><Menu title="compare transcripts" subtitle="Results are kept for this session." items={options([
+        ["Library runs","Choose two completed runs","library"],
+        ["External TXT files","Enter two text-file paths","external"],
+        ...comparisons().map((c): [string,string,string]=>[c.status+" · "+c.title,"Reopen this comparison","comparison:"+c.key]),
+      ])} select={option=>{
+        const item=comparisons().find(c=>"comparison:"+c.key===option.value)
+        if (item) return showComparison(item,"compare-mode")
+        setCompareSelected([])
+        go(option.value === "library" ? "compare-source" : "compare-external-a")
+      }}/></Show>
       <Show when={screen() === "compare-source"}><Menu title="compare · source" items={sources().filter((source) => source.kind !== "playlist" && library.listRunsForSource(source.id).filter((run) => run.status === "completed").length >= 2).map((source) => ({ name: source.title, description: `${library.listRunsForSource(source.id).filter((run) => run.status === "completed").length} completed runs`, value: source.id }))} select={(option) => { setSelectedSource(library.requireSource(String(option.value))); go("compare-runs") }}/></Show>
       <Show when={screen() === "compare-runs"}><Menu title={`compare · ${selectedSource()?.title || "runs"}`} subtitle={`Select two runs (${compareSelected().length}/2 selected)`} items={(selectedSource() ? library.listRunsForSource(selectedSource()!.id) : []).filter((run) => run.status === "completed").map((run) => ({ name: `${compareSelected().includes(run.id) ? "✓ " : ""}${run.name}`, description: `${run.provider}/${run.model}`, value: run.id }))} select={(option) => {
-        const runId = String(option.value), current = compareSelected(), next = current.includes(runId) ? current.filter((id) => id !== runId) : [...current, runId]
-        setCompareSelected(next)
-        if (next.length === 2) { const [a, b] = next.map((id) => library.requireRun(id)); void compare(join(a!.artifactDir, "transcript.txt"), join(b!.artifactDir, "transcript.txt")) }
+        const id = String(option.value), current = compareSelected()
+        if (current.includes(id)) { setCompareSelected(current.filter(v=>v!==id)); return }
+        if (!current.length) { setCompareSelected([id]); return }
+        const a = library.runByReference(current[0]!), b = library.runByReference(id)
+        if (!a || !b) { setCompareSelected([]); return fail("A selected run was deleted.") }
+        compare(join(a.artifactDir,"transcript.txt"),join(b.artifactDir,"transcript.txt"),[a,b])
       }}/></Show>
       <Show when={screen() === "compare-external-a"}><Menu title="compare · transcript A" items={fileItems(textChoices(), "Enter a text file not listed below")} select={(option) => { if (option.value === "__manual__") go("compare-external-a-input"); else { compareA = String(option.value); go("compare-external-b") } }}/></Show>
       <Show when={screen() === "compare-external-a-input"}><PathEntry title="compare · transcript A · exact path" placeholder="first.txt" extensions={TEXT_EXTENSIONS} submit={(value) => { compareA = value; go("compare-external-b") }}/></Show>

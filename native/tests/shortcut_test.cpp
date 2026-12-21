@@ -8,6 +8,8 @@ class FakeShortcuts final : public ShortcutBackend {
     Bindings requested;
     int calls = 0;
     bool escape = false;
+    bool modifiers = false;
+    bool modifiersDown() const override { return modifiers; }
     QString name() const override { return "Fake"; }
     void bind(const Bindings& keys) override {
         requested = keys;
@@ -70,6 +72,38 @@ class ShortcutTest final : public QObject {
         emit platform->key("toggle", true);
         QCOMPARE(pressed.size(), 2);
         QCOMPARE(platform->calls, 2);
+    }
+    void pasteWaitsForRelease() {
+        auto* platform = new FakeShortcuts;
+        Shortcuts keys{std::unique_ptr<ShortcutBackend>(platform)};
+        auto prefs = defaults();
+        prefs["pasteLast"] = "Ctrl+Alt+P";
+        QVERIFY(keys.update(prefs).isEmpty());
+        QSignalSpy pressed(&keys, &Shortcuts::pressed), released(&keys, &Shortcuts::released);
+        platform->modifiers = true;
+        emit platform->key("pasteLast", true);
+        QTest::qWait(35);
+        QVERIFY(pressed.isEmpty());
+        emit platform->key("pasteLast", false);
+        QTest::qWait(60);
+        QVERIFY(pressed.isEmpty() && released.isEmpty());
+        platform->modifiers = false;
+        QTRY_COMPARE(pressed.size(), 1);
+        QCOMPARE(pressed.first().first().toString(), "pasteLast");
+        QCOMPARE(released.size(), 1);
+        emit platform->key("pasteLast", true);
+        emit platform->key("pasteLast", false);
+        keys.setEditing(true);
+        QTest::qWait(40);
+        QCOMPARE(pressed.size(), 1);
+        prefs["paste"] = false;
+        QVERIFY(keys.update(prefs).isEmpty());
+        QVERIFY(!platform->requested.contains("pasteLast"));
+        keys.setEditing(false);
+        emit platform->key("pasteLast", true);
+        emit platform->key("pasteLast", false);
+        QTest::qWait(40);
+        QCOMPARE(pressed.size(), 1);
     }
     void holdAndEscape() {
         auto* platform = new FakeShortcuts;

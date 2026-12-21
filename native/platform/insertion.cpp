@@ -40,7 +40,7 @@ void Insertion::revoke() {
         emit finished(pending, "Paste access revoked. Check the destination before retrying.");
 }
 bool Insertion::retryEnter() {
-    if (revoked_ || token_ || pasteMode == "copy" || (protectFocus_ && contextValid && !contextValid()))
+    if (revoked_ || token_ || pasteMode == "copy" || (checkTarget_ && contextValid && !contextValid()))
         return false;
     input_->mark();
     return input_->enter();

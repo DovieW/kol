@@ -248,6 +248,13 @@ class LibraryTest final : public QObject {
         QCOMPARE(h.page("100%").size(), 1);
         QCOMPARE(h.page("%%").size(), 0);
         QCOMPARE(h.page({}, 1).size(), 0);
+        QVERIFY(h.edit(id, QString::fromUtf8("ÉTÉ Berlin МИР ΑΘΗΝΑ Café")));
+        for (const auto* term : {"été", "мир", "αθηνα", "cafe\xcc\x81"}) {
+            const auto matches = h.page(QString::fromUtf8(term));
+            QCOMPARE(matches.size(), 1);
+            QVERIFY(!matches.first().toObject().contains("content"));
+            QVERIFY(h.page(QString::fromUtf8(term), 1).isEmpty());
+        }
         QVERIFY(h.erase(id));
         QVERIFY(h.page().isEmpty());
         QVERIFY(h.lastText().isEmpty());
@@ -277,11 +284,11 @@ class LibraryTest final : public QObject {
         QVERIFY(h.get(id)["hasAudio"].toBool());
         QCOMPARE(h.get(id)["bytes"].toInt(), 10000);
         QCOMPARE(h.parts(failed), QStringList{"done"});
-        QVERIFY(h.retry(failed));
-        QVERIFY(!h.retry(failed));
+        QVERIFY(h.retry(failed, requestSnapshot(defaults())));
+        QVERIFY(!h.retry(failed, requestSnapshot(defaults())));
         QVERIFY(h.setRaw(failed, "done"));
         QVERIFY(h.finish(failed, {}));
-        QVERIFY(!h.retry(failed));
+        QVERIFY(!h.retry(failed, requestSnapshot(defaults())));
         QVERIFY(h.prune({{"textDays", 1}}, 86400001LL * 2));
         QVERIFY(h.get(failed)["raw"].isNull());
         QVERIFY(h.get(failed)["hasAudio"].toBool());
@@ -289,6 +296,43 @@ class LibraryTest final : public QObject {
         QVERIFY(h.get(failed).isEmpty());
         QVERIFY(!QFile::exists(h.audioPath(failed)));
         QVERIFY(h.get(id)["hasAudio"].toBool());
+    }
+    void offlineRetentionAndPaging() {
+        QTemporaryDir dir;
+        History writer(dir.path());
+        QVERIFY(writer.open());
+        const QJsonObject prefs{{"textDays", 1}, {"audioDays", 2}};
+        constexpr qint64 day = 86400000;
+        const auto snapshot = requestSnapshot(defaults());
+        QString first;
+        for (int n = 1; n <= 58; ++n) {
+            const auto id = newId();
+            if (n == 1)
+                first = id;
+            QVERIFY(writer.start(id, snapshot, n));
+            QVERIFY(writer.transition(id, "transcribing", 100));
+            QVERIFY(writer.setRaw(id, "private passage"));
+            QVERIFY(writer.finish(id, QString::number(n)));
+        }
+        QCOMPARE(writer.nextExpiry(prefs), day + 2);
+        QCOMPARE(writer.page().size(), 50);
+        QCOMPARE(writer.page("passage", 50).size(), 8);
+        QCOMPARE(writer.page({}, 57, 1).at(0).toObject()["id"].toString(), first);
+        History offline(dir.path());
+        QVERIFY(offline.openReadOnly(prefs, day + 3));
+        QVERIFY(offline.get(first)["text"].toString().isEmpty());
+        QVERIFY(offline.get(first)["raw"].isNull());
+        QCOMPARE(offline.get(first)["keepAudio"].toInt(), 1);
+        QCOMPARE(offline.page({}, 50).size(), 8);
+        QCOMPARE(offline.page("passage", 50).size(), 6);
+        History expired(dir.path());
+        QVERIFY(expired.openReadOnly(prefs, day * 3));
+        QVERIFY(expired.get(first).isEmpty());
+        QVERIFY(expired.page().isEmpty());
+        QCOMPARE(writer.get(first)["raw"].toString(), "private passage");
+        QVERIFY(writer.prune(prefs, day + 3));
+        QCOMPARE(writer.nextExpiry(prefs), day + 4);
+        QCOMPARE(writer.page("passage", 50).size(), 6);
     }
     void privacy() {
         QTemporaryDir dir;

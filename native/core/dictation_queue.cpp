@@ -23,6 +23,30 @@ Dictation* DictationQueue::find(const QString& id) const {
             return job;
     return nullptr;
 }
+QString DictationQueue::quitReason() const {
+    if (!busy())
+        return {};
+    if (capturing())
+        return "Stop or cancel the active recording before quitting.";
+    if (front()->state() != State::NeedsAttention)
+        return "A dictation is processing. Wait for it to finish or cancel it before quitting.";
+    switch (front()->issue()) {
+    case Dictation::Issue::Cleanup:
+        return "Cleanup is paused. Choose Use original to finish with the unedited text, or Retry or "
+               "Skip before quitting.";
+    case Dictation::Issue::Screenshot:
+        return "Screenshot capture is paused. Continue without the screenshot, retry or skip before "
+               "quitting.";
+    case Dictation::Issue::Clipboard:
+        return "A dictation is waiting. Paste the last result, then copy the next one or skip it before "
+               "quitting.";
+    case Dictation::Issue::Transcription:
+        return "Transcription is paused. Retry or skip this dictation before quitting.";
+    default:
+        return "Delivery is paused. Retry at the destination or choose Skip to abandon delivery before "
+               "quitting.";
+    }
+}
 QJsonArray DictationQueue::status() const {
     QJsonArray result;
     for (const auto* job : jobs_) {
@@ -95,7 +119,7 @@ QString DictationQueue::begin(bool record, bool parallel,
                 if (recording_ == job)
                     recording_ = nullptr;
                 if (jobs_.isEmpty())
-                    exclusive_ = false;
+                    exclusive_ = clipboardInUse_ = false;
                 job->deleteLater();
                 emit ended(id, error, cancelled);
                 emit changed(state());
@@ -115,8 +139,12 @@ QString DictationQueue::begin(bool record, bool parallel,
 void DictationQueue::advance() {
     // Never reenter a platform clipboard callback during the previous delivery.
     QTimer::singleShot(0, this, [this] {
-        if (!blocked_ && !delivering_ && front() && front()->state() == State::Waiting)
-            front()->deliver();
+        if (!blocked_ && !delivering_ && front() && front()->state() == State::Waiting) {
+            if (clipboardInUse_ && front()->copyOnly())
+                front()->waitForClipboard();
+            else
+                front()->deliver();
+        }
     });
 }
 void DictationQueue::blockDelivery(bool blocked) {
@@ -141,6 +169,8 @@ QString DictationQueue::resolve(const QString& id, const QString& action) {
         return "This dictation is not first in line.";
     if (blocked_ && action == "retry" && job->issue() == Dictation::Issue::Enter)
         return "Finish selecting the screenshot before sending Enter.";
+    if (job->issue() == Dictation::Issue::Clipboard && action == "retry")
+        clipboardInUse_ = false;
     return job->resolve(action);
 }
 QString DictationQueue::retry(const QString& id) {
@@ -163,7 +193,10 @@ void DictationQueue::captured(quint64 token, qint64 bytes, const QString& error)
     }
 }
 void DictationQueue::inserted(quint64 token, const QString& message, bool enterOnly) {
-    if (token == deliveryEpoch_ && delivering_)
+    if (token == deliveryEpoch_ && delivering_) {
+        if (delivering_->copyOnly() && message.isEmpty())
+            clipboardInUse_ = true;
         std::exchange(delivering_, nullptr)->inserted(deliveryTag_, message, enterOnly);
+    }
 }
 } // namespace kol

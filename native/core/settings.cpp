@@ -138,6 +138,7 @@ QJsonObject defaults() {
             {"loadingStyle", "studio"},
             {"pillShape", "capsule"},
             {"visualSensitivity", 100},
+            {"visualSmoothness", 50},
             {"accentColor", "#48bc78"},
             {"recordingColor", "#ffae52,#ee629c"},
             {"loadingColor", "#77d9eb,#58a6ff,#aa9aff"},
@@ -360,6 +361,8 @@ QString validate(const QJsonObject& p) {
                              "ribbon", "echo", "fireflies", "scope",  "prism"};
     if (!choice("pillShape", {"capsule", "rounded", "square"}) || !between("visualSensitivity", 50, 250))
         return "Choose a valid overlay shape and visual sensitivity.";
+    if (!between("visualSmoothness", 0, 100) || p["visualSmoothness"].toInt() % 5 != 0)
+        return "Choose overlay smoothness from 0 to 100 in steps of 5.";
     if (!choice("style", styles) || !choice("loadingStyle", styles) || !choice("theme", {"system", "dark", "light"}) || !choice("overlay", {"top", "bottom", "off"}) ||
         !between("scale", 75, 200))
         return "Check the theme, overlay position and scale.";

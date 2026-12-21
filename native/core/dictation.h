@@ -25,7 +25,7 @@ class Dictation final : public QObject {
     };
     Q_ENUM(State)
     enum class Mode { Toggle, Hold, Test };
-    enum class Issue { None, Transcription, Cleanup, Screenshot, Paste, Enter };
+    enum class Issue { None, Transcription, Cleanup, Screenshot, Paste, Enter, Clipboard, Copy };
     Q_ENUM(Issue)
     Dictation(History& history, Provider& provider, QObject* parent = nullptr);
     State state() const { return state_; }
@@ -37,11 +37,14 @@ class Dictation final : public QObject {
     QString stop(bool send = false);
     QString cancel();
     QString retry(const QString& id);
+    static bool reuseSpeech(const QJsonObject& previous, const QJsonObject& current);
     QString retryCurrent(const QString& id, const QJsonObject& preferences);
     QString retranscribe(const QString& id, const QJsonObject& preferences);
     // A queued job owns its provider and transient data until final delivery.
     void queueDelivery() { queued_ = true; }
     void deliver();
+    void waitForClipboard();
+    bool copyOnly() const { return copyOnly_; }
     Issue issue() const { return issue_; }
     QString message() const { return notice_; }
     QString resolve(const QString& action);
@@ -70,6 +73,7 @@ class Dictation final : public QObject {
 
   private:
     void set(State state);
+    QString resume(const QString& id, const QJsonObject& snapshot);
     void upload();
     void startLive();
     void clean();
@@ -94,6 +98,7 @@ class Dictation final : public QObject {
     bool send_ = false;
     bool automaticEnter_ = false;
     bool paste_ = false;
+    bool copyOnly_ = false;
     bool queued_ = false;
     bool imageRequested_ = false;
     bool manualImage_ = false;

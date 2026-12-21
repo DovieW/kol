@@ -25,6 +25,7 @@ class DictationQueue final : public QObject {
     Mode mode() const { return busy() ? current()->mode() : Mode::Toggle; }
     QString id() const { return busy() ? current()->id() : QString(); }
     QJsonArray status() const;
+    QString quitReason() const;
     QString start(const QJsonObject& prefs, Mode mode = Mode::Toggle, bool send = false);
     QString stop(bool send = false);
     QString cancel(const QString& id = {});
@@ -59,6 +60,6 @@ class DictationQueue final : public QObject {
     Dictation* delivering_ = nullptr;
     quint64 captureEpoch_ = 0, captureTag_ = 0;
     quint64 deliveryEpoch_ = 0, deliveryTag_ = 0;
-    bool blocked_ = false, exclusive_ = false;
+    bool blocked_ = false, exclusive_ = false, clipboardInUse_ = false;
 };
 } // namespace kol

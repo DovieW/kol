@@ -1,11 +1,12 @@
 import { createInterface } from "node:readline"
-import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
+import { searchKey } from "./search"
+import { createReadStream, existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { createHash, randomUUID } from "node:crypto"
 import { loadSettings, normalizeSettings, saveSettings } from "./config"
 import { JobRunner } from "./job"
 import { JobController, type Runner } from "./jobs"
-import { MODELS, validateSettings } from "./models"
+import { MODELS, bridgeId, validateSettings } from "./models"
 import { runProgress } from "./progress"
 import { modsStatus, providerAccess } from "./mods"
 import { diffWordsWithSpace } from "diff"
@@ -39,10 +40,25 @@ function transcript(file: string) {
   if (content.includes("\0")) throw new Error("Choose a plain-text transcript.")
   return {content, revision:createHash("sha256").update(content).digest("hex")}
 }
-function savedFile(run: RunRecord) {
+function savedFile(run: Pick<RunRecord,"artifactDir">) {
   const file = join(run.artifactDir,"transcript.txt")
   return existsSync(file) ? file : file + ".completed"
 }
+async function matchesFile(file: string, needle: string) {
+  // Large TXT exports are still searchable. Keep enough context to match
+  // across UTF-8 stream boundaries without reading the entire file into RAM.
+  let tail = ""
+  try {
+    if (!statSync(file).isFile()) return false
+    for await (const block of createReadStream(file, {encoding:"utf8"})) {
+      const value = tail + block
+      if (searchKey(value).includes(needle)) return true
+      tail = value.slice(-2 * needle.length - 16)
+    }
+  } catch { /* A file can be removed by another client during a search. */ }
+  return false
+}
+
 const youtubeLink = /^https?:\/\/(?:[a-z0-9-]+\.)*(?:youtube\.com|youtu\.be|youtube-nocookie\.com)\//i
 function summary(run: RunRecord) {
   const { id, name, sourceId, provider, model, status, updatedAt } = run
@@ -133,29 +149,49 @@ export class Workbench {
     switch (action) {
       case "libraryFiles": {
         if (args.kind !== "file" && args.kind !== "youtube") throw new Error("Choose Files or YouTube.")
-        const search = text(args.search).trim().toLowerCase()
-        const offset = Math.max(0, Math.floor(Number(args.offset) || 0))
-        // Search original checkpoint text in place. Opening a hit reads the latest
-        // editable TXT from its owner without indexing another copy of the audio.
-        return this.library.db.query(`
+        const needle = searchKey(text(args.search).trim())
+        let skip = Math.max(0, Math.floor(Number(args.offset) || 0))
+        const local = args.kind === "file" ? 1 : 0
+        const rows = this.library.db.query(`
           SELECT r.id, r.status, substr(s.title,1,200) || ' · ' || substr(r.name,1,100) AS title,
                  cast(round((julianday(r.created_at)-2440587.5)*86400000) AS integer) AS started
+                 ${needle ? ", r.artifact_dir AS artifactDir, s.title || ' ' || r.name || ' ' || r.model AS metadata" : ""}
           FROM runs r JOIN sources s ON s.id=r.source_id
-          WHERE (s.kind = 'local') = ? AND
-            (?='' OR instr(lower(s.title || ' ' || r.name || ' ' || r.model),?)
-             OR EXISTS (SELECT 1 FROM chunks c WHERE c.run_id=r.id AND instr(lower(c.text),?)))
-          ORDER BY r.created_at DESC,r.id LIMIT 50 OFFSET ?
-        `).all(args.kind === "file" ? 1 : 0,search,search,search,offset)
+          WHERE (s.kind = 'local') = ?
+          ORDER BY r.created_at DESC,r.id LIMIT ? OFFSET ?`)
+        if (!needle) return rows.all(local,50,skip)
+        const out = []
+        const chunks = this.library.db.query<{text:string},[string]>(
+          "SELECT text FROM chunks WHERE run_id=? AND text IS NOT NULL")
+        type Candidate = {id:string, status:string, artifactDir:string, metadata:string, title:string, started:number}
+        for (let start=0; ; start+=100) {
+          const batch = rows.all(local,100,start) as Candidate[]
+          for (const {metadata,artifactDir,...row} of batch) {
+            if (!searchKey(metadata).includes(needle)) {
+              const file = savedFile({artifactDir})
+              if (row.status === "completed" && existsSync(file)) {
+                if (!await matchesFile(file,needle)) continue
+              } else if (!chunks.all(row.id).some(c=>searchKey(c.text).includes(needle))) continue
+            }
+            if (skip > 0) { skip--; continue }
+            out.push(row)
+            if (out.length === 50) return out
+          }
+          if (batch.length < 100) return out
+        }
       }
-      case "library": return (await import("./transcript-library")).libraryAction(args)
+      case "library": return (await import("./transcript-library")).libraryAction(args,true)
       case "shutdown": await this.close(); return true
       case "init": return { settings:loadSettings(kind), models:MODELS,
         ...(args.detailOnly ? { jobs:this.jobs() } : this.listing(args)) }
       case "list": return this.listing(args)
       case "completed": {
-        const allowed = new Set(this.library.listSources().filter(source =>
-          source.kind === "local" ? args.files !== false : args.youtube !== false).map(source => source.id))
-        return this.library.listRuns().filter(r => r.status === "completed" && allowed.has(r.sourceId)).map(summary)
+        const sources = new Map(this.library.listSources().filter(source =>
+          source.kind === "local" ? args.files !== false : args.youtube !== false).map(source => [source.id,source]))
+        return this.library.listRuns().filter(r => r.status === "completed" && sources.has(r.sourceId)).map(r=>{
+          const source=sources.get(r.sourceId)!
+          return {...summary(r),sourceTitle:source.title,locator:source.locator}
+        })
       }
       case "settings": {
         const settings = settingsFor(args)
@@ -168,7 +204,10 @@ export class Workbench {
         const info = await inspectInput(input)
         const token = crypto.randomUUID()
         this.preview = {input,info,token}
-        return {token,count:info.entries?.length ?? 1,title:info.title.slice(0,120)}
+        const count = info.playlistSize ?? 1
+        const positions = new Set(info.entries?.map(e => e.position))
+        const skipped = info.entries ? Array.from({length:count},(_,i)=>i).filter(i=>!positions.has(i)).map(i=>i+1) : []
+        return {token,count,skipped,title:info.title.slice(0,120)}
       }
       case "create": {
         const input = text(args.input).trim()
@@ -188,9 +227,11 @@ export class Workbench {
           inspected=preview.info
           if (inspected.entries) {
             const first=Number(args.first), last=Number(args.last)
-            if (!Number.isInteger(first) || !Number.isInteger(last) || first<1 || last<first || last>inspected.entries.length)
+            if (!Number.isInteger(first) || !Number.isInteger(last) || first<1 || last<first || last>(inspected.playlistSize ?? inspected.entries.length))
               throw new Error("Choose a valid playlist range.")
-            inspected={...inspected,entries:inspected.entries.slice(first-1,last)}
+            const entries=inspected.entries.filter(e=>e.position>=first-1 && e.position<last)
+            if (!entries.length) throw new Error("No available videos in this range. Choose another range.")
+            inspected={...inspected,entries}
           }
         }
         const runs = await createRuns(this.library,input,name,settings,{uniqueName:true,inspected,kind})
@@ -204,7 +245,15 @@ export class Workbench {
         this.controller.pauseAll()
         this.changed()
         return true
-      case "providers": return modsStatus()
+      case "providers": {
+        const status = await modsStatus()
+        for (const [id, account] of Object.entries(status.providers)) {
+          if (!bridgeId(id) || !["openai","groq","custom"].includes(account.kind)) delete status.providers[id]
+        }
+        if (status.defaults.transcribe && !status.providers[status.defaults.transcribe.provider])
+          delete status.defaults.transcribe
+        return status
+      }
       case "compare": {
         confirmed(args)
         const file = (ref: string, path: string) => {

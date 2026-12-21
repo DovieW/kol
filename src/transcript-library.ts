@@ -1,8 +1,9 @@
 import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
-import { lstatSync, mkdirSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { constants, copyFileSync, lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, isAbsolute, join } from "node:path"
 import { stateRoot } from "./config"
+import { searchKey } from "./search"
 
 type Row = { id: string; scope: string; revision: number; body: string; digest: string }
 type Request = Record<string, unknown>
@@ -25,6 +26,12 @@ type FileData = { mime: string; bytes: Buffer }
 const hash = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex")
 const uuid = (s: unknown): s is string =>
   typeof s === "string" && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(s)
+function matchesNotes(value: unknown, needle: string): boolean {
+  if (typeof value === "string") return searchKey(value).includes(needle)
+  if (value && typeof value === "object") return Object.values(value).some((v) => matchesNotes(v, needle))
+  return false
+}
+
 const limit = 128 * 1024 * 1024
 const piece = 144 * 1024
 function parse(body: string, id: string) {
@@ -73,6 +80,9 @@ export class TranscriptLibrary {
     if (!lstatSync(folder).isDirectory() || lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())
       throw Error("Invalid library")
     this.db = new Database(path, { create: true, strict: true })
+    this.db.function("contains_text", { deterministic: true }, (value, needle) =>
+      Number(typeof value === "string" && searchKey(value).includes(needle)),
+    )
     this.db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS transcripts(scope TEXT,id TEXT,revision INTEGER,started INTEGER,body TEXT,digest TEXT,PRIMARY KEY(scope,id));
       CREATE INDEX IF NOT EXISTS chronological ON transcripts(scope,started DESC,id);
@@ -105,7 +115,18 @@ export class TranscriptLibrary {
           if (!p.file) continue
           refs.add(p.file)
           const f = files.get(p.file)
-          if (f) this.db.query("INSERT INTO media VALUES(?,?,?,?,?)").run(scope, id, p.file, f.mime, f.bytes)
+          if (f) {
+            const saved = this.db
+              .query<{ mime: string; bytes: Uint8Array }, [string, string, string]>(
+                "SELECT mime,bytes FROM media WHERE scope=? AND id=? AND file=?",
+              )
+              .get(scope, id, p.file)
+            if (saved) {
+              if (saved.mime !== f.mime || !f.bytes.equals(saved.bytes))
+                throw Error("Attachment changed. Use a new attachment ID.")
+            } else
+              this.db.query("INSERT INTO media VALUES(?,?,?,?,?)").run(scope, id, p.file, f.mime, f.bytes)
+          }
           const stored = this.db
             .query<{ size: number }, [string, string, string]>(
               "SELECT length(bytes) AS size FROM media WHERE scope=? AND id=? AND file=?",
@@ -125,7 +146,7 @@ export class TranscriptLibrary {
   close() {
     this.db.close()
   }
-  session(scope: string, open: (id: string) => void) {
+  session(scope: string, open: (id: string, scope: string) => void) {
     if (!/^[a-f0-9]{64}$/.test(scope)) throw Error("Invalid scope")
     let incoming: Buffer | undefined,
       offset = 0,
@@ -143,7 +164,8 @@ export class TranscriptLibrary {
         const start = Number(req.offset)
         if (!Number.isSafeInteger(start) || start < 0 || typeof req.query !== "string" || !req.query)
           throw Error()
-        const needle = req.query.toLowerCase()
+        const needle = searchKey(req.query.trim())
+        if (!needle) throw Error("Enter a search term")
         const matches = []
         let count = 0
         const rows = this.db.query<Row, [string, number]>(
@@ -152,13 +174,9 @@ export class TranscriptLibrary {
         for (const row of rows.iterate(scope, start)) {
           count++
           const { record, parts } = parse(row.body, row.id)
-          const hit = parts.find((p) => p.text.toLowerCase().includes(needle))
+          const hit = parts.find((p) => searchKey(p.text).includes(needle))
           if (hit) matches.push({ id: row.id, seq: hit.seq, text: hit.text.slice(0, 160) })
-          else if (
-            JSON.stringify(record.notes ?? "")
-              .toLowerCase()
-              .includes(needle)
-          )
+          else if (searchKey(record.title).includes(needle) || matchesNotes(record.notes, needle))
             matches.push({ id: row.id })
         }
         return { matches, count }
@@ -243,7 +261,7 @@ export class TranscriptLibrary {
         return {}
       }
       if (action === "open") {
-        open(id)
+        open(id, scope)
         return {}
       }
       if (action === "get") {
@@ -267,11 +285,15 @@ export class TranscriptLibrary {
   }
 }
 
-export function openInKol(id: string) {
-  if (!uuid(id)) throw Error()
-  const app = join(dirname(process.execPath), process.platform === "win32" ? "kol.exe" : "kol")
+export function desktopCommand(platform: NodeJS.Platform) {
+  return platform === "win32" ? "kol.exe" : platform === "darwin" ? "kol-cli" : "kol"
+}
+export function openInKol(id: string, scope: string) {
+  if (!uuid(id) || !/^[a-f0-9]{64}$/.test(scope)) throw Error()
+  const app = join(dirname(process.execPath), desktopCommand(process.platform))
   if (
     !Bun.spawnSync([app, "library", id], {
+      env: { ...process.env, KOL_OPEN_COLLECTION: scope },
       stdin: "ignore",
       stdout: "ignore",
       stderr: "ignore",
@@ -281,22 +303,57 @@ export function openInKol(id: string) {
     throw Error("Cannot open Kol")
 }
 
-// This surface is only reachable through Kol's local workbench, never a
-// browser port. Native users can browse all imported profiles.
-export function libraryAction(args: Request) {
+function exportFile(output: unknown, content: string | Uint8Array, replace: boolean) {
+  if (typeof output !== "string" || !isAbsolute(output)) throw Error("Choose a destination file.")
+  const entry = lstatSync(output, { throwIfNoEntry: false })
+  if (entry && (!replace || !entry.isFile())) throw Error("Choose another file or confirm replacement.")
+  const staged = join(dirname(output), ".kol-export-" + crypto.randomUUID())
+  try {
+    writeFileSync(staged, content, { mode: 0o600, flag: "wx" })
+    if (entry) renameSync(staged, output)
+    else {
+      // Fail if another export appeared since the save dialog was shown.
+      copyFileSync(staged, output, constants.COPYFILE_EXCL)
+    }
+  } finally {
+    rmSync(staged, { force: true })
+  }
+  return { path: output }
+}
+
+const extensions = new Map(
+  Object.entries({
+    "audio/wav": "wav",
+    "audio/x-wav": "wav",
+    "audio/webm": "webm",
+    "video/webm": "webm",
+    "audio/mpeg": "mp3",
+    "audio/ogg": "ogg",
+    "audio/mp4": "m4a",
+    "video/mp4": "mp4",
+    "audio/flac": "flac",
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/webp": "webp",
+  }),
+)
+
+// Only the local GUI needs bounded previews. The records CLI returns the
+// original document and browser ports use the separate, scoped session above.
+export function libraryAction(args: Request, desktop = false) {
   const db = new TranscriptLibrary()
   try {
     const { id, scope, search, revision } = args
     if (args.action === "list") {
-      const query = typeof search === "string" ? search.trim().toLowerCase() : ""
+      const query = typeof search === "string" ? searchKey(search.trim()) : ""
       const start = Math.max(0, Number(args.offset) || 0)
       return db.db
         .query(
           `SELECT scope,id,revision,json_extract(body,'$.record.title') AS title,
         started,coalesce(json_extract(body,'$.record.workflow'),'meeting') AS workflow
-        FROM transcripts WHERE ?='' OR instr(lower(json_extract(body,'$.record.title')),?) OR
-        instr(lower(json_extract(body,'$.record.notes')),?) OR
-        EXISTS(SELECT 1 FROM json_each(body,'$.parts') WHERE instr(lower(json_extract(value,'$.text')),?))
+        FROM transcripts WHERE ?='' OR contains_text(json_extract(body,'$.record.title'),?) OR
+        EXISTS(SELECT 1 FROM json_tree(body,'$.record.notes') WHERE type='text' AND contains_text(atom,?)) OR
+        EXISTS(SELECT 1 FROM json_each(body,'$.parts') WHERE contains_text(json_extract(value,'$.text'),?))
         ORDER BY started DESC,id,scope LIMIT 50 OFFSET ?`,
         )
         .all(query, query, query, query, start)
@@ -319,15 +376,70 @@ export function libraryAction(args: Request) {
       const scope = hash("desktop-mods")
       return { id, scope, revision: db.save(scope, id, 0, body, files) }
     }
+    if (scope !== undefined && typeof scope !== "string") throw Error("Invalid collection")
+    if (
+      scope === undefined &&
+      db.db.query("SELECT scope FROM transcripts WHERE id=? LIMIT 2").all(id).length > 1
+    )
+      throw Error("This transcript exists in multiple collections. Select a copy in the library.")
     const row =
       typeof scope === "string"
         ? db.row(scope, id)
         : db.db.query<Row, [string]>("SELECT * FROM transcripts WHERE id=?").get(id)
     if (!row) throw Error("Transcript unavailable")
     const doc = parse(row.body, id)
-    if (args.action === "get") return { ...doc, scope: row.scope, revision: row.revision }
+    if (args.action === "get") {
+      const base = { scope: row.scope, revision: row.revision }
+      if (!desktop) return { ...doc, ...base }
+      const types = new Map(
+        db.db
+          .query<{ file: string; mime: string }, [string, string]>(
+            "SELECT file,mime FROM media WHERE scope=? AND id=?",
+          )
+          .all(row.scope, id)
+          .map(({ file, mime }) => [file, extensions.get(mime.split(";")[0]!.toLowerCase()) ?? "bin"]),
+      )
+      const withMedia = (p: Entry["parts"][number]) => (p.file ? { ...p, suffix: types.get(p.file) } : p)
+      const full = { ...doc, parts: doc.parts.map(withMedia), ...base }
+      if (Buffer.byteLength(JSON.stringify(full)) <= 14 * 1024 * 1024) return full
+      // Keep long records accessible even when the original won't fit into a
+      // workbench response. Page the preview and export from the stored bytes.
+      const offset =
+        typeof args.offset === "number" && Number.isSafeInteger(args.offset)
+          ? Math.max(0, Math.min(args.offset, Math.floor((doc.parts.length - 1) / 200) * 200))
+          : 0
+      const parts = doc.parts.slice(offset, offset + 200).map((p) =>
+        withMedia({
+          seq: p.seq,
+          kind: p.kind,
+          meeting: id,
+          file: p.file,
+          size: p.size,
+          text: p.text.length > 4096 ? p.text.slice(0, 4096).replace(/[\uD800-\uDBFF]$/, "") + "…" : p.text,
+        }),
+      )
+      return {
+        ...base,
+        preview: true,
+        offset,
+        total: doc.parts.length,
+        record: { id, title: doc.record.title },
+        parts,
+      }
+    }
     if (revision !== row.revision || scope !== row.scope)
       throw Error("Transcript changed. Reload it before editing.")
+    if (desktop && args.action === "export" && args.confirmed === true) {
+      if (args.file === undefined) return exportFile(args.output, row.body, args.replace === true)
+      if (!uuid(args.file)) throw Error("Invalid attachment.")
+      const media = db.db
+        .query<{ bytes: Uint8Array }, [string, string, string, number]>(
+          "SELECT bytes FROM media JOIN transcripts USING(scope,id) WHERE scope=? AND id=? AND file=? AND revision=?",
+        )
+        .get(scope, id, args.file, revision)
+      if (!media) throw Error("Attachment unavailable. Reload the transcript.")
+      return exportFile(args.output, media.bytes, args.replace === true)
+    }
     if (args.action === "edit" && typeof args.title === "string" && args.title.trim()) {
       doc.record.title = args.title.trim()
       if (args.seq !== undefined) {

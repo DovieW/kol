@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls
 import QtMultimedia
 Rectangle {
     id: root
@@ -61,8 +62,33 @@ Rectangle {
             kind: "active"
             onClicked: playing ? root.player.pause() : root.play()
         }
-        Item {
+        Slider {
             id: timeline
+            padding: 0
+            from: 0
+            to: Math.max(0.001,root.seconds)
+            value: progress * to
+            stepSize: Math.min(5,to / 10)
+            Accessible.name: "Recording position"
+            Accessible.description: elapsed.text
+            onMoved: root.seek(value/to)
+            Keys.onPressed:event=>{
+                if (event.key===Qt.Key_Home || event.key===Qt.Key_End) {
+                    root.seek(event.key===Qt.Key_Home ? 0 : 1)
+                    event.accepted=true
+                }
+            }
+            Keys.onSpacePressed: {
+                if (root.player?.playing) root.player.pause()
+                else root.play()
+            }
+            handle: Item {}
+            background: Rectangle {
+                color:"transparent"
+                radius:5
+                border.width:timeline.visualFocus ? 2 : 0
+                border.color:Theme.ink
+            }
             Layout.fillWidth: true; Layout.fillHeight: true
             readonly property real progress: root.player && root.player.duration > 0 ? root.player.position / root.player.duration : root.seekFraction
             readonly property int count: Math.max(1, Math.floor(width / 4))
@@ -78,14 +104,10 @@ Rectangle {
                     opacity: index / timeline.count < timeline.progress ? 1 : 0.56
                 }
             }
-            MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onPressed: mouse => root.seek(mouse.x / width)
-                onPositionChanged: mouse => { if (pressed) root.seek(mouse.x / width) }
-            }
+            HoverHandler { cursorShape: Qt.PointingHandCursor }
         }
         Type {
+            id:elapsed
             size: 12; color: Theme.muted
             text: Theme.duration(timeline.progress * root.seconds) + " / " + Theme.duration(root.seconds)
         }

@@ -11,6 +11,19 @@ export type Session = {
   stop: (flush: boolean) => Promise<void>
   close: () => void
 }
+// A closed socket alone doesn't confirm that the provider sent its last result.
+export async function waitForFinal(ack: Promise<boolean>, timeoutMs = 10000) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const deadline = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), timeoutMs)
+    })
+    if (!(await Promise.race([ack, deadline])))
+      throw Error("The provider did not confirm the end of the transcript.")
+  } finally {
+    clearTimeout(timer)
+  }
+}
 export async function connect(
   model: keyof typeof realtime,
   events: Events,
@@ -19,14 +32,14 @@ export async function connect(
 ): Promise<Session> {
   const key = token ? undefined : await authentication.key(realtime[model])
   let ending = false
-  const finished = Promise.withResolvers<void>()
+  const finished = Promise.withResolvers<boolean>()
   const fail = () => {
     if (!signal.aborted) events.fail()
-    finished.resolve()
+    finished.resolve(false)
   }
   const closed = () => {
     if (!ending) fail()
-    else finished.resolve()
+    else finished.resolve(false)
   }
   if (model === "assemblyai-stt-3-7-realtime") {
     const { StreamingTranscriber } = await import("assemblyai/streaming")
@@ -88,7 +101,7 @@ export async function connect(
         const text = m.channel.alternatives[0]?.transcript
         if (text) events.text(text, !m.is_final)
       }
-      if (m.type === "Metadata" && ending) finished.resolve()
+      if (m.type === "Metadata" && ending) finished.resolve(true)
     })
     stream.on("error", fail)
     stream.on("close", closed)
@@ -105,7 +118,7 @@ export async function connect(
         ending = true
         if (flush) {
           stream.sendCloseStream({ type: "CloseStream" })
-          await finished.promise
+          await waitForFinal(finished.promise)
         }
       },
       close,
@@ -127,7 +140,16 @@ export async function connect(
     stream.close()
   }
   signal.addEventListener("abort", close, { once: true })
+  // A flush can still be awaiting its reply when more audio and stop arrive.
+  // Count explicit commits so an earlier reply cannot finish a later turn.
   let pending = false
+  let outstanding = 0
+  const commit = () => {
+    if (!pending) return
+    pending = false
+    outstanding++
+    stream.commit()
+  }
   stream.on(RealtimeEvents.SESSION_STARTED, () => {
     ready.resolve()
   })
@@ -135,9 +157,10 @@ export async function connect(
     events.text(m.text, true)
   })
   stream.on(RealtimeEvents.COMMITTED_TRANSCRIPT, (m) => {
-    pending = false
+    if (outstanding) outstanding--
+    else pending = false // The provider detected the end of a turn.
     events.text(m.text, false)
-    if (ending) finished.resolve()
+    if (ending && !outstanding && !pending) finished.resolve(true)
   })
   stream.on(RealtimeEvents.ERROR, () => {
     ready.reject(Error())
@@ -153,14 +176,12 @@ export async function connect(
       stream.send({ audioBase64: pcm, sampleRate: 24000 })
       pending = true
     },
-    flush() {
-      if (pending) stream.commit()
-    },
+    flush: commit,
     async stop(flush) {
       ending = true
-      if (flush && pending) {
-        stream.commit()
-        await Promise.race([finished.promise, new Promise<void>((resolve) => setTimeout(resolve, 3000))])
+      if (flush && (pending || outstanding)) {
+        commit()
+        await waitForFinal(finished.promise)
       }
     },
     close,

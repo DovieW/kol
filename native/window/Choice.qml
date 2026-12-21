@@ -28,7 +28,15 @@ ComboBox {
             radius: 6
         }
     }
-    indicator: Glyph { name: "down"; x: root.width - width - 10; y: (root.height - height) / 2 }
+    // Simple primitives obey the scroll clip even in Qt's software renderer.
+    indicator: Item {
+        implicitWidth: 18
+        implicitHeight: 18
+        x: root.width - width - 10
+        y: (root.height - height) / 2
+        Rectangle { x: 3.2; y: 8; width: 7.5; height: 1.6; radius: 0.8; rotation: 45; color: Theme.muted }
+        Rectangle { x: 7.4; y: 8; width: 7.5; height: 1.6; radius: 0.8; rotation: -45; color: Theme.muted }
+    }
     background: Rectangle {
         color: Theme.paper
         radius: 9

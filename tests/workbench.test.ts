@@ -1,10 +1,12 @@
-import { afterEach, beforeEach, expect, test } from "bun:test"
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { DEFAULT_SETTINGS, loadSettings, saveSettings } from "../src/config"
 import { Library } from "../src/storage"
 import { Workbench } from "../src/workbench"
+import * as bridge from "../src/mods"
+import * as tools from "../src/process"
 import type { RunRecord } from "../src/types"
 
 let work: string, db: Library, ui: Workbench
@@ -122,4 +124,55 @@ test("Library separates drafts and finished files from YouTube before paging, wi
   expect(await files("example")).toHaveLength(2)
   expect(await files("missing")).toEqual([])
   expect(await ui.dispatch("completed",{files:false})).toEqual([])
+  expect(await ui.dispatch("completed",{files:true})).toMatchObject([{id:run.id,sourceTitle:"example.wav",locator:source.locator}])
+})
+
+test("search reads current file and caption TXT with Unicode case and paging", async () => {
+  for (const kind of ["file","youtube"] as const) {
+    const item = db.sourceFor(kind==="file"?"local":"youtube",kind)
+    const run = db.createRun(item,"Review",DEFAULT_SETTINGS)
+    if (kind==="file") {
+      db.setChunks(run.id,[{position:0,startSeconds:0,durationSeconds:1,status:"completed",path:"sample"}])
+      db.updateChunk(db.listChunks(run.id)[0]!.id, {text:"Surname"})
+    }
+    const file = join(run.artifactDir,"transcript.txt")
+    writeFileSync(file,"ÉTÉ МИР ΑΘΗΝΑ Bridgework")
+    db.updateRun(run.id,{status:"completed"})
+    const find = (search:string,offset=0)=>ui.dispatch("libraryFiles",{kind,search,offset})
+    for (const term of ["été","мир","αθηνα","bridgework"]) expect(await find(term)).toHaveLength(1)
+    expect(await find("Surname")).toHaveLength(0)
+    expect(await find("Bridgework",1)).toHaveLength(0)
+    writeFileSync(file,"x".repeat(65534)+"Replacement")
+    expect(await find("Replacement")).toHaveLength(1)
+    expect(await find("Bridgework")).toHaveLength(0)
+  }
+})
+
+test("playlist preview preserves skipped positions and lists each original number", async () => {
+  const input = "https://www.youtube.com/playlist?list=example"
+  const cmd = spyOn(tools,"command").mockResolvedValue(JSON.stringify({
+    title:"Demo",id:"playlist",entries:[{id:"one"},null,{id:"three"},{id:"four"}]
+  }))
+  try {
+    const p = await ui.dispatch("preview",{input}) as {token:string}
+    expect(p).toMatchObject({count:4,skipped:[2]})
+    const create = (first:number,last:number)=>ui.dispatch("create",{kind:"youtube",input,token:p.token,first,last,settings:DEFAULT_SETTINGS})
+    await expect(create(2,2)).rejects.toThrow("No available")
+    expect(await create(3,4)).toMatchObject([{name:"003 — three"},{name:"004 — four"}])
+    expect(db.db.query("SELECT position FROM playlist_items ORDER BY position").all()).toEqual([
+      {position:2}, {position:3},
+    ])
+  } finally { cmd.mockRestore() }
+})
+
+test("file provider picker excludes live-only accounts", async () => {
+  const account = (kind:string) => ({kind,configured:true,granted:true,name:kind,protocol:"chat",models:{transcribe:["demo"]}})
+  const status = spyOn(bridge,"modsStatus").mockResolvedValue({version:2,
+    providers:{deepgram:account("deepgram"),groq:account("groq")},
+    defaults:{transcribe:{provider:"deepgram",model:"nova-3"}}})
+  try {
+    const result = await ui.dispatch("providers",{}) as Awaited<ReturnType<typeof bridge.modsStatus>>
+    expect(Object.keys(result.providers)).toEqual(["groq"])
+    expect(result.defaults.transcribe).toBeUndefined()
+  } finally { status.mockRestore() }
 })

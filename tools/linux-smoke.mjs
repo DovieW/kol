@@ -40,7 +40,7 @@ const terminate = async child => {
   await until(() => child.exitCode !== null || child.signalCode, "cleanup")
 }
 const run = (file, args) => spawn(file, args, { env, stdio: ["ignore", "ignore", "inherit"] })
-let sound, app, destination
+let sound, app, destination, alternate
 try {
   assert.ok(/^:\d{2,}$/.test(env.DISPLAY) && env.DBUS_SESSION_BUS_ADDRESS && env.KOL_ISOLATED_X11 === "1",
     "Use xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs")
@@ -58,6 +58,8 @@ try {
         name:"Studio "+i,enabled:i===2})),
       screenEnabled:true, screenMode:"display" }),
     appRules:[{app:"xmessage",provider:"groq",model:"whisper-large-v3",cleanup:true,cleanupPrompt:"Synthetic rewrite",autoEnter:true},
+      {app:"KolAuto",autoEnter:true,screenMode:"off",cleanup:false},
+      {app:"KolOff",autoEnter:false,screenMode:"off",cleanup:false},
       {app:"KolCrop",screenMode:"areaAfter"}, {app:"KolEsc",screenMode:"areaDuring"}, {app:"KolNoImage",screenMode:"off"}],
   }))
   sound = run("pulseaudio", ["-n", ...(process.env.KOL_PULSE_MODULES ? ["--dl-search-path="+process.env.KOL_PULSE_MODULES] : []), "--daemonize=no", "--exit-idle-time=-1",
@@ -91,6 +93,16 @@ try {
   data.p95Ms = sorted[Math.ceil(sorted.length * .95)-1]
   data.after = processStats(app.pid)
   assert.doesNotMatch(readFileSync("/proc/" + app.pid + "/maps","utf8"), /libffmpegmediaplugin|libQt6Quick\.so|WebKit/)
+  // Measure the running tray before integration closes it with Ctrl+Q.
+  if (process.env.KOL_IDLE_SECONDS) {
+    const seconds = Number(process.env.KOL_IDLE_SECONDS)
+    const hz = Number(execFileSync("getconf", ["CLK_TCK"]))
+    const startIdle = processStats(app.pid)
+    const started = performance.now()
+    await delay(seconds * 1000)
+    data.idle = processStats(app.pid)
+    data.cpuPercent = 100000 * (data.idle.ticks - startIdle.ticks) / (hz * (performance.now()-started))
+  }
   if (process.env.KOL_INTEGRATION) {
     const { DatabaseSync } = await import("node:sqlite")
     const x = (...args) => execFileSync("xdotool", args.map(String), {
@@ -149,6 +161,34 @@ try {
       click(1024,32)
       await until(()=>!children().includes("transcribe"),"release engine on opening Settings")
       data.windowMiB = processStats(Number(children().match(/(\d+)\s+kol-window/)[1])).pssMiB
+
+      // Exercise the real recording pill and settings IPC on the private microphone.
+      const prefs = () => JSON.parse(readFileSync(join(profile,"settings.json"),"utf8"))
+      const pillVisible = () => {
+        try {
+          return x("search","--onlyvisible","--pid",app.pid).split("\n").some(w =>
+            x("getwindowgeometry","--shell",w).includes("WIDTH=242"))
+        } catch { return false }
+      }
+      click(86,358) // Appearance.
+      click(841,420) // Style overlay.
+      cli("recording","test")
+      await until(()=>status().state==="Recording" && pillVisible(),"live recording pill")
+      click(944,420)
+      await until(()=>prefs().visualSmoothness===100,"change smoothness while recording")
+      click(958,119)
+      x("key","End","Return")
+      await until(()=>prefs().overlay==="off" && !pillVisible(),"hide recording pill")
+      click(887,420)
+      await until(()=>prefs().visualSmoothness===50,"adjust hidden recording pill")
+      assert.ok(!pillVisible())
+      click(958,119)
+      x("key","Up","Return")
+      await until(()=>prefs().overlay==="bottom" && pillVisible(),"restore recording pill")
+      assert.equal(status().state,"Recording")
+      click(999,68)
+      cli("recording","stop")
+      await until(()=>status().state==="Idle","end the same mic test")
       await close()
       await open()
       await close()
@@ -243,7 +283,10 @@ try {
         } finally { historyDb.close() }
         data.queue = "5 screenshots, retry, ordered paste"
         const begin = async className => {
-          x("set_window","--class",className,editor,"windowfocus",editor,"key",f3)
+          x("set_window","--class",className,editor,"windowfocus","--sync",editor)
+          // Let the accessibility bus catch up with X focus before the shortcut.
+          if (className === "KolAuto") await delay(300)
+          x("key",f3)
           await until(() => status().state === "Recording", className + " recording")
           assert.equal(status().lastApp, className)
         }
@@ -285,6 +328,55 @@ try {
         x("key",f3)
         await expectClean(9)
         data.area = "crop, Esc during capture, per-app exclusion"
+        // Move to a second application after stopping an auto-enter recording.
+        // Unprotected paste follows focus, but the first app's Enter must not.
+        alternate = spawn(resolve(queue), ["--editor"], {
+          env: { ...env, KOL_TEST_X11:"1" }, stdio:["ignore","pipe","inherit"],
+        })
+        let second = ""
+        alternate.stdout.on("data", chunk=>{ second += chunk })
+        await until(()=>second.includes("READY"),"second editor")
+        const other = x("search","--all","--onlyvisible","--pid",alternate.pid,"--name","^Kol test editor$").split("\n")[0]
+        assert.notEqual(editor,other)
+        x("set_window","--class","KolOff",other)
+        await begin("KolAuto")
+        x("key",f3)
+        await until(()=>existsSync(join(work,"start-10")),"first editor upload")
+        x("windowfocus","--sync",other)
+        writeFileSync(join(work,"changed-target"),"")
+        await until(()=>status().state==="Idle" && second.includes("EDIT"),"paste in second editor")
+        assert.ok(!second.includes("SENT"))
+        data.autoEnter = "suppressed on destination change"
+
+        await begin("KolOff")
+        x("key",f3)
+        await until(()=>status().jobs[0]?.issue==="Transcription","waiting for retry")
+        const retryId = status().id
+        const recovery = await open()
+        await delay(200)
+        cli("recording","retry",retryId)
+        await until(()=>status().jobs[0]?.issue==="Paste","block paste into Kol")
+        assert.match(status().jobs[0].message,/Kol has focus/)
+        cli("recording","copy",retryId)
+        await until(()=>status().state==="Idle","explicit copy instead")
+        x("windowfocus",other,"key","ctrl+a","key","ctrl+v")
+        await until(()=>second.includes("RECOVERED"),"recover result from clipboard")
+        assert.ok(!second.includes("SENT"))
+        x("windowfocus",recovery)
+        await close()
+        data.recovery = "blocked self-paste and copied instead"
+
+        // Control: staying in the original opted-in app must still request
+        // Enter, even on desktops where AT-SPI cannot confirm the paste.
+        await begin("KolAuto")
+        x("key",f3)
+        await until(()=>events.includes("SENT") || status().jobs[0]?.issue==="Enter","auto-enter attempted")
+        data.autoEnterControl = events.includes("SENT") ? "sent" : "awaiting manual verification"
+        if (!events.includes("SENT")) cli("recording","skip",status().id)
+        await until(()=>status().state==="Idle","finish auto-enter control")
+        const entries = cli("history","list")
+        assert.equal(entries.length,11)
+        assert.deepEqual(cli("history","list","--offset","2","--limit","3"),entries.slice(2,5))
         // Only change the null devices of this test's private PulseAudio server.
         const pulse = (...args) => execFileSync("pactl", ["--server=" + env.PULSE_SERVER,...args], {env}).toString().trim()
         const list = what => pulse("list","short",what).split("\n").map(line => line.split("\t"))
@@ -306,7 +398,7 @@ try {
         assert.equal(status().state, "Recording")
         cli("recording","stop")
         await until(()=>status().state==="Idle","mic fallback test completed")
-        assert.equal(cli("history","list").length,8)
+        assert.equal(cli("history","list").length,entries.length)
         data.micFallback = "continued same recording on enabled backup"
       }
       data.trayAfterUi = processStats(app.pid)
@@ -320,17 +412,9 @@ try {
       data.shutdown="clean"
     } finally { db.close() }
   }
-  if (process.env.KOL_IDLE_SECONDS) {
-    const seconds = Number(process.env.KOL_IDLE_SECONDS)
-    const hz = Number(execFileSync("getconf", ["CLK_TCK"]))
-    const startIdle = processStats(app.pid)
-    const started = performance.now()
-    await delay(seconds * 1000)
-    data.idle = processStats(app.pid)
-    data.cpuPercent = 100000 * (data.idle.ticks - startIdle.ticks) / (hz * (performance.now()-started))
-  }
   console.log(JSON.stringify(data))
 } finally {
+  await terminate(alternate)
   await terminate(destination)
   await terminate(app)
   await terminate(sound)

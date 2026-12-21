@@ -9,7 +9,10 @@ Panel {
     property bool working: false
     property var result: null
     property var picks: ({settings:true, shortcuts:true, words:true, history:false, audio:false})
-    readonly property var options: Object.assign({folder: folder.text.trim()}, picks)
+    readonly property var options: Object.assign({folder: folder.text.trim()}, picks, {
+        history: !!picks.history && !!host.config.keepText,
+        audio: !!picks.audio && !!host.config.keepAudio
+    })
     readonly property var labels: ({provider:"Provider",model:"Model",language:"Language",theme:"Theme",
         toggle:"Toggle recording",send:"Stop and send",open:"Open Kol",hold:"Hold to record",pasteLast:"Paste last"})
     onOptionsChanged: result = null
@@ -23,7 +26,7 @@ Panel {
         working = true
         host.call(apply ? "import.apply" : "import.preview",args,value => {
             working = false
-            result = value
+            if (apply || args.options===options) result = value
             if (apply) host.flash("Import complete")
         }, () => { working = false; result = null })
     }
@@ -33,9 +36,9 @@ Panel {
         const changes = result.changes || {}
         for (const key in changes) lines.push((labels[key] || key) + ": " + changes[key])
         if (picks.words) lines.push((result.words || 0) + " new spelling hints")
-        if (picks.history || picks.audio) {
+        if (options.history || options.audio) {
             lines.push(result.entries + " new history entries · " + result.edits + " corrections")
-            if (picks.audio) lines.push(result.audioFiles + " audio files · " + (result.audioBytes / 1048576).toFixed(1) + " MiB")
+            if (options.audio) lines.push(result.audioFiles + " audio files · " + (result.audioBytes / 1048576).toFixed(1) + " MiB")
             if (result.duplicates) lines.push(result.duplicates + " already present or repeated")
             if (result.missingAudio) lines.push(result.missingAudio + " unavailable or incompatible recordings")
             if (result.skipped) lines.push(result.skipped + " empty, unfinished or expired entries skipped")

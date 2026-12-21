@@ -62,63 +62,103 @@ void drawControls(QPainter& p, bool recording, int hover, int pressed) {
     button(2, cancelCenter(recording), QColor("#ff737b"));
     if (recording) button(1, finishCenter, QColor("#55df98"));
 }
-// Each audio update replaces a third of a second of peak data. Ease the display
-// toward those peaks at paint time, independently of buffer size or refresh rate.
-static bool curved(const QString& style) {
-    return style == "sine" || style == "line";
-}
+namespace {
+// Exact update of two cascaded exponential filters for a held target. Compute
+// the weights once per frame so a dropped repaint doesn't change the response.
+struct Response {
+    double follow, damp, carry;
+    Response(qint64 elapsed, double time, double damping)
+        : follow(std::exp(-elapsed / time)), damp(std::exp(-elapsed / damping)),
+          carry(time / (time - damping) * (follow - damp)) {}
+    void apply(float target, float& envelope, float& display) const {
+        const auto delta = envelope - target;
+        display = target + (display - target) * damp + delta * carry;
+        envelope = target + delta * follow;
+    }
+};
+} // namespace
 
-void WaveEnvelope::advance(const Levels& sample, qint64 elapsed) {
-    // Average energy across the audio block, then damp the motion separately
-    // so a single loud consonant cannot reverse the curve in one frame.
+void IndicatorMotion::advance(const Levels& sample, qint64 elapsedMs, int smoothness) {
+    // Empty updates let the current frame decay as silence.
+    const auto& input = sample.bars;
+    if (input.isEmpty() && display_.bars.isEmpty())
+        return;
     double energy = 0;
-    for (const auto bar : sample.bars)
+    float peak = 0;
+    for (const auto bar : input) {
         energy += bar * bar;
-    const auto target = std::sqrt(energy / qMax(1, int(sample.bars.size())));
-    const auto dt = std::clamp<qint64>(elapsed, 0, 50);
-    level += (target - level) * (1 - std::exp(-dt / (target > level ? 65. : 220.)));
-    amplitude += (level - amplitude) * (1 - std::exp(-dt / 85.));
-}
+        peak = qMax(peak, bar);
+    }
+    const auto amplitude = input.isEmpty() ? 0.f : float(std::sqrt(energy / input.size()));
+    if (smoothness <= 0) {
+        display_ = envelope_ = {input, amplitude, peak};
+        bytes_ = sample.bytes;
+        return;
+    }
 
-void smoothWaveform(Levels& display, const Levels& input, qint64 elapsed) {
-    auto& bars = display.bars;
-    // Follow each syllable as the audio window scrolls. Smoothing against
-    // a fixed column would average different syllables into a flat line.
-    if (display.bytes >= WaveWindowBytes && input.bytes > display.bytes && !bars.isEmpty()) {
-        const double shift = double(input.bytes - display.bytes) * bars.size() / WaveWindowBytes;
+    // Track each syllable as the audio window scrolls, but ease the final
+    // pixels in place. A buffer can move by several bars between two paints.
+    auto& bars = envelope_.bars;
+    if (bytes_ >= WaveWindowBytes && sample.bytes > bytes_ && !bars.isEmpty()) {
+        const double shift = double(sample.bytes - bytes_) * bars.size() / WaveWindowBytes;
         for (int i = 0; i < bars.size(); ++i) {
             const double previous = qMin(i + shift, double(bars.size() - 1));
             const int left = int(previous);
             bars[i] = std::lerp(bars[left], bars.value(left + 1, bars[left]), float(previous - left));
         }
     }
-    display.bytes = input.bytes;
-    bars.resize(input.bars.size());
-    const auto attack = 1 - std::exp(-elapsed / 50.);
-    const auto release = 1 - std::exp(-elapsed / 125.);
-    for (int i = 0; i < bars.size(); ++i) {
-        const auto peak = input.bars[i];
-        const auto target = .7 * peak + .15 * (input.bars.value(i - 1, peak) + input.bars.value(i + 1, peak));
-        bars[i] += (target - bars[i]) * (target > bars[i] ? attack : release);
+    bytes_ = sample.bytes;
+    if (!input.isEmpty()) {
+        bars.resize(input.size());
+        display_.bars.resize(input.size());
     }
+
+    const auto dt = qMax<qint64>(0, elapsedMs);
+    const double scale = smoothness / 50.;
+    const double riseMs = 65 * scale, fallMs = 200 * scale;
+    const Response attack(dt, riseMs, 32 * scale), release(dt, fallMs, 32 * scale);
+    const float neighbor = .15f * qMin(1., scale);
+    for (int i = 0; i < bars.size(); ++i) {
+        const auto value = input.value(i);
+        const auto target =
+            value + neighbor * (input.value(i - 1, value) + input.value(i + 1, value) - 2 * value);
+        (target > bars[i] ? attack : release).apply(target, bars[i], display_.bars[i]);
+    }
+    (peak > envelope_.peak ? attack : release).apply(peak, envelope_.peak, display_.peak);
+    // Keep the gentler second stage of the two continuous speech curves.
+    const Response curve(dt, amplitude > envelope_.amplitude ? riseMs : fallMs, 85 * scale);
+    curve.apply(amplitude, envelope_.amplitude, display_.amplitude);
 }
-void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, const Levels* audio, const QString& palette, int sensitivity) {
+
+void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, const IndicatorFrame* audio,
+                   const QString& palette, int sensitivity) {
     constexpr auto tau = 6.283185307179586;
     const auto phase = tau * (ms % 3000) / 3000.;
     const auto center = box.center().y();
     const auto xAt = [&](double t) { return box.left() + box.width() * t; };
     // waveform() already uses a logarithmic scale. Leave headroom for louder syllables.
     const double gain = sensitivity / 100.;
+    const bool curved = style == "sine" || style == "line";
+    const bool meter = style == "level";
+    const bool studio = style == "studio";
     const auto peak = [&](double t) {
         if (!audio)
             return .15 + .85 * std::pow(.5 + .5 * std::cos(t * tau - phase), 2);
-        const double position = t * qMax(0, int(audio->bars.size()) - 1);
-        const int left = int(position);
-        const auto a = audio->bars.value(left);
-        const auto b = audio->bars.value(left + 1, a);
-        const auto raw = qBound(0., a + (b - a) * (position - left), 1.);
+        double raw;
+        if (curved)
+            raw = audio->amplitude;
+        else if (meter)
+            raw = audio->peak;
+        else {
+            const double position = t * qMax(0, int(audio->bars.size()) - 1);
+            const int left = int(position);
+            const auto a = audio->bars.value(left);
+            const auto b = audio->bars.value(left + 1, a);
+            raw = a + (b - a) * (position - left);
+        }
+        raw = qBound(0., raw, 1.);
         const auto adjusted = gain * raw / (1 + (gain - 1) * raw);
-        return style == "studio" ? std::pow(adjusted, 1.35) : adjusted;
+        return studio ? std::pow(adjusted, 1.35) : adjusted;
     };
     p.save();
     p.setPen(Qt::NoPen);
@@ -211,7 +251,7 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
             p.setOpacity(.16 + .52 * level);
             p.drawPolygon(QPolygonF{left, QPointF(x, center + h), right});
         }
-    } else if (curved(style)) {
+    } else if (curved) {
         const double amplitude = audio ? 2 + 9 * peak(.5) : 7;
         QPainterPath curve;
         const int steps = style == "line" ? qRound(box.width() / 5) : qRound(box.width());
@@ -239,18 +279,25 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
     } else {
         const auto count = qRound(box.width() / (style == "wave" ? 4 : 6));
         const double pitch = box.width() / count;
-        double level = 0;
-        for (int i = 0; i < count; ++i)
-            level = qMax(level, peak(double(i) / count));
+
         for (int i = 0; i < count; ++i) {
             const auto t = double(i) / count;
             const auto value = peak(t);
             const auto x = xAt(t);
-            if (style == "level") {
-                const bool lit = audio ? t < level : value > .38;
-                p.setBrush(lit ? brush : QBrush(QColor("#333d47")));
-                p.drawRoundedRect(QRectF(x, center - 7, pitch - 1.6, 14), 1.8, 1.8);
-            } else if (style == "studio") {
+            if (meter) {
+                const QRectF segment(x, center - 7, pitch - 1.6, 14);
+                const auto lit = audio ? qBound(0., value * count - i, 1.) : double(value > .38);
+                if (lit < 1) {
+                    p.setBrush(QColor("#333d47"));
+                    p.drawRoundedRect(segment, 1.8, 1.8);
+                }
+                if (lit > 0) {
+                    p.setOpacity(lit);
+                    p.setBrush(brush);
+                    p.drawRoundedRect(segment, 1.8, 1.8);
+                    p.setOpacity(1);
+                }
+            } else if (studio) {
                 for (int j = 0; j < 6; ++j) {
                     const auto lit = qBound(0., 1. + value * 5 - j, 1.);
                     p.setOpacity(.11 + .89 * lit);
@@ -310,6 +357,7 @@ void Overlay::configure(const QJsonObject& preferences) {
     const auto shape = preferences["pillShape"].toString();
     radius_ = shape == "square" ? 4 : shape == "rounded" ? 14 : 25;
     sensitivity_ = preferences["visualSensitivity"].toInt(100);
+    smoothness_ = preferences["visualSmoothness"].toInt(50);
     loadingStyle_ = preferences["loadingStyle"].toString("sine");
     const auto accent = preferences["accentColor"].toString("#48bc78");
     recordingColor_ = preferences["recordingColor"].toString();
@@ -347,8 +395,7 @@ void Overlay::animation() {
             tick_.start(16);
         else
             tick_.stop();
-    } else if (status_ == Dictation::State::Selecting ||
-               (recording() && (!meter_ || style_ == "dots" || style_ == "level"))) {
+    } else if (status_ == Dictation::State::Selecting || (recording() && !meter_)) {
         tick_.stop();
     } else {
         tick_.start(17);
@@ -459,8 +506,7 @@ void Overlay::queue(const QJsonArray& jobs, Dictation::State current, const QStr
         text_.clear();
         if (old != activeId_) {
             sample_ = {};
-            waveform_ = {};
-            envelope_ = {};
+            motion_ = {};
             clock_.start();
             lastFrame_ = 0;
         }
@@ -499,6 +545,8 @@ void Overlay::paintQueue(QPainter& p) const {
         p.drawRoundedRect(QRectF(2, 2, 364, 42), 17, 17);
         p.setPen(QColor("#ffcc80"));
         const QString title = issue_ == "Enter"        ? "Enter not sent"
+                              : issue_ == "Copy"       ? "Copy failed"
+                              : issue_ == "Clipboard"  ? "Next copy ready"
                               : issue_ == "Paste"      ? "Check paste"
                               : issue_ == "Cleanup"    ? "Cleanup failed"
                               : lateImage_             ? "Image ready"
@@ -512,9 +560,12 @@ void Overlay::paintQueue(QPainter& p) const {
             p.setPen(ink);
             p.drawText(QRectF(left, 8, width, 30), Qt::AlignCenter, label);
         };
-        action(5, 134, 68, lateImage_ ? "Use image" : "Retry");
-        if (issue_ == "Screenshot" || issue_ == "Cleanup")
-            action(6, 202, 104, issue_ == "Cleanup" ? "Use original" : "Without image");
+        action(5, 134, 68, issue_ == "Clipboard" ? "Copy" : lateImage_ ? "Use image" : "Retry");
+        if (issue_ == "Paste" || issue_ == "Screenshot" || issue_ == "Cleanup")
+            action(6, 202, 104,
+                   issue_ == "Paste"     ? "Copy instead"
+                   : issue_ == "Cleanup" ? "Use original"
+                                         : "Without image");
         action(7, 306, 54, "Skip");
     }
     p.restore();
@@ -573,9 +624,10 @@ void Overlay::finishExit() {
 }
 void Overlay::suppress(bool hidden, QScreen* display) {
     suppressed_ = hidden;
-    if (hidden)
+    if (hidden) {
         hide();
-    else if (status_ != Dictation::State::Idle) {
+        animation();
+    } else if (status_ != Dictation::State::Idle) {
         if (display && !isVisible())
             setScreen(display);
         state(status_);
@@ -633,8 +685,7 @@ void Overlay::state(Dictation::State next) {
         waitForExit_ = false;
         fade_.invalidate();
         sample_ = {};
-        envelope_ = {};
-        waveform_.bars.clear();
+        motion_ = {};
         lastFrame_ = 0;
         clock_.start();
     }
@@ -664,7 +715,8 @@ int Overlay::button(QPointF point) const {
         if (pt.y() >= 7 && pt.y() <= 39) {
             if (pt.x() >= 134 && pt.x() < 202)
                 return 5;
-            if (pt.x() >= 202 && pt.x() < 306 && (issue_ == "Screenshot" || issue_ == "Cleanup"))
+            if (pt.x() >= 202 && pt.x() < 306 &&
+                (issue_ == "Paste" || issue_ == "Screenshot" || issue_ == "Cleanup"))
                 return 6;
             if (pt.x() >= 306 && pt.x() < 360)
                 return 7;
@@ -695,11 +747,13 @@ void Overlay::mouseReleaseEvent(QMouseEvent* event) {
     const auto clicked = std::exchange(pressed_, 0);
     if (clicked && event->button() == Qt::LeftButton && clicked == button(event->position())) {
         if (clicked >= 5) {
-            emit resolve(clicked == 8 ? imageId_ : blockedId_, clicked == 5   ? "retry"
-                                                               : clicked == 7 ? "skip"
-                                                               : clicked == 6 && issue_ == "Cleanup"
-                                                                   ? "raw"
-                                                                   : "omit");
+            const auto action = clicked == 5          ? "retry"
+                                : clicked == 7        ? "skip"
+                                : clicked == 8        ? "omit"
+                                : issue_ == "Paste"   ? "copy"
+                                : issue_ == "Cleanup" ? "raw"
+                                                      : "omit";
+            emit resolve(clicked == 8 ? imageId_ : blockedId_, action);
         } else if (clicked == 4) {
             state(Dictation::State::Idle);
         } else if (clicked == 3) {
@@ -762,15 +816,10 @@ bool Overlay::event(QEvent* event) {
     return QRasterWindow::event(event);
 }
 void Overlay::paintEvent(QPaintEvent*) {
-    if (recording() && meter_ && !reduced_ && style_ != "dots" && style_ != "level") {
+    if (recording() && meter_ && !reduced_) {
         const auto now = clock_.elapsed();
-        const auto elapsed = now - lastFrame_;
+        motion_.advance(sample_, now - lastFrame_, smoothness_);
         lastFrame_ = now;
-        if (!curved(style_)) {
-            smoothWaveform(waveform_, sample_, elapsed);
-        } else {
-            envelope_.advance(sample_, elapsed);
-        }
     }
     if (status_ == Dictation::State::Idle) {
         const bool finalFrame = exit_.isValid() && exit_.elapsed() >= exitMs;
@@ -939,13 +988,9 @@ void Overlay::paint(QPainter& p) const {
             else if(statusWords_ && !meter_) p.drawText(QRectF(51,5,141,50),Qt::AlignCenter,"Recording");
             if (meter_) {
                 const QRectF box = timer_ ? QRectF(30, 18, sec < 60 ? 126 : 102, 25) : QRectF(39, 18, 164, 25);
-                Levels meter;
-                if (!reduced_)
-                    meter = curved(style_) ? Levels{{envelope_.amplitude}, 0}
-                            : style_ != "dots" && style_ != "level" && !waveform_.bars.isEmpty()
-                                ? waveform_
-                                : sample_;
-                drawIndicator(p, style_, box, elapsed, &meter, recordingColor_, sensitivity_);
+                const IndicatorFrame still;
+                drawIndicator(p, style_, box, elapsed, reduced_ ? &still : &motion_.frame(),
+                              recordingColor_, sensitivity_);
             }
         }
     } else {

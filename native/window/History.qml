@@ -12,6 +12,10 @@ Item {
     property bool editing: false
     property bool dirty: editing && editor.text !== entry.text
     property int detailId: 0
+    property bool writing:false
+    readonly property bool saving: writing || requesting
+    readonly property bool oversized: !!entry.keepText && !host.bridge.fitsEdit(editor.text)
+    readonly property bool paused: !!entry.id && host.blocked?.id===entry.id
     property string version: "Latest"
     readonly property string shown: version === "Original" ? entry.raw || "" : version === "Cleaned" ? entry.cleaned || "" : entry.text || ""
     readonly property bool needsRetry: ["interrupted","failed"].includes(entry.status)
@@ -19,17 +23,26 @@ Item {
         ? !Theme.options(host.config.provider,"transcribe").includes(host.config.model)
         : host.checkedKeys[host.config.provider]===false
     readonly property string hint: host.keys.assigned?.toggle || ""
-    function choose(id) {
+    function choose(id, optional=false) {
         const token = ++detailId
-        host.call("history.get", {id}, data => {
-            if (detached || token !== detailId || editing) return
-            if (entry.id !== id) version = "Latest"
-            entry = data
+        host.call("history.get", {id,optional}, data => {
+            if (detached || token !== detailId || saving) return
+            if (editing && data?.keepText) return
+            if (!data?.keepText) editing=false
+            if (entry.id !== id || !data?.keepText) version = "Latest"
+            entry = data || {}
+            if (!entry.id) workspace.refresh(false)
         })
+    }
+    function refreshRow(row) {
+        if (entry.id===row.id && !saving && (row.status!==entry.status ||
+                row.keepText!==entry.keepText || row.keepAudio!==entry.keepAudio ||
+                (row.preview!==undefined && row.preview!==(entry.text||"").slice(0,260))))
+            choose(row.id,true)
     }
     function reload(keep=false) {
         workspace.refresh(keep)
-        if (keep && entry.id && !editing) choose(entry.id)
+        if (keep && entry.id && !editing) choose(entry.id,true)
     }
     property bool requesting: false
     property bool detached:false
@@ -38,7 +51,7 @@ Item {
     readonly property var compatible: host.models.filter(m=>!m.live)
     readonly property bool canRetry: !!host.config.keepText && compatible.some(m=>m.provider===host.config.provider && m.id===host.config.model)
     Shortcut { sequences:[StandardKey.Save]; enabled:saveEdit.visible && saveEdit.enabled; onActivated:saveEdit.clicked() }
-    Shortcut { sequence:"Escape"; enabled:root.editing; onActivated:cancelEdit.clicked() }
+    Shortcut { sequence:"Escape"; enabled:root.editing && !root.saving; onActivated:cancelEdit.clicked() }
     function clean() {
         const id=entry.id, cfg=host.config
         const field=version==="Original"?"raw":version==="Cleaned"?"cleaned":"text"
@@ -57,11 +70,11 @@ Item {
             },()=>{if(!detached)requesting=false})
         })
     }
-    function retry(newVersion, once) {
+    function retry(newVersion, once, confirmedUpload=false) {
         if (requesting || host.status.busy) return
         requesting = true
         const id = entry.id
-        const params = {id, provider:once?.provider || host.config.provider, model:once?.id || host.config.model}
+        const params = {id, confirmedUpload, provider:once?.provider || host.config.provider, model:once?.id || host.config.model}
         host.call(once ? "history.retryOnce" : newVersion ? "history.retranscribe" : "history.retryCurrent", params, result => {
             if(detached)return
             requesting = false
@@ -93,12 +106,12 @@ Item {
             }
         }
     }
-    Component.onCompleted: if (workspace.selected?.id) choose(workspace.selected.id)
+    Component.onCompleted: if (workspace.selected?.id) choose(workspace.selected.id,true)
     Connections {
         target: root.host
         function onRefreshHistory() {
             const id = root.workspace.selected?.id
-            if (!root.editing && id && root.entry.status !== "completed") root.choose(id)
+            if (!root.saving && id) root.choose(id,true)
         }
     }
     Item {
@@ -167,9 +180,11 @@ Item {
             }
             Info {
                 Layout.fillWidth: true
-                visible: root.needsRetry || !!root.entry.error || root.processing
+                visible: root.requesting || root.needsRetry || !!root.entry.error || root.processing
                 color: root.needsRetry ? Theme.red : Theme.warn
-                text: root.processing ? (root.entry.status==="cleaning" ? "Cleaning up…" :
+                text: root.requesting ? "Waiting for the provider. Stay here to review the result." :
+                      root.paused ? "Paused. Review the original below or choose a recovery action above." :
+                      root.processing ? (root.entry.status==="cleaning" ? "Cleaning up…" :
                       root.entry.status==="capturing" ? "Recording…" :
                       "Transcribing with " + Theme.provider(root.entry.provider) + "…") :
                       root.entry.error || "This recording was interrupted."
@@ -184,7 +199,7 @@ Item {
                         visible: !!root.entry.keepText
                         Choice {
                             visible: !!(root.entry.edited || root.entry.cleaned)
-                            enabled: !root.editing
+                            enabled: !root.editing && !root.saving
                             model: root.entry.cleaned ? ["Latest","Original","Cleaned"] : ["Latest","Original"]
                             currentIndex: model.indexOf(root.version)
                             onActivated: index => root.version = model[index]
@@ -197,22 +212,34 @@ Item {
                         Item { Layout.fillWidth: true }
                         Tap {
                             text: "Edit"; kind: "quiet"; glyph: "edit"; compact: true
-                            visible: !root.editing && root.entry.status === "completed" && root.version === "Latest"
+                            visible: !root.editing && !root.oversized && root.entry.status === "completed" && root.version === "Latest"
+                            enabled: !root.saving
                             onClicked: { root.editing = true; editor.forceActiveFocus() }
                         }
                         Tap {
                             id:cancelEdit; text: "Cancel"; kind: "quiet"; compact: true; visible: root.editing
+                            enabled: !root.saving
                             onClicked: { root.editing = false; editor.text = root.shown }
                         }
                         Tap {
                             id:saveEdit; text: "Save"; kind: "primary"; compact: true; visible: root.editing
-                            enabled: root.dirty && !!editor.text.trim()
-                            onClicked: root.host.call("history.edit", {id:root.entry.id, text:editor.text}, () => {
-                                root.editing = false
-                                root.reload(true)
-                                root.host.flash("Changes saved")
-                            })
+                            enabled: !root.saving && !root.oversized && root.dirty && !!editor.text.trim()
+                            onClicked: {
+                                root.writing=true
+                                root.host.call("history.edit", {id:root.entry.id, text:editor.text}, () => {
+                                    if (root.detached) return
+                                    root.writing=false
+                                    root.editing=false
+                                    root.reload(true)
+                                    root.host.flash("Changes saved")
+                                },()=>{ if (!root.detached) root.writing=false })
+                            }
                         }
+                    }
+                    RowLayout {
+                        visible:root.oversized
+                        Info { Layout.fillWidth:true; text:root.editing ? "Draft exceeds the edit limit." : "Read-only. Export text to edit elsewhere." }
+                        Tap { visible:root.editing; text:"Save text as…"; onClicked:root.host.exportAs("dictation.txt",editor.text) }
                     }
                     Tap {
                         visible:!!editor.selectedText.trim() && editor.selectedText.length<=128 && !editor.selectedText.includes("\n")
@@ -232,7 +259,7 @@ Item {
                             persistentSelection:true
                             framed: false
                             font.pixelSize: 16
-                            readOnly: !root.editing
+                            readOnly: !root.editing || root.saving
                             placeholderText: root.entry.keepText ? (root.needsRetry ? "No transcript yet." : "Working…") : "No text saved for this recording."
                             rightPadding: 12
                         }
@@ -247,8 +274,8 @@ Item {
                     text: "Retry with " + Theme.provider(root.host.config.provider)
                     tip: "Use " + root.host.config.model + " with current settings. Provider charges may apply."
                     glyph: "retry"; kind: "primary"; onClicked: {
-                        if(root.entry.provider!==root.host.config.provider || root.entry.model!==root.host.config.model)
-                            root.host.ask("Retry with current settings","Send audio to "+Theme.provider(root.host.config.provider)+" · "+root.host.config.model+" instead? The original request may have been billed.",()=>root.retry(false))
+                        if(root.entry.retryUploads || root.entry.provider!==root.host.config.provider || root.entry.model!==root.host.config.model)
+                            root.host.ask("Retry with current settings","Upload unfinished audio to "+Theme.provider(root.host.config.provider)+" · "+root.host.config.model+"? The original request may have been billed.",()=>root.retry(false,null,true))
                         else root.retry(false)
                     }
                 }

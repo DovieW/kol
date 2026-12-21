@@ -9,16 +9,19 @@
 #include <QPointer>
 #endif
 #include "window/scroll_filter.h"
+#include <QDir>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QKeySequence>
+#include <QMutex>
 #include <QPainter>
 #include <QQmlApplicationEngine>
 #include <QQuickImageProvider>
 #include <QQuickStyle>
 #include <QSaveFile>
+#include <QStandardPaths>
 #include <QStyleHints>
 #include <QUrl>
 #include <QtConcurrentRun>
@@ -51,7 +54,7 @@ class IndicatorPreview final : public QQuickImageProvider {
     IndicatorPreview() : QQuickImageProvider(Image) {}
     QImage requestImage(const QString& id, QSize* size, const QSize&) override {
         const auto parts = id.split('/');
-        const auto ms = parts.value(2).toInt();
+        const auto ms = parts.value(2).toLongLong();
         const int width = parts.value(4) == "wide" ? 146 : 104;
         QImage image(width * 2, 64, QImage::Format_ARGB32_Premultiplied);
         image.fill(Qt::transparent);
@@ -59,40 +62,61 @@ class IndicatorPreview final : public QQuickImageProvider {
         QPainter p(&image);
         p.scale(2, 2);
         p.setRenderHint(QPainter::Antialiasing);
-        Levels sample;
-        const double phase = ms * 6.283185307179586 / 3000.;
-        const auto volume = .67 + .23 * std::sin(phase * 2) + .1 * std::cos(phase * 5);
-        for (int i = 0; i < 28; ++i) {
-            const auto bar = .5 + .3 * std::sin(i * .8 - phase * 2) + .2 * std::sin(i * 1.6 - phase * 4);
-            sample.bars.append(float(volume * bar));
-        }
-        const bool recording = parts.value(1) == "record";
-        const auto levels = parts.value(6);
-        if (recording && levels.size() == 56) {
-            sample.bars.clear();
-            for (const unsigned char bar : QByteArray::fromHex(levels.toLatin1()))
-                sample.bars.append(bar / 255.f);
-        }
-        if (recording && (parts.value(0) == "sine" || parts.value(0) == "line")) {
-            // Each preview is rendered independently. Derive a smooth amplitude
-            // from its rolling window instead of sampling a single peak.
-            double energy = 0;
-            for (const auto bar : sample.bars)
-                energy += bar * bar;
-            sample.bars = {float(std::sqrt(energy / sample.bars.size()))};
-        }
+        const bool recording = parts.value(1) != "load";
         if (parts.value(0) == "controls") {
             p.translate(width / 2., 16);
             p.scale(.74, .74);
             p.translate(-121, -30);
             drawControls(p, recording, 0, 0);
         } else {
-            drawIndicator(p, parts.value(0), {6, 2, width - 12., 28}, ms,
-                          recording ? &sample : nullptr, parts.value(3).replace('x', '#'),
+            IndicatorFrame frame;
+            if (parts.value(1) == "record")
+                frame = recordingFrame(ms, parts.value(6), parts.value(7, "50").toInt());
+            drawIndicator(p, parts.value(0), {6, 2, width - 12., 28}, ms, recording ? &frame : nullptr,
+                          parts.value(3).replace('x', '#'),
                           qBound(50, parts.value(5, "100").toInt(), 250));
         }
         return image;
     }
+
+  private:
+    // A tick paints the main preview and several thumbnails. Advance a single
+    // shared snapshot once, regardless of which image Qt requests first.
+    IndicatorFrame recordingFrame(qint64 ms, const QString& levels, int smoothness) {
+        QMutexLocker lock(&mutex_);
+        const bool recorded = levels.size() == 56;
+        if (ms < lastFrame_ || recorded != recorded_) {
+            motion_ = {};
+            lastFrame_ = -1;
+            recorded_ = recorded;
+        }
+        if (ms == lastFrame_ && smoothness == smoothness_)
+            return motion_.frame();
+
+        Levels sample;
+        sample.bytes = WaveWindowBytes + ms * BytesPerSecond / 1000;
+        if (recorded) {
+            for (const unsigned char bar : QByteArray::fromHex(levels.toLatin1()))
+                sample.bars.append(bar / 255.f);
+        } else {
+            // Move the same 1/3-second window as a live or saved recording.
+            for (int i = 0; i < 28; ++i) {
+                const double phase = (ms / 1000. + i / 84.) * 6.283185307179586;
+                const auto volume = .6 + .25 * std::sin(phase) + .15 * std::cos(phase * 3);
+                const auto bar = .55 + .3 * std::sin(phase * 5) + .15 * std::sin(phase * 13);
+                sample.bars.append(float(volume * bar));
+            }
+        }
+        motion_.advance(sample, lastFrame_ < 0 ? 17 : ms - lastFrame_, smoothness);
+        lastFrame_ = ms;
+        smoothness_ = smoothness;
+        return motion_.frame();
+    }
+    QMutex mutex_;
+    IndicatorMotion motion_;
+    qint64 lastFrame_ = -1;
+    int smoothness_ = 50;
+    bool recorded_ = false;
 };
 class Bridge final : public QObject {
     Q_OBJECT
@@ -146,6 +170,31 @@ class Bridge final : public QObject {
             return false;
         socket_.write(frame({{"action", "window.attach"}, {"ticket", auth["ticket"]}, {"id", 0}}));
         return socket_.flush() || !socket_.bytesToWrite();
+    }
+    Q_INVOKABLE QUrl suggestedFile(const QString& name) const {
+        QDir folder(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation));
+        if (!folder.exists() || folder.isRelative())
+            folder = QDir::home();
+        return QUrl::fromLocalFile(folder.filePath(QFileInfo(name).fileName()));
+    }
+    Q_INVOKABLE QVariantMap exportTarget(const QUrl& url, const QString& suffix) const {
+        if (!url.isLocalFile() || url.fileName().isEmpty())
+            return {};
+        QString path = url.toLocalFile();
+        // The Qt Quick fallback can leave out defaultSuffix in a dotted
+        // directory. Confirm replacement for the exact name we will write.
+        if (QFileInfo(path).suffix().isEmpty() && !suffix.isEmpty() && !path.endsWith('.'))
+            path += "." + suffix;
+        const QFileInfo file(path);
+        return {{"url", QUrl::fromLocalFile(path)}, {"path", path}, {"exists", file.exists()}};
+    }
+    Q_INVOKABLE bool fitsEdit(const QString& text) const {
+        // Count escaped UTF-8 including control characters. Leave room for
+        // the title, identifiers, revision and both request envelopes.
+        constexpr auto budget = requestLimit - 8192;
+        if (text.size() < budget / 6)
+            return true;
+        return text.size() <= budget && frame({{"text", text}}).size() <= budget;
     }
     Q_INVOKABLE bool request(int id, const QString& action, const QVariantMap& params) {
         const auto bytes =

@@ -35,7 +35,9 @@ test.skipIf(process.platform === "win32")("bridge sends bounded audio and text t
     expect(answer.text).toBe("שלום")
     expect(answer.segments[0]?.end).toBe(2)
     expect(await cleanupTranscript("raw","","mods")).toBe("Edited")
-    expect(await compareTranscripts("file a","A","file b","B","mods")).toBe("Compared")
+    expect(await compareTranscripts("file a","A","file b","B","mods",{rewriteProvider:"groq"})).toBe("Compared")
+    await expect(compareTranscripts("a","A","b","B","mods",{rewriteModel:"writer"})).rejects.toThrow("Unsupported OpenAI")
+    await expect(compareTranscripts("a"," ","b","B","mods")).rejects.toThrow("nonempty")
     await expect(transcribeChunk(file,{...settings,prompt:"deny"})).rejects.toThrow("Grant")
     await expect(transcribeChunk(file,{...settings,prompt:"fail"})).rejects.toThrow("Check before retrying")
     process.env.DESKTOP_MODS_BIN = "mods"

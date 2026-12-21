@@ -64,6 +64,86 @@ class X11Test final : public QObject {
         QVERIFY(!conflict.status()["error"].toString().isEmpty());
         QVERIFY(conflict.status()["assigned"].toObject().isEmpty());
     }
+    void shortcutReassignment() {
+        Shortcuts keys;
+        auto prefs = defaults();
+        prefs["hold"] = "F7";
+        QVERIFY(keys.update(prefs).isEmpty());
+        QCOMPARE(keys.status()["assigned"].toObject()["hold"].toString(), "F7");
+        prefs["hold"] = "Ctrl+,";
+        QVERIFY(keys.update(prefs).contains("not supported"));
+        QCOMPARE(keys.status()["assigned"].toObject()["hold"].toString(), "F7");
+        Shortcuts other;
+        other.update({{"hold", "F8"}});
+        prefs["hold"] = "F8";
+        QVERIFY(keys.update(prefs).contains("in use"));
+        QCOMPARE(keys.status()["assigned"].toObject()["hold"].toString(), "F7");
+        QSignalSpy received(&keys, &Shortcuts::pressed);
+        auto* x = XOpenDisplay(nullptr);
+        QVERIFY(x);
+        const auto code = XKeysymToKeycode(x, XK_F7);
+        XTestFakeKeyEvent(x, code, True, CurrentTime);
+        XTestFakeKeyEvent(x, code, False, CurrentTime);
+        XSync(x, False);
+        XCloseDisplay(x);
+        QTRY_COMPARE(received.size(), 1);
+        QCOMPARE(received.first()[0].toString(), "hold");
+    }
+    void pasteOnRelease() {
+        Insertion input;
+        input.enable(true);
+        Shortcuts keys;
+        QSignalSpy result(&input, &Insertion::finished);
+        connect(&keys, &Shortcuts::pressed, this, [&](const QString& action) {
+            QCOMPARE(action, "pasteLast");
+            input.mark();
+            input.paste(1, "next", false);
+        });
+        QProcess editor;
+        QByteArray events;
+        connect(&editor, &QProcess::readyReadStandardOutput, &editor,
+                [&] { events += editor.readAllStandardOutput(); });
+        editor.start(QCoreApplication::applicationFilePath(), {"--editor"});
+        QTRY_VERIFY_WITH_TIMEOUT(events.contains("READY"), 4000);
+        QTest::qWait(500);
+        auto* x = XOpenDisplay(nullptr);
+        QVERIFY(x);
+        const auto key = [&](KeySym sym, bool down) {
+            XTestFakeKeyEvent(x, XKeysymToKeycode(x, sym), down, CurrentTime);
+            XSync(x, False);
+        };
+        for (const bool modified : {false, true}) {
+            auto prefs = defaults();
+            prefs["pasteLast"] = modified ? "Ctrl+Alt+P" : "F7";
+            QVERIFY(keys.update(prefs).isEmpty());
+            if (modified) {
+                key(XK_Control_L, true);
+                key(XK_Alt_L, true);
+            }
+            const auto code = modified ? XK_p : XK_F7;
+            events.clear();
+            key(code, true);
+            QTest::qWait(130);
+            QVERIFY(result.isEmpty());
+            key(code, false);
+            if (modified) {
+                QTest::qWait(100);
+                QVERIFY(result.isEmpty());
+                key(XK_Alt_L, false);
+                key(XK_Control_L, false);
+            }
+            QTRY_COMPARE(result.size(), 1);
+            QVERIFY(result.takeFirst()[1].toString().isEmpty());
+            QTRY_VERIFY(events.contains("EDIT"));
+            QVERIFY(!events.contains("SENT"));
+            prefs["paste"] = false;
+            QVERIFY(keys.update(prefs).isEmpty());
+            QVERIFY(!keys.status()["assigned"].toObject().contains("pasteLast"));
+        }
+        XCloseDisplay(x);
+        editor.terminate();
+        QVERIFY(editor.waitForFinished(2000));
+    }
     void cancelAfterToggle() {
         QLineEdit editor;
         editor.show();
@@ -146,6 +226,8 @@ int main(int argc, char** argv) {
         QObject::connect(&field, &QLineEdit::textChanged, [](const QString& value) {
             if (value == "Test טקסט")
                 std::cout << "PASTED" << std::endl;
+            else if (value == "recovered")
+                std::cout << "RECOVERED" << std::endl;
             else if (value == "12345")
                 std::cout << "ORDERED" << std::endl;
             else

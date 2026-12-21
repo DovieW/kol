@@ -79,7 +79,10 @@ const server = createServer(client=>{
       settings:{...run,access:"mods",language:"auto",prompt:"",cleanup:false,diarize:false,keepAudio:false,keepChunks:false}
     }
     if (action === "workbench.detail") data = {run, progress:{fraction:1}, source:{kind:"local",title:"Design review.wav"},content:text[0]+" (v"+fileRevision+")", revision:fileRevision, locked:false}
-    if (action === "workbench.completed") data = [run]
+    if (action === "workbench.completed") data = [
+      {...run,sourceTitle:"Design review.wav",locator:"/recordings/Design review.wav"},
+      {...run,id:"run-7cf3e0b2",sourceTitle:"Design review.wav",locator:"/archive/Design review.wav"},
+    ]
     if (action === "workbench.libraryFiles") data = params.kind === "file" ? [{id:run.id,title:"Design review",status:run.status,started:items[0].created-500}] : []
     if (action === "workbench.library") {
       const record = {id:"test-shared",scope:"local",title:"Design sync",started:items[0].created-1000,workflow:"meeting",
@@ -156,8 +159,15 @@ try {
     if (name === "appearance") {
       await click(841,416)
       await shot("styles")
+      await click(944,420)
+      await until(()=>settings.visualSmoothness===100,"smoothest simulated preview")
+      x("key","Left")
+      await until(()=>settings.visualSmoothness===95,"smoothness keyboard step")
       await click(862,70)
       await until(()=>events.includes("overlay.levels"),"sample previous levels")
+      await click(827,420)
+      await until(()=>settings.visualSmoothness===0,"raw recording preview")
+      await shot("raw-recording")
       await click(894,210)
       await shot("palette")
       await click(820,502) // Mix colors.
@@ -172,6 +182,11 @@ try {
       await until(()=>settings.style === "sine" && settings.loadingStyle === "dots"
         && settings.recordingColor?.split(",").length===2
         && settings.loadingColor === "#77d9eb,#58a6ff,#aa9aff","independent overlay autosaves")
+      assert.equal(settings.visualSmoothness,0)
+      await click(841,416)
+      await click(88,652)
+      await click(999,68)
+      await until(()=>settings.visualSmoothness===50,"reset recording smoothness")
     }
   }
   await click(85,404)

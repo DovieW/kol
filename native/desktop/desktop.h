@@ -12,6 +12,7 @@
 #include "platform/shortcuts.h"
 #include <QMenu>
 #include <QSystemTrayIcon>
+#include <QTimer>
 #include <memory>
 #ifdef KOL_KDE_TRAY
 class KStatusNotifierItem;
@@ -42,11 +43,17 @@ class Desktop final : public QObject {
                 bool window);
     Settings settings_;
     History history_;
+    QTimer retention_;
+    qint64 nextExpiry_ = 0;
+    bool pruneHistory();
+    void checkRetention();
     Events events_;
     Capture audio_;
     DictationQueue dictation_;
     QHash<QString, std::function<bool()>> targets_;
     void rememberTarget(const QString& id);
+    bool windowActive_ = false;
+    bool inKol() const;
     void checkAccess();
     bool restoringAccess_ = false;
     bool requestedAccess_ = false;

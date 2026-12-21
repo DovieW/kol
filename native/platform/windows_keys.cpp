@@ -1,6 +1,7 @@
 #include "shortcuts.h"
 #include <QAbstractNativeEventFilter>
 #include <QCoreApplication>
+#include <QGuiApplication>
 #include <windows.h>
 
 namespace kol {
@@ -41,6 +42,12 @@ class WindowsKeys final : public ShortcutBackend, public QAbstractNativeEventFil
         clear();
     }
     QString name() const override { return "Windows"; }
+    bool modifiersDown() const override {
+        return QGuiApplication::queryKeyboardModifiers() != Qt::NoModifier;
+    }
+    bool supports(const QKeySequence& sequence) const override {
+        return sequence.count() == 1 && virtualKey(sequence[0].key()) != 0;
+    }
     void bind(const Bindings& bindings) override {
         clear();
         QJsonObject assigned;
@@ -72,7 +79,7 @@ class WindowsKeys final : public ShortcutBackend, public QAbstractNativeEventFil
         if (held_.contains(id))
             return true;
         const auto action = keys_.value(id).first;
-        if (action == "hold" || action == "cancel") {
+        if (action == "hold" || action == "cancel" || action == "pasteLast") {
             held_.insert(id);
             release_.start();
             emit key(action, true);

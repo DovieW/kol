@@ -78,7 +78,7 @@ Item {
             visible: !root.setup
             color: Theme.paper
             Rectangle { anchors.right: parent.right; height: parent.height; width: 1; color: Theme.line }
-            ScrollView {
+            FocusScroll {
                 id: navigation
                 anchors.fill: parent
                 anchors.margins: 16
@@ -115,7 +115,7 @@ Item {
         }
         ColumnLayout {
             Layout.fillHeight: true; Layout.fillWidth: true; spacing: 0
-            ScrollView {
+            FocusScroll {
                 id: scroll
                 Layout.fillHeight: true; Layout.fillWidth: true
                 clip: true
@@ -133,7 +133,7 @@ Item {
                         Type { text: "Make Kol yours"; strong: true; size: 26; font.letterSpacing: -0.6 }
                         Info {
                             Layout.fillWidth: true; size: 14
-                            text: "No account required. Use your provider’s key for dictation, or skip setup for now. Text and audio are saved locally by default."
+                            text: "Open the library whenever you’re ready. Dictation needs a microphone and provider access. You can finish setup in Settings. Text and audio are saved locally by default."
                         }
                     }
                     VoiceSetup { setup: root.setup; onManage:root.setSection(7); host: root.host; visible: root.section === 0 }
@@ -249,7 +249,7 @@ Item {
                         Tap {
                             text:"Restore theme and overlay styles"
                             kind:"quiet"
-                            onClicked:root.host.ask("Restore appearance", "Use the dark theme, green accent and Studio Bars with Sunset for recording and Aurora for loading?", () => root.host.save(root.host.appearanceDefaults))
+                            onClicked:root.host.ask("Restore appearance", "Use the dark theme, green accent and Studio Bars with Sunset for recording and Aurora for loading? Recording smoothness will return to 50%.", () => root.host.save(root.host.appearanceDefaults))
                         }
                     }
                     Section { page: 5; sourceComponent: Component { DataPanel { host: root.host } } }
@@ -282,11 +282,10 @@ Item {
                     anchors.centerIn: parent
                     width: column.width
                     Info { Layout.fillWidth:true; text: (root.host.selectedMic ? "Mic detected" : "No microphone") + " · " + (root.host.keys.assigned?.toggle || "Shortcut pending") + " · " + (!root.cfg.paste ? "Save to history only" : root.host.copyOnly ? "Copy to clipboard" : root.host.input.ready ? "Paste available" : "Paste not ready") }
-                    Tap { text:"Skip for now"; kind:"quiet"; enabled:!root.host.status.busy; onClicked:root.host.save({onboarded:true},()=>root.host.switchTo("library")) }
                     Tap {
-                        text: "Continue"; kind: "primary"
+                        text: "Open library"; kind: "primary"
                         enabled: !root.host.status.busy
-                        onClicked: root.host.save({onboarded:true}, () => root.host.switchTo("history"))
+                        onClicked: root.host.save({onboarded:true}, () => root.host.switchTo("library"))
                     }
                 }
             }

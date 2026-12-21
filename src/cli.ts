@@ -2,9 +2,9 @@ import { authentication, AUTH_PROVIDERS } from "./auth"
 import { existsSync, readFileSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { modsStatus, providerAccess } from "./mods"
-import { loadSettings, saveSettings } from "./config"
+import { loadSettings } from "./config"
 import { JobRunner } from "./job"
-import { modelsFor } from "./models"
+import { modelsFor, writingOptions } from "./models"
 import { commandExists } from "./process"
 import { compareTranscripts } from "./providers"
 import { createAndRun } from "./service"
@@ -21,7 +21,8 @@ export const HELP = `Usage:
   transcribe run INPUT [--name NAME] [settings]
   transcribe resume RUN
   transcribe restart RUN
-  transcribe compare LEFT RIGHT [--access local|mods]
+  transcribe compare LEFT RIGHT [--access local|mods] [--rewrite-model MODEL]
+      Send two completed runs or TXT files to OpenAI. Use ./ for a file path.
   transcribe providers status
   transcribe export RUN --format txt|json --output PATH [--replace]
   transcribe migrate [PATH...]
@@ -37,9 +38,9 @@ Run settings:
   --service-tier TIER           default, fast, flex (Luna), ultrafast (Sol/6.2 Astra)
   --model MODEL                 Provider transcription model
   --language CODE               Remembered language hint
-  --diarize / --no-diarize      OpenAI or MAI-Transcribe-2 speaker labels
+  --diarize / --no-diarize      Microsoft MAI-Transcribe-2 speaker labels
   --access local|mods           Use local credentials or Desktop Mods
-  --prompt TEXT                 Context or subtitle cleanup prompt
+  --prompt TEXT / --no-prompt   Set or clear context for this provider and task
   --chunk-seconds N             Default: 900
   --chunk-overlap-seconds N     Default: 0
   --continuity-chars N          Prior transcript context; forces sequential chunks
@@ -47,7 +48,8 @@ Run settings:
   --max-upload-mb N             Default: 24
   --max-retries N               Default: 10
   --initial-retry-seconds N     Default: 30
-  --cleanup / --no-cleanup       Enable/disable OpenAI subtitle cleanup\n  --keep-audio / --keep-chunks
+  --cleanup / --no-cleanup       Enable/disable subtitle cleanup
+  --keep-audio / --keep-chunks
 
 Use Authentication in the TUI to save API keys in your system wallet.
 OPENAI_API_KEY, GROQ_API_KEY, FIREWORKS_API_KEY, and AZURE_SPEECH_KEY
@@ -62,7 +64,9 @@ function take(args: string[], index: number, flag: string): string {
 }
 
 function parseSettings(args: string[]): { settings: Settings, name?: string } {
-  const settings = loadSettings()
+  const saved = loadSettings()
+  const settings = {...saved}
+  let prompt: string | undefined
   let name: string | undefined
   let providerChanged = false, modelChanged = false
   let diarize: boolean | undefined, cleanup: boolean | undefined
@@ -77,7 +81,8 @@ function parseSettings(args: string[]): { settings: Settings, name?: string } {
     if (flag === "--model") { settings.model = take(args, index, flag); modelChanged = true; continue }
     if (flag === "--access") { settings.access = providerAccess(take(args, index, flag)); continue }
     if (flag === "--language") { settings.language = take(args, index, flag); continue }
-    if (flag === "--prompt") { settings.prompt = take(args, index, flag); continue }
+    if (flag === "--prompt") { prompt = take(args, index, flag); continue }
+    if (flag === "--no-prompt") { prompt = ""; args.splice(index, 1); continue }
     const numbers: Record<string, keyof Settings> = { "--chunk-seconds": "chunkSeconds", "--chunk-overlap-seconds": "chunkOverlapSeconds", "--continuity-chars": "continuityChars", "--chunk-concurrency": "chunkConcurrency", "--max-upload-mb": "maxUploadMb", "--max-retries": "maxRetries", "--initial-retry-seconds": "initialRetrySeconds" }
     if (numbers[flag]) { (settings as any)[numbers[flag]!] = Number(take(args, index, flag)); continue }
     if (flag === "--diarize" || flag === "--no-diarize") { diarize = flag === "--diarize"; args.splice(index, 1); continue }
@@ -94,17 +99,24 @@ function parseSettings(args: string[]): { settings: Settings, name?: string } {
     settings.provider = "youtube-transcript"
     providerChanged = true
   }
-  if (cleanup !== undefined) settings.cleanup = cleanup
+  settings.cleanup = settings.provider === "youtube-transcript" && (cleanup ?? saved.cleanup)
+  const sameTask = settings.provider === saved.provider && settings.access === saved.access &&
+    (settings.provider !== "youtube-transcript" || (settings.cleanup === saved.cleanup &&
+      settings.rewriteProvider === saved.rewriteProvider))
+  settings.prompt = prompt ?? (sameTask ? saved.prompt : "")
   if (providerChanged && !modelChanged) settings.model = modelsFor(settings.provider).find((model) => model.default)?.id || ""
   settings.diarize = diarize ?? (providerChanged || modelChanged ? false : settings.diarize)
-  saveSettings(settings)
   return { settings, name }
 }
 
 function transcriptPath(library: Library, reference: string): string {
   const run = library.runByReference(reference)
-  if (run) return join(run.artifactDir, "transcript.txt")
   const path = resolve(reference)
+  if (run) {
+    if (existsSync(path)) throw new Error("Ambiguous transcript. Use an explicit path such as ./draft.txt for a file or a full run ID for a saved transcript.")
+    if (run.status !== "completed") throw new Error("Only completed runs can be compared. A previous transcript may be out of date.")
+    return join(run.artifactDir, "transcript.txt")
+  }
   if (!existsSync(path)) throw new Error(`Transcript or run not found: ${reference}`)
   return path
 }
@@ -148,15 +160,17 @@ export async function runCli(argv: string[], library: Library): Promise<number> 
     return 0
   }
   if (command === "resume" || command === "restart") {
-    if (!argv[1]) throw new Error(`${command} requires a run reference.`)
+    if (argv.slice(1).some(arg => arg === "--help" || arg === "-h")) { console.log(HELP); return 0 }
+    if (argv.length !== 2 || !argv[1] || argv[1].startsWith("-"))
+      throw new Error(command + " takes exactly one run reference and no options.")
     const runner = new JobRunner(library, (event) => console.error(`[${event.type.toUpperCase()}] ${event.message}`))
     const run = command === "restart" ? await runner.restart(argv[1]) : await runner.run(argv[1])
     console.log(`${run.status}: ${run.name}`)
-    return run.status === "completed" || run.status === "paused" ? 0 : 1
+    return run.status === "completed" ? 0 : run.status === "paused" ? 130 : 1
   }
   if (command === "compare") {
     const args = argv.slice(1)
-    const prefs = loadSettings()
+    const prefs = {rewriteModel:"gpt-6-luna",serviceTier:"default",effort:"auto"}
     for (const [flag,key] of [["--effort","effort"],["--rewrite-model","rewriteModel"],["--service-tier","serviceTier"]] as const) {
       const at = args.indexOf(flag)
       if (at >= 0) prefs[key] = take(args,at,flag)
@@ -167,7 +181,11 @@ export async function runCli(argv: string[], library: Library): Promise<number> 
     if (!argv[1] || !argv[2] || argv[3]) throw new Error("compare requires exactly two run references or TXT files.")
     const first = transcriptPath(library, argv[1]), second = transcriptPath(library, argv[2])
     if (first === second) throw new Error("Choose two different transcripts.")
-    console.log(await compareTranscripts(basename(first), readFileSync(first, "utf8"), basename(second), readFileSync(second, "utf8"), access,prefs))
+    writingOptions(prefs)
+    const a = readFileSync(first, "utf8"), b = readFileSync(second, "utf8")
+    if (!a.trim() || !b.trim()) throw new Error("Choose two nonempty transcripts.")
+    console.error("Comparing with OpenAI · " + prefs.rewriteModel + (access === "mods" ? " via Desktop Mods" : " via local key"))
+    console.log(await compareTranscripts(basename(first), a, basename(second), b, access, prefs))
     return 0
   }
   if (command === "export") {

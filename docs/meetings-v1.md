@@ -12,7 +12,9 @@ registering its new path and may require a new Desktop Mods approval.
 2. Run `transcribe meetings register` to register the current executable as
    the per-user Chrome native messaging host `app.kol.meetings`. It accepts
    the signed Browser Mods origin. Registration replaces this host's previous
-   path and leaves other native hosts alone.
+   path and leaves other native hosts alone. For a Linux AppImage, run
+   `./Kol.AppImage workbench meetings register` using the actual filename.
+   Keep that AppImage in place so Chrome can launch it after Kol exits.
 3. Open Meetings in Browser Mods, choose Kol and select a model. Start
    capture from Browser Mods. For the two Groq routes, configure the Groq
    account and approve the Kol executable for transcription in Desktop Mods.
@@ -53,11 +55,14 @@ settings apply to Groq batches. Streaming providers handle their own turns.
   9,600 bytes of whole PCM samples per message.
 - `{"action":"flush"}` requests a turn boundary or sends a partial batch.
 - `{"action":"stop","flush":true}` requests final text before closing.
-  Use `false` to discard outstanding work. Disconnecting may lose text.
+  Deepgram and ElevenLabs get up to ten seconds to acknowledge outstanding
+  final audio. A timeout reports an error. Use `false` to discard outstanding
+  work. Disconnecting may lose text.
 
 Responses use the same framing, with a maximum body of 256,000 bytes.
 Replace provisional text on `draft`, append final text on `transcript`,
-and clear the draft. Both events contain `text`. A batch may include
+and clear the draft. Long final text can span multiple consecutive
+`transcript` events. Both events contain `text`. A batch may include
 `at`, its estimated start in Unix milliseconds. Wait for `done` on normal
 shutdown. Treat `error` or disconnection before `done` as an interruption.
 The host never asks the client to send credentials.
@@ -75,9 +80,15 @@ Open **Library** in Kol to browse shared records or run `kol library UUID`.
 A browser profile sees only the collection it created. Kol also searches native dictations
 and completed file jobs in place. A native result opens its original editor,
 which keeps its existing audio, retry and deletion controls. File search
-matches the source, run name, model and original chunk text. Opening the
-result shows the current edited transcript. Native histories stay private
-to Kol. There is no automatic import or cloud sync.
+matches the source, run name, model and current saved TXT, including edits
+and downloaded captions. Unfinished jobs can also match saved chunks.
+Native histories stay private to Kol. There is no automatic import or cloud sync.
+
+**Open in Kol** selects the originating collection. When multiple collections
+contain the same record ID, select a copy in the library. Choose **Export JSON**
+to save the entire document, including notes. Large documents open in a paged,
+read-only preview. Select an audio passage and choose **Save recording** to
+play it in your audio player. Save other attachments separately.
 Deleting a shared record also deletes its attachments.
 
 Publishing to the library is a separate operation from transcribing.
@@ -90,7 +101,9 @@ for the document and each attachment. Commit with the expected revision,
 zero for a new record. Verify the resulting SHA-256 and revision before
 removing a recovery copy. The document limit is 16 MiB and the whole
 transfer limit is 128 MiB. A disconnect before commit leaves the previous
-revision intact. After a conflict, reload and review the newer version.
+revision intact. You can resend an unchanged attachment with the same file
+ID. Use a new file ID if the bytes or media type change. After a conflict,
+reload and review the newer version.
 
 For native clients, `transcribe meetings records` accepts one JSON request on
 stdin. Keep this local interface separate from Chrome. It can access all

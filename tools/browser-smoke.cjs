@@ -53,6 +53,8 @@ async function run() {
   )
   const ctx = await chromium.launchPersistentContext(join(root, "profile"), {
     channel: "chromium",
+    executablePath: process.env.KOL_TEST_CHROMIUM,
+    viewport: { width: 384, height: 600 },
     headless: true,
     env,
     args: ["--disable-extensions-except=" + flags.join(","), "--load-extension=" + flags.join(",")],
@@ -63,6 +65,20 @@ async function run() {
     page.on("pageerror", (e) => console.error(e.message))
     await page.goto("chrome-extension://" + extId + "/popup.html")
     await page.locator("#connect").filter({ hasText: "Check" }).waitFor()
+    const feedback = async (message) => {
+      await page.locator("#result").filter({ hasText: message }).waitFor()
+      for (const id of ["result", "save"]) {
+        const box = await page.locator("#" + id).boundingBox()
+        assert.ok(box && box.y >= 0 && box.y + box.height <= 600, id + " outside popup")
+      }
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    }
+    await page.locator("#pattern").fill("https://example.test/path?tag=blue#one")
+    await page.locator("#enter").selectOption({ index: 2 })
+    await page.locator("#save").click()
+    await feedback("without a query or fragment")
+    assert.equal(await page.locator("#pattern").getAttribute("aria-invalid"), "true")
+    assert.equal(await page.evaluate(() => document.activeElement.id), "pattern")
     const edit = async (send) => {
       await page.locator("#pattern").fill("https://example.test/chat")
       await page.locator("#enter").selectOption({ index: send ? 2 : 1 })
@@ -74,9 +90,32 @@ async function run() {
       await page.locator("#effort").selectOption("low")
       await page.locator("#prompt").fill("Use sentence case.")
       await page.locator("#save").click()
-      await page.getByText("Saved for your next dictation.").waitFor()
+      await feedback("Saved for your next dictation.")
     }
     await edit(!mods)
+    const address = "https://example.test/chat"
+    await page.locator("#prompt").fill("Unsaved instructions")
+    await page.locator("#list").selectOption({ index: 0 })
+    await page.locator("#list").selectOption(address)
+    assert.equal(await page.locator("#prompt").inputValue(), "Unsaved instructions")
+    await page.locator("#discard").click()
+    assert.equal(await page.locator("#prompt").inputValue(), "Use sentence case.")
+    await page.locator("#remove").click()
+    assert.equal(await page.locator("#removalSite").textContent(), address)
+    await page.keyboard.press("Escape")
+    assert.equal(await page.locator("#list").inputValue(), address)
+    if (!mods) {
+      await page.locator("#source").selectOption("mods")
+      await feedback("Storage not switched")
+      assert.equal(await page.locator("#source").inputValue(), "local")
+      assert.equal(await page.locator("#list").inputValue(), address)
+      assert.ok(await page.locator("#pattern").isEnabled())
+      await page.locator("#remove").click()
+      await page.locator("#confirmRemove").click()
+      await feedback("Rule removed.")
+      assert.equal(await page.locator("#list option").count(), 1)
+      await edit(true)
+    }
     if (mods) {
       await page.locator("#source").selectOption("mods")
       await edit(true)

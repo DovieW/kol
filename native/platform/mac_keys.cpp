@@ -1,5 +1,6 @@
 #include "shortcuts.h"
 #include <Carbon/Carbon.h>
+#include <QGuiApplication>
 
 namespace kol {
 namespace {
@@ -41,6 +42,12 @@ class MacKeys final : public ShortcutBackend {
             RemoveEventHandler(handler_);
     }
     QString name() const override { return "macOS"; }
+    bool modifiersDown() const override {
+        return QGuiApplication::queryKeyboardModifiers() != Qt::NoModifier;
+    }
+    bool supports(const QKeySequence& sequence) const override {
+        return sequence.count() == 1 && virtualKey(sequence[0].key()) >= 0;
+    }
     void bind(const Bindings& keys) override {
         clear();
         QJsonObject assigned;

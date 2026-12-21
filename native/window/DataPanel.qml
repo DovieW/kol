@@ -26,7 +26,8 @@ ColumnLayout {
                 readonly property string days: modelData[2]
                 readonly property int age: dataPanel.cfg[days] || 0
                 label: "Save " + modelData[0].toLowerCase()
-                help: flag === "keepText" ? "Includes original and edited versions." : "Keep recordings to listen or retry."
+                help: flag === "keepText" && !dataPanel.cfg.paste ? "Required for history-only dictation. Choose paste or copy in Shortcuts before turning this off." :
+                      flag === "keepText" ? "Includes original and edited versions." : "Keep recordings to listen or retry."
                 function changeAge(n) {
                     if (n===age) return
                     const save=()=>dataPanel.host.save({[days]:n},()=>dataPanel.refresh())

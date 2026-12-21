@@ -19,20 +19,21 @@
     <p>Each location keeps its own rules. Switching does not copy them.</p>
     <label for="list">Saved rules</label>
     <select id="list"></select>
-    <form id="form" method="post" action="popup.html">
+    <form id="form" method="post" action="popup.html" novalidate>
       <fieldset id="fields" disabled>
         <legend>Match this site or path</legend>
         <input
           id="pattern"
           name="pattern"
           aria-label="Site or path"
+          aria-describedby="addressHelp result"
           required
           type="url"
           maxlength="1024"
           placeholder="https://example.com/chat"
           spellcheck="false"
         />
-        <p>Includes child paths, not other subdomains. Query strings and fragments are ignored.</p>
+        <p id="addressHelp">Enter the site and path without ? or #. The rule includes child paths on this host and ignores queries and fragments when matching.</p>
         <div class="row">
           <label for="enter">Auto-enter</label>
           <select id="enter" name="enter">
@@ -72,12 +73,25 @@
           <textarea id="prompt" name="prompt" rows="3" maxlength="8192" dir="auto"></textarea>
         </section>
         <footer>
-          <button type="button" id="remove">Remove</button
-          ><button id="save" type="submit">Save rule</button>
+          <p role="status" id="result"></p>
+          <div class="actions">
+            <button type="button" id="remove" hidden>Remove</button>
+            <button type="button" id="discard" hidden>Discard edits</button>
+            <button id="save" type="submit">Save rule</button>
+          </div>
         </footer>
       </fieldset>
     </form>
-    <p role="status" id="result"></p>
+    <dialog id="confirmation" aria-labelledby="removalTitle" aria-describedby="removalSite">
+      <form method="dialog">
+        <h2 id="removalTitle">Remove this rule?</h2>
+        <p id="removalSite"></p>
+        <div class="actions">
+          <button autofocus value="cancel">Cancel</button>
+          <button id="confirmRemove" value="remove">Remove rule</button>
+        </div>
+      </form>
+    </dialog>
   </main>
   <script type="module" src="popup.js"></script>
 </html>

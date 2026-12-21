@@ -22,16 +22,18 @@ export function formatTranscript(document: TranscriptDocument): string {
 }
 
 export function findTextMatches(text: string, query: string): TextMatch[] {
-  const needle = query.toLocaleLowerCase()
-  if (!needle) return []
-  const haystack = text.toLocaleLowerCase(), matches: TextMatch[] = []
-  let from = 0
-  while (from <= haystack.length - needle.length) {
-    const index = haystack.indexOf(needle, from)
-    if (index < 0) break
-    const prefix = text.slice(0, index), lastBreak = prefix.lastIndexOf("\n")
-    matches.push({ index, line: prefix.split("\n").length - 1, column: index - lastBreak - 1 })
-    from = index + Math.max(needle.length, 1)
+  if (!query) return []
+  const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu")
+  const matches: TextMatch[] = []
+  let line = 0, start = 0, next = text.indexOf("\n")
+  for (const match of text.matchAll(pattern)) {
+    const index = match.index
+    while (next >= 0 && next < index) {
+      start = next + 1
+      next = text.indexOf("\n",start)
+      line++
+    }
+    matches.push({index, line, column:index-start})
   }
   return matches
 }

@@ -5,7 +5,7 @@ import { command } from "./process"
 import { expandUserPath } from "./paths"
 import type { Settings, SourceKind } from "./types"
 
-export interface InputInfo { kind: SourceKind, locator: string, title: string, fingerprint: string | null, playlistId?: string, entries?: PlaylistEntry[] }
+export interface InputInfo { kind: SourceKind, locator: string, title: string, fingerprint: string | null, playlistId?: string, entries?: PlaylistEntry[], playlistSize?: number }
 export interface PlaylistEntry { position: number, locator: string, title: string, videoId: string }
 
 export function requireMediaFile(input: string): string {
@@ -26,14 +26,14 @@ export async function inspectInput(input: string): Promise<InputInfo> {
   const title = String(json.title || json.fulltitle || json.id || input)
   const fingerprint = json.id ? String(json.id) : null
   if (!Array.isArray(json.entries)) return { kind:"youtube", locator:input, title, fingerprint }
-  const entries = json.entries.filter((entry: any) => entry?.id).map((entry: any, position: number) => ({
+  const entries = json.entries.flatMap((entry: any, position: number) => !entry?.id ? [] : [{
       position,
       videoId: String(entry.id),
       locator: /^https?:\/\//.test(String(entry.url || "")) ? String(entry.url) : `https://www.youtube.com/watch?v=${entry.id}`,
       title: String(entry.title || entry.id),
-    }))
+    }])
   if (!entries.length) throw new Error("This playlist has no available videos.")
-  return { kind:"playlist", locator:input, title, fingerprint, entries,
+  return { kind:"playlist", locator:input, title, fingerprint, entries, playlistSize: json.entries.length,
     playlistId: fingerprint || createHash("sha256").update(input).digest("hex").slice(0,12) }
 }
 
@@ -92,7 +92,7 @@ export async function createChunks(audio: string, directory: string, settings: S
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   const total = await durationSeconds(audio,signal)
   const step = settings.chunkSeconds - settings.chunkOverlapSeconds
-  if (!Number.isSafeInteger(step) || step <= 0 || Math.ceil(total / step) > 10000)
+  if (!Number.isSafeInteger(step) || step <= 0 || 1 + Math.ceil(Math.max(0, total - settings.chunkSeconds) / step) > 10000)
     throw new Error("Choose a longer chunk or shorter overlap. A file may have at most 10,000 chunks.")
   const chunks: ChunkPlan[] = []
   for (let start = 0, position = 0; start < total; start += step, position++) {
@@ -108,6 +108,7 @@ export async function createChunks(audio: string, directory: string, settings: S
       renameSync(temporary,path)
     } finally { rmSync(temporary,{force:true}) }
     chunks.push({ position, startSeconds: start, durationSeconds: duration, path, status: "pending" })
+    if (start + duration >= total) break
   }
   return chunks
 }
@@ -121,12 +122,29 @@ export async function downloadYoutubeSubtitles(url: string, directory: string, s
     const candidates = Array.from(new Bun.Glob("subtitle*.vtt").scanSync({ cwd: scratch, absolute: true })).sort()
     if (!candidates[0]) throw new Error("No English YouTube subtitles were available.")
     const content = await Bun.file(candidates[0]).text()
-    const text = content.split(/\r?\n/)
-    .filter((line) => line && !line.startsWith("WEBVTT") && !line.includes("-->") && !/^\d+$/.test(line) && !line.startsWith("NOTE"))
-    .map((line) => line.replace(/<[^>]+>/g, "").trim())
-    .filter((line, index, lines) => line && line !== lines[index - 1])
-    .join("\n")
+    const text = captionText(content)
     if (!text.trim()) throw new Error("No readable subtitles were available.")
     return text.trim()
   } finally { rmSync(scratch, { recursive:true, force:true }) }
+}
+
+// Read cue blocks before stripping markup. Identifiers, timestamps and NOTE
+// blocks have meaning only before a cue's payload, which can itself be numeric.
+export function captionText(content: string) {
+  const entities: Record<string,string> = {amp:"&",lt:"<",gt:">",nbsp:" ",lrm:"\u200e",rlm:"\u200f",quot:'"',apos:"'"}
+  const blocks = content.replace(/^\uFEFF/, "").replace(/\r\n?/g,"\n").trim().split(/\n(?:[ \t]*\n)+/)
+  const result: string[] = []
+  const timed = blocks.some(block => block.includes("-->"))
+  for (const block of blocks) {
+    const lines = block.split("\n")
+    if (/^(WEBVTT|NOTE|STYLE|REGION)(?:\s|$)/.test(lines[0]!)) continue
+    const time = lines.findIndex(line => line.includes("-->"))
+    if (timed && time < 0) continue
+    for (const line of lines.slice(time + 1)) {
+      const text = line.replace(/<[^>]+>/g, "").replace(/&(amp|lt|gt|nbsp|lrm|rlm|quot|apos);/g,
+        (_, key: string) => entities[key]!).trim()
+      if (text && text !== result.at(-1)) result.push(text)
+    }
+  }
+  return result.join("\n")
 }

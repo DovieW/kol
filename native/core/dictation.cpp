@@ -38,7 +38,7 @@ void Dictation::reset(QString message) {
     delivery_.clear();
     parts_.clear();
     request_ = {};
-    automaticEnter_ = send_ = paste_ = false;
+    automaticEnter_ = send_ = paste_ = copyOnly_ = false;
     bytes_ = 0;
     mode_ = Mode::Toggle;
     const bool cancelled = state_ == State::Cancelling;
@@ -50,6 +50,9 @@ QString Dictation::start(const QJsonObject& prefs, Mode mode, bool autoEnter) {
         return active;
     if (const auto problem = validate(prefs); !problem.isEmpty())
         return problem;
+    if (mode != Mode::Test && !prefs["paste"].toBool() && !prefs["keepText"].toBool())
+        return "History-only dictation requires Save text. Enable it or choose paste or copy in "
+               "Shortcuts.";
     auto snapshot = requestSnapshot(prefs);
     if (mode == Mode::Test)
         snapshot["keepAudio"] = snapshot["keepText"] = false;
@@ -63,7 +66,8 @@ QString Dictation::start(const QJsonObject& prefs, Mode mode, bool autoEnter) {
                       prefs["screenEnabled"].toBool() && prefs["screenMode"] != "off";
     manualImage_ = imageRequested_ && prefs["screenMode"].toString().startsWith("area");
     paste_ = prefs["paste"].toBool() && mode != Mode::Test;
-    automaticEnter_ = send_ = autoEnter && paste_ && mode == Mode::Toggle;
+    copyOnly_ = paste_ && prefs["plasmaPaste"] == "copy";
+    automaticEnter_ = send_ = autoEnter && paste_ && !copyOnly_ && mode == Mode::Toggle;
     ++token_;
     set(State::Starting);
     if (mode == Mode::Test) {
@@ -101,11 +105,11 @@ void Dictation::startLive() {
 QString Dictation::stop(bool send) {
     if (!capturing())
         return "No active recording.";
-    if (send && (mode_ != Mode::Toggle || !paste_))
-        return "Stop and Send requires a toggled recording and automatic paste.";
+    if (send && mode_ != Mode::Toggle)
+        return "Stop and Send requires a toggled recording.";
     if (send) {
         automaticEnter_ = false;
-        send_ = true;
+        send_ = paste_ && !copyOnly_;
     }
     set(State::Stopping);
     emit endCapture(token_);
@@ -126,7 +130,7 @@ QString Dictation::cancel() {
         if (stop)
             emit endCapture(token_);
     } else if (state_ == State::Inserting || state_ == State::Waiting || issue_ == Issue::Paste ||
-               issue_ == Issue::Enter) {
+               issue_ == Issue::Enter || issue_ == Issue::Clipboard || issue_ == Issue::Copy) {
         const auto inserting = state_ == State::Inserting;
         set(State::Cancelling);
         if (inserting)
@@ -190,6 +194,17 @@ void Dictation::captured(quint64 token, qint64 bytes, const QString& error) {
     }
     upload();
 }
+bool Dictation::reuseSpeech(const QJsonObject& previous, const QJsonObject& current) {
+    if (!previous["keepText"].toBool() || !previous["keepAudio"].toBool() || !previous.contains("hint") ||
+        !current["keepText"].toBool())
+        return false;
+    const auto provider = current["provider"].toString();
+    for (const auto* key : {"provider", "model", "language", "hint"})
+        if (previous[key] != current[key])
+            return false;
+    return previous[provider + "Source"] == current[provider + "Source"] &&
+           previous[provider + "Base"] == current[provider + "Base"];
+}
 QString Dictation::retryCurrent(const QString& id, const QJsonObject& preferences) {
     if (busy())
         return active;
@@ -198,15 +213,24 @@ QString Dictation::retryCurrent(const QString& id, const QJsonObject& preference
         return "Only interrupted or failed recordings can be retried.";
     // Never mix checkpoints from different accounts, models or languages.
     const auto previous = row["request"].toObject();
-    if (previous == requestSnapshot(preferences) && previous["keepText"].toBool())
-        return retry(id);
+    if (const auto error = validate(preferences); !error.isEmpty())
+        return error;
+    auto next = requestSnapshot(preferences);
+    if (reuseSpeech(previous, next)) {
+        // Keep the original row's retention policy. Apply current cleanup and
+        // replacements after resuming the matching speech checkpoints.
+        next["keepAudio"] = previous["keepAudio"];
+        return resume(id, next);
+    }
     return retranscribe(id, preferences);
 }
 QString Dictation::retry(const QString& id) {
     if (busy())
         return active;
+    return resume(id, history_.get(id)["request"].toObject());
+}
+QString Dictation::resume(const QString& id, const QJsonObject& snapshot) {
     const auto row = history_.get(id);
-    const auto snapshot = row["request"].toObject();
     const auto bytes = audioBytes(history_.audioPath(id));
     if (bytes <= 0 || bytes != row["bytes"].toInteger() || !snapshot["keepText"].toBool() ||
         !snapshot["keepAudio"].toBool() || !snapshot.contains("hint"))
@@ -214,7 +238,7 @@ QString Dictation::retry(const QString& id) {
     if (modelInfo(snapshot["provider"].toString(), snapshot["model"].toString())["live"].toBool())
         return "Select GPT Transcribe and re-transcribe the saved recording.";
     const auto parts = history_.parts(id);
-    if (parts.size() > (bytes + ChunkBytes - 1) / ChunkBytes || !history_.retry(id))
+    if (parts.size() > (bytes + ChunkBytes - 1) / ChunkBytes || !history_.retry(id, snapshot))
         return "Only interrupted or failed recordings can be retried.";
     request_ = snapshot;
     id_ = id;
@@ -360,6 +384,10 @@ void Dictation::complete(const QString& cleaned, const QString& error) {
         return set(State::Waiting);
     deliver();
 }
+void Dictation::waitForClipboard() {
+    if (state_ == State::Waiting && copyOnly_)
+        pause(Issue::Clipboard, "Paste the previous result before copying the next dictation.");
+}
 void Dictation::deliver() {
     if (queued_ && state_ != State::Waiting)
         return;
@@ -370,16 +398,18 @@ void Dictation::deliver() {
         if (tag != token_ || state_ != State::Inserting)
             return;
         emit cancelInsertion();
-        const auto message = "Could not verify insertion. Check the destination before pasting again.";
+        const auto message =
+            copyOnly_ ? "Could not verify the copy. Check the clipboard before retrying."
+                      : "Could not verify insertion. Check the destination before pasting again.";
         if (queued_)
-            pause(Issue::Paste, message);
+            pause(copyOnly_ ? Issue::Copy : Issue::Paste, message);
         else
             reset(message);
     });
 }
 void Dictation::inserted(quint64 token, const QString& message, bool enterOnly) {
     if (state_ == State::Inserting && token == token_ && queued_ && !message.isEmpty())
-        return pause(enterOnly ? Issue::Enter : Issue::Paste, message);
+        return pause(copyOnly_ ? Issue::Copy : enterOnly ? Issue::Enter : Issue::Paste, message);
     if (state_ == State::Inserting && token == token_)
         reset(notice_.isEmpty() ? message : message.isEmpty() ? notice_ : notice_ + " " + message);
 }
@@ -467,6 +497,14 @@ QString Dictation::resolve(const QString& action) {
         complete();
         return {};
     }
+    if (action == "copy" && issue_ == Issue::Paste) {
+        send_ = automaticEnter_ = false;
+        copyOnly_ = true;
+        issue_ = Issue::None;
+        notice_.clear();
+        set(State::Waiting);
+        return {};
+    }
     if (action != "retry" || issue_ == Issue::None)
         return "Choose an available recovery action.";
     if (issue_ == Issue::Enter) {
@@ -486,7 +524,7 @@ QString Dictation::resolve(const QString& action) {
     auto stage = issue_;
     issue_ = Issue::None;
     notice_.clear();
-    if (stage == Issue::Paste)
+    if (stage == Issue::Paste || stage == Issue::Clipboard || stage == Issue::Copy)
         set(State::Waiting);
     else if (stage == Issue::Cleanup || stage == Issue::Screenshot)
         clean();

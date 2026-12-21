@@ -161,11 +161,12 @@ export class Library {
     return (this.db.query("SELECT * FROM sources ORDER BY updated_at DESC").all() as any[]).map((row) => this.mapSource(row))
   }
 
-  createPlaylist(source: SourceRecord, title: string, entries: SourceRecord[]): string {
+  createPlaylist(source: SourceRecord, title: string, entries: {position: number, source: SourceRecord}[]): string {
     const playlistId = id("playlist")
     this.db.transaction(() => {
       this.db.run("INSERT INTO playlists VALUES(?, ?, ?, ?)", [playlistId, source.id, title, now()])
-      entries.forEach((entry, position) => this.db.run("INSERT INTO playlist_items VALUES(?, ?, ?)", [playlistId, position, entry.id]))
+      for (const entry of entries)
+        this.db.run("INSERT INTO playlist_items VALUES(?, ?, ?)", [playlistId, entry.position, entry.source.id])
     })()
     return playlistId
   }
@@ -184,7 +185,8 @@ export class Library {
       JOIN playlist_items ON playlist_items.playlist_id = playlists.id
       JOIN runs ON runs.source_id = playlist_items.source_id
       WHERE playlists.source_id = ?
-      ORDER BY playlist_items.position, runs.updated_at DESC`).all(sourceId) as any[]).map((row) => this.mapRun(row))
+      GROUP BY runs.id
+      ORDER BY min(playlist_items.position), runs.updated_at DESC, runs.id`).all(sourceId) as any[]).map((row) => this.mapRun(row))
   }
 
   runByReference(reference: string): RunRecord | null {

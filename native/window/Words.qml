@@ -17,15 +17,33 @@ Panel {
                   "This model doesn’t use hints. Choose a compatible model or turn on cleanup.")) +
               " For a specific correction, use exact replacements."
     }
+    // Compose fast additions against the latest submitted list. An older
+    // acknowledgement must never clear newer input or roll the list back.
+    property var pending: ({})
+    function items(key) { return pending[key] || cfg[key] || [] }
+    function submit(key, next, done=null) {
+        pending[key]=next
+        const finish=()=>{
+            if (words && words.pending[key]===next) delete words.pending[key]
+        }
+        host.save({[key]:next}, ()=>{
+            finish()
+            if (words && done) done()
+        },finish)
+    }
     function add() {
         const word = field.text.trim()
         const model = scope.currentIndex ? cfg.model : ""
         if (!word) return
-        if (cfg.vocabulary.some(v => v.word === word && v.model === model)) {
+        const terms=items("vocabulary")
+        if (terms.some(v => v.word === word && v.model === model)) {
             host.flash("Spelling already saved")
             return
         }
-        host.save({vocabulary:cfg.vocabulary.concat([{word,model}])}, () => field.clear())
+        const input=field.text
+        submit("vocabulary",terms.concat([{word,model}]),()=>{
+            if (field.text===input) field.clear()
+        })
     }
     RowLayout {
         enabled: words.supports
@@ -44,7 +62,8 @@ Panel {
             Type { text: rule.modelData.model || "All models"; color: Theme.muted; size: 13 }
             Tap {
                 tip: "Remove word"; glyph: "close"; compact: true; kind: "quiet"
-                onClicked: words.host.save({vocabulary:words.cfg.vocabulary.filter((_,i) => rule.index !== i)})
+                onClicked: words.submit("vocabulary", words.items("vocabulary").filter(v =>
+                    v.word!==rule.modelData.word || v.model!==rule.modelData.model))
             }
         }
     }
@@ -59,7 +78,12 @@ Panel {
         Type { text:"→" }
         Field { id:after; Layout.fillWidth:true; maximumLength:128; placeholderText:"Replace with" }
         Tap { text:"Add"; enabled:!!before.text.trim() && !!after.text.trim()
-            onClicked:words.host.save({replacements:(words.cfg.replacements || []).concat([{from:before.text.trim(),to:after.text.trim()}])},()=>{before.clear();after.clear()})
+            onClicked:{
+                const from=before.text, to=after.text
+                words.submit("replacements",words.items("replacements").concat([{from:from.trim(),to:to.trim()}]),()=>{
+                    if (before.text===from && after.text===to) { before.clear(); after.clear() }
+                })
+            }
         }
     }
     Repeater {
@@ -69,7 +93,8 @@ Panel {
             required property int index
             required property var modelData
             Type { Layout.fillWidth:true; wrapMode:Text.Wrap; text:pair.modelData.from+" → "+pair.modelData.to }
-            Tap { glyph:"close"; tip:"Remove replacement"; onClicked:words.host.save({replacements:words.cfg.replacements.filter((_,i)=>i!==pair.index)}) }
+            Tap { glyph:"close"; tip:"Remove replacement"; onClicked:words.submit("replacements",words.items("replacements").filter(r=>
+                r.from!==pair.modelData.from || r.to!==pair.modelData.to)) }
         }
     }
 }

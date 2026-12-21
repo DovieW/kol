@@ -1,16 +1,62 @@
 import { lstatSync, mkdirSync, rmSync } from "node:fs"
 import { join } from "node:path"
+import { mergeOverlap } from "../sdk/index"
 import { chunkPath, createChunks, downloadYoutubeSubtitles, prepareAudio } from "./media"
 import { cleanupTranscript, transcribeChunk } from "./providers"
 import { validateSettings } from "./models"
 import { Library } from "./storage"
-import type { RunRecord, Segment, TranscriptDocument } from "./types"
+import type { ChunkRecord, RunRecord, Segment, TranscriptDocument } from "./types"
 
 export interface JobEvent {
   type: "status" | "chunk" | "retry" | "done" | "error"
   message: string
   completed?: number
   total?: number
+}
+
+// The viewer uses timed segments when available, so trim their shared prefix
+// too. Keep the provider's timestamps and speaker tags on surviving text.
+function appendSegments(out: Segment[], segments: Segment[], start: number, previous: string, overlap: number) {
+  const lines = segments.map(segment => String(segment.text || "").trim())
+  let skip = 0
+  if (overlap && lines.length) {
+    const joined = lines.join("\n")
+    skip = joined.length - mergeOverlap(previous, joined, overlap, 1).length
+  }
+  for (const [i, segment] of segments.entries()) {
+    const line = lines[i]!
+    const text = line.slice(skip).trim()
+    skip = Math.max(0, skip - line.length - 1)
+    if (!text) continue
+    out.push({
+      start: segment.start !== null && Number.isFinite(segment.start) ? start + segment.start : null,
+      end: segment.end !== null && Number.isFinite(segment.end) ? start + segment.end : null,
+      speaker: segment.speaker == null ? null : String(segment.speaker),
+      text,
+    })
+  }
+}
+
+function assembleTranscript(chunks: ChunkRecord[], hasOverlap: boolean) {
+  const segments: Segment[] = []
+  const usage: Record<string, number> = {}
+  const paragraphs: string[] = []
+  for (const [index, chunk] of chunks.entries()) {
+    const previous = chunks[index - 1]
+    const overlap = previous && hasOverlap
+      ? Math.max(0, previous.startSeconds + previous.durationSeconds - chunk.startSeconds) : 0
+    const original = chunk.text?.trim() || ""
+    const fresh = mergeOverlap(previous?.text || "", original, overlap, 1)
+    let raw: {segments?: Segment[], usage?: Record<string, unknown>} = {}
+    try { raw = JSON.parse(chunk.responseJson || "{}") } catch {}
+    for (const [key, value] of Object.entries(raw.usage || {}))
+      if (typeof value === "number") usage[key] = (usage[key] || 0) + value
+    if (!fresh) continue
+    paragraphs.push(fresh)
+    appendSegments(segments, raw.segments || [], chunk.startSeconds, previous?.text || "", fresh === original ? 0 : overlap)
+  }
+  if (!paragraphs.length) throw new Error("No speech was detected. Check the recording before restarting with another model.")
+  return {text: paragraphs.join("\n\n"), segments, usage}
 }
 
 export class JobRunner {
@@ -140,15 +186,7 @@ export class JobRunner {
       }
       const completed = this.library.listChunks(run.id)
       if (completed.some((chunk) => chunk.status !== "completed")) throw new Error("Not all chunks completed.")
-      const segments: Segment[] = []
-      const usage: Record<string, number> = {}
-      for (const chunk of completed) {
-        let raw: any = {}
-        try { raw = JSON.parse(chunk.responseJson || "{}") } catch {}
-        for (const segment of raw.segments || []) segments.push({ start: Number.isFinite(segment.start) ? segment.start + chunk.startSeconds : null, end: Number.isFinite(segment.end) ? segment.end + chunk.startSeconds : null, speaker: segment.speaker == null ? null : String(segment.speaker), text: String(segment.text || "").trim() })
-        for (const [key, value] of Object.entries(raw.usage || {})) if (typeof value === "number") usage[key] = (usage[key] || 0) + value
-      }
-      const text = completed.map((chunk) => chunk.text?.trim()).filter(Boolean).join("\n\n")
+      const {text, segments, usage} = assembleTranscript(completed, run.settings.chunkOverlapSeconds > 0)
       const document: TranscriptDocument = { schemaVersion: 1, runId: run.id, source: { id: source.id, kind: source.kind, locator: source.locator, title: source.title }, provider: run.provider, model: run.model, language: run.settings.language, text, segments, usage, createdAt: new Date().toISOString() }
       this.library.writeTranscript(run, document)
       if (!run.settings.keepChunks) rmSync(join(run.artifactDir, "chunks"), { recursive: true, force: true })
