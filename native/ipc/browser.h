@@ -5,6 +5,6 @@ bool chromiumApp(const QString& name);
 QJsonObject siteContext(const QString& root);
 int browserHost();
 QString installBrowser();
-QString exportExtension();
+QString exportExtension(QString downloads = {});
 bool extensionMismatch();
 } // namespace kol

@@ -11,7 +11,7 @@
 #include <QStandardPaths>
 #include <QElapsedTimer>
 #include <QTimer>
-#include <QTemporaryDir>
+#include <QTemporaryFile>
 #include <cstdio>
 #ifdef Q_OS_WIN
 #include <fcntl.h>
@@ -38,17 +38,34 @@ bool extensionMismatch() {
     QFile marker(dataRoot()+"/browser-version");
     return marker.open(QIODevice::ReadOnly) && marker.read(64)!=extensionVersion().toUtf8();
 }
-QString exportExtension() {
-    const auto downloads=QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
-    if(downloads.isEmpty() || !QDir().mkpath(downloads) || extensionVersion().isEmpty()) return {};
-    QTemporaryDir folder(downloads+"/Kol-"+extensionVersion()+"-XXXXXX");
-    if(!folder.isValid()) return {};
-    const QDir resources(":/extension");
-    for(const auto &name:resources.entryList(QDir::Files)){
-        if(!QFile::copy(resources.filePath(name),folder.filePath(name))) return {};
+QString exportExtension(QString downloads) {
+    if (downloads.isEmpty())
+        downloads = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    if (downloads.isEmpty() || !QDir().mkpath(downloads) || extensionVersion().isEmpty())
+        return {};
+    QFile resource(":/kol-extension.zip");
+    if (!resource.open(QIODevice::ReadOnly))
+        return {};
+    const auto bytes = resource.readAll();
+    QTemporaryFile zip(downloads + "/.kol-extension-XXXXXX");
+    if (bytes.isEmpty() || !zip.open() || zip.write(bytes) != bytes.size() || !zip.flush())
+        return {};
+    const auto temporary = zip.fileName(); // Materialize an unnamed Linux temporary before rename.
+    if (temporary.isEmpty())
+        return {};
+    zip.close();
+    for (int i = 0; i < 1000; ++i) {
+        const QString suffix = i ? QString(" (%1)").arg(i) : QString{};
+        const auto path = downloads + "/Kol-" + extensionVersion() + suffix + ".zip";
+        // Renaming a finished temporary file never overwrites an existing download.
+        if (QFile::rename(temporary, path)) {
+            zip.setAutoRemove(false);
+            return path;
+        }
+        if (!QFileInfo::exists(path) && !QFileInfo(path).isSymLink())
+            break;
     }
-    folder.setAutoRemove(false);
-    return folder.path();
+    return {};
 }
 QString installBrowser() {
     const auto root = dataRoot();

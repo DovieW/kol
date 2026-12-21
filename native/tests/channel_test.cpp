@@ -1,4 +1,6 @@
 #include "ipc/channel.h"
+#include "ipc/browser.h"
+#include <QProcess>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -6,6 +8,22 @@ using namespace kol;
 class ChannelTest final : public QObject {
     Q_OBJECT
   private slots:
+    void extensionDownload() {
+        QTemporaryDir downloads;
+        QVERIFY(downloads.isValid());
+        const auto first = exportExtension(downloads.path());
+        QVERIFY2(first.endsWith(".zip"), qPrintable(first));
+        QVERIFY(QFileInfo(first).isFile());
+        const auto second = exportExtension(downloads.path());
+        QVERIFY(!second.isEmpty() && first != second);
+        QProcess unzip;
+        unzip.start(KOL_CMAKE, {"-E", "tar", "tf", first});
+        QVERIFY(unzip.waitForFinished());
+        QCOMPARE(unzip.exitCode(), 0);
+        const auto entries = QString::fromUtf8(unzip.readAllStandardOutput()).remove('\r').split('\n', Qt::SkipEmptyParts);
+        QCOMPARE(entries, QStringList({"manifest.json", "popup.html", "popup.js", "rules.js", "store.js", "style.css", "worker.js"}));
+        QCOMPARE(QDir(downloads.path()).entryList(QDir::Files).size(), 2);
+    }
     void disconnectAndShutdown() {
         QTemporaryDir root;
         QVERIFY(root.isValid());

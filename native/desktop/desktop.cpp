@@ -1,5 +1,6 @@
 #include "desktop.h"
 #include "platform/session.h"
+#include "platform/files.h"
 #include <QScopedValueRollback>
 #include "ipc/browser.h"
 #include "core/import.h"
@@ -1147,11 +1148,12 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         return;
     }
     if (cmd == "browser.export") {
-        const auto folder=exportExtension();
-        if(folder.isEmpty()) reply(problem("Cannot save the extension in Downloads."));
+        const auto zip = exportExtension();
+        if (zip.isEmpty())
+            reply(problem("Cannot save the extension in Downloads."));
         else {
-            QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
-            reply(ok());
+            revealFile(zip);
+            reply(ok(QFileInfo(zip).fileName()));
         }
         return;
     }

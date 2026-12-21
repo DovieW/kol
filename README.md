@@ -283,10 +283,11 @@ To use site rules, install Kol and connect one Chrome or Chromium profile:
 
 1. Click **Connect Chrome / Chromium** in App rules, or run `kol browser install`
    from the installed location. Repeat if you move the executable.
-2. Select **Download compatible extension** to extract this build’s bundled
-   copy into Downloads (or unzip the matching `kol-extension.zip`). In `chrome://extensions`, enable Developer mode,
-   choose **Load unpacked**, and select the folder containing manifest.json.
-   Keep the folder in place. Open **Kol · Dictation rules** and check the connection.
+2. Select **Download extension ZIP**. In `chrome://extensions`, enable Developer
+   mode and drag the downloaded ZIP onto the page. If Chrome requires a folder,
+   extract it, choose **Load unpacked**, select the folder containing
+   `manifest.json`, and keep it in place. Open **Kol · Dictation rules** to
+   check the connection.
 3. Open the destination site and use Kol's extension to save a rule. The default
    **Kol · this browser** needs no other extension. **Browser Mods** is optional:
    it needs the signed Browser Mods build with the Kol storage adapter. Switching
