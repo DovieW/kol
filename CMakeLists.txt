@@ -152,7 +152,9 @@ if(WIN32 OR APPLE OR KOL_RENDER_ICONS)
   add_custom_target(icon-assets ALL DEPENDS "${icons_dir}/kol.ico")
 endif()
 if(WIN32 OR APPLE)
-  add_executable(kol-desktop WIN32 MACOSX_BUNDLE native/main.cpp)
+  # Finalize the bundle with Qt so NSMicrophoneUsageDescription links
+  # both the macOS microphone status and request handlers into Kol.
+  qt6_add_executable(kol-desktop WIN32 MACOSX_BUNDLE native/main.cpp)
   target_compile_definitions(kol-desktop PRIVATE KOL_GUI)
   target_link_libraries(kol-desktop PRIVATE kol_desktop)
   if(WIN32)

@@ -20,6 +20,17 @@ try {
   if ((& "$dir\kol.exe" workbench version) -ne "transcribe $version") { throw "Installed workbench version mismatch" }
   $env:KOL_TEST_WINDOW = "package"
   node tools/window-smoke.mjs "$dir\kol-window.exe"
+  $legacy = @("icuuc.dll", "vc_redist.x64.exe")
+  foreach ($file in $legacy) {
+    if (Test-Path "$dir\$file") { throw "Unexpected legacy file $file in fresh install" }
+    Set-Content -LiteralPath "$dir\$file" -Value "Previous installation"
+  }
+  $p = Start-Process -FilePath $installer -ArgumentList ($options + ' /DIR="' + $dir + '"') -Wait -PassThru
+  if ($p.ExitCode -ne 0) { throw "Upgrade exited with $($p.ExitCode)" }
+  foreach ($file in $legacy) {
+    if (Test-Path "$dir\$file") { throw "Upgrade left behind $file" }
+  }
+  if ((& "$dir\kol.exe" --version) -ne "kol $version") { throw "Upgraded Kol version mismatch" }
 } finally {
   $p = Start-Process -FilePath $uninstaller -ArgumentList $options -Wait -PassThru
   if ($p.ExitCode -ne 0 -or (Test-Path "$dir\kol.exe")) { throw "Uninstall failed" }

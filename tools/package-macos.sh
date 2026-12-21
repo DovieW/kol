@@ -17,6 +17,15 @@ macdeployqt "$app" -qmldir="$(pwd)/native/window" -executable="$bin/kol-cli" -ex
 test -f "$app/Contents/PlugIns/sqldrivers/libqsqlite.dylib"
 test -f "$app/Contents/PlugIns/platforms/libqcocoa.dylib"
 plutil -lint "$app/Contents/Info.plist"
+plutil -extract NSMicrophoneUsageDescription raw -o - "$app/Contents/Info.plist" >/dev/null
+# The Darwin permissions plugin is static. A valid usage string alone
+# doesn't prove that the packaged app can display the microphone prompt.
+for symbol in QDarwinMicrophonePermissionHandler 'requestAccessForMediaType:completionHandler:'; do
+  if ! LC_ALL=C strings "$bin/Kol" | grep -F "$symbol" >/dev/null; then
+    echo "The packaged Kol executable is missing the microphone permission handler ($symbol)." >&2
+    exit 1
+  fi
+done
 # Sign the copied inner executables first, then seal the development bundle.
 for program in kol-window kol-cli transcribe; do
   codesign --force --sign - "$bin/$program"

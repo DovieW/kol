@@ -19,6 +19,11 @@ SolidCompression=yes
 CloseApplications=yes
 RestartApplications=no
 
+[InstallDelete]
+; Remove two dependencies shipped by the legacy deployment tool on upgrades.
+Type: files; Name: "{app}\icuuc.dll"; Check: IsKolUpgrade
+Type: files; Name: "{app}\vc_redist.x64.exe"; Check: IsKolUpgrade
+
 [Files]
 Source: "{#KolStage}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -33,6 +38,12 @@ Filename: "{app}\kol-desktop.exe"; Description: "Open Kol"; Flags: nowait postin
 Type: dirifempty; Name: "{app}"
 
 [Code]
+function IsKolUpgrade: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\kol-desktop.exe'))
+    and FileExists(ExpandConstant('{app}\unins000.exe'));
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Entry: String;
