@@ -59,7 +59,7 @@ jobs:
           node --test tools/rules.test.mjs
           bash -n install.sh
           /usr/lib/qt6/bin/qmllint -W 0 -I native/window native/window/*.qml
-          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input native/tests -import native/window
+          QT_QUICK_CONTROLS_STYLE=Basic QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input native/tests -import native/window
       - run: npm run build
       - name: Build desktop, terminal and tests
         run: |

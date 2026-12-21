@@ -9,19 +9,28 @@ Setting {
     required property string key
     readonly property bool globalAccent: key==="accentColor"
     readonly property string value: host.config[key] || (globalAccent ? "#48bc78" : "")
-    readonly property var stops: (value || Theme.baseAccent.toString()).split(",")
+    readonly property bool application: globalAccent || key==="foregroundColor" || key==="backgroundColor"
+    readonly property bool followsAccent:key==="recordingColor" || key==="loadingColor"
+    readonly property string fallback:followsAccent ? Theme.accentStops.join(",") :
+        key==="overlayBackground" ? Theme.tone("#21262d", Theme.baseAccent,.09).toString()+","+Theme.tone("#0d1117",Theme.baseAccent,.035).toString() :
+        key==="overlayForeground" || key==="overlayBorder" ? host.config.overlayForeground ||
+            (host.config.overlayBackground && Qt.color(host.config.overlayBackground.split(",")[0]).hslLightness>.58 ? "#151922" : "#f8f8fc") :
+        key==="backgroundColor" ? Theme.canvas.toString() : Theme.ink.toString()
+    readonly property var stops:(value || fallback).split(",")
     readonly property var solids: [
         ["Blue","#58a6ff"], ["Teal","#25b5ae"], ["Green","#48bc78"], ["Amber","#f5ae42"],
         ["Coral","#ff785f"], ["Rose","#ee70a2"], ["Violet","#a78bfa"], ["Silver","#c6ced8"]
     ]
-    readonly property var gradients: [
+    readonly property var gradients: (globalAccent || followsAccent ? [] : [
+        ["Graphite","#21262d,#0d1117"], ["Ink","#161735,#0a111a"], ["Porcelain","#ffffff,#edf2fa"]
+    ]).concat([
         ["Ocean","#38d5cb,#599aff"], ["Sunset","#ffae52,#ee629c"], ["Aurora","#77d9eb,#58a6ff,#aa9aff"],
         ["Forest","#23aa93,#56d778,#c0ec68"], ["Nebula","#ab79ff,#ec77bf,#6bafff"], ["Ember","#ef5468,#ff984d,#ffe064"]
-    ]
+    ])
     function save(value) { host.save({[key]:value}) }
     function flush() {
         if (menu.visible && menu.custom) hex.commit()
-        if (settle.running) { settle.stop(); save(menu.draft[0]) }
+        if (settle.running) { settle.stop(); save(menu.draft.join(",")) }
     }
     function preset(value) {
         save(value)
@@ -40,8 +49,8 @@ Setting {
     }
     Button {
         id:trigger
-        implicitWidth:picker.globalAccent?200:154; implicitHeight:38
-        text:!picker.value?"App accent":picker.solids.concat(picker.gradients).find(s=>s[1]===picker.value)?.[0] || "Custom"
+        implicitWidth:picker.application?200:154; implicitHeight:38
+        text:!picker.value?(picker.followsAccent?"App accent":"Automatic"):picker.solids.concat(picker.gradients).find(s=>s[1]===picker.value)?.[0] || "Custom"
         Accessible.name:picker.label+" · "+text
         background:Rectangle {
             color:trigger.hovered?Theme.hover:Theme.paper
@@ -91,10 +100,10 @@ Setting {
             colors[index]=Qt.hsva(hue,sat,brightness,1).toString()
             draft=colors
             hex.text=colors[index]
-            if (!picker.globalAccent) picker.save(colors.join(","))
+            if (!picker.application) picker.save(colors.join(","))
             else settle.restart()
         }
-        Timer { id:settle; interval:180; onTriggered:picker.save(menu.draft[0]) }
+        Timer { id:settle; interval:180; onTriggered:picker.save(menu.draft.join(",")) }
         onAboutToShow: {
             custom=false
             draft=picker.stops.slice()
@@ -119,7 +128,7 @@ Setting {
                 Layout.fillWidth:true; spacing:11
                 Tap {
                     visible:!picker.globalAccent
-                    text:"Follow app accent"; compact:true
+                    text:picker.followsAccent?"Follow app accent":"Automatic"; compact:true
                     glyph:!picker.value?"check":""
                     kind:!picker.value?"active":"normal"
                     Layout.fillWidth:true; onClicked:picker.preset("")
@@ -134,7 +143,7 @@ Setting {
                             implicitWidth:29; implicitHeight:29
                             Layout.minimumWidth:29; Layout.maximumWidth:29
                             Layout.minimumHeight:29; Layout.maximumHeight:29
-                            padding:3
+                            padding:3; horizontalPadding:3; verticalPadding:3
                             Accessible.name:modelData[0]
                             ToolTip.visible:hovered
                             ToolTip.text:modelData[0]
@@ -148,7 +157,6 @@ Setting {
                     }
                 }
                 GridLayout {
-                    visible:!picker.globalAccent
                     columns:3; columnSpacing:5; rowSpacing:5
                     Repeater {
                         model:picker.gradients
@@ -172,15 +180,15 @@ Setting {
                     }
                 }
                 Tap {
-                    text:picker.globalAccent?"Custom color…":"Mix colors…"; Layout.fillWidth:true
+                    text:"Mix colors…"; Layout.fillWidth:true
                     onClicked:menu.custom=true
                 }
             }
             ColumnLayout {
                 visible:menu.custom; Layout.fillWidth:true; spacing:10
-                Strip { visible:!picker.globalAccent; colors:menu.draft; Layout.fillWidth:true }
+                Strip { colors:menu.draft; Layout.fillWidth:true }
                 RowLayout {
-                    spacing:5; visible:!picker.globalAccent
+                    spacing:5
                     Repeater {
                         model:menu.draft.length
                         delegate:Button {

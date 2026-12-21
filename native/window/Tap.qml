@@ -31,6 +31,14 @@ Button {
     }
     background: Rectangle {
         radius: 9
+        gradient: root.kind==="primary" && !root.down && !root.hovered && Theme.accentStops.length>1 ? primaryFill : null
+        Gradient {
+            id:primaryFill
+            orientation:Gradient.Horizontal
+            GradientStop { position:0; color:Theme.solid }
+            GradientStop { position:Theme.accentStops.length===3?.5:1; color:Theme.solidMid }
+            GradientStop { position:1; color:Theme.solidEnd }
+        }
         color: {
             if (root.kind === "primary") return root.down ? Qt.darker(Theme.solid,1.3) : root.hovered ? Qt.darker(Theme.solid,1.1) : Theme.solid
             if (root.kind === "active" || root.down) return Theme.shade

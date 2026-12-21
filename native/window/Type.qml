@@ -19,7 +19,7 @@ Label {
     textFormat: Text.PlainText
     font.pixelSize: size
     font.weight: strong ? Font.DemiBold : Font.Normal
-    color: Theme.ink
+    color: strong ? Theme.heading : Theme.ink
     elide: Text.ElideRight
     verticalAlignment: Text.AlignVCenter
 }

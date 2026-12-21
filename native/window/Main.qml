@@ -13,6 +13,13 @@ ApplicationWindow {
     minimumWidth: Math.min(760, Screen.desktopAvailableWidth)
     minimumHeight: Math.min(540, Screen.desktopAvailableHeight)
     color: Theme.canvas
+    background:Rectangle {
+        gradient: Gradient {
+            GradientStop { position:0; color:Theme.canvas }
+            GradientStop { position:Theme.backgroundStops.length===3?.5:1; color:Theme.canvasMid }
+            GradientStop { position:1; color:Theme.canvasEnd }
+        }
+    }
     font.pixelSize: 14
     palette.window: Theme.paper
     palette.windowText: Theme.ink
@@ -118,7 +125,9 @@ ApplicationWindow {
             call("paste.status",{},state => input = state)
     }
     Binding { target: Theme; property: "baseAccent"; value: (app.config.accentColor || "#48bc78").split(",")[0] }
-    Binding { target: Theme; property: "dark"; value: app.config.theme === "dark" || (app.config.theme !== "light" && app.bridge.systemDark) }
+    Binding { target: Theme; property: "dark"; value: app.config.colorsLinked===false && !!app.config.backgroundColor ?
+        Theme.luminance(Qt.color(app.config.backgroundColor.split(",")[0]))<.24 :
+        app.config.theme==="dark" || (app.config.theme!=="light" && app.bridge.systemDark) }
     function flash(message) {
         hint = message
         hintTimer.restart()

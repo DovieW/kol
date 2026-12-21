@@ -37,6 +37,8 @@ Item {
         if (language.activeFocus) language.focus = false
         audio.flush()
         accent.flush()
+        foreground.flush()
+        backgroundPicker.flush()
         if (rules.item) (rules.item as AppRules).flush()
         if (cleanup.item) (cleanup.item as CleanupPanel).flush()
         if (comparison.item) (comparison.item as IndicatorComparison).flush()
@@ -236,8 +238,17 @@ Item {
                         }
                         ColorSetting { id:accent; host:root.host; key: "accentColor"; label: "App accent" }
                         Setting {
+                            label:"Link colors"; glyph:root.cfg.colorsLinked===false?"unlink":"link"
+                            help:root.cfg.colorsLinked===false ? "Foreground colors apply to body text, headings and hints. Kol adjusts contrast for readability." :
+                                "Use the accent to tint text, surfaces and the personal overlay."
+                            Toggle { checked:root.cfg.colorsLinked!==false; onClicked:root.host.save({colorsLinked:checked}) }
+                        }
+                        ColorSetting { id:foreground; visible:root.cfg.colorsLinked===false; host:root.host; key:"foregroundColor"; label:"Foreground" }
+                        ColorSetting { id:backgroundPicker; visible:root.cfg.colorsLinked===false; host:root.host; key:"backgroundColor"; label:"Background"
+                            help:"A custom background sets the light or dark appearance." }
+                        Setting {
                             label: "Recording overlay"
-                            help: root.cfg.overlay==="off" ? "Off" : "Compare styles, colors, shape and controls."
+                            help: root.cfg.overlay==="off" ? "Off" : "Presets, colors, motion and controls."
                             Tap { text:"Style overlay"; glyph:"wave"; onClicked:{ comparison.active=true; (comparison.item as IndicatorComparison).open() } }
                         }
                         Setting {

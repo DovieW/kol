@@ -6,32 +6,61 @@ QtObject {
     property bool modsInstalled: false
     property var writing: []
     property bool dark: false
-    readonly property color canvas: dark ? "#0d1117" : "#f6f6fa"
-    readonly property color paper: dark ? "#161b22" : "#ffffff"
-    readonly property color ink: dark ? "#e6edf3" : "#1c1b29"
-    readonly property color muted: dark ? "#8b949e" : "#656477"
-    readonly property color line: dark ? "#30363d" : "#e3e2eb"
-    readonly property color hover: dark ? "#21262d" : "#f0f0f6"
     property color baseAccent: "#48bc78"
+    readonly property bool linked: sources.colorsLinked !== false
+    readonly property var accentStops: (sources.accentColor || baseAccent.toString()).split(",")
+    readonly property var foregroundStops: !linked && sources.foregroundColor ? sources.foregroundColor.split(",") : []
+    readonly property var backgroundStops: !linked && sources.backgroundColor ? sources.backgroundColor.split(",") : []
     function mix(c, target, amount) {
-        return Qt.rgba(c.r*(1-amount)+target*amount, c.g*(1-amount)+target*amount, c.b*(1-amount)+target*amount, 1)
+        return Qt.rgba(c.r*(1-amount)+target*amount,c.g*(1-amount)+target*amount,c.b*(1-amount)+target*amount,1)
     }
-    function readable(c, onDark) {
+    function tone(color, tint, amount) {
+        return Qt.tint(color,Qt.rgba(tint.r,tint.g,tint.b,amount))
+    }
+    function luminance(c) {
         function linear(x) { return x <= .04045 ? x/12.92 : Math.pow((x+.055)/1.055, 2.4) }
-        for (let i=0; i<24; ++i) {
-            const lum = .2126*linear(c.r) + .7152*linear(c.g) + .0722*linear(c.b)
-            if (onDark ? lum >= .36 : lum <= .15) break
-            c = mix(c, onDark ? 1 : 0, .06)
+        return .2126*linear(c.r)+.7152*linear(c.g)+.0722*linear(c.b)
+    }
+    function readable(c, onDark, low=.36, high=.15) {
+        for (let i=0; i<48; ++i) {
+            if (onDark ? luminance(c)>=low : luminance(c)<=high) break
+            c=mix(c,onDark?1:0,.065)
         }
         return c
     }
-    readonly property bool blue: baseAccent.toString() === "#58a6ff"
-    readonly property color accent: blue ? (dark ? "#58a6ff" : "#0969da") : readable(baseAccent, dark)
-    readonly property color solid: blue ? (dark ? "#1f6feb" : "#0969da") : readable(baseAccent, false)
-    readonly property color shade: blue ? (dark ? "#162d46" : "#ddf4ff") : Qt.tint(paper, Qt.rgba(accent.r,accent.g,accent.b,.12))
-    readonly property color red: dark ? "#ff7b72" : "#af354c"
-    readonly property color green: dark ? "#3fb950" : "#18735b"
-    readonly property color warn: dark ? "#ffc789" : "#90521c"
+    function backgroundTone(i) {
+        if (backgroundStops.length)
+            return readable(Qt.color(backgroundStops[Math.min(i,backgroundStops.length-1)]),!dark,.68,.075)
+        const toneColor=Qt.color(accentStops[Math.min(i,accentStops.length-1)])
+        return tone(dark?"#0d1117":"#f6f6fa",toneColor,linked?(i===0?.033:.068):0)
+    }
+    readonly property color canvas: backgroundTone(0)
+    readonly property color canvasMid: backgroundTone(1)
+    readonly property color canvasEnd: backgroundTone(2)
+    readonly property color paper: backgroundStops.length ? mix(canvas,1,dark?.048:.55) :
+        tone(dark?"#161b22":"#ffffff",baseAccent,linked?(dark?.034:.017):0)
+    readonly property color line: mix(paper,dark?1:0,dark?.124:.115)
+    readonly property color hover: mix(paper,dark?1:0,.062)
+    function foregroundTone(i) {
+        const value=foregroundStops.length ? Qt.color(foregroundStops[Math.min(i,foregroundStops.length-1)]) :
+            tone(dark?"#e6edf3":"#1c1b29",baseAccent,linked?.066:0)
+        return legible(value)
+    }
+    function legible(c) {
+        const lum=luminance(paper)
+        return readable(c,dark,Math.max(.36,4.55*(lum+.05)-.05),Math.min(.15,(lum+.05)/4.55-.05))
+    }
+    readonly property color ink: foregroundTone(0)
+    readonly property color heading: foregroundTone(1)
+    readonly property color muted: legible(tone(paper,foregroundStops.length>2?foregroundTone(2):ink,.62))
+    readonly property color accent: legible(baseAccent)
+    readonly property color solid: readable(baseAccent,false)
+    readonly property color solidMid: readable(Qt.color(accentStops[Math.min(1,accentStops.length-1)]),false)
+    readonly property color solidEnd: readable(Qt.color(accentStops[accentStops.length-1]),false)
+    readonly property color shade: tone(paper,accent,.12)
+    readonly property color red: legible(Qt.color(dark?"#ff7b72":"#af354c"))
+    readonly property color green: legible(Qt.color(dark?"#3fb950":"#18735b"))
+    readonly property color warn: legible(Qt.color(dark?"#ffc789":"#90521c"))
     property var custom: []
     property var accounts: ({})
     readonly property var screenModes: ["off","window","display","areaDuring","areaAfter"]
