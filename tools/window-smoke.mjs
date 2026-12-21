@@ -129,6 +129,16 @@ const until = async (predicate,what) => {
   }
 }
 let wid
+// The row heights follow the platform font. Traverse the actual focus order
+// after the first switch and verify that each write reaches the resident.
+const setFeatures = async enabled => {
+  const flags = ["featureFiles","featureYouTube","featureMeetings","featureShared","featureCleanup","featureRules"]
+  for (const [index, key] of flags.entries()) {
+    if (index === 0) await click(896,202)
+    else x("key","Tab","space")
+    await until(()=>settings[key]===enabled, "setting " + key + " to " + enabled)
+  }
+}
 const click = async (a,b) => { x("mousemove","--window",wid,a,b,"click",1); await delay(60) }
 const shot = async name => {
   if (!screenshots) return
@@ -206,8 +216,7 @@ try {
     }
   }
   await click(85,437)
-  for (const y of [206,268,330,392,454,516]) await click(896,y)
-  await until(()=>!settings.featureRules,"saving feature preferences")
+  await setFeatures(false)
   const before = events.length
   await click(36,31)
   await until(()=>events.slice(before).includes("history.get"),"back to dictations")
@@ -217,8 +226,7 @@ try {
   await until(()=>opened.at(-1)==="example-1","no source filter for dictations alone")
   await click(1023,30)
   await click(86,349) // Cleanup & App rules no longer appear.
-  for (const y of [206,268,330,392,454,516]) await click(896,y)
-  await until(()=>settings.featureRules,"restoring feature preferences")
+  await setFeatures(true)
   await click(36,31)
   await until(()=>events.slice(before).includes("workbench.libraryFiles"),"combined library")
   await click(151,30)
@@ -300,9 +308,9 @@ try {
   send({event:"settings",data:init})
   send({event:"show",data:"appRules"})
   await delay(200)
-  await click(800,225)
+  await click(767,222)
   const saves=events.filter(a=>a==="settings.save").length
-  await click(891,576)
+  await click(860,563)
   x("key","Up","Return")
   await until(()=>events.filter(a=>a==="settings.save").length>saves,"autosave existing rule")
   assert.deepEqual(settings.appRules,[{...rule,autoEnter:false}])
@@ -319,7 +327,7 @@ try {
   await click(85,437)
   holdSave = true
   for (const succeed of [false,true]) {
-    await click(896,206)
+    await click(896,202)
     await until(()=>!!heldSave, "pending preference write")
     assert.deepEqual(heldSave.params, {profileScope:"",featureFiles:false})
     x("key","ctrl+w")

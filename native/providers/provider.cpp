@@ -130,7 +130,7 @@ QJsonObject Submission::parameters() const {
         const auto prompt = instructions();
         QString url;
         if (!image.isEmpty())
-            url = (image.startsWith(char(0x89)) ? QStringLiteral("data:image/png;base64,")
+            url = (image.startsWith('\x89') ? QStringLiteral("data:image/png;base64,")
                                                 : QStringLiteral("data:image/jpeg;base64,")) +
                   QString::fromLatin1(image.toBase64());
         if (openai) {

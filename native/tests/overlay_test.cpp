@@ -613,8 +613,8 @@ class OverlayTest final : public QObject {
         for (auto state :
              {Dictation::State::Starting, Dictation::State::Recording, Dictation::State::Transcribing}) {
             pill.state(state);
-            pill.levels({{.15, .35, .56, .87, .34, .16, .29, .63, .83, .52,
-                          .24, .12, .32, .42, .93, .86, .68, .35, .22, .05},
+            pill.levels({{.15f, .35f, .56f, .87f, .34f, .16f, .29f, .63f, .83f, .52f,
+                          .24f, .12f, .32f, .42f, .93f, .86f, .68f, .35f, .22f, .05f},
                          BytesPerSecond * 56});
             painter.save();
             painter.translate(0, y);

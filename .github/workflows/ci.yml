@@ -59,7 +59,6 @@ jobs:
           node --test tools/rules.test.mjs
           bash -n install.sh
           /usr/lib/qt6/bin/qmllint -W 0 -I native/window native/window/*.qml
-          QT_QUICK_CONTROLS_STYLE=Basic QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input native/tests -import native/window
       - run: npm run build
       - name: Build desktop, terminal and tests
         run: |
@@ -72,7 +71,23 @@ jobs:
         if: runner.os == 'Linux'
         run: KOL_TEST_MEETING_AUDIO=1 dbus-run-session -- build/meeting_test virtualAudio
       - name: Test the real file engine
-        run: ./build/workbench_test
+        shell: bash
+        run: |
+          # A Windows console process can lose redirected Qt Test output.
+          ./build/workbench_test -o build/workbench.txt,txt || { cat build/workbench.txt; exit 1; }
+          cat build/workbench.txt
+      - name: Exercise settings, editors and library controls
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_QUICK_BACKEND: software
+          QSG_RENDER_LOOP: basic
+          QSG_USE_SIMPLE_ANIMATION_DRIVER: 1
+          QT_QUICK_CONTROLS_STYLE: Basic
+        run: |
+          if [[ "$RUNNER_OS" = Linux ]]; then export PATH="/usr/lib/qt6/bin:$PATH"; fi
+          qmltestrunner -style Basic -input native/tests -import native/window -o build/qml.txt,txt || { cat build/qml.txt; exit 1; }
+          cat build/qml.txt
       - name: Package and exercise Linux
         if: runner.os == 'Linux'
         run: |

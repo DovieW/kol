@@ -349,9 +349,9 @@ QString validateValues(const QJsonObject& p) {
     static const QRegularExpression language(R"(\A(auto|[a-z]{2})\z)");
     if (openAIOptions(p["cleanupProvider"].toString(), p["cleanupModel"].toString(),
                       p["openaiSource"] == "mods")) {
-        auto spec = writingModel(p["cleanupModel"].toString());
-        if (!spec["tiers"].toArray().contains(p["serviceTier"]) ||
-            (p["effort"] != "auto" && !spec["efforts"].toArray().contains(p["effort"])))
+        const auto writingSpec = writingModel(p["cleanupModel"].toString());
+        if (!writingSpec["tiers"].toArray().contains(p["serviceTier"]) ||
+            (p["effort"] != "auto" && !writingSpec["efforts"].toArray().contains(p["effort"])))
             return "Choose a supported rewrite model, tier and reasoning level.";
     }
     const auto writer = p["cleanupProvider"].toString();

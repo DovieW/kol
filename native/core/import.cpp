@@ -499,8 +499,8 @@ ImportReport importKolboo(const QString& root, const QJsonObject& current, const
                 retained(created, now, current["audioDays"].toInt())) {
                 name = item["recording_request_id"].toString();
                 const auto path = audioDir + "/" + name + ".wav";
-                const auto source = KolbooStore::sourceId(base, name);
-                if (resume && (held.source != source || !QFileInfo::exists(path))) {
+                const auto sourceId = KolbooStore::sourceId(base, name);
+                if (resume && (held.source != sourceId || !QFileInfo::exists(path))) {
                     // The source is already in Kol. There is nothing to move.
                 } else if (!name.isEmpty() && !KolbooStore::validName(name)) {
                     ++invalidNames;
@@ -518,7 +518,7 @@ ImportReport importKolboo(const QString& root, const QJsonObject& current, const
                     if (!format.canonical)
                         ++converted;
                     rates.insert(format.format.sampleRate());
-                    row["source"] = source;
+                    row["source"] = sourceId;
                     row["bytes"] = format.pcmBytes;
                     ++waves;
                     ++remaining[name];

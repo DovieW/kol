@@ -104,7 +104,7 @@ RowLayout {
     Choice {
         id: options
         objectName: picker.key
-        implicitWidth: picker.narrow ? 62 : picker.general ? 174 : 192
+        implicitWidth: picker.narrow ? 62 : picker.general ? 190 : 192
         Layout.minimumWidth: picker.general ? 62 : 110
         model: [picker.base].concat(picker.allRows.map(item => item.name))
         icons: model.map(() => picker.icon)
