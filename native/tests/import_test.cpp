@@ -7,6 +7,7 @@
 #include "providers/provider.h"
 #include <QtEndian>
 #include <QtTest>
+#include <filesystem>
 using namespace kol;
 namespace {
 void writeFile(QString path, QByteArray bytes) {
@@ -229,6 +230,44 @@ class ImportTest final : public QObject {
         QFile history(source.filePath("history.json"));
         QVERIFY(history.open(QIODevice::ReadOnly));
         QCOMPARE(history.readAll(), index);
+    }
+    void moveDetachesSharedSource() {
+        QTemporaryDir src, dest;
+        QVERIFY(QDir(src.path()).mkdir("recordings"));
+        const auto input = src.filePath("recordings/clip.wav");
+        const auto alias = src.filePath("alias.wav");
+        const auto bytes = waveHeader(4) + "abcd";
+        writeFile(input, bytes);
+        std::error_code ec;
+        std::filesystem::create_hard_link(QFileInfo(input).filesystemFilePath(),
+                                          QFileInfo(alias).filesystemFilePath(), ec);
+        if (ec)
+            QSKIP("Test volume does not support hard links");
+        writeFile(
+            src.filePath("history.json"),
+            R"({"entries":[{"id":"a","timestamp":"2024-01-01T11:00:00Z","text":"clip","recording_request_id":"clip"}]})");
+        QJsonObject options{
+            {"folder", src.path()}, {"history", true}, {"audio", true}, {"transfer", "move"}};
+        const auto preview = importKolboo(dest.path(), defaults(), options);
+        const auto result =
+            importKolboo(dest.path(), defaults(), options, true, preview.summary["token"].toString());
+        QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+        QCOMPARE(result.summary["moved"], 1);
+        QVERIFY(!QFileInfo::exists(input));
+        writeFile(alias, waveHeader(4) + "0000");
+        History h(dest.path());
+        QVERIFY(h.open());
+        const auto id = h.page().first().toObject()["id"].toString();
+        QFile playback(h.audioPath(id));
+        QVERIFY(playback.open(QIODevice::ReadOnly));
+        QCOMPARE(playback.readAll(), bytes);
+        playback.close();
+        QJsonObject report;
+        QVERIFY(KolbooStore(h).restore(report, {}).isEmpty());
+        QCOMPARE(report["restored"], 1);
+        QFile returned(input);
+        QVERIFY(returned.open(QIODevice::ReadOnly));
+        QCOMPARE(returned.readAll(), bytes);
     }
     void incrementalCopyAndRecovery() {
         QTemporaryDir src, dest;

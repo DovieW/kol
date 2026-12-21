@@ -1,7 +1,7 @@
 // Installed CLI exercise. No display, user settings or credentials needed.
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
@@ -13,9 +13,11 @@ const run = (...args) => {
     assert.equal(packet.ok,true)
     return packet.data
 }
+// Point this at a separate filesystem to test a cross-volume transfer.
+const sourceParent = process.env.KOL_IMPORT_SOURCE_PARENT
+const folder = mkdtempSync(join(sourceParent || root, "kol-legacy-"))
 try {
-    const folder = join(root,"legacy")
-    mkdirSync(folder)
+    if (sourceParent) assert.notEqual(statSync(root).dev, statSync(folder).dev)
     const config = {stt_language:"yi",openai_api_key:"never-copy",stt_vocabulary:{entries:[{term:"sample"}]}}
     writeFileSync(join(folder,"settings.json"),JSON.stringify(config))
     writeFileSync(join(folder,"history.json"),JSON.stringify({entries:[{id:"1",text:"hello",timestamp:"2025-01-01T01:01:01.000Z"}]}))
@@ -82,6 +84,13 @@ try {
     assert.equal(readFileSync(join(folder,"history.json"),"utf8"),index)
     for (const {id} of entries) assert.equal(existsSync(join(recordings,id+".wav")),false)
     assert.equal(run("import","--restore").files,count)
+    if (sourceParent) {
+        const originals = join(env.KOL_HOME, "kolboo-originals")
+        const files = readdirSync(originals)
+        assert.equal(files.length, count)
+        // Only one copy of each canonical WAV on a hard link capable destination.
+        for (const name of files) assert.equal(statSync(join(originals, name)).nlink, 2)
+    }
     assert.equal(bench("returnMs","import","--restore","--apply").restored,count)
     assert.equal(run("import","--restore").files,0)
     for (const [i,{id}] of entries.entries()) {
@@ -91,5 +100,6 @@ try {
     assert.equal(run("history","list")[0].preview,entries[0].text)
     console.log(JSON.stringify(timing))
 } finally {
+    rmSync(folder,{recursive:true,force:true})
     rmSync(root,{recursive:true,force:true})
 }

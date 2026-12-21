@@ -53,15 +53,19 @@ bool linkCopy(const QString& from, const QString& to) {
                                       QFileInfo(to).filesystemFilePath(), error);
     return !error;
 }
+bool unshared(const QString& path) {
+    std::error_code error;
+    return std::filesystem::hard_link_count(QFileInfo(path).filesystemFilePath(), error) == 1 && !error;
+}
 bool copyVerified(const QString& from, const QString& to, const QByteArray& expected,
-                  const std::function<bool()>& cancelled) {
+                  const std::function<bool()>& cancelled, bool allowLink = true) {
     if (expected.size() != 32 || QFileInfo(from).isSymLink() || QFileInfo(to).isSymLink())
         return false;
     if (QFileInfo::exists(to))
         return KolbooStore::signature(to, cancelled) == expected;
     if (!QFileInfo(from).isFile())
         return false;
-    if (linkCopy(from, to)) {
+    if (allowLink && linkCopy(from, to)) {
         if (KolbooStore::signature(to, cancelled) == expected)
             return true;
         QFile::remove(to);
@@ -255,15 +259,23 @@ bool KolbooStore::commit(const QList<QJsonObject>& rows) {
 }
 bool KolbooStore::stageAudio(const QString& input, const WaveSource& format, const QString& dest,
                              bool move, const std::function<bool()>& cancelled) {
-    if (move && format.canonical && !QFileInfo(input).isSymLink()) {
-        // Only link audio being transferred, never an independent Copy or a
-        // file already shared with another name in the source library.
-        std::error_code error;
-        if (std::filesystem::hard_link_count(QFileInfo(input).filesystemFilePath(), error) == 1 &&
-            !error && linkCopy(input, dest))
-            return true;
-    }
-    return convertWave(input, format, dest, cancelled);
+    if (!move || !format.canonical)
+        return convertWave(input, format, dest, cancelled);
+    if (QFileInfo(input).isSymLink())
+        return false;
+    // Link only transferred files with no other owners in the source library.
+    if (unshared(input) && linkCopy(input, dest))
+        return true;
+    // Across volumes the byte-identical playback copy becomes the original
+    // too. Flush the data before the journal can allow removal of the source.
+    if (!convertWave(input, format, dest, cancelled))
+        return false;
+    QFile staged(dest);
+    if (staged.open(QIODevice::ReadWrite | QIODevice::ExistingOnly) && syncContents(staged))
+        return true;
+    staged.close();
+    QFile::remove(dest);
+    return false;
 }
 
 bool KolbooStore::move(const QList<QJsonObject>& rows, int& moved,
@@ -287,7 +299,11 @@ bool KolbooStore::move(const QList<QJsonObject>& rows, int& moved,
         if (!journal.exec() || !journal.next() || journal.value(0).toByteArray() != expected)
             return false;
         journal.finish();
-        if (!copyVerified(input, archive, expected, cancelled))
+        // Reuse an exact recording in Kol, even if its source volume did
+        // not support hard links. Keep nonstandard originals byte-for-byte.
+        const bool exact = row["canonical"].toBool();
+        const auto from = exact ? history_.audioPath(row["id"].toString()) : input;
+        if (!copyVerified(from, archive, expected, cancelled, exact || unshared(input)))
             return false;
         files.append(row);
     }

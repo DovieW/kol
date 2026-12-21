@@ -632,6 +632,7 @@ ImportReport importKolboo(const QString& root, const QJsonObject& current, const
                                          "Finished entries are kept.");
                     }
                     if (move && --remaining[entry.name] == 0) {
+                        row["canonical"] = entry.format.canonical;
                         row["folder"] = base;
                         row["recording"] = entry.name;
                         row["signature"] = QString::fromLatin1(expected.take(entry.name).toHex());
