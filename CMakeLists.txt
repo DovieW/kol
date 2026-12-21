@@ -36,6 +36,7 @@ add_library(kol_core STATIC
   native/core/kolboo_store.cpp
   native/core/kolboo_providers.cpp
   native/core/history.cpp
+  native/meetings/store.cpp
   native/core/catalog.cpp
   native/core/dictation.cpp
   native/core/dictation_queue.cpp
@@ -196,6 +197,7 @@ if(BUILD_TESTING)
   endfunction()
   kol_test(audio_test)
   kol_test(library_test)
+  kol_test(meeting_test)
   kol_test(profile_test)
   kol_test(import_test)
   kol_test(provider_test)
