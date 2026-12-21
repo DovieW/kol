@@ -34,6 +34,7 @@ class Overlay final : public QRasterWindow {
     void mousePressEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
+    void wheelEvent(QWheelEvent* event) override;
     bool event(QEvent* event) override;
 
   private:
@@ -59,6 +60,9 @@ class Overlay final : public QRasterWindow {
     int smoothness_ = 50;
     Dictation::State status_ = Dictation::State::Idle;
     QString text_;
+    OverlayCaption caption_;
+    qreal scrollBack_ = 0;
+    void setWords(const QString& text);
     bool timer_ = false, meter_ = true;
     bool audioDriven_ = false, resting_ = false;
     bool hoverControls_ = true, inside_ = false;

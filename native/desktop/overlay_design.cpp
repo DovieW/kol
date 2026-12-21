@@ -8,7 +8,6 @@
 #include <QScreen>
 #include <QSettings>
 #include <QStandardPaths>
-#include <QTextLayout>
 #include <cmath>
 #ifdef KOL_LAYERS
 #include <LayerShellQt/Window>
@@ -140,6 +139,13 @@ QString tinted(QColor base, QColor accent, double blend) {
                             base.blueF() * (1 - blend) + accent.blueF() * blend)
         .name();
 }
+constexpr int captionHeight = 36;
+constexpr int captionInset = 14;
+QFont captionFont() {
+    auto font = QGuiApplication::font();
+    font.setPixelSize(13);
+    return font;
+}
 } // namespace
 
 OverlayDesign::OverlayDesign(const QJsonObject& prefs) {
@@ -169,10 +175,17 @@ OverlayDesign::OverlayDesign(const QJsonObject& prefs) {
     border = fallback(values["overlayBorder"].toString(), foreground);
 }
 QSizeF OverlayDesign::contentSize(bool words) const {
-    return {words ? qMax(430., width) : width, height + (words ? 58 : 0)};
+    return {width, height + (words ? captionHeight : 0)};
 }
 QPointF OverlayDesign::offset(bool words) const {
-    return {(contentSize(words).width() - width) * .5, words && !position.startsWith("top") ? 58. : 0.};
+    return {0., words ? qreal(captionHeight) : 0.};
+}
+OverlayCaption OverlayDesign::caption(const QString& words) const {
+    if (words.isEmpty())
+        return {};
+    const auto natural = std::ceil(QFontMetricsF(captionFont()).horizontalAdvance(words)) + 2 * captionInset;
+    const auto w = qMin(natural, qMin(420., body().width()));
+    return {QRectF((width - w) * .5, 3., w, 29.), natural - w};
 }
 QString OverlayDesign::label(const QString& stage, const QString& detail) const {
     if (stage == "Starting")
@@ -250,33 +263,42 @@ QPainterPath outline(const QRectF& box, const QString& shape, double amplitude) 
     }
     return path;
 }
-void transcript(QPainter& p, const OverlayDesign& design, const QString& words) {
+void transcript(QPainter& p, const OverlayDesign& design, const OverlayScene& scene) {
     p.save();
-    const auto size = design.contentSize(true);
-    const auto y = design.position.startsWith("top") ? design.height - 1 : 4.;
-    p.translate((size.width() - 430) / 2., y);
-    p.setPen(QColor(255, 255, 255, 36));
-    p.setBrush(QColor(13, 17, 23, 244));
-    p.drawRoundedRect(QRectF(5, 0, 420, 54), 16, 16);
-    auto f = QGuiApplication::font();
-    f.setPixelSize(15);
-    QTextLayout layout(words, f);
-    QTextOption opt;
-    opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-    opt.setAlignment(Qt::AlignHCenter);
-    layout.setTextOption(opt);
-    layout.beginLayout();
-    for (;;) {
-        auto line = layout.createLine();
-        if (!line.isValid())
-            break;
-        line.setLineWidth(390);
+    const auto caption = design.caption(scene.words);
+    const auto pill = caption.pill;
+    p.setPen(Qt::NoPen);
+    p.setBrush(gradient(design.background, pill, true));
+    p.drawRoundedRect(pill, pill.height() / 2, pill.height() / 2);
+    p.setOpacity(design.values["borderOpacity"].toInt(20) / 100.);
+    if (design.values["borderWidth"].toInt(1)) {
+        p.setPen(QPen(gradient(design.border, pill), 1));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(pill, pill.height() / 2, pill.height() / 2);
     }
-    layout.endLayout();
-    p.setPen(QColor("#f8f8fc"));
-    const int start = qMax(0, layout.lineCount() - 2);
-    for (int i = start; i < layout.lineCount(); ++i)
-        layout.lineAt(i).draw(&p, QPointF(20, 27 - (layout.lineCount() - start) * 10 + (i - start) * 20));
+    p.setOpacity(1);
+    p.setFont(captionFont());
+    const auto viewport = pill.adjusted(captionInset, 0, -captionInset, 0);
+    p.setClipRect(viewport, Qt::IntersectClip);
+    // Distance from the newest words. Start on the trailing edge in either
+    // writing direction, with a single unwrapped line under the viewport.
+    const auto back = qBound(0., scene.scrollBack, caption.overflow);
+    const auto skip = scene.words.isRightToLeft() ? back : caption.overflow - back;
+    // Fade the clipped edge to signal that more words are available.
+    const auto stops = design.foreground.split(',');
+    QLinearGradient ink(viewport.topLeft(), viewport.topRight());
+    const auto fade = qMin(.1, 12. / viewport.width());
+    ink.setColorAt(fade, QColor(stops.first()));
+    ink.setColorAt(1 - fade, QColor(stops.last()));
+    if (stops.size() == 3)
+        ink.setColorAt(.5, QColor(stops[1]));
+    if (skip > 0)
+        ink.setColorAt(0, Qt::transparent);
+    if (skip < caption.overflow)
+        ink.setColorAt(1, Qt::transparent);
+    p.setPen(QPen(ink, 1));
+    p.drawText(viewport.adjusted(-skip, 0, caption.overflow - skip, 0),
+               Qt::AlignVCenter | Qt::AlignLeft | Qt::AlignAbsolute | Qt::TextSingleLine, scene.words);
     p.restore();
 }
 void drawContents(QPainter& p, const OverlayDesign& design, const OverlayScene& scene, IndicatorCache& indicatorCache) {
@@ -381,7 +403,7 @@ void drawBackdrop(QPainter& p, const OverlayDesign& design, const OverlayScene& 
     p.setRenderHint(QPainter::Antialiasing);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     if (!scene.words.isEmpty())
-        transcript(p, design, scene.words);
+        transcript(p, design, scene);
     p.translate(design.offset(!scene.words.isEmpty()));
     const auto rect = design.body();
     const auto& prefs = design.values;
@@ -414,7 +436,7 @@ void drawOverlay(QPainter& p, const OverlayDesign& design, const OverlayScene& s
         auto& pixels = backdrop->pixels;
         if (pixels.size() != size || pixels.devicePixelRatio() != dpr ||
             backdrop->transform != p.worldTransform() || backdrop->words != scene.words ||
-            backdrop->preferences != design.values) {
+            backdrop->scrollBack != scene.scrollBack || backdrop->preferences != design.values) {
             if (pixels.size() != size)
                 pixels = QImage(size, QImage::Format_ARGB32_Premultiplied);
             pixels.setDevicePixelRatio(dpr);
@@ -422,6 +444,7 @@ void drawOverlay(QPainter& p, const OverlayDesign& design, const OverlayScene& s
             backdrop->transform = p.worldTransform();
             backdrop->preferences = design.values;
             backdrop->words = scene.words;
+            backdrop->scrollBack = scene.scrollBack;
             QPainter layer(&pixels);
             layer.setWorldTransform(backdrop->transform);
             drawBackdrop(layer, design, scene);

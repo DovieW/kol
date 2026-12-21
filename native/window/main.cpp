@@ -79,7 +79,12 @@ class IndicatorPreview final : public QQuickImageProvider {
             levels_ = levels;
             resetMotion();
         }
+        const auto caption = design_.caption(captionSample);
         return {{"revision", ++revision_},
+                {"caption", caption.pill},
+                {"overflow", caption.overflow},
+                {"scale", design_.scale},
+                {"body", design_.body()},
                 {"controlDwell", controlDwellMs},
                 {"controlLeave", controlLeaveMs},
                 {"controlFade", controlFadeMs},
@@ -105,8 +110,10 @@ class IndicatorPreview final : public QQuickImageProvider {
             scene.duration = 60000 + ms;
             scene.controls = parts.value(4) == "controls";
             scene.opacity = parts.value(5, "1").toDouble();
-            if (prefs["preview"].toBool() && scene.stage != "Starting")
-                scene.words = "A preview of your dictated words";
+            if (prefs["preview"].toBool() && scene.stage != "Starting") {
+                scene.words = captionSample;
+                scene.scrollBack = parts.value(6).toDouble();
+            }
             if (scene.stage == "Recording")
                 scene.audio = recordingFrame(ms);
             const auto logical = design_.contentSize(!scene.words.isEmpty());

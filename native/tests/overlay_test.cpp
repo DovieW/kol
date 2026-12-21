@@ -288,10 +288,10 @@ class OverlayTest final : public QObject {
         };
         pill.state(Dictation::State::Idle);
         QVERIFY(pill.isVisible());
-        QCOMPARE(pill.size(), QSize(430, 120));
+        QCOMPARE(pill.size(), QSize(242, 98));
         const auto first = capture();
-        QVERIFY(first.pixelColor(210, 30).alpha() > 0);
-        QVERIFY(first.pixelColor(210, 86).alpha() > 0);
+        QVERIFY(first.pixelColor(121, 17).alpha() > 0);
+        QVERIFY(first.pixelColor(121, 66).alpha() > 0);
         QTRY_VERIFY(!pill.isVisible());
         QImage blank(pill.size(), QImage::Format_ARGB32_Premultiplied);
         blank.fill(Qt::transparent);
@@ -316,7 +316,7 @@ class OverlayTest final : public QObject {
         pill.state(Dictation::State::Recording);
         QSignalSpy stop(&pill, &Overlay::stop);
         pill.preview(QString::fromUtf8("שלום עולם · hello"));
-        QCOMPARE(pill.size(), QSize(430, 120));
+        QCOMPARE(pill.size(), QSize(242, 98));
         if (qEnvironmentVariableIsSet("KOL_RENDER_DIR")) {
             QImage frame(pill.size(), QImage::Format_ARGB32_Premultiplied);
             frame.fill(Qt::transparent);
@@ -325,9 +325,9 @@ class OverlayTest final : public QObject {
             painter.end();
             QVERIFY(frame.save(qEnvironmentVariable("KOL_RENDER_DIR") + "/preview.png"));
         }
-        QTest::mouseMove(&pill, QPoint(255, 88));
+        QTest::mouseMove(&pill, QPoint(161, 66));
         QTRY_COMPARE(pill.cursor().shape(), Qt::PointingHandCursor);
-        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(255, 88));
+        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(161, 66));
         QCOMPARE(stop.size(), 1);
         pill.state(Dictation::State::Idle);
         QTRY_VERIFY(!pill.isVisible());
@@ -338,6 +338,54 @@ class OverlayTest final : public QObject {
         pill.state(Dictation::State::Cleaning);
         pill.preview("draft");
         QCOMPARE(pill.size(), QSize(242, 62));
+    }
+    void scrollCaption() {
+        auto prefs = defaults();
+        prefs["preview"] = true;
+        prefs["hoverControls"] = false;
+        prefs["reduceMotion"] = true;
+        prefs["overlay"] = "top";
+        const OverlayDesign design(prefs);
+        const auto shortLine = design.caption("Hello");
+        QVERIFY(shortLine.pill.width() < design.body().width() / 2);
+        QCOMPARE(shortLine.overflow, 0.);
+        QCOMPARE(shortLine.pill.center().x(), design.body().center().x());
+        QVERIFY(shortLine.pill.bottom() < design.offset(true).y());
+        const auto longLine = design.caption(captionSample);
+        QVERIFY(longLine.pill.width() <= design.body().width());
+        QVERIFY(longLine.overflow > 0);
+        for (const auto& words : {captionSample.repeated(3), QStringLiteral("שלום עולם ").repeated(12)}) {
+            Overlay pill;
+            pill.configure(prefs);
+            pill.state(Dictation::State::Recording);
+            const auto width = pill.width();
+            pill.preview(words);
+            QCOMPARE(pill.width(), width);
+            QVERIFY(!(pill.flags() & Qt::WindowTransparentForInput));
+            const auto frame = [&] {
+                QImage image(pill.size(), QImage::Format_ARGB32_Premultiplied);
+                QPainter painter(&image);
+                pill.paint(painter);
+                painter.end();
+                return image;
+            };
+            const auto scroll = [&](QPoint pixels, QPoint angles) {
+                const auto center = longLine.pill.center();
+                QWheelEvent event(center, center, pixels, angles, {}, {}, Qt::NoScrollPhase, false);
+                QCoreApplication::sendEvent(&pill, &event);
+                QVERIFY(event.isAccepted());
+            };
+            const auto tail = frame();
+            scroll({}, {0, 120});
+            const auto earlier = frame();
+            QVERIFY(tail != earlier);
+            QCOMPARE(tail.copy(0, 36, width, 62), earlier.copy(0, 36, width, 62));
+            scroll({-60, 0}, {});
+            QCOMPARE(frame(), tail);
+            pill.preview("Done");
+            QVERIFY(pill.flags() & Qt::WindowTransparentForInput);
+            pill.state(Dictation::State::Idle);
+        }
     }
     void speechMotion() {
         IndicatorMotion motion;

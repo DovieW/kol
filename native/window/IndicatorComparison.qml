@@ -286,17 +286,25 @@ Popup {
                 }
                 Rectangle {
                     Layout.fillWidth:true; radius:12; color:Theme.canvas; border.color:Theme.line
-                    Layout.preferredHeight:panel.compactView ? (panel.config.preview?104:84) : (panel.config.preview?143:104)
-                    Layout.minimumHeight:80
+                    Layout.preferredHeight:Math.max(panel.compactView ? 84 : 104, preview.height+22)
+                    Layout.minimumHeight:Layout.preferredHeight
                     Type { anchors.centerIn:parent; visible:panel.config.overlay==="off"; text:"Overlay off"; color:Theme.muted }
                     Image {
-                        id:preview
+                        id:preview; objectName:"overlayFrame"
                         anchors.centerIn:parent; cache:false; visible:panel.config.overlay!=="off"
-                        readonly property var natural: panel.config.preview && panel.stage!=="Starting" ?
-                            panel.previewInfo.words : panel.previewInfo.normal
-                        width:Math.min(parent.width-14,natural?.width || 242)
-                        height:Math.min(parent.height-8,natural?.height || 62)
-                        fillMode:Image.PreserveAspectFit
+                        readonly property bool hasWords: !!panel.config.preview && panel.stage!=="Starting"
+                        readonly property var natural: hasWords ? panel.previewInfo.words : panel.previewInfo.normal
+                        // Never shrink the meter just because its height or the caption changed.
+                        readonly property real fit:Math.min(1,Math.max(1,parent.width-14)/(natural?.width || 242))
+                        readonly property real factor:fit*(panel.previewInfo.scale || 1)
+                        readonly property var body:panel.previewInfo.body || Qt.rect(6,5,230,50)
+                        readonly property var caption:panel.previewInfo.caption || Qt.rect(0,0,0,0)
+                        readonly property real overflow:panel.previewInfo.overflow || 0
+                        property real scrollBack:0
+                        onHasWordsChanged:scrollBack=0
+                        onOverflowChanged:scrollBack=Math.min(scrollBack,overflow)
+                        width:(natural?.width || 242)*fit
+                        height:(natural?.height || 62)*fit
                         sourceSize:Qt.size(Math.ceil(width),Math.ceil(height))
                         property bool controls:false
                         property real fade:1
@@ -305,7 +313,32 @@ Popup {
                             if (overBody===controls) hoverDelay.stop()
                             else hoverDelay.restart()
                         }
-                        HoverHandler { id:hover }
+                        Item {
+                            x:preview.body.x*preview.factor
+                            y:preview.body.y*preview.factor+preview.height-(panel.previewInfo.normal?.height || 62)*preview.fit
+                            width:preview.body.width*preview.factor
+                            height:preview.body.height*preview.factor
+                            HoverHandler { id:hover }
+                        }
+                        Item {
+                            visible:preview.hasWords && preview.overflow>0
+                            x:preview.caption.x*preview.factor
+                            y:preview.caption.y*preview.factor
+                            width:preview.caption.width*preview.factor
+                            height:preview.caption.height*preview.factor
+                            WheelHandler {
+                                target:null
+                                onWheel:event=>{
+                                    const pixels=event.pixelDelta
+                                    const physical=pixels.x || pixels.y
+                                    const delta=physical ? pixels : event.angleDelta
+                                    const amount=Math.abs(delta.x)>Math.abs(delta.y) ? delta.x : delta.y
+                                    const distance=physical ? amount/preview.factor : amount*.5
+                                    preview.scrollBack=Math.max(0,Math.min(preview.overflow,preview.scrollBack+distance))
+                                    event.accepted=true
+                                }
+                            }
+                        }
                         Timer {
                             id:hoverDelay
                             interval:preview.overBody ? (panel.previewInfo.controlDwell || 170) : (panel.previewInfo.controlLeave || 100)
@@ -319,7 +352,7 @@ Popup {
                             duration:panel.previewInfo.controlFade || 110
                         }
                         source:panel.token && visible ? "image://indicator/frame/"+panel.stage+"/"+panel.ms+"/"+panel.token+"/"
-                            +(preview.controls?"controls/"+preview.fade:"normal") : ""
+                            +(preview.controls?"controls/"+preview.fade:"normal/1")+"/"+preview.scrollBack : ""
                     }
                 }
                 RowLayout {
@@ -469,7 +502,7 @@ Popup {
                         }
                         SwitchSetting { key:"meter"; label:"Audio activity" }
                         SwitchSetting { key:"hoverControls"; label:"Show controls on hover" }
-                        SwitchSetting { key:"preview"; label:"Show dictated words"; help:"Up to two lines, when available." }
+                        SwitchSetting { key:"preview"; label:"Show dictated words"; help:"Scroll over the text to review live words when available." }
                         Setting {
                             label:"Motion"
                             help:"Reduced motion keeps audio levels active and stops decorative movement."

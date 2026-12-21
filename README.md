@@ -234,6 +234,10 @@ creates an editable copy. Existing installations keep their previous choices.
   shadow, text, sensitivity and controls. Use the gear beside **Show status
   words** to select stages such as uploading and pasting. The microphone
   startup indicator and required actions always appear when the overlay is on.
+  Turn off **Show status words** for a silent spinner without a startup label.
+  **Show dictated words** places available live text above the meter.
+  Scroll over the text in either direction to review it. Return to the end
+  to follow new words again.
   **Motion** defaults to **Always animate**. **Reduced** retains audio feedback
   and stops decorative motion. **Follow system** uses the desktop preference.
 - In Appearance, linked colors tint text, surfaces and the personal overlay

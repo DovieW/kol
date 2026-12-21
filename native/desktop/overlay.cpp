@@ -9,7 +9,7 @@
 #include <QPainterPath>
 #include <QScreen>
 #include <QMetaEnum>
-#include <QTextLayout>
+#include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
 #ifdef KOL_LAYERS
@@ -113,8 +113,7 @@ void Overlay::configure(const QJsonObject& preferences) {
                    meters.contains(preferences["style"].toString("studio"));
     resting_ = false;
     previewEnabled_ = preferences["preview"].toBool();
-    if (!previewEnabled_)
-        preview({});
+    setWords(previewEnabled_ ? text_ : QString{});
     layoutQueue();
     if (isVisible()) {
         position();
@@ -178,7 +177,7 @@ void Overlay::example(QJsonObject preferences, const QString& stage, const QJson
     const auto index=QMetaEnum::fromType<Dictation::State>().keyToValue(stage.toLatin1().constData());
     state(index<0 ? Dictation::State::Transcribing : Dictation::State(index));
     detail_ = stage;
-    preview(stage == "Starting" ? "" : "A preview of your dictated words");
+    preview(stage == "Starting" ? QString{} : captionSample);
     setFlag(Qt::WindowTransparentForInput,true);
 }
 void Overlay::closeExample() {
@@ -207,7 +206,8 @@ void Overlay::layoutQueue() {
         if (isVisible())
             position();
     }
-    setFlag(Qt::WindowTransparentForInput, !hoverControls_ && issue_.isEmpty() && !imageAction_);
+    setFlag(Qt::WindowTransparentForInput, demo_ || (!hoverControls_ && issue_.isEmpty() &&
+                                                    !imageAction_ && !caption_.overflow));
     update();
 }
 void Overlay::queue(const QJsonArray& jobs, Dictation::State current, const QString& selecting) {
@@ -264,7 +264,7 @@ void Overlay::queue(const QJsonArray& jobs, Dictation::State current, const QStr
     }
     if (old != activeId_ || oldBlocked != blockedId_ || oldImage != imageId_) {
         clearHover();
-        text_.clear();
+        setWords({});
         if (old != activeId_) {
             sample_ = {};
             motion_ = {};
@@ -332,6 +332,14 @@ void Overlay::paintQueue(QPainter& p) const {
     }
     p.restore();
 }
+void Overlay::setWords(const QString& text) {
+    const auto next = design_.caption(text);
+    // Hold the visible passage while the provider appends more live text.
+    // Scrolling to the end restores automatic following.
+    scrollBack_ = scrollBack_ > 0 ? qBound(0., scrollBack_ + next.overflow - caption_.overflow, next.overflow) : 0.;
+    text_ = text;
+    caption_ = next;
+}
 void Overlay::preview(const QString& value) {
     if (exit_.isValid())
         return;
@@ -340,9 +348,10 @@ void Overlay::preview(const QString& value) {
                           : QString{};
     if (text_ == next)
         return;
-    const bool resizeNeeded = text_.isEmpty() != next.isEmpty();
-    text_ = next;
-    if (resizeNeeded)
+    const bool hadWords = !text_.isEmpty();
+    const bool scrollable = caption_.overflow > 0;
+    setWords(next);
+    if (hadWords != !text_.isEmpty() || scrollable != (caption_.overflow > 0))
         layoutQueue();
     update();
 }
@@ -353,7 +362,7 @@ bool Overlay::problem(const QString& message, const QString& id) {
         finishExit();
     tick_.stop();
     status_ = Dictation::State::Idle;
-    text_.clear();
+    setWords({});
     clearHover();
     problem_ = message.simplified();
     reviewId_ = id;
@@ -374,7 +383,7 @@ void Overlay::finishExit() {
     setFlag(Qt::WindowTransparentForInput, !hoverControls_);
     frame_ = {};
     backdrop_ = {};
-    text_.clear();
+    setWords({});
     activeId_.clear();
     blockedId_.clear();
     imageId_.clear();
@@ -524,6 +533,21 @@ void Overlay::mouseReleaseEvent(QMouseEvent* event) {
 void Overlay::mouseMoveEvent(QMouseEvent* event) {
     pointer(event->position());
 }
+void Overlay::wheelEvent(QWheelEvent* event) {
+    if (exit_.isValid() || !caption_.overflow ||
+        !caption_.pill.contains(event->position() / design_.scale - bodyOffset()))
+        return event->ignore();
+    const auto pixels = event->pixelDelta();
+    const auto delta = pixels.isNull() ? event->angleDelta() : pixels;
+    const auto amount = qAbs(delta.x()) > qAbs(delta.y()) ? delta.x() : delta.y();
+    const auto distance = pixels.isNull() ? amount * .5 : amount / design_.scale;
+    const auto next = qBound(0., scrollBack_ + distance, caption_.overflow);
+    if (next != scrollBack_) {
+        scrollBack_ = next;
+        update();
+    }
+    event->accept();
+}
 void Overlay::clearHover() {
     hoverDelay_.stop();
     fade_.invalidate();
@@ -651,6 +675,7 @@ void Overlay::paint(QPainter& p) const {
     scene.stage = QString::fromLatin1(QMetaEnum::fromType<Dictation::State>().valueToKey(int(status_)));
     scene.detail = detail_;
     scene.words = text_;
+    scene.scrollBack = scrollBack_;
     scene.ms = clock_.elapsed();
     scene.duration = demo_ ? 60000+scene.ms : sample_.milliseconds();
     scene.audio = motion_.frame();
