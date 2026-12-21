@@ -96,11 +96,12 @@ Panel {
                             spacing: 0
                             Tap {
                                 id: capture
+                                objectName: "capture-"+row.key+"-"+chip.index
                                 property bool listening: false
                                 compact:true
                                 glyph: !listening && !chip.combo ? "plus" : ""
                                 text: listening ? "Press keys…" : chip.actual || chip.label || (row.shortcuts.length ? "" : "Add")
-                                tip: !chip.combo ? "Add a shortcut for "+row.modelData[1] :
+                                tip: listening ? "" : !chip.combo ? "Add a shortcut for "+row.modelData[1] :
                                      chip.actual && chip.actual!==chip.label ? "Requested "+chip.label+" · System uses "+chip.actual :
                                      "Change "+chip.label
                                 kind: listening ? "active" : "normal"
@@ -122,6 +123,8 @@ Panel {
                                 onClicked: { listening=!listening; if (listening) forceActiveFocus() }
                                 onActiveFocusChanged: if (!activeFocus) listening=false
                                 Keys.priority: Keys.BeforeItem
+                                // While capturing, window shortcuts like Close and Find are input.
+                                Keys.onShortcutOverride: event => { if (listening) event.accepted=true }
                                 Keys.onPressed: event => {
                                     if (!listening) return
                                     event.accepted=true

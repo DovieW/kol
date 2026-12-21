@@ -6,7 +6,9 @@ ScrollView {
     function revealFocus() {
         const field = view.Window.window?.activeFocusItem
         const flick = contentItem as Flickable
-        if (!visible || !field || !flick || !field.visible) return
+        // Rebuilding a delegate can hand focus back to the loader for the
+        // whole section. Only scroll to the next control, never the section.
+        if (!visible || !field || !flick || !field.visible || field instanceof Loader) return
         let ancestor=field.parent
         while (ancestor && ancestor!==flick.contentItem) ancestor=ancestor.parent
         if (!ancestor) return
