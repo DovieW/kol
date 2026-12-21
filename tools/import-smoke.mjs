@@ -43,24 +43,62 @@ try {
     assert.equal(run("history","show",entry.id).text,"hello")
     console.log("Read-only preview, filtered import, idempotency, paging and offline retention OK")
 
+    // Some histories have more entries than recordings. Missing audio
+    // must never stop a text-only transfer or a later audio backfill.
+    const recordings = join(folder,"recordings")
+    mkdirSync(recordings)
+    const originalWave = (sampleRate, channels, seed, seconds = 1) => {
+        const pcm = Buffer.alloc(44 + sampleRate * channels * 2 * seconds)
+        pcm.write("RIFF")
+        pcm.writeUInt32LE(pcm.length - 8, 4)
+        pcm.write("WAVEfmt ", 8)
+        pcm.writeUInt32LE(16, 16)
+        pcm.writeUInt16LE(1, 20)
+        pcm.writeUInt16LE(channels, 22)
+        pcm.writeUInt32LE(sampleRate, 24)
+        pcm.writeUInt32LE(sampleRate * channels * 2, 28)
+        pcm.writeUInt16LE(channels * 2, 32)
+        pcm.writeUInt16LE(16, 34)
+        pcm.write("data", 36)
+        pcm.writeUInt32LE(pcm.length - 44, 40)
+        pcm.writeUInt32LE(seed,44)
+        return pcm
+    }
+    const samples = { stereo:originalWave(48000,2,1), high:originalWave(64000,1,2), skip:originalWave(16000,1,3) }
+    for (const [id,wave] of Object.entries(samples))
+        writeFileSync(join(recordings,id+".wav"),wave)
+    const mixed = JSON.stringify({entries:["missing","stereo","high","skip"].map(id=>({
+        id, timestamp:"2025-01-01T12:12:12Z", text:"Speech "+id, recording_request_id:id,
+        recording_mode:id==="skip"?"meeting":"dictation"
+    }))})
+    writeFileSync(join(folder,"history.json"),mixed)
+    const dictations = ["import",folder,"--history","--dictations"]
+    const transfer = [...dictations,"--audio","--move"]
+    const scan = run(...transfer)
+    assert.equal(scan.entries,3)
+    assert.equal(scan.filtered,1)
+    assert.equal(scan.missingAudio,1)
+    assert.equal(scan.unsupportedAudio,0)
+    assert.deepEqual(scan.rates,[48000,64000])
+    assert.equal(run(...dictations,"--apply").entries,3)
+    const fill = run(...transfer)
+    assert.equal(fill.backfills,2)
+    assert.equal(run(...transfer,"--apply","--confirm",fill.token).moved,2)
+    assert.equal(run(...transfer).entries,0)
+    assert.equal(readFileSync(join(folder,"history.json"),"utf8"),mixed)
+    assert.deepEqual(readdirSync(recordings),["skip.wav"])
+    assert.equal(run("import","--restore","--apply").restored,2)
+    assert.equal(run(...dictations).entries,0)
+    for (const [id,wave] of Object.entries(samples)) {
+        assert.deepEqual(readFileSync(join(recordings,id+".wav")),wave)
+        rmSync(join(recordings,id+".wav"))
+    }
+    console.log("Missing audio, dictations only, 48/64 kHz backfill and exact return OK")
+
     // Increase this to 1000 for a reproducible, local 96 MB transfer benchmark.
     const count = Number(process.env.KOL_IMPORT_SAMPLES || 8)
     assert.ok(Number.isSafeInteger(count) && count > 0 && count <= 10000)
-    const recordings = join(folder, "recordings")
-    mkdirSync(recordings)
-    const audio = Buffer.alloc(96044)
-    audio.write("RIFF")
-    audio.writeUInt32LE(audio.length - 8, 4)
-    audio.write("WAVEfmt ", 8)
-    audio.writeUInt32LE(16, 16)
-    audio.writeUInt16LE(1, 20)
-    audio.writeUInt16LE(1, 22)
-    audio.writeUInt32LE(16000, 24)
-    audio.writeUInt32LE(32000, 28)
-    audio.writeUInt16LE(2, 32)
-    audio.writeUInt16LE(16, 34)
-    audio.write("data", 36)
-    audio.writeUInt32LE(audio.length - 44, 40)
+    const audio = originalWave(16000,1,0,3)
     const entries = Array.from({length:count}, (_,i) => {
         const id = "clip" + i
         audio.writeUInt32LE(i, 44)
@@ -69,7 +107,6 @@ try {
     })
     const index = JSON.stringify({entries})
     writeFileSync(join(folder,"history.json"),index)
-    const transfer = ["import",folder,"--history","--audio","--dictations","--move"]
     const timing = {count}
     const bench = (name,...command) => {
         const start = performance.now()

@@ -59,6 +59,7 @@ if [[ ${RUNNER_ENVIRONMENT:-} = github-hosted ]]; then
     trap 'hdiutil detach "$mount"' EXIT
     codesign --verify --deep --strict "$mount/Kol.app"
     bin="$mount/Kol.app/Contents/MacOS"
+    node tools/import-smoke.mjs "$bin/kol-cli"
     node tools/tray-smoke.mjs "$bin/Kol" "$bin/kol-cli"
   )
   if [[ -d "$mount" ]]; then rmdir "$mount"; fi
