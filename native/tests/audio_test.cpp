@@ -31,7 +31,7 @@ class AudioTest final : public QObject {
             QCOMPARE(data.write(header),header.size());
             QCOMPARE(data.write(QByteArray(bytes,0)),bytes);
             data.close();
-            const auto desc=inspectWave(input);
+            const auto desc=inspectWave(QFileInfo(input));
             QVERIFY(!desc.canonical);
             QCOMPARE(desc.format.sampleRate(),rate);
             QCOMPARE(desc.pcmBytes,BytesPerSecond);
@@ -42,7 +42,7 @@ class AudioTest final : public QObject {
             QVERIFY(!convertWave(input,desc,out,[]{return true;}));
             QVERIFY(!QFileInfo::exists(out));
             QVERIFY(data.resize(bytes-1));
-            QVERIFY(!inspectWave(input).valid());
+            QVERIFY(!inspectWave(QFileInfo(input)).valid());
         }
     }
     void preRollWindow() {
@@ -153,6 +153,10 @@ class AudioTest final : public QObject {
         QVERIFY(writer.append(pcm));
         QVERIFY(writer.finish());
         QCOMPARE(audioBytes(path), pcm.size());
+        const auto source = inspectWave(QFileInfo(path));
+        QVERIFY(source.canonical);
+        QCOMPARE(source.offset, WaveHeaderSize);
+        QCOMPARE(source.pcmBytes, pcm.size());
         QCOMPARE(wavePart(path, 0), waveHeader(8192) + pcm);
         QCOMPARE(wavePart(path, 8190, 4), waveHeader(2) + pcm.last(2));
         QVERIFY(wavePart(path, 1).isEmpty());
@@ -172,6 +176,7 @@ class AudioTest final : public QObject {
         QCOMPARE(partial.write("!"), 1);
         partial.close();
         QCOMPARE(audioBytes(path), -1);
+        QVERIFY(!inspectWave(QFileInfo(path)).valid());
         QVERIFY(repairWave(path));
         QCOMPARE(audioBytes(path), 9900);
         QCOMPARE(wavePart(path, 0).mid(44), QByteArray(9900, 'z'));

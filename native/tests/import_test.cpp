@@ -440,6 +440,17 @@ class ImportTest final : public QObject {
         prefs["keepText"] = false;
         QVERIFY(!importKolboo(dest.path(), prefs, options, true).error.isEmpty());
         const auto token = preview.summary["token"].toString();
+        // A missing primary edit can be recovered from the backup. A
+        // newly written primary supersedes it and invalidates the preview.
+        const auto edit = source.filePath(
+            "history-edits/" + QCryptographicHash::hash("good", QCryptographicHash::Sha256).toHex() +
+            ".json");
+        QVERIFY(QFile::rename(edit, edit + ".bak"));
+        QCOMPARE(importKolboo(dest.path(), defaults(), options).summary["token"].toString(), token);
+        writeFile(edit, R"({"revision":7,"text":"newer"})");
+        QVERIFY(!importKolboo(dest.path(), defaults(), options, true, token).error.isEmpty());
+        QVERIFY(!QFileInfo::exists(dest.filePath("dictations.sqlite3")));
+        QVERIFY(QFile::remove(edit));
         auto result = importKolboo(dest.path(), defaults(), options, true, token);
         QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
         auto repeated = importKolboo(dest.path(), defaults(), options, true);

@@ -71,23 +71,29 @@ QByteArray unpack(const QByteArray& block, int bits) {
     return out;
 }
 } // namespace
-WaveSource inspectWave(const QString& path) {
-    QFile file(path);
-    const QFileInfo input(file);
-    if (!input.isFile() || input.isSymLink() || !file.open(QIODevice::ReadOnly))
+WaveSource inspectWave(const QFileInfo& input) {
+    QFile file(input.filePath());
+    if (!input.isFile() || input.isSymLink() || !file.open(QIODevice::ReadOnly | QIODevice::Unbuffered))
         return {};
-    const auto head = file.read(12);
-    if (head.size() != 12 || !head.startsWith("RIFF") || !head.endsWith("WAVE"))
+    // One 44-byte read covers ordinary PCM. QFile's default read-ahead
+    // otherwise fetches audio for each header and again on a seek to zero.
+    const auto head = file.read(WaveHeaderSize);
+    if (head.size() != WaveHeaderSize || !head.startsWith("RIFF") || head.mid(8, 4) != "WAVE")
         return {};
+    const auto part = [&](qint64 offset, qint64 size) {
+        if (offset + size <= head.size())
+            return head.mid(offset, size);
+        if (file.pos() != offset && !file.seek(offset))
+            return QByteArray{};
+        return file.read(size);
+    };
     const auto end = le32(head, 4) + 8;
     if (end > input.size())
         return {};
     WaveSource info;
     qint64 pos = 12;
     for (int index = 0; pos + 8 <= end && index < 256; ++index) {
-        if (!file.seek(pos))
-            return {};
-        const auto chunk = file.read(8);
+        const auto chunk = part(pos, 8);
         if (chunk.size() != 8)
             return {};
         const auto bytes = le32(chunk, 4);
@@ -95,7 +101,7 @@ WaveSource inspectWave(const QString& path) {
         if (bytes > end - pos)
             return {};
         if (chunk.startsWith("fmt ")) {
-            if (info.bits || !parseFormat(file.read(std::min<qint64>(bytes, 40)), info))
+            if (info.bits || !parseFormat(part(pos, std::min<qint64>(bytes, 40)), info))
                 return {};
         } else if (chunk.startsWith("data")) {
             if (!bytes || info.size)
@@ -116,8 +122,7 @@ WaveSource inspectWave(const QString& path) {
     if (!info.pcmBytes || waveHeader(info.pcmBytes).isEmpty())
         return {};
     info.canonical = info.offset == WaveHeaderSize && info.size == info.pcmBytes &&
-                     input.size() == info.size + WaveHeaderSize && file.seek(0) &&
-                     file.read(WaveHeaderSize) == waveHeader(info.size);
+                     input.size() == info.size + WaveHeaderSize && head == waveHeader(info.size);
     return info;
 }
 bool convertWave(const QString& path, const WaveSource& info, const QString& out,

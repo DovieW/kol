@@ -29,7 +29,7 @@ class KolbooStore {
     static QString sourceId(const QString& folder, const QString& name);
     static QByteArray signature(const QString& path, const std::function<bool()>& cancelled);
     static bool validName(const QString& name);
-    static bool safeChild(const QString& parent, const QString& path);
+    static bool safeChild(const QFileInfo& dir, const QFileInfo& file);
 
   private:
     QString archivePath(const QString& source) const;

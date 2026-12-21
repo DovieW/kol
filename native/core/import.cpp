@@ -416,6 +416,10 @@ ImportReport importKolboo(const QString& root, const QJsonObject& current, const
             return error("The source library has an invalid privacy revision.");
         const QString editsDir = base + "/history-edits";
         const QString audioDir = base + "/recordings";
+        // Reuse metadata only during the scan. Apply rechecks each path
+        // against fresh directory and file information before staging it.
+        const QFileInfo editsFolder(editsDir), audioFolder(audioDir);
+        const bool hasEdits = text && editsFolder.isDir() && !editsFolder.isSymLink();
         const auto now = QDateTime::currentMSecsSinceEpoch();
         History existing(root);
         const auto hasLibrary = QFileInfo::exists(root + "/dictations.sqlite3");
@@ -484,14 +488,18 @@ ImportReport importKolboo(const QString& root, const QJsonObject& current, const
                     row["raw"] = raw.isEmpty() ? final : raw;
                     if (!raw.isEmpty() && raw != final)
                         row["cleaned"] = final;
-                    const auto path = editsDir + "/" + digest(key.toUtf8()) + ".json";
-                    const auto file = QFileInfo::exists(path) ? path : path + ".bak";
-                    if (KolbooStore::safeChild(editsDir, file)) {
-                        const auto edit = readObject(file, 4 * MiB, hash);
-                        if (edit["revision"].toInteger(-1) >= floor && edit["text"].isString() &&
-                            edit["text"].toString().size() <= 1000000) {
-                            row["edited"] = edit["text"];
-                            ++edits;
+                    if (hasEdits) {
+                        const auto path = editsDir + "/" + digest(key.toUtf8()) + ".json";
+                        QFileInfo file(path);
+                        if (!file.exists())
+                            file.setFile(path + ".bak");
+                        if (KolbooStore::safeChild(editsFolder, file)) {
+                            const auto edit = readObject(file.filePath(), 4 * MiB, hash);
+                            if (edit["revision"].toInteger(-1) >= floor && edit["text"].isString() &&
+                                edit["text"].toString().size() <= 1000000) {
+                                row["edited"] = edit["text"];
+                                ++edits;
+                            }
                         }
                     }
                 }
@@ -503,19 +511,19 @@ ImportReport importKolboo(const QString& root, const QJsonObject& current, const
                 retained(created, now, current["audioDays"].toInt())) {
                 name = item["recording_request_id"].toString();
                 const auto path = audioDir + "/" + name + ".wav";
+                const QFileInfo info(path);
                 const auto sourceId = KolbooStore::sourceId(base, name);
-                if (resume && (held.source != sourceId || !QFileInfo::exists(path))) {
+                if (resume && (held.source != sourceId || !info.exists())) {
                     // The source is already in Kol. There is nothing to move.
                 } else if (!name.isEmpty() && !KolbooStore::validName(name)) {
                     ++invalidNames;
                     ++missing;
-                } else if (name.isEmpty() || !KolbooStore::safeChild(audioDir, path))
+                } else if (name.isEmpty() || !KolbooStore::safeChild(audioFolder, info))
                     ++missing;
-                else if (!(format = inspectWave(path)).valid())
+                else if (!(format = inspectWave(info)).valid())
                     ++unsupportedAudio;
                 else {
                     file = path;
-                    const QFileInfo info(file);
                     modified = info.lastModified().toMSecsSinceEpoch();
                     if (!remaining.contains(name))
                         total += info.size();
@@ -614,10 +622,11 @@ ImportReport importKolboo(const QString& root, const QJsonObject& current, const
                 auto row = entry.row;
                 if (!entry.audio.isEmpty()) {
                     const auto info = QFileInfo(entry.audio);
-                    const auto format = inspectWave(entry.audio);
-                    if (!KolbooStore::safeChild(base + "/recordings", entry.audio) ||
-                        info.lastModified().toMSecsSinceEpoch() != entry.modified ||
-                        format.format != entry.format.format || format.bits != entry.format.bits ||
+                    if (!KolbooStore::safeChild(QFileInfo(base + "/recordings"), info) ||
+                        info.lastModified().toMSecsSinceEpoch() != entry.modified)
+                        return error("A recording changed. Preview again to continue.");
+                    const auto format = inspectWave(info);
+                    if (format.format != entry.format.format || format.bits != entry.format.bits ||
                         format.size != entry.format.size || format.offset != entry.format.offset ||
                         format.canonical != entry.format.canonical ||
                         format.pcmBytes != entry.format.pcmBytes)

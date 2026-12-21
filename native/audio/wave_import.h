@@ -1,5 +1,6 @@
 #pragma once
 #include <QAudioFormat>
+#include <QFileInfo>
 #include <QString>
 #include <functional>
 
@@ -13,7 +14,7 @@ struct WaveSource {
     bool canonical = false;
     bool valid() const { return pcmBytes > 0; }
 };
-WaveSource inspectWave(const QString& file);
+WaveSource inspectWave(const QFileInfo& input);
 bool convertWave(const QString& file, const WaveSource& info, const QString& out,
                  const std::function<bool()>& cancelled = {});
 } // namespace kol

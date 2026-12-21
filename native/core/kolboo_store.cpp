@@ -113,10 +113,9 @@ bool KolbooStore::validName(const QString& name) {
     static const QRegularExpression valid(R"(\A[A-Za-z0-9_-]{1,160}\z)");
     return valid.match(name).hasMatch();
 }
-bool KolbooStore::safeChild(const QString& parent, const QString& path) {
-    const QFileInfo file(path), dir(parent);
+bool KolbooStore::safeChild(const QFileInfo& dir, const QFileInfo& file) {
     return dir.isDir() && !dir.isSymLink() && file.isFile() && !file.isSymLink() &&
-           file.canonicalPath() == dir.canonicalFilePath();
+           !dir.canonicalFilePath().isEmpty() && file.canonicalPath() == dir.canonicalFilePath();
 }
 QString KolbooStore::sourceId(const QString& folder, const QString& name) {
     return QString::fromLatin1(
@@ -129,9 +128,9 @@ QString KolbooStore::archivePath(const QString& source) const {
     return validId(source) && !QFileInfo(dir).isSymLink() ? dir + "/" + source + ".wav" : QString{};
 }
 QByteArray KolbooStore::signature(const QString& path, const std::function<bool()>& cancelled) {
+    const QFileInfo info(path);
     QFile file(path);
-    if (path.isEmpty() || !QFileInfo(path).isFile() || QFileInfo(path).isSymLink() ||
-        !file.open(QIODevice::ReadOnly))
+    if (path.isEmpty() || !info.isFile() || info.isSymLink() || !file.open(QIODevice::ReadOnly))
         return {};
     QCryptographicHash hash(QCryptographicHash::Sha256);
     while (!file.atEnd()) {
@@ -320,7 +319,8 @@ bool KolbooStore::move(const QList<QJsonObject>& rows, int& moved,
         const auto dir = base + "/recordings", input = dir + "/" + name + ".wav";
         const auto key = sourceId(base, name), archive = archivePath(key);
         const auto expected = QByteArray::fromHex(row["signature"].toString().toLatin1());
-        if (archive.isEmpty() || !validName(name) || row["source"] != key || !safeChild(dir, input) ||
+        if (archive.isEmpty() || !validName(name) || row["source"] != key ||
+            !safeChild(QFileInfo(dir), QFileInfo(input)) ||
             (files.isEmpty() && !privateDirectory(folder)))
             return false;
         journal.bindValue(0, key);
@@ -345,8 +345,8 @@ bool KolbooStore::move(const QList<QJsonObject>& rows, int& moved,
         const auto dir = row["folder"].toString() + "/recordings";
         const auto input = dir + "/" + row["recording"].toString() + ".wav";
         const auto expected = QByteArray::fromHex(row["signature"].toString().toLatin1());
-        if (!safeChild(dir, input) || signature(input, cancelled) != expected || interrupted(cancelled) ||
-            !QFile::remove(input))
+        if (!safeChild(QFileInfo(dir), QFileInfo(input)) || signature(input, cancelled) != expected ||
+            interrupted(cancelled) || !QFile::remove(input))
             return false;
         ++moved;
     }
@@ -436,7 +436,8 @@ QString KolbooStore::restore(QJsonObject& report, const std::function<bool()>& c
                 break;
             const auto dir = row.folder + "/recordings";
             const auto target = dir + "/" + row.name + ".wav";
-            if (!safeChild(dir, target) || signature(target, cancelled) != row.signature) {
+            if (!safeChild(QFileInfo(dir), QFileInfo(target)) ||
+                signature(target, cancelled) != row.signature) {
                 ++skipped;
                 continue;
             }
