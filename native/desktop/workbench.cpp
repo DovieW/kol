@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -47,10 +48,21 @@ void journalStamp(const QString& path, qint64& bytes, qint64& revision) {
     }
     CloseHandle(file);
 }
+#elif defined(Q_OS_MACOS)
+// File system events can coalesce while the file is open. A new WAL
+// generation may have the same length and directory timestamp.
+void journalStamp(const QString& path, qint64& bytes, qint64& revision) {
+    QFile journal(path);
+    if (!journal.open(QIODevice::ReadOnly | QIODevice::Unbuffered))
+        return;
+    bytes = journal.size();
+    if (bytes)
+        revision = qHash(journal.read(32));
+}
 #endif
 } // namespace
 LibraryMonitor::LibraryMonitor() {
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     openJournal_.setTimerType(Qt::VeryCoarseTimer);
     openJournal_.setInterval(1000);
     connect(&openJournal_, &QTimer::timeout, this, [this] { scan(true); });
@@ -73,7 +85,7 @@ void LibraryMonitor::observe(bool files, bool shared) {
 void LibraryMonitor::scan(bool notify) {
     QSet<QString> wanted;
     QList<qint64> next;
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     bool journalPresent = false;
 #endif
     const auto database = [&](const QString& path) {
@@ -93,7 +105,7 @@ void LibraryMonitor::scan(bool notify) {
                 wanted.insert(file);
             qint64 bytes = wanted.contains(file) ? info.size() : 0;
             qint64 revision = bytes ? info.lastModified().toMSecsSinceEpoch() : 0;
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
             if (file != path && wanted.contains(file)) {
                 journalPresent = true;
                 journalStamp(file, bytes, revision);
@@ -109,7 +121,7 @@ void LibraryMonitor::scan(bool notify) {
     const bool filesChanged = files_ && next != stamp_.mid(0, next.size());
     if (shared_)
         database(root + "/speech/library.sqlite");
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     if (!journalPresent)
         openJournal_.stop();
     else if (!openJournal_.isActive())
