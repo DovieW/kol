@@ -42,6 +42,8 @@ class MeetingTest final : public QObject {
         qputenv("PULSE_RUNTIME_PATH", dir.filePath("pulse").toUtf8());
         qputenv("XDG_RUNTIME_DIR", dir.path().toUtf8());
         qputenv("XDG_CONFIG_HOME", dir.filePath("config").toUtf8());
+        // Exercise the same lightweight audio backend as the Linux tray.
+        qputenv("QT_MEDIA_BACKEND", "fallback");
         qputenv("QT_AUDIO_BACKEND", "pulseaudio");
         QProcess sound;
         QStringList args{
