@@ -298,10 +298,28 @@ Popup {
                         height:Math.min(parent.height-8,natural?.height || 62)
                         fillMode:Image.PreserveAspectFit
                         sourceSize:Qt.size(Math.ceil(width),Math.ceil(height))
-                        readonly property bool controls:hover.hovered && panel.config.hoverControls
+                        property bool controls:false
+                        property real fade:1
+                        readonly property bool overBody:hover.hovered && panel.config.hoverControls
+                        onOverBodyChanged:{
+                            if (overBody===controls) hoverDelay.stop()
+                            else hoverDelay.restart()
+                        }
                         HoverHandler { id:hover }
+                        Timer {
+                            id:hoverDelay
+                            interval:preview.overBody ? (panel.previewInfo.controlDwell || 170) : (panel.previewInfo.controlLeave || 100)
+                            onTriggered:{
+                                preview.controls=preview.overBody
+                                if (preview.controls && !panel.reduced) fadeIn.restart()
+                            }
+                        }
+                        NumberAnimation {
+                            id:fadeIn; target:preview; property:"fade"; from:0; to:1
+                            duration:panel.previewInfo.controlFade || 110
+                        }
                         source:panel.token && visible ? "image://indicator/frame/"+panel.stage+"/"+panel.ms+"/"+panel.token+"/"
-                            +(preview.controls?"controls":"normal") : ""
+                            +(preview.controls?"controls/"+preview.fade:"normal") : ""
                     }
                 }
                 RowLayout {
@@ -475,7 +493,7 @@ Popup {
                     }
                     Type { text:"Status words"; size:18; strong:true; Layout.fillWidth:true }
                 }
-                Info { Layout.fillWidth:true; text:"Starting mic and required actions always show. Detailed stages replace the main status while active." }
+                Info { Layout.fillWidth:true; text:"A spinner appears while the microphone starts. Detailed stages replace the main status while active." }
                 FocusScroll {
                     id:stageScroll
                     Layout.fillWidth:true; Layout.fillHeight:true; clip:true

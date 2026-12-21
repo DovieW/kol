@@ -5,6 +5,10 @@
 #include <QWindow>
 
 namespace kol {
+// Shared by the desktop window and the in-app preview.
+constexpr int controlDwellMs = 170;
+constexpr int controlLeaveMs = 100;
+constexpr int controlFadeMs = 110;
 bool systemReducedMotion();
 void showFloatingWindow(QWindow* window);
 QPoint overlayOrigin(const QRect& area, const QSize& window, const QString& position, int margin);

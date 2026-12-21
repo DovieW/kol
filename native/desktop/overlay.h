@@ -49,6 +49,7 @@ class Overlay final : public QRasterWindow {
     void animation();
     void finishExit();
     void pointer(QPointF point);
+    void clearHover();
     int button(QPointF point) const;
     bool recording() const;
     OverlayDesign design_;
@@ -62,6 +63,8 @@ class Overlay final : public QRasterWindow {
     bool audioDriven_ = false, resting_ = false;
     bool hoverControls_ = true, inside_ = false;
     bool initialEnter_ = false, waitForExit_ = false;
+    QPointF pointerPosition_;
+    QTimer hoverDelay_;
     QElapsedTimer fade_;
     QImage frame_;
     mutable OverlayBackdrop backdrop_;

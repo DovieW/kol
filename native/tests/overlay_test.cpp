@@ -83,6 +83,7 @@ class OverlayTest final : public QObject {
         QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(240, 20));
         QCOMPARE(resolve.last(), QVariantList({"a", "omit"}));
         QTest::mouseMove(&pill, QPoint(268, 76));
+        QTRY_COMPARE(pill.cursor().shape(), Qt::PointingHandCursor);
         QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(268, 76));
         QCOMPARE(resolve.last(), QVariantList({"b", "omit"}));
         QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(224, 76));
@@ -99,6 +100,7 @@ class OverlayTest final : public QObject {
             Dictation::State::Selecting);
         QCOMPARE(pill.size(), QSize(242, 62));
         QTest::mouseMove(&pill, QPoint(205, 30));
+        QTRY_COMPARE(pill.cursor().shape(), Qt::PointingHandCursor);
         QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(205, 30));
         QCOMPARE(resolve.last(), QVariantList({"crop", "omit"}));
         QVERIFY(cancelled.isEmpty());
@@ -116,6 +118,7 @@ class OverlayTest final : public QObject {
         QCOMPARE(pill.size(), QSize(242, 84));
         QTest::mouseMove(&pill, QPoint(1, 1));
         QTest::mouseMove(&pill, QPoint(205, 52));
+        QTRY_COMPARE(pill.cursor().shape(), Qt::PointingHandCursor);
         QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(205, 52));
         QCOMPARE(resolve.size(), 1);
         QCOMPARE(resolve.takeFirst(), QVariantList({"two", "omit"}));
@@ -171,6 +174,13 @@ class OverlayTest final : public QObject {
         QCoreApplication::sendEvent(&pill, &leave);
         QCoreApplication::sendEvent(&pill, &enter);
         QTest::mouseClick(&pill, Qt::LeftButton, {}, point);
+        QCOMPARE(stop.size(), 0);
+        QCoreApplication::sendEvent(&pill, &leave);
+        QTest::qWait(controlDwellMs + 35);
+        QVERIFY(pill.cursor().shape() != Qt::PointingHandCursor);
+        QCoreApplication::sendEvent(&pill, &enter);
+        QTRY_COMPARE(pill.cursor().shape(), Qt::PointingHandCursor);
+        QTest::mouseClick(&pill, Qt::LeftButton, {}, point);
         QCOMPARE(stop.size(), 1);
         pill.state(Dictation::State::Idle);
     }
@@ -189,6 +199,7 @@ class OverlayTest final : public QObject {
         pill.state(Dictation::State::Recording);
         QVERIFY(pill.isVisible());
         QTest::mouseMove(&pill, QPoint(242, 45));
+        QTRY_COMPARE(pill.cursor().shape(), Qt::PointingHandCursor);
         QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(242, 45));
         QCOMPARE(stop.size(), 1);
         QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(121, 45));
@@ -212,6 +223,52 @@ class OverlayTest final : public QObject {
         pill.configure(prefs);
         pill.state(Dictation::State::Starting);
         QVERIFY(!pill.isVisible());
+    }
+    void quietStartup() {
+        auto prefs = defaults();
+        QVERIFY(OverlayDesign(prefs).label("Starting", {}).isEmpty());
+        prefs["statusWords"] = true;
+        QVERIFY(!OverlayDesign(prefs).label("Starting", {}).isEmpty());
+    }
+    void skipKeepsRecoveryFrame() {
+        Overlay pill;
+        pill.configure(defaults());
+        QJsonObject job{{"id", "first"}, {"state", "NeedsAttention"}, {"issue", "Paste"}, {"active", true}};
+        pill.queue({job}, Dictation::State::NeedsAttention);
+        QVERIFY(QTest::qWaitForWindowExposed(&pill));
+        const auto size = pill.size();
+        QCOMPARE(size, QSize(368, 48));
+        job["state"] = "Cancelling";
+        pill.queue({job}, Dictation::State::Cancelling);
+        pill.state(Dictation::State::Idle);
+        QCOMPARE(pill.size(), size);
+        QImage image(size, QImage::Format_ARGB32_Premultiplied);
+        QPainter painter(&image);
+        pill.paint(painter);
+        painter.end();
+        QVERIFY(image.pixelColor(332, 20).alpha() > 0);
+        QTRY_VERIFY(!pill.isVisible());
+    }
+    void trashDismissesWithoutAnotherAnimation() {
+        Overlay pill;
+        auto prefs = defaults();
+        prefs["statusWords"] = true;
+        pill.configure(prefs);
+        QJsonObject job{{"id", "first"}, {"state", "Recording"}, {"active", true}};
+        pill.queue({job}, Dictation::State::Recording);
+        QVERIFY(QTest::qWaitForWindowExposed(&pill));
+        connect(&pill, &Overlay::cancel, &pill, [&] {
+            job["state"] = "Cancelling";
+            pill.queue({job}, Dictation::State::Cancelling);
+        });
+        const QPoint trash(81, 30);
+        QTest::mouseMove(&pill, {1, 1});
+        QTest::mouseMove(&pill, trash);
+        QTRY_COMPARE(pill.cursor().shape(), Qt::PointingHandCursor);
+        QTest::mouseClick(&pill, Qt::LeftButton, {}, trash);
+        QCOMPARE(job["state"].toString(), QString("Cancelling"));
+        // No Idle notification yet. Audio shutdown can take several seconds.
+        QTRY_VERIFY(!pill.isVisible());
     }
     void exitFrame() {
         Overlay pill;
@@ -269,6 +326,7 @@ class OverlayTest final : public QObject {
             QVERIFY(frame.save(qEnvironmentVariable("KOL_RENDER_DIR") + "/preview.png"));
         }
         QTest::mouseMove(&pill, QPoint(255, 88));
+        QTRY_COMPARE(pill.cursor().shape(), Qt::PointingHandCursor);
         QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(255, 88));
         QCOMPARE(stop.size(), 1);
         pill.state(Dictation::State::Idle);
@@ -731,6 +789,7 @@ class OverlayTest final : public QObject {
         pill.state(Dictation::State::Recording);
         QTest::mouseMove(&pill,{2,2});
         QTest::mouseMove(&pill,{121,61});
+        QTRY_COMPARE(pill.cursor().shape(), Qt::PointingHandCursor);
         QTest::mouseClick(&pill,Qt::LeftButton,{},QPoint(121,61));
         QCOMPARE(stop.size(),1);
         pill.state(Dictation::State::Idle);

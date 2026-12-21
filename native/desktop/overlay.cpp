@@ -19,7 +19,6 @@
 namespace kol {
 namespace {
 constexpr int baseWidth = 242, baseHeight = 62;
-constexpr int controlFadeMs = 110;
 constexpr int exitMs = 135;
 const QColor ink("#f8f8fc");
 constexpr QPointF finishCenter(161, 30);
@@ -69,6 +68,20 @@ Overlay::Overlay() {
     tick_.setTimerType(Qt::PreciseTimer);
     dismiss_.setSingleShot(true);
     connect(&dismiss_, &QTimer::timeout, this, &Overlay::finishExit);
+    hoverDelay_.setSingleShot(true);
+    hoverDelay_.setTimerType(Qt::PreciseTimer);
+    connect(&hoverDelay_, &QTimer::timeout, this, [this] {
+        // A pass over the window must never expose a delete target. Only
+        // switch after the pointer stays inside (or outside) the body.
+        inside_ = !inside_;
+        if (inside_)
+            fade_.start();
+        else
+            fade_.invalidate();
+        animation();
+        pointer(pointerPosition_);
+        update();
+    });
     connect(&tick_, &QTimer::timeout, this, [this] {
         if (!exit_.isValid() && inside_ && fade_.isValid() && fade_.elapsed() >= controlFadeMs)
             tick_.stop();
@@ -88,6 +101,8 @@ void Overlay::configure(const QJsonObject& preferences) {
     smoothness_ = preferences["visualSmoothness"].toInt(50);
     timer_ = preferences["timer"].toBool();
     hoverControls_ = preferences["hoverControls"].toBool(true);
+    if (!hoverControls_ && !imageAction_)
+        clearHover();
     setFlag(Qt::WindowTransparentForInput, !hoverControls_);
     meter_ = preferences["meter"].toBool(true);
     // These meters have no time-based movement between syllables. Other
@@ -198,6 +213,13 @@ void Overlay::layoutQueue() {
 void Overlay::queue(const QJsonArray& jobs, Dictation::State current, const QString& selecting) {
     if (jobs.size() < 5)
         capacityTimeout_.stop();
+    // A cancelled job still emits a queue update before the device drains.
+    // Dismiss the pixels we actually presented, including a wider recovery
+    // prompt, before any resize or return to the meter.
+    if (current == Dictation::State::Idle || (current == Dictation::State::Cancelling && !isVisible()) ||
+        (current == Dictation::State::Cancelling && jobs.size() <= 1 &&
+         (inside_ || !issue_.isEmpty() || exit_.isValid() || design_.label("Cancelling", {}).isEmpty())))
+        return state(Dictation::State::Idle);
     if (exit_.isValid())
         finishExit();
     const auto old = activeId_;
@@ -241,8 +263,7 @@ void Overlay::queue(const QJsonArray& jobs, Dictation::State current, const QStr
         }
     }
     if (old != activeId_ || oldBlocked != blockedId_ || oldImage != imageId_) {
-        hover_ = pressed_ = 0;
-        inside_ = false;
+        clearHover();
         text_.clear();
         if (old != activeId_) {
             sample_ = {};
@@ -333,8 +354,7 @@ bool Overlay::problem(const QString& message, const QString& id) {
     tick_.stop();
     status_ = Dictation::State::Idle;
     text_.clear();
-    pressed_ = hover_ = 0;
-    inside_ = false;
+    clearHover();
     problem_ = message.simplified();
     reviewId_ = id;
     setFlag(Qt::WindowTransparentForInput, false);
@@ -361,13 +381,14 @@ void Overlay::finishExit() {
     stacked_.clear();
     issue_.clear();
     imageAction_ = attached_ = false;
-    inside_ = false;
+    clearHover();
     resize(qRound(design_.width * design_.scale), qRound(design_.height * design_.scale));
     detail_.clear();
 }
 void Overlay::suppress(bool hidden, QScreen* display) {
     suppressed_ = hidden;
     if (hidden) {
+        clearHover();
         hide();
         animation();
     } else if (status_ != Dictation::State::Idle) {
@@ -393,9 +414,7 @@ void Overlay::state(Dictation::State next) {
         problemTimeout_.stop();
         problem_.clear();
         reviewId_.clear();
-        pressed_ = hover_ = 0;
-        inside_ = false;
-        unsetCursor();
+        clearHover();
         if (fadeOut) {
             exit_.start();
             tick_.start(16);
@@ -410,9 +429,7 @@ void Overlay::state(Dictation::State next) {
         setFlag(Qt::WindowTransparentForInput, !hoverControls_);
         problem_.clear();
         reviewId_.clear();
-        pressed_ = hover_ = 0;
-        inside_ = false;
-        unsetCursor();
+        clearHover();
         layoutQueue();
         if (isVisible()) position();
     }
@@ -507,26 +524,31 @@ void Overlay::mouseReleaseEvent(QMouseEvent* event) {
 void Overlay::mouseMoveEvent(QMouseEvent* event) {
     pointer(event->position());
 }
+void Overlay::clearHover() {
+    hoverDelay_.stop();
+    fade_.invalidate();
+    inside_ = false;
+    hover_ = pressed_ = 0;
+    unsetCursor();
+}
 void Overlay::pointer(QPointF point) {
     if (exit_.isValid())
         return;
+    pointerPosition_ = point;
     auto local = point / design_.scale - bodyOffset();
     local -= design_.offset(!text_.isEmpty());
-    const bool wasInside = inside_;
     const bool overPill = design_.body().contains(local);
     if (!overPill)
         waitForExit_ = false;
-    inside_ = (hoverControls_ || imageAction_) && overPill && !waitForExit_ && problem_.isEmpty() &&
-              status_ != Dictation::State::Cancelling;
-    if (wasInside != inside_) {
-        if (inside_)
-            fade_.start();
-        else
-            fade_.invalidate();
-        animation();
-    }
+    const bool wantsControls = (hoverControls_ || imageAction_) && overPill && !waitForExit_ &&
+                               problem_.isEmpty() && status_ != Dictation::State::Cancelling &&
+                               status_ != Dictation::State::Idle && status_ != Dictation::State::NeedsAttention;
+    if (inside_ == wantsControls)
+        hoverDelay_.stop();
+    else if (!hoverDelay_.isActive())
+        hoverDelay_.start(wantsControls ? controlDwellMs : controlLeaveMs);
     const auto hit = button(point);
-    if (wasInside != inside_ || hover_ != hit) {
+    if (hover_ != hit) {
         hover_ = hit;
         setCursor(hit ? Qt::PointingHandCursor : Qt::ArrowCursor);
         update();
@@ -542,9 +564,7 @@ bool Overlay::event(QEvent* event) {
     }
     if (event->type() == QEvent::Leave) {
         initialEnter_ = waitForExit_ = false;
-        fade_.invalidate();
-        inside_ = false;
-        animation();
+        pointer({-1, -1});
         pressed_ = hover_ = 0;
         unsetCursor();
         update();

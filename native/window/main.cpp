@@ -80,6 +80,9 @@ class IndicatorPreview final : public QQuickImageProvider {
             resetMotion();
         }
         return {{"revision", ++revision_},
+                {"controlDwell", controlDwellMs},
+                {"controlLeave", controlLeaveMs},
+                {"controlFade", controlFadeMs},
                 {"normal", design_.contentSize(false) * design_.scale},
                 {"words", design_.contentSize(true) * design_.scale}};
     }
@@ -101,6 +104,7 @@ class IndicatorPreview final : public QQuickImageProvider {
             scene.ms = ms;
             scene.duration = 60000 + ms;
             scene.controls = parts.value(4) == "controls";
+            scene.opacity = parts.value(5, "1").toDouble();
             if (prefs["preview"].toBool() && scene.stage != "Starting")
                 scene.words = "A preview of your dictated words";
             if (scene.stage == "Recording")

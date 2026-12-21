@@ -176,7 +176,7 @@ QPointF OverlayDesign::offset(bool words) const {
 }
 QString OverlayDesign::label(const QString& stage, const QString& detail) const {
     if (stage == "Starting")
-        return "Starting mic…";
+        return values["statusWords"].toBool() ? QStringLiteral("Starting mic…") : QString{};
     if (stage == "Selecting")
         return "Select area";
     if (!values["statusWords"].toBool())
@@ -312,7 +312,6 @@ void drawContents(QPainter& p, const OverlayDesign& design, const OverlayScene& 
     }
     if (scene.controls) {
         p.translate(design.controls().topLeft());
-        p.setOpacity(scene.opacity);
         if (v["hoverControls"].toBool(true) && scene.stage != "Selecting")
             drawControls(p, playing || scene.stage == "Starting", scene.hover, scene.pressed);
         else
@@ -323,9 +322,11 @@ void drawContents(QPainter& p, const OverlayDesign& design, const OverlayScene& 
     if (scene.stage == "Selecting" || scene.stage == "Starting") {
         if (scene.stage == "Starting") {
             p.setPen(QPen(gradient(design.foreground, rect), 1.8, Qt::SolidLine, Qt::RoundCap));
-            const auto offset = p.fontMetrics().horizontalAdvance(label) * .5 + 12;
-            p.drawArc(QRectF(mid.x() - offset - 6, mid.y() - 6, 12, 12),
+            const auto offset = label.isEmpty() ? 0. : p.fontMetrics().horizontalAdvance(label) * .5 + 6;
+            p.drawArc(QRectF(mid.x() - offset - 7, mid.y() - 7, 14, 14),
                       -int(elapsed % 1000 * 5760 / 1000), 16 * 255);
+            p.drawText(rect.translated(label.isEmpty() ? 0 : 11, 0), Qt::AlignCenter, label);
+            return;
         }
         p.drawText(rect, Qt::AlignCenter, label);
         return;
@@ -339,14 +340,15 @@ void drawContents(QPainter& p, const OverlayDesign& design, const OverlayScene& 
     const int timeWidth = timer ? qMax(44, p.fontMetrics().horizontalAdvance(time) + 2) : 0;
     const int infoWidth = textWidth + timeWidth + (timer && textWidth ? 10 : 0);
     const auto inset = (scene.imageAction || scene.attached) ? 35. : 23.;
-    const double space = rect.width() - inset * 2 - (dot ? 17 : 0);
+    constexpr double dotSpace = 25;
+    const double space = rect.width() - inset * 2 - (dot ? dotSpace : 0);
     const double visualWidth = meter ? qMax(22., space - infoWidth - (infoWidth ? 10 : 0)) : 0.;
-    double x = mid.x() - (visualWidth + infoWidth + (infoWidth && meter ? 10 : 0) + (dot ? 17 : 0)) * .5;
+    double x = mid.x() - (visualWidth + infoWidth + (infoWidth && meter ? 10 : 0) + (dot ? dotSpace : 0)) * .5;
     if (dot || (!meter && !infoWidth)) {
         p.setPen(Qt::NoPen);
         p.setBrush(QColor("#ff656d"));
         p.drawEllipse(QPointF(dot ? x + 5 : mid.x(), mid.y()), 4.5, 4.5);
-        x += 17;
+        x += dotSpace;
     }
     if (meter) {
         p.save();
@@ -434,12 +436,18 @@ void drawOverlay(QPainter& p, const OverlayDesign& design, const OverlayScene& s
     p.setRenderHint(QPainter::Antialiasing);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     p.translate(design.offset(!scene.words.isEmpty()));
-    if (backdrop)
-        drawContents(p, design, scene, backdrop->indicatorCache);
-    else {
-        IndicatorCache indicatorCache;
-        drawContents(p, design, scene, indicatorCache);
+    IndicatorCache scratch;
+    auto& cache = backdrop ? backdrop->indicatorCache : scratch;
+    if (scene.controls && scene.opacity < 1) {
+        auto meter = scene;
+        meter.controls = false;
+        p.save();
+        p.setOpacity(1. - scene.opacity);
+        drawContents(p, design, meter, cache);
+        p.restore();
+        p.setOpacity(scene.opacity);
     }
+    drawContents(p, design, scene, cache);
     p.restore();
 }
 } // namespace kol
