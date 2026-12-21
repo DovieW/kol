@@ -166,7 +166,7 @@ Panel {
     Setting {
         label:"Settings profile"; glyph:"layers"
         help:panel.profiles.length ? "Inherit settings from the toolbar profile unless you override them here." :
-              "Create a profile with the plus next to Global settings in the toolbar."
+              "Choose New settings profile from the Global settings menu."
         Choice {
             enabled:!!panel.profiles.length
             model:["Use active profile"].concat(panel.profiles.map(row=>row.name))

@@ -58,8 +58,11 @@ class OverlayTest final : public QObject {
             QCOMPARE(pix.size(), QSize(40,40));
             int coverage = 0;
             for (int x = 0; x < pix.width(); ++x)
-                for (int y = 0; y < pix.height(); ++y)
+                for (int y = 0; y < pix.height(); ++y) {
                     coverage += qAlpha(pix.pixel(x,y)) > 20;
+                    if (asset.startsWith("brand-") && qAlpha(pix.pixel(x,y)) == 255)
+                        QCOMPARE(pix.pixelColor(x, y), QColor("#58a6ff"));
+                }
             QVERIFY2(coverage > 15 && coverage < 1600, qPrintable(asset));
         }
     }

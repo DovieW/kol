@@ -15,8 +15,9 @@ Popup {
     signal apply(var data)
     parent:Overlay.overlay
     anchors.centerIn:parent
-    width:Math.min(620,parent.width-32)
-    height:Math.min(664,parent.height-36)
+    width:Math.min(730,parent.width-32)
+    height:Math.min(744,parent.height-36)
+    enter: Appear {}
     padding:20; modal:true; focus:true
     onAboutToShow:{ draft=Object.assign({},saved); scroll.contentItem.contentY=0 }
     function update(name,value) { draft=Object.assign({},draft,{[name]:value}) }

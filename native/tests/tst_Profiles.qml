@@ -32,6 +32,21 @@ Item {
             }
         }
         function cleanup() { picker.editor.close(); clean.editor.close() }
+        function test_menuActionsKeepSelection() {
+            const menu=findChild(picker,"activeProfile")
+            compare(menu.currentText,"Work")
+            compare(menu.count,5)
+            for (const create of [true,false]) {
+                const index=picker.firstAction+(create?0:1)
+                menu.currentIndex=index
+                menu.activated(index)
+                tryCompare(picker.editor,"visible",true)
+                compare(picker.creating,create)
+                compare(menu.currentText,"Work")
+                compare(host.config.activeProfile,"one")
+                picker.editor.close()
+            }
+        }
         function test_settings() {
             picker.manage(false)
             tryCompare(picker.editor, "visible", true)

@@ -215,7 +215,7 @@ and stores its own selections. Legacy v1 imported endpoints are cleanup-only.
 
 ### Recording overlay
 Open **Settings → Appearance → Style overlay**. Choose **Studio**, **Orbit**
-or **Minimal**, or save a named preset with **+**. Changing a built-in preset
+or **Minimal**, or choose **New overlay preset** in the preset menu. Changing a built-in preset
 creates an editable copy. Existing installations keep their previous choices.
 
 ![Recording and loading styles, preview and motion controls](assets/recording-overlay.png)
@@ -326,7 +326,7 @@ Use F3 instead of F4 when you want to review before submitting.
 
 ### Profiles
 
-Use the **+** next to **Global settings** to create a settings profile.
+Choose **Global settings → New settings profile** in the toolbar.
 Choose its parent, then edit the settings you want to override. Use the
 pencil to change the parent or return individual settings to inheritance.
 A profile can choose the microphone, fallbacks, input format, ready sound,

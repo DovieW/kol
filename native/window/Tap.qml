@@ -15,9 +15,7 @@ Button {
     hoverEnabled: true
     opacity: enabled ? 1 : 0.46
     Accessible.name: text || tip
-    ToolTip.visible: tip && hovered
-    ToolTip.delay: 450
-    ToolTip.text: tip
+    Hint { target: root; text: root.tip; suppressed: root.down }
     contentItem: Item {
         implicitWidth: row.implicitWidth
         implicitHeight: row.implicitHeight
@@ -31,6 +29,9 @@ Button {
     }
     background: Rectangle {
         radius: 9
+        Behavior on color { enabled: Theme.animate && root.visible; ColorAnimation { duration: 90 } }
+        scale: root.down && !root.alignLeft ? 0.97 : 1
+        Behavior on scale { enabled: Theme.animate; NumberAnimation { duration: 80; easing.type: Easing.OutQuad } }
         gradient: root.kind==="primary" && !root.down && !root.hovered && Theme.accentStops.length>1 ? primaryFill : null
         Gradient {
             id:primaryFill

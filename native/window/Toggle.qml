@@ -23,7 +23,10 @@ Switch {
             border.width: 2
             visible: root.visualFocus
         }
-        Rectangle { x: root.checked ? 20 : 3; y: 3; width: 17; height: 17; radius: 9; color: "white" }
+        Rectangle {
+            x: root.checked ? 20 : 3; y: 3; width: 17; height: 17; radius: 9; color: "white"
+            Behavior on x { enabled: Theme.animate && root.visible; NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
+        }
     }
     contentItem: Type { text: root.text; leftPadding: 50 }
 }

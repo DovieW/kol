@@ -210,7 +210,8 @@ Rectangle {
         id:edit
         property real position
         property string prior: ""
-        parent:Overlay.overlay; anchors.centerIn:parent; width:Math.min(544,parent.width-36)
+        parent:Overlay.overlay; anchors.centerIn:parent; width:Math.min(620,parent.width-36)
+        enter: Appear {}
         padding:20; modal:true; focus:true; closePolicy:Popup.NoAutoClose
         background:Rectangle { radius:14; color:Theme.paper; border.color:Theme.line }
         contentItem:ColumnLayout {

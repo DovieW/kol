@@ -88,7 +88,8 @@ Item {
     }
     Popup {
         id: picker
-        anchors.centerIn: parent; width: Math.min(root.width-20,440); padding:20
+        anchors.centerIn: parent; width: Math.min(root.width-20,528); padding:20
+        enter: Appear {}
         modal:true; focus:true
         background: Rectangle { color:Theme.paper; radius:12; border.color:Theme.line }
         contentItem: ColumnLayout {

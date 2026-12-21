@@ -145,8 +145,7 @@ Setting {
                             Layout.minimumHeight:29; Layout.maximumHeight:29
                             padding:3; horizontalPadding:3; verticalPadding:3
                             Accessible.name:modelData[0]
-                            ToolTip.visible:hovered
-                            ToolTip.text:modelData[0]
+                            Hint { target:solid; text:solid.modelData[0] }
                             background:Rectangle {
                                 color:"transparent"; radius:width/2
                                 border.color:solid.visualFocus || solid.hovered || picker.value===solid.modelData[1] ? Theme.accent : "transparent"

@@ -248,7 +248,7 @@ async function exerciseWindow() {
       await click(841,400)
       await click(118,652)
       await shot("reset")
-      await click(622,405)
+      await click(692,401) // Confirm Reset overlay in the centered dialog.
       await click(959,68)
       await until(()=>settings.visualSmoothness===50,"reset recording smoothness")
     }

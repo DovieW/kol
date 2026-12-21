@@ -176,6 +176,7 @@ ApplicationWindow {
             call("paste.status",{},state => input = state)
     }
     Binding { target: Theme; property: "baseAccent"; value: (app.config.accentColor || "#48bc78").split(",")[0] }
+    Binding { target: Theme; property: "animate"; value: !app.systemReducedMotion }
     Binding { target: Theme; property: "dark"; value: app.config.colorsLinked===false && !!app.config.backgroundColor ?
         Theme.luminance(Qt.color(app.config.backgroundColor.split(",")[0]))<.24 :
         app.config.theme==="dark" || (app.config.theme!=="light" && app.bridge.systemDark) }
@@ -409,10 +410,16 @@ ApplicationWindow {
                     onClicked:app.switchTo("library")
                 }
                 Image {
+                    id: logo
                     source:"qrc:/kol.svg"
                     sourceSize.width:64; sourceSize.height:64
                     Layout.preferredWidth:32; Layout.preferredHeight:32
                     visible:app.view!=="settings" && (app.width>=800 || !app.status.busy)
+                    NumberAnimation {
+                        target: logo; property: "scale"; from: 0.7; to: 1
+                        duration: 320; easing.type: Easing.OutBack; easing.overshoot: 1.15
+                        running: app.visible && logo.visible && Theme.animate
+                    }
                 }
                 Type { visible:app.width>=800 || !app.status.busy; text:"Kol"; size:21; strong:true; font.letterSpacing:-.7 }
                 Item { Layout.preferredWidth:10 }
@@ -425,6 +432,7 @@ ApplicationWindow {
                     onClicked: createMenu.open()
                     Popup {
                         id:createMenu
+                        enter: Appear {}
                         y:newButton.height+6
                         padding:6; focus:true
                         background:Rectangle { color:Theme.paper; border.color:Theme.line; radius:12 }
@@ -463,6 +471,7 @@ ApplicationWindow {
                     onClicked:jobsMenu.open()
                     Popup {
                         id:jobsMenu
+                        enter: Appear {}
                         y:jobsButton.height+6; width:340
                         padding:8; focus:true
                         background:Rectangle { color:Theme.paper; border.color:Theme.line; radius:12 }
@@ -500,13 +509,13 @@ ApplicationWindow {
                     enabled:!app.status.importing
                     host:app; group:"profiles"
                     visible:app.config.onboarded === true
-                    narrow:app.width < (app.status.busy || app.fileJobs.length ? 1200 : 910)
+                    narrow:app.width < (app.status.busy || app.fileJobs.length ? 1110 : 844)
                 }
                 Choice {
                     id: micPicker
                     enabled: !app.status.importing
                     visible: app.config.onboarded === true && !(app.status.busy && app.fileJobs.length && app.width < 850)
-                    Layout.preferredWidth: Math.max(96, Math.min(248, app.width - (app.status.busy ? 810 : 655)))
+                    Layout.preferredWidth: Math.max(96, Math.min(268, app.width - (app.status.busy ? 715 : 575)))
                     Layout.minimumWidth: 62
                     Accessible.name: "Microphone · " + app.micLabel
                     model: app.micOptions
@@ -517,10 +526,7 @@ ApplicationWindow {
                     Glyph { name: "mic"; x: 9; anchors.verticalCenter: parent.verticalCenter; width: 17; color: Theme.accent }
                     popup.width: Math.max(width, 440)
                     popup.x: width - popup.width
-                    hoverEnabled: true
-                    ToolTip.visible: hovered && !down
-                    ToolTip.delay: 450
-                    ToolTip.text: app.status.recording ? "Recording with "+app.micLabel+". Changes apply to the next recording." :
+                    tip: app.status.recording ? "Recording with "+app.micLabel+". Changes apply to the next recording." :
                                   (app.config.device ? "Microphone · " : "Automatic · ")+app.micLabel
                     onActivated: index => app.selectMic(index)
                 }
@@ -678,9 +684,10 @@ ApplicationWindow {
     Component { id: settings; Preferences { host: app; setup: app.view === "setup" } }
     Popup {
         id: confirm
+        enter: Appear {}
         onAboutToHide: app.confirmAction = null
         anchors.centerIn: parent
-        width: 400; padding: 24
+        width: Math.min(500,app.width-40); padding: 24
         modal: true; focus: true
         closePolicy: Popup.CloseOnEscape
         background: Rectangle { color: Theme.paper; radius: 15; border.color: Theme.line }

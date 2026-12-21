@@ -18,6 +18,7 @@ RowLayout {
     readonly property string selected: host.config[key] || ""
     readonly property var current: allRows.find(item => item.id === selected)
     readonly property bool editable: rows.some(item => item.id === selected)
+    readonly property int firstAction: allRows.length+1
     readonly property var scope: general ? current?.values || {} : ({})
     readonly property var overrides: Object.keys(scope)
     readonly property string icon: general ? "layers" : overlay ? "wave" : "cleanup"
@@ -100,43 +101,41 @@ RowLayout {
         const words = field.replace(/([A-Z])/g, " $1").toLowerCase()
         return words.charAt(0).toUpperCase() + words.slice(1)
     }
-    spacing: 4
+    spacing: 0
     Choice {
         id: options
         objectName: picker.key
-        implicitWidth: picker.narrow ? 62 : picker.general ? 190 : 192
+        implicitWidth: picker.narrow ? 62 : picker.general ? 184 : 204
         Layout.minimumWidth: picker.general ? 62 : 110
-        model: [picker.base].concat(picker.allRows.map(item => item.name))
-        icons: model.map(() => picker.icon)
+        model: [picker.base].concat(picker.allRows.map(item => item.name),
+                ["New " + picker.noun + "…"], picker.editable ? ["Edit " + picker.noun + "…"] : [])
+        dividerBefore: picker.firstAction
+        icons: model.map((_,i) => i < picker.firstAction ? picker.icon : i===picker.firstAction ? "plus" : "edit")
         currentIndex: picker.allRows.findIndex(item => item.id === picker.selected) + 1
         displayText: width < 96 ? "" : currentText
         Accessible.name: picker.noun + " · " + currentText
-        popup.width: Math.max(width, 240)
+        popup.width: Math.max(width, 256)
         popup.x: width - popup.width
-        hoverEnabled: true
-        ToolTip.visible: hovered && !down
-        ToolTip.text: currentText
-        onActivated: i => picker.choose(picker.allRows[i-1]?.id || "")
-    }
-    Tap {
-        visible: !picker.narrow || !picker.editable
-        glyph:"plus"; compact:true; kind:"quiet"; tip:"Create " + picker.noun
-        onClicked:picker.manage(true)
-    }
-    Tap {
-        visible:picker.editable
-        glyph:"edit"; compact:true; kind:"quiet"; tip:"Manage " + picker.noun
-        onClicked:picker.manage(false)
+        tip: picker.narrow ? currentText : picker.overlay ? "Choose or create an overlay preset" :
+             picker.general ? "Choose or create a settings profile" : "Choose or create a cleanup profile"
+        onActivated: i => {
+            if (i < picker.firstAction) picker.choose(picker.allRows[i-1]?.id || "")
+            else {
+                picker.choose(picker.selected)
+                picker.manage(i===picker.firstAction)
+            }
+        }
     }
     property alias editor: manager
     Item {
         visible: false
         Popup {
             id: manager
+            enter: Appear {}
             parent: Overlay.overlay
             anchors.centerIn: parent
             modal:true; focus:true; padding:22
-            width: Math.min(458, parent ? parent.width - 32 : 458)
+            width: Math.min(548, parent ? parent.width - 32 : 548)
             height: Math.min(contents.implicitHeight + padding * 2, parent ? parent.height - 36 : 500)
             closePolicy: Popup.CloseOnEscape
             background:Rectangle { color:Theme.paper; border.color:Theme.line; radius:15 }
@@ -193,10 +192,6 @@ RowLayout {
                         Tap {
                             visible:!picker.creating; glyph:"trash"; text:"Delete"; kind:"delete"
                             onClicked:picker.host.ask("Delete " + picker.noun, "Remove “" + picker.current.name + "”? Dependent profiles and rules must be changed first.", () => picker.commit(true),true)
-                        }
-                        Tap {
-                            visible:picker.narrow && !picker.creating
-                            glyph:"plus"; text:"New"; onClicked:picker.manage(true)
                         }
                         Item { Layout.fillWidth:true }
                         Tap {

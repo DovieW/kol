@@ -81,11 +81,11 @@ Panel {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 260
                     Layout.minimumWidth: 170
-                    spacing: 4
+                    spacing: 8
                     enabled: !row.unavailable && !panel.host.status.busy
                     Repeater {
                         model: row.shortcuts.length + (row.shortcuts.length<8 ? 1 : 0)
-                        delegate: Row {
+                        delegate: Item {
                             id: chip
                             required property int index
                             readonly property string combo: row.shortcuts[index] || ""
@@ -93,18 +93,29 @@ Panel {
                             readonly property string binding: Object.keys(panel.host.keys.requested || {}).find(
                                 id=>panel.host.keys.requested[id]===combo) || ""
                             readonly property string actual: panel.host.keys.assigned?.[binding] || ""
-                            spacing: 0
+                            implicitHeight: capture.implicitHeight
+                            implicitWidth: capture.implicitWidth + (removeKey.visible ? removeKey.implicitWidth : 0)
+                            Rectangle {
+                                anchors.fill: parent
+                                visible: !!chip.combo
+                                color: Theme.canvas; border.color: Theme.line; radius: 9
+                                Rectangle {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    x: capture.width; width: 1; height: parent.height-12
+                                    color: Theme.line
+                                }
+                            }
                             Tap {
                                 id: capture
                                 objectName: "capture-"+row.key+"-"+chip.index
                                 property bool listening: false
                                 compact:true
-                                glyph: !listening && !chip.combo ? "plus" : ""
-                                text: listening ? "Press keys…" : chip.actual || chip.label || (row.shortcuts.length ? "" : "Add")
+                                glyph: listening ? "keyboard" : chip.combo ? "" : "plus"
+                                text: listening ? "Press keys…" : chip.combo ? (chip.actual || chip.label) : "Add shortcut"
                                 tip: listening ? "" : !chip.combo ? "Add a shortcut for "+row.modelData[1] :
                                      chip.actual && chip.actual!==chip.label ? "Requested "+chip.label+" · System uses "+chip.actual :
                                      "Change "+chip.label
-                                kind: listening ? "active" : "normal"
+                                kind: listening ? "active" : chip.combo ? "plain" : "quiet"
                                 Accessible.name: row.modelData[1]+" · "+(text || "Add shortcut")
                                 function accept(combo) {
                                     if (!listening || !combo) return
@@ -134,8 +145,10 @@ Panel {
                                 }
                             }
                             Tap {
-                                visible: !!chip.combo
-                                glyph:"close"; tip:"Remove "+chip.label+" from "+row.modelData[1]
+                                id: removeKey
+                                x: capture.width
+                                visible: !!chip.combo && !capture.listening
+                                glyph:"trash"; tip:"Remove "+chip.label+" from "+row.modelData[1]
                                 compact:true; kind:"quiet"
                                 onClicked: panel.assign(row.modelData,chip.index,"")
                             }

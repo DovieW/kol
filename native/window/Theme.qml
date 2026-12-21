@@ -6,6 +6,7 @@ QtObject {
     property bool modsInstalled: false
     property var writing: []
     property bool dark: false
+    property bool animate: true
     property color baseAccent: "#48bc78"
     readonly property bool linked: sources.colorsLinked !== false
     readonly property var accentStops: (sources.accentColor || baseAccent.toString()).split(",")

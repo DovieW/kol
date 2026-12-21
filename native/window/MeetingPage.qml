@@ -483,7 +483,8 @@ Item {
     }
     Popup {
         id:optionsDialog
-        parent:Overlay.overlay; anchors.centerIn:parent; width:Math.min(616,parent.width-26)
+        parent:Overlay.overlay; anchors.centerIn:parent; width:Math.min(720,parent.width-26)
+        enter: Appear {}
         height:Math.min(parent.height-24,optionsForm.implicitHeight+44)
         padding:20; modal:true; focus:true
         closePolicy:page.pending ? Popup.NoAutoClose : Popup.CloseOnEscape

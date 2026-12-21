@@ -16,9 +16,6 @@ QImage iconImage(const QString& name, QColor color, int size) {
     // Qt SVG has no inherited text color for a standalone document.
     data.replace("currentColor", color.name().toLatin1());
     data.replace("=\"1em\"", "=\"24\"");
-    if (name == "brand-youtube" || name == "brand-deepgram")
-        data.replace("<svg ", "<svg fill=\"" + (name == "brand-youtube" ? QByteArray("#ff3333") :
-                     color.name().toLatin1()) + "\" ");
     if (name == "play" || name == "square" || name == "pause")
         data.replace("fill=\"none\"", "fill=\"" + color.name().toLatin1() + "\"");
     QSvgRenderer renderer(data);
@@ -29,6 +26,13 @@ QImage iconImage(const QString& name, QColor color, int size) {
     QPainter painter(&image);
     painter.setOpacity(color.alphaF());
     renderer.render(&painter);
+    // Some brand SVGs use an implicit black fill, others have several
+    // fixed colors. Preserve their alpha mask and use the label color.
+    if (name.startsWith("brand-")) {
+        painter.setOpacity(1);
+        painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        painter.fillRect(image.rect(), QColor(color.rgb()));
+    }
     return image;
 }
 } // namespace kol

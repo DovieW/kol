@@ -163,6 +163,7 @@ Item {
     }
     Popup {
         id: details
+        enter: Appear {}
         anchors.centerIn:parent; width:parent.width-32; height:parent.height-32
         modal:true; focus:true; padding:20
         background: Rectangle { color:Theme.paper; radius:16; border.color:Theme.line }

@@ -93,7 +93,12 @@ Item {
         if (section===next) { reveal(result); return }
         function go() {
             root.flush()
-            root.host.whenSaved(()=>{ root.section = next; scroll.contentItem.contentY = 0; Qt.callLater(()=>root.reveal(result)) })
+            root.host.whenSaved(()=>{
+                root.section = next
+                scroll.contentItem.contentY = 0
+                if (Theme.animate) revealSection.restart()
+                Qt.callLater(()=>root.reveal(result))
+            })
         }
         if (dirty) host.ask("Discard edits", "Leave without saving your changes?", () => {
             if (section===1) (cleanup.item as CleanupPanel).discard()
@@ -101,6 +106,10 @@ Item {
             go()
         }, true)
         else go()
+    }
+    NumberAnimation {
+        id: revealSection; target: column; property: "opacity"
+        from: 0.78; to: 1; duration: 125; easing.type: Easing.OutQuad
     }
     RowLayout {
         anchors.fill: parent; spacing: 0
