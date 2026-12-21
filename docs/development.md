@@ -113,6 +113,7 @@ loopback helper. Check that the file keeps growing and the memory footprint
 stays bounded. The test pauses, resumes and finishes the same meeting.
 
 `KOL_IMPORT_SAMPLES=1000` generates 1,000 synthetic three-second recordings.
+All three CI platforms run the 1,000-recording case with the packaged CLI.
 The test measures preview, move, repeated preview and return, then verifies
 the recordings and the original index. For a cross-volume test, set
 `KOL_IMPORT_SOURCE_PARENT` to a writable directory on another filesystem
