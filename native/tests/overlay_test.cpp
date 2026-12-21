@@ -1,3 +1,4 @@
+#include "core/appearance.h"
 #include "desktop/overlay.h"
 #include "desktop/icons.h"
 #include "core/settings.h"
@@ -348,8 +349,7 @@ class OverlayTest final : public QObject {
         raw.advance(loud, 90, 0);
         balanced.advance(loud, 90, 50);
         smooth.advance(loud, 90, 100);
-        for (const auto* style : {"wave", "sine", "dots", "level", "studio", "line", "ribbon", "echo",
-                                  "fireflies", "scope", "prism"}) {
+        for (const auto& style : indicatorStyles) {
             const auto render = [&](const IndicatorMotion& motion) {
                 QImage image(164, 32, QImage::Format_ARGB32_Premultiplied);
                 image.fill(Qt::transparent);
@@ -358,8 +358,8 @@ class OverlayTest final : public QObject {
                 drawIndicator(painter, style, {2, 2, 160, 28}, 0, &motion.frame(), "#48bc78");
                 return image;
             };
-            QVERIFY2(render(raw) != render(balanced), style);
-            QVERIFY2(render(smooth) != render(balanced), style);
+            QVERIFY2(render(raw) != render(balanced), qPrintable(style));
+            QVERIFY2(render(smooth) != render(balanced), qPrintable(style));
         }
     }
     void liveMotion() {
@@ -406,7 +406,10 @@ class OverlayTest final : public QObject {
             QTRY_VERIFY(capture() != silent);
             prefs["reduceMotion"] = true;
             pill.configure(prefs);
-            QCOMPARE(capture(), silent);
+            QVERIFY(capture() != silent); // Still reactive to speech.
+            pill.levels({QVector<float>(28,0.f),WaveWindowBytes*2});
+            const auto last=capture();
+            QTRY_VERIFY(capture()!=last);
             pill.state(Dictation::State::Idle);
             QVERIFY(!pill.isVisible());
         }
@@ -454,8 +457,7 @@ class OverlayTest final : public QObject {
         auto prefs = defaults();
         QCOMPARE(prefs["loadingStyle"].toString(), QString("studio"));
         QVERIFY(!prefs["statusWords"].toBool());
-        for (const auto* style : {"wave", "sine", "dots", "level", "studio", "line", "ribbon", "echo",
-                                  "fireflies", "scope", "prism"}) {
+        for (const auto& style : indicatorStyles) {
             prefs["style"] = prefs["loadingStyle"] = style;
             QCOMPARE(validate(prefs), QString{});
             const auto frame = [style](int time, bool colorful = false) {
@@ -470,6 +472,75 @@ class OverlayTest final : public QObject {
             QVERIFY(frame(0) != frame(750));
             QCOMPARE(frame(0), frame(3000));
         }
+    }
+    void geometryAndPreview() {
+        QCOMPARE(indicatorStyles.size(),21);
+        QCOMPARE(overlayShapes.size(),8);
+        const QRect work(-1920,20,1920,1040);
+        QSet<QPoint> corners;
+        for (const auto& position : overlayPositions) {
+            if (position=="off") continue;
+            const auto point=overlayOrigin(work,{242,62},position,22);
+            QVERIFY(work.contains(QRect(point,QSize(242,62))));
+            corners.insert(point);
+        }
+        QCOMPARE(corners.size(),8);
+        QCOMPARE(overlayOrigin(work,{242,62},"bottomRight",22),QPoint(-264,976));
+        auto prefs=defaults();
+        prefs["scale"]=200;
+        prefs["overlayHeight"]=75;
+        prefs["reduceMotion"]=true;
+        prefs["overlayBackground"]="#222222,#444444";
+        prefs["overlayBorder"]="#cccccc";
+        prefs["statusWords"]=true;
+        prefs["overlaySpeed"]=225;
+        prefs["recordingDot"]=true;
+        for (const auto& shape : overlayShapes) {
+            prefs["pillShape"]=shape;
+            QCOMPARE(validate(prefs),QString{});
+            Overlay pill;
+            pill.configure(prefs);
+            QCOMPARE(pill.size(),QSize(484,47));
+            pill.state(Dictation::State::Transcribing);
+            QImage live(pill.size(),QImage::Format_ARGB32_Premultiplied);
+            QPainter painter(&live);
+            pill.paint(painter);
+            painter.end();
+            QImage demo(live.size(),live.format());
+            demo.fill(Qt::transparent);
+            QPainter p(&demo);
+            const OverlayDesign design(prefs);
+            p.scale(design.scale,design.scale);
+            OverlayScene scene;
+            scene.stage="Transcribing";
+            drawOverlay(p,design,scene);
+            p.end();
+            QCOMPARE(live,demo);
+            QCOMPARE(design.label("Transcribing","Uploading"),QString("Transcribing…"));
+            QCOMPARE(design.label("Recording",""),QString{});
+            pill.state(Dictation::State::Idle);
+        }
+        prefs["scale"]=75;
+        prefs["overlayHeight"]=200;
+        prefs["statusStages"]=QJsonArray{"Uploading"};
+        Overlay pill;
+        pill.configure(prefs);
+        QCOMPARE(pill.size(),QSize(182,124));
+        QCOMPARE(OverlayDesign(prefs).label("Transcribing","Uploading"),QString("Uploading…"));
+        QSignalSpy stop(&pill,&Overlay::stop);
+        pill.state(Dictation::State::Recording);
+        QTest::mouseMove(&pill,{2,2});
+        QTest::mouseMove(&pill,{121,61});
+        QTest::mouseClick(&pill,Qt::LeftButton,{},QPoint(121,61));
+        QCOMPARE(stop.size(),1);
+        pill.state(Dictation::State::Idle);
+        pill.example(prefs,"Recording",{10,80,150});
+        QVERIFY(pill.isVisible());
+        QVERIFY(pill.flags() & Qt::WindowTransparentForInput);
+        pill.closeExample();
+        QVERIFY(!pill.isVisible());
+        prefs["statusStages"]=QJsonArray{"Inserting","Inserting"};
+        QVERIFY(!validate(prefs).isEmpty());
     }
     void render() {
         Overlay pill;

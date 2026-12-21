@@ -16,8 +16,16 @@ const QString storage = "Local storage is unavailable. Check permissions and fre
 Dictation::Dictation(History& history, Provider& provider, QObject* parent)
     : QObject(parent), history_(history), provider_(provider) {
     connect(&provider_, &Provider::completed, this, &Dictation::result);
+    connect(&provider_, &Provider::progress, this, [this](quint64 token, const QString& phase) {
+        if (token != token_ || detail_ == phase ||
+            (state_ != State::Transcribing && state_ != State::Cleaning))
+            return;
+        detail_ = phase;
+        emit detailChanged();
+    });
 }
 void Dictation::set(State state) {
+    detail_.clear();
     state_ = state;
     emit changed(state);
 }

@@ -88,7 +88,7 @@ qt_add_resources(kol_desktop "extension_archive" PREFIX "/" BASE "${CMAKE_CURREN
 file(GLOB kol_glyphs CONFIGURE_DEPENDS "native/window/icons/*.svg" "native/window/icons/LICENSE-*" "native/window/icons/README.md")
 qt_add_resources(kol_desktop "kol_glyphs" PREFIX "/glyphs"
   BASE "${CMAKE_CURRENT_SOURCE_DIR}/native/window/icons" FILES ${kol_glyphs})
-target_sources(kol_desktop PRIVATE native/desktop/icons.cpp)
+target_sources(kol_desktop PRIVATE native/desktop/icons.cpp native/desktop/indicator.cpp native/desktop/overlay_design.cpp)
 target_link_libraries(kol_desktop PUBLIC kol_core Qt6::Widgets PRIVATE Qt6::Svg)
 if(WIN32)
   target_sources(kol_desktop PRIVATE native/platform/session.cpp)

@@ -68,7 +68,7 @@ class Desktop final : public QObject {
     std::unique_ptr<KStatusNotifierItem> kdeTray_;
 #endif
     QSystemTrayIcon tray_;
-    Overlay overlay_;
+    Overlay overlay_, example_;
     ScreenContext screen_;
     QElapsedTimer clock_;
     bool warm_ = false;

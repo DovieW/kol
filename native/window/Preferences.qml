@@ -248,7 +248,7 @@ Item {
                         Tap {
                             text:"Restore theme and overlay styles"
                             kind:"quiet"
-                            onClicked:root.host.ask("Restore appearance", "Use the dark theme, green accent and Studio Bars with Sunset for recording and Aurora for loading? Recording smoothness will return to 50%.", () => root.host.save(root.host.appearanceDefaults))
+                            onClicked:root.host.ask("Restore appearance", "Use dark mode, linked green colors and the Studio overlay? Your saved presets will remain available.", () => root.host.save(root.host.appearanceDefaults))
                         }
                     }
                     Section { page: 5; sourceComponent: Component { DataPanel { host: root.host } } }

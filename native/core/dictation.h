@@ -47,6 +47,7 @@ class Dictation final : public QObject {
     const QJsonObject& preferences() const { return preferences_; }
     bool copyOnly() const { return copyOnly_; }
     Issue issue() const { return issue_; }
+    QString detail() const { return state_ == State::Inserting && copyOnly_ ? "Copy" : detail_; }
     QString message() const { return notice_; }
     QString resolve(const QString& action);
     bool wantsImage() const { return imageRequested_; }
@@ -61,6 +62,7 @@ class Dictation final : public QObject {
     void captured(quint64 token, qint64 bytes, const QString& error);
     void inserted(quint64 token, const QString& message, bool enterOnly = false);
   signals:
+    void detailChanged();
     void changed(kol::Dictation::State state);
     void preview(QString text);
     void levels(const kol::Levels& levels);
@@ -92,7 +94,7 @@ class Dictation final : public QObject {
     Mode mode_ = Mode::Toggle;
     quint64 token_ = 0;
     QString id_;
-    QString notice_;
+    QString notice_, detail_;
     QJsonObject request_, preferences_;
     QStringList parts_;
     qint64 bytes_ = 0;

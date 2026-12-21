@@ -1,4 +1,5 @@
 #include "core/settings.h"
+#include "core/profiles.h"
 #include "audio/wave.h"
 #include "desktop/overlay.h"
 #include "desktop/icons.h"
@@ -68,6 +69,27 @@ class IndicatorPreview final : public QQuickImageProvider {
     QImage requestImage(const QString& id, QSize* size, const QSize&) override {
         const auto parts = id.split('/');
         const auto ms = parts.value(2).toLongLong();
+        if (parts.first() == "frame") {
+            const auto bytes = QByteArray::fromBase64(parts.value(3).toLatin1(), QByteArray::Base64UrlEncoding);
+            const OverlayDesign design(QJsonDocument::fromJson(bytes).object());
+            OverlayScene scene;
+            scene.stage = parts.value(1);
+            scene.ms = ms;
+            scene.duration = 60000 + ms;
+            scene.controls = parts.value(4)=="controls";
+            if (design.values["preview"].toBool() && scene.stage != "Starting")
+                scene.words = "A preview of your dictated words";
+            if (scene.stage == "Recording")
+                scene.audio = recordingFrame(ms, parts.value(5), design.values["visualSmoothness"].toInt(50));
+            const auto factor = 2*design.scale;
+            QImage image((design.contentSize(!scene.words.isEmpty()) * factor).toSize(),QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::transparent);
+            if (size) *size=image.size();
+            QPainter p(&image);
+            p.scale(factor,factor);
+            drawOverlay(p,design,scene);
+            return image;
+        }
         const int width = parts.value(4) == "wide" ? 146 : 104;
         QImage image(width * 2, 64, QImage::Format_ARGB32_Premultiplied);
         image.fill(Qt::transparent);
@@ -85,9 +107,12 @@ class IndicatorPreview final : public QQuickImageProvider {
             IndicatorFrame frame;
             if (parts.value(1) == "record")
                 frame = recordingFrame(ms, parts.value(6), parts.value(7, "50").toInt());
-            drawIndicator(p, parts.value(0), {6, 2, width - 12., 28}, ms, recording ? &frame : nullptr,
-                          parts.value(3).replace('x', '#'),
-                          qBound(50, parts.value(5, "100").toInt(), 250));
+            const auto elapsed = parts.value(10)=="still" ? 0 : ms * parts.value(8,"100").toInt()/100;
+            const bool reactive = !recording && parts.value(9)=="reactive";
+            if (reactive) frame=loopingLevels(elapsed);
+            drawIndicator(p, parts.value(0), {6, 2, width - 12., 28}, elapsed,
+                          recording || reactive ? &frame : nullptr, parts.value(3).replace('x', '#'),
+                          qBound(50, parts.value(5, "100").toInt(), 250), parts.value(9)=="loop");
         }
         return image;
     }
@@ -106,20 +131,7 @@ class IndicatorPreview final : public QQuickImageProvider {
         if (ms == lastFrame_ && smoothness == smoothness_)
             return motion_.frame();
 
-        Levels sample;
-        sample.bytes = WaveWindowBytes + ms * BytesPerSecond / 1000;
-        if (recorded) {
-            for (const unsigned char bar : QByteArray::fromHex(levels.toLatin1()))
-                sample.bars.append(bar / 255.f);
-        } else {
-            // Move the same 1/3-second window as a live or saved recording.
-            for (int i = 0; i < 28; ++i) {
-                const double phase = (ms / 1000. + i / 84.) * 6.283185307179586;
-                const auto volume = .6 + .25 * std::sin(phase) + .15 * std::cos(phase * 3);
-                const auto bar = .55 + .3 * std::sin(phase * 5) + .15 * std::sin(phase * 13);
-                sample.bars.append(float(volume * bar));
-            }
-        }
+        const auto sample=simulatedLevels(ms, recorded ? QByteArray::fromHex(levels.toLatin1()) : QByteArray{});
         motion_.advance(sample, lastFrame_ < 0 ? 17 : ms - lastFrame_, smoothness);
         lastFrame_ = ms;
         smoothness_ = smoothness;
@@ -140,6 +152,14 @@ class Bridge final : public QObject {
 #endif
     ScrollFilter scroll;
     LibraryMonitor library;
+    Q_INVOKABLE QString overlayToken(const QVariantMap& options) const {
+        OverlayDesign design(QJsonObject::fromVariantMap(options));
+        // Never include app rules, device names or prompts in an image source.
+        design.values["followSystemMotion"]=false;
+        design.values["reduceMotion"]=design.reduced;
+        return QString::fromLatin1(QJsonDocument(design.values).toJson(QJsonDocument::Compact)
+            .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+    }
     Q_INVOKABLE QString newId() const { return kol::newId(); }
     Q_INVOKABLE void watchLibrary(bool files, bool shared) { library.observe(files, shared); }
     Bridge() {

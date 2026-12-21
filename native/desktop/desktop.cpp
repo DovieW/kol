@@ -214,6 +214,7 @@ void Desktop::setupTray() {
     publish();
 }
 void Desktop::updatePill() {
+    example_.closeExample();
     auto* job = dictation_.current();
     if (!job)
         return;
@@ -232,6 +233,7 @@ void Desktop::updatePill() {
 void Desktop::wire() {
     connect(&server_, &Server::request, this, &Desktop::handle);
     connect(&server_, &Server::windowClosed, &workbench_, &Workbench::detach);
+    connect(&server_, &Server::windowClosed, &example_, &Overlay::closeExample);
     connect(&workbench_, &Workbench::drained, qApp, &QCoreApplication::quit, Qt::QueuedConnection);
     connect(&workbench_, &Workbench::failed, this, &Desktop::notify);
     connect(&workbench_, &Workbench::update, this,
@@ -651,9 +653,9 @@ QJsonObject Desktop::snapshot() const {
     const Submission cleanup{true, requestSnapshot(cleanupPrefs), {}, {}};
     const auto initial = defaults();
     QJsonObject appearance;
-    for (const auto* key : {"theme", "accentColor", "style", "loadingStyle", "recordingColor",
-                            "loadingColor", "visualSmoothness"})
+    for (const auto* key : {"theme","accentColor","colorsLinked","backgroundColor","foregroundColor"})
         appearance[key] = initial[key];
+    appearance["overlayPreset"]="studio";
     return {
         {"modsInstalled", modsInstalled()},
         {"writing", writingModels()},
@@ -665,6 +667,8 @@ QJsonObject Desktop::snapshot() const {
         {"cleanupKeys", QJsonArray::fromStringList(cleanupKeys())},
         {"overlayKeys", QJsonArray::fromStringList(overlayKeys())},
         {"overlayDefaults", builtInOverlays()},
+        {"overlayInitial",subset(initial,overlayKeys())},
+        {"systemReducedMotion", systemReducedMotion()},
         {"defaultPasteMode", initial["plasmaPaste"]},
         {"state", state},
         {"activeMic", activeMic_},
@@ -1084,6 +1088,22 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         const auto error=configure({{"customProviders",rows}});
         reply(error.isEmpty()?ok(snapshot()):problem(error));
         return;
+    }
+    if (cmd == "overlay.example") {
+        if (!args["open"].toBool()) {
+            example_.closeExample();
+            return reply(ok());
+        }
+        if (dictation_.busy() || importing_)
+            return reply(problem("Finish the active recording before showing a preview on screen."));
+        auto prefs=settings_.effective();
+        const auto patch=subset(args["settings"].toObject(),overlayKeys());
+        for (auto it=patch.begin(); it!=patch.end(); ++it) prefs.insert(it.key(),it.value());
+        if (auto error=validateValues(prefs); !error.isEmpty()) return reply(problem(error));
+        const auto peaks=args["peaks"].toArray();
+        if (peaks.size()>1024) return reply(problem("Preview sample is too long."));
+        example_.example(prefs,args["stage"].toString("Recording"),peaks);
+        return reply(ok());
     }
     if (cmd == "overlay.levels") {
         reply(ok(history_.lastLevels()));

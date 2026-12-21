@@ -1,0 +1,393 @@
+#include "overlay_design.h"
+#include "core/profiles.h"
+#include "icons.h"
+#include <QCursor>
+#include <QDir>
+#include <QGuiApplication>
+#include <QPainterPath>
+#include <QScreen>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QTextLayout>
+#include <cmath>
+#ifdef KOL_LAYERS
+#include <LayerShellQt/Window>
+#endif
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
+
+namespace kol {
+#ifndef Q_OS_MACOS
+bool systemReducedMotion() {
+#ifdef Q_OS_WIN
+    BOOL enabled = TRUE;
+    return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0) && !enabled;
+#else
+    const auto path = QStandardPaths::locate(QStandardPaths::ConfigLocation, "kdeglobals");
+    if (path.isEmpty())
+        return false;
+    QSettings globals(path, QSettings::IniFormat);
+    return globals.value("KDE/AnimationDurationFactor", 1.).toDouble() == 0.;
+#endif
+}
+#endif
+
+QPoint overlayOrigin(const QRect& area, const QSize& size, const QString& position, int margin) {
+    const auto place = [margin](int origin, int length, int width, bool nearEdge, bool farEdge) {
+        const int space = qMax(0, length - width);
+        const int inset = qMin(space / 2, margin);
+        return origin + (nearEdge ? inset : farEdge ? space - inset : space / 2);
+    };
+    return {place(area.x(), area.width(), size.width(), position.endsWith("left", Qt::CaseInsensitive),
+                  position.endsWith("right", Qt::CaseInsensitive)),
+            place(area.y(), area.height(), size.height(), position.startsWith("top"),
+                  position.startsWith("bottom"))};
+}
+void positionOverlay(QWindow* window, const QString& position, int margin, const QString& scope) {
+#ifdef KOL_LAYERS
+    if (QGuiApplication::platformName().startsWith("wayland")) {
+        using Window = LayerShellQt::Window;
+        if (auto* layer = Window::get(window)) {
+            Window::Anchors anchors;
+            if (position.startsWith("top"))
+                anchors |= Window::AnchorTop;
+            if (position.startsWith("bottom"))
+                anchors |= Window::AnchorBottom;
+            if (position.endsWith("left", Qt::CaseInsensitive))
+                anchors |= Window::AnchorLeft;
+            if (position.endsWith("right", Qt::CaseInsensitive))
+                anchors |= Window::AnchorRight;
+            layer->setScope(scope);
+            layer->setLayer(Window::LayerOverlay);
+            layer->setExclusiveZone(0);
+            layer->setKeyboardInteractivity(Window::KeyboardInteractivityNone);
+            layer->setAnchors(anchors);
+            layer->setMargins(QMargins(anchors.testFlag(Window::AnchorLeft) ? margin : 0,
+                                       anchors.testFlag(Window::AnchorTop) ? margin : 0,
+                                       anchors.testFlag(Window::AnchorRight) ? margin : 0,
+                                       anchors.testFlag(Window::AnchorBottom) ? margin : 0));
+            layer->setDesiredSize(window->size());
+            return;
+        }
+    }
+#else
+    Q_UNUSED(scope)
+#endif
+    auto* screen = window->isVisible() ? window->screen() : QGuiApplication::screenAt(QCursor::pos());
+    if (!screen)
+        screen = window->screen();
+    if (screen)
+        window->setPosition(overlayOrigin(screen->availableGeometry(), window->size(), position, margin));
+}
+Levels simulatedLevels(qint64 ms, const QByteArray& peaks) {
+    Levels result;
+    result.bytes = WaveWindowBytes + ms * BytesPerSecond / 1000;
+    for (int i = 0; i < 28; ++i) {
+        if (peaks.size() == 28) {
+            result.bars.append(static_cast<unsigned char>(peaks[i]) / 255.f);
+        } else {
+            const double t = (ms / 1000. + i / 84.) * 6.283185307179586;
+            const auto volume = .6 + .25 * std::sin(t) + .15 * std::cos(t * 3);
+            result.bars.append(float(volume * (.55 + .3 * std::sin(t * 5) + .15 * std::sin(t * 13))));
+        }
+    }
+    return result;
+}
+IndicatorFrame loopingLevels(qint64 ms) {
+    IndicatorFrame out;
+    for (int i = 0; i < 28; ++i) {
+        const double t = 6.283185307179586 * (i / 28. - (ms % 3000) / 3000.);
+        const float level =
+            float(.12 + .68 * std::pow(.5 + .5 * std::cos(t), 2) + .2 * std::pow(std::sin(t * 2), 2));
+        out.bars.append(level);
+    }
+    out.peak = out.amplitude = out.bars.first();
+    return out;
+}
+
+namespace {
+QString fallback(QString value, const QString& other) {
+    return value.isEmpty() ? other : value;
+}
+QBrush gradient(const QString& value, const QRectF& rect, bool vertical = false) {
+    const auto stops = value.split(',');
+    if (stops.size() == 1)
+        return QColor(stops.first());
+    QLinearGradient colors(rect.topLeft(), vertical ? rect.bottomLeft() : rect.topRight());
+    for (int i = 0; i < stops.size(); ++i)
+        colors.setColorAt(qreal(i) / (stops.size() - 1), QColor(stops[i]));
+    return colors;
+}
+QString tinted(QColor base, QColor accent, double blend) {
+    return QColor::fromRgbF(base.redF() * (1 - blend) + accent.redF() * blend,
+                            base.greenF() * (1 - blend) + accent.greenF() * blend,
+                            base.blueF() * (1 - blend) + accent.blueF() * blend)
+        .name();
+}
+} // namespace
+
+OverlayDesign::OverlayDesign(const QJsonObject& prefs) {
+    static const auto keys = overlayKeys() + QStringList{"accentColor", "colorsLinked"};
+    values = subset(prefs, keys);
+    position = values["overlay"].toString("bottom");
+    shape = values["pillShape"].toString("capsule");
+    const auto sx = qBound(75, values["scale"].toInt(100), 200) / 100.;
+    const auto sy =
+        values["overlayHeight"].toInt() ? qBound(75, values["overlayHeight"].toInt(), 200) / 100. : sx;
+    scale = qMin(sx, sy);
+    width = 242 * sx / scale;
+    height = 62 * sy / scale;
+    reduced =
+        values["followSystemMotion"].toBool() ? systemReducedMotion() : values["reduceMotion"].toBool();
+    const auto accent = values["accentColor"].toString("#48bc78");
+    recordingColor = fallback(values["recordingColor"].toString(), accent);
+    loadingColor = fallback(values["loadingColor"].toString(), accent);
+    background = values["overlayBackground"].toString();
+    if (background.isEmpty()) {
+        const QColor tone(accent.section(',', 0, 0));
+        background = tinted(QColor("#21262d"), tone, .09) + "," + tinted(QColor("#0d1117"), tone, .035);
+    }
+    const QColor base(background.section(',', 0, 0));
+    foreground =
+        fallback(values["overlayForeground"].toString(), base.lightnessF() > .58 ? "#151922" : "#f8f8fc");
+    border = fallback(values["overlayBorder"].toString(), foreground);
+}
+QSizeF OverlayDesign::contentSize(bool words) const {
+    return {words ? qMax(430., width) : width, height + (words ? 58 : 0)};
+}
+QPointF OverlayDesign::offset(bool words) const {
+    return {(contentSize(words).width() - width) * .5, words && !position.startsWith("top") ? 58. : 0.};
+}
+QString OverlayDesign::label(const QString& stage, const QString& detail) const {
+    if (stage == "Starting")
+        return "Starting mic…";
+    if (stage == "Selecting")
+        return "Select area";
+    if (!values["statusWords"].toBool())
+        return {};
+    const auto allowed = values["statusStages"].toArray();
+    const auto key = allowed.contains(detail) ? detail : stage;
+    if (!allowed.contains(key))
+        return {};
+    static const QMap<QString, QString> labels{
+        {"Recording", "Recording"},       {"Stopping", "Finishing…"},   {"Copying", "Preparing…"},
+        {"Connecting", "Connecting…"},    {"Uploading", "Uploading…"},  {"Transcribing", "Transcribing…"},
+        {"Receiving", "Receiving text…"}, {"Cleaning", "Cleaning up…"}, {"Waiting", "Waiting…"},
+        {"Inserting", "Pasting…"},        {"Copy", "Copying…"},         {"Cancelling", "Cancelling…"}};
+    return labels.value(key);
+}
+
+namespace {
+QPainterPath outline(const QRectF& box, const QString& shape, double amplitude) {
+    QPainterPath path;
+    const auto l = box.left(), t = box.top(), r = box.right(), b = box.bottom();
+    const auto mid = box.center();
+    const auto h = box.height() / 2, s = qMin(14., h * .52);
+    if (shape == "bevel") {
+        path.addPolygon(QPolygonF{{l + s, t},
+                                  {r - s, t},
+                                  {r, t + s},
+                                  {r, b - s},
+                                  {r - s, b},
+                                  {l + s, b},
+                                  {l, b - s},
+                                  {l, t + s}});
+        path.closeSubpath();
+    } else if (shape == "asymmetric") {
+        path.moveTo(l + h, t);
+        path.lineTo(r - 6, t);
+        path.quadTo(r, t, r, t + 6);
+        path.lineTo(r, b - h);
+        path.quadTo(r, b, r - h, b);
+        path.lineTo(l + 6, b);
+        path.quadTo(l, b, l, b - 6);
+        path.lineTo(l, t + h);
+        path.quadTo(l, t, l + h, t);
+    } else if (shape == "ticket") {
+        path.addRoundedRect(box, 9, 9);
+        QPainterPath holes;
+        holes.addEllipse(QPointF(l, mid.y()), 6., 6.);
+        holes.addEllipse(QPointF(r, mid.y()), 6., 6.);
+        return path.subtracted(holes);
+    } else if (shape == "contour") {
+        const auto a = (1 - qBound(0., amplitude, 1.)) * h * .28;
+        const auto w = box.width() * .26;
+        path.moveTo(l, mid.y());
+        path.cubicTo(l, t - a, l + w, t + a, mid.x(), t + a);
+        path.cubicTo(r - w, t + a, r, t - a, r, mid.y());
+        path.cubicTo(r, b + a, r - w, b - a, mid.x(), b - a);
+        path.cubicTo(l + w, b - a, l, b + a, l, mid.y());
+    } else if (shape == "squircle") {
+        const auto rad = qMin(h, 28.);
+        path.moveTo(l + rad, t);
+        path.lineTo(r - rad, t);
+        path.cubicTo(r, t, r, t, r, t + rad);
+        path.lineTo(r, b - rad);
+        path.cubicTo(r, b, r, b, r - rad, b);
+        path.lineTo(l + rad, b);
+        path.cubicTo(l, b, l, b, l, b - rad);
+        path.lineTo(l, t + rad);
+        path.cubicTo(l, t, l, t, l + rad, t);
+    } else {
+        const double radius = shape == "square" ? 4. : shape == "rounded" ? 14. : h;
+        path.addRoundedRect(box, radius, radius);
+    }
+    return path;
+}
+void transcript(QPainter& p, const OverlayDesign& design, const QString& words) {
+    p.save();
+    const auto size = design.contentSize(true);
+    const auto y = design.position.startsWith("top") ? design.height - 1 : 4.;
+    p.translate((size.width() - 430) / 2., y);
+    p.setPen(QColor(255, 255, 255, 36));
+    p.setBrush(QColor(13, 17, 23, 244));
+    p.drawRoundedRect(QRectF(5, 0, 420, 54), 16, 16);
+    auto f = QGuiApplication::font();
+    f.setPixelSize(15);
+    QTextLayout layout(words, f);
+    QTextOption opt;
+    opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    opt.setAlignment(Qt::AlignHCenter);
+    layout.setTextOption(opt);
+    layout.beginLayout();
+    for (;;) {
+        auto line = layout.createLine();
+        if (!line.isValid())
+            break;
+        line.setLineWidth(390);
+    }
+    layout.endLayout();
+    p.setPen(QColor("#f8f8fc"));
+    const int start = qMax(0, layout.lineCount() - 2);
+    for (int i = start; i < layout.lineCount(); ++i)
+        layout.lineAt(i).draw(&p, QPointF(20, 27 - (layout.lineCount() - start) * 10 + (i - start) * 20));
+    p.restore();
+}
+void drawContents(QPainter& p, const OverlayDesign& design, const OverlayScene& scene) {
+    const auto& v = design.values;
+    const auto rect = design.body();
+    const auto mid = rect.center();
+    const auto playing = scene.stage == "Recording";
+    const auto elapsed = design.reduced ? 0 : scene.ms * v["overlaySpeed"].toInt(100) / 100;
+    const auto textPen = QPen(gradient(design.foreground, rect), 1.);
+    auto font = QGuiApplication::font();
+    font.setPixelSize(14);
+    font.setWeight(QFont::DemiBold);
+    p.setFont(font);
+    p.setPen(textPen);
+    p.setBrush(Qt::NoBrush);
+    if (scene.imageAction || scene.attached) {
+        p.save();
+        p.translate(design.controls().topLeft());
+        p.translate(scene.controls && scene.imageAction ? 205 : 219, 30);
+        if (scene.controls && scene.imageAction) {
+            p.setBrush(QColor(scene.hover == 8 ? "#65333d" : "#45242a"));
+            p.setPen(Qt::NoPen);
+            p.drawEllipse(QPointF(), 17, 17);
+        } else
+            p.scale(.62, .62);
+        static const auto remove = iconImage("image-off", QColor("#ff8386"), 54);
+        static const auto saved = iconImage("image", QColor("#55df98"), 54);
+        static const auto pending = iconImage("image", QColor("#b1bac4"), 54);
+        p.drawImage(QRectF(-11, -11, 22, 22), scene.controls && scene.imageAction ? remove
+                                              : scene.attached                    ? saved
+                                                                                  : pending);
+        p.restore();
+    }
+    if (scene.controls) {
+        p.translate(design.controls().topLeft());
+        p.setOpacity(scene.opacity);
+        if (v["hoverControls"].toBool(true) && scene.stage != "Selecting")
+            drawControls(p, playing || scene.stage == "Starting", scene.hover, scene.pressed);
+        else
+            p.drawText(QRectF(16, 5, 164, 50), Qt::AlignCenter, "Skip screenshot");
+        return;
+    }
+    const QString label = design.label(scene.stage, scene.detail);
+    if (scene.stage == "Selecting" || scene.stage == "Starting") {
+        if (scene.stage == "Starting") {
+            p.setPen(QPen(gradient(design.foreground, rect), 1.8, Qt::SolidLine, Qt::RoundCap));
+            const auto offset = p.fontMetrics().horizontalAdvance(label) * .5 + 12;
+            p.drawArc(QRectF(mid.x() - offset - 6, mid.y() - 6, 12, 12),
+                      -int(elapsed % 1000 * 5760 / 1000), 16 * 255);
+        }
+        p.drawText(rect, Qt::AlignCenter, label);
+        return;
+    }
+    const bool dot = playing && v["recordingDot"].toBool();
+    const bool timer = playing && v["timer"].toBool();
+    const bool meter = !playing || v["meter"].toBool(true);
+    const auto sec = scene.duration / 1000;
+    const auto time = QString("%1:%2").arg(sec / 60).arg(sec % 60, 2, 10, QLatin1Char('0'));
+    const int textWidth = label.isEmpty() ? 0 : p.fontMetrics().horizontalAdvance(label) + 2;
+    const int timeWidth = timer ? qMax(44, p.fontMetrics().horizontalAdvance(time) + 2) : 0;
+    const int infoWidth = textWidth + timeWidth + (timer && textWidth ? 10 : 0);
+    const auto inset = (scene.imageAction || scene.attached) ? 35. : 23.;
+    const double space = rect.width() - inset * 2 - (dot ? 17 : 0);
+    const double visualWidth = meter ? qMax(22., space - infoWidth - (infoWidth ? 10 : 0)) : 0.;
+    double x = mid.x() - (visualWidth + infoWidth + (infoWidth && meter ? 10 : 0) + (dot ? 17 : 0)) * .5;
+    if (dot || (!meter && !infoWidth)) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor("#ff656d"));
+        p.drawEllipse(QPointF(dot ? x + 5 : mid.x(), mid.y()), 4.5, 4.5);
+        x += 17;
+    }
+    if (meter) {
+        p.save();
+        p.translate(x, mid.y());
+        // The waveform fills the chosen height, without stretching the status or buttons.
+        p.scale(1., rect.height() / 50.);
+        const auto style = playing ? v["style"].toString("studio") : v["loadingStyle"].toString("studio");
+        IndicatorFrame simulated;
+        const IndicatorFrame* audio = playing ? &scene.audio : nullptr;
+        if (!playing && v["loadingReactive"].toBool()) {
+            simulated = loopingLevels(elapsed);
+            audio = &simulated;
+        }
+        drawIndicator(p, style, {0, -12.5, visualWidth, 25}, elapsed, audio,
+                      playing ? design.recordingColor : design.loadingColor,
+                      v["visualSensitivity"].toInt(100), playing && v["recordingLoop"].toBool());
+        p.restore();
+        x += visualWidth + 10;
+    }
+    p.setPen(textPen);
+    if (textWidth) {
+        p.drawText(QRectF(x, rect.y(), textWidth, rect.height()), Qt::AlignCenter, label);
+        x += textWidth + 10;
+    }
+    if (timer)
+        p.drawText(QRectF(x, rect.y(), timeWidth, rect.height()), Qt::AlignCenter, time);
+}
+} // namespace
+
+void drawOverlay(QPainter& p, const OverlayDesign& design, const OverlayScene& scene) {
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    if (!scene.words.isEmpty())
+        transcript(p, design, scene.words);
+    p.translate(design.offset(!scene.words.isEmpty()));
+    const auto rect = design.body();
+    const auto& prefs = design.values;
+    const auto amount = scene.controls ? 1. : scene.stage == "Recording" ? scene.audio.amplitude : .75;
+    p.setPen(Qt::NoPen);
+    if (prefs["overlayShadow"].toBool(true)) {
+        p.setBrush(QColor(0, 0, 0, 11));
+        for (int i = 5; i > 0; --i)
+            p.drawPath(outline(rect.adjusted(-i, -i + 2, i, i + 2), design.shape, amount));
+    }
+    const auto path = outline(rect, design.shape, amount);
+    p.setOpacity(prefs["overlayOpacity"].toInt(100) / 100.);
+    p.fillPath(path, gradient(design.background, rect, true));
+    const auto border = prefs["borderWidth"].toInt(1);
+    if (border) {
+        p.setOpacity(prefs["borderOpacity"].toInt(20) / 100.);
+        p.strokePath(path, QPen(gradient(design.border, rect), border, Qt::SolidLine, Qt::RoundCap,
+                                Qt::RoundJoin));
+    }
+    p.setOpacity(1);
+    drawContents(p, design, scene);
+    p.restore();
+}
+} // namespace kol

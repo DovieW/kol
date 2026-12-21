@@ -65,6 +65,8 @@ ApplicationWindow {
     property var input: ({})
     property bool imageCapable:false
     property var appearanceDefaults: ({})
+    property var overlayInitial: ({})
+    property bool systemReducedMotion: false
     property string defaultPasteMode:"standard"
     property var catalog: []
     readonly property var models: {
@@ -115,7 +117,7 @@ ApplicationWindow {
         if (active && input.backend === "macOS")
             call("paste.status",{},state => input = state)
     }
-    Binding { target: Theme; property: "baseAccent"; value: app.config.accentColor || "#48bc78" }
+    Binding { target: Theme; property: "baseAccent"; value: (app.config.accentColor || "#48bc78").split(",")[0] }
     Binding { target: Theme; property: "dark"; value: app.config.theme === "dark" || (app.config.theme !== "light" && app.bridge.systemDark) }
     function flash(message) {
         hint = message
@@ -164,6 +166,8 @@ ApplicationWindow {
         input = data.input
         imageCapable=!!data.imageCapable
         appearanceDefaults=data.appearanceDefaults || {}
+        overlayInitial=data.overlayInitial || {}
+        systemReducedMotion=!!data.systemReducedMotion
         defaultPasteMode=data.defaultPasteMode || "standard"
         profileData = {sources:data.profileSources, profileKeys:data.profileKeys, cleanupKeys:data.cleanupKeys,
                        overlayKeys:data.overlayKeys, overlayDefaults:data.overlayDefaults}

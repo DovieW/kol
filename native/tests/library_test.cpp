@@ -39,8 +39,9 @@ class LibraryTest final : public QObject {
         QCOMPARE(fresh.values()["style"].toString(), "studio");
         QCOMPARE(fresh.values()["loadingStyle"].toString(), "studio");
         QCOMPARE(fresh.values()["accentColor"].toString(), "#48bc78");
-        QCOMPARE(fresh.values()["recordingColor"].toString(), "#ffae52,#ee629c");
-        QCOMPARE(fresh.values()["loadingColor"].toString(), "#77d9eb,#58a6ff,#aa9aff");
+        // A new personal overlay follows the app accent. Explicit colors from older versions survive.
+        QVERIFY(fresh.values()["recordingColor"].toString().isEmpty());
+        QVERIFY(fresh.values()["loadingColor"].toString().isEmpty());
         QVERIFY(fresh.values()["allowQueue"].toBool());
         QVERIFY(!fresh.values()["screenEnabled"].toBool());
         QVERIFY(!fresh.values()["showDictate"].toBool());

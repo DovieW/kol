@@ -3,6 +3,9 @@
 #import <AppKit/AppKit.h>
 
 namespace kol {
+bool systemReducedMotion() {
+    return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
 void watchSession(Capture* audio) {
     auto observe = [audio](NSNotificationCenter* center, NSString* name) {
         id token = [center addObserverForName:name

@@ -1,5 +1,6 @@
 #include "settings.h"
 #include "profiles.h"
+#include "appearance.h"
 #include "platform/shortcuts.h"
 #include <QCryptographicHash>
 #include <QUrl>
@@ -147,13 +148,30 @@ QJsonObject defaults() {
             {"effort", "auto"},
             {"preview", false},
             {"statusWords", false},
+            {"statusStages", QJsonArray{"Transcribing", "Cleaning", "Inserting", "Copy", "Cancelling"}},
+            {"overlayHeight", 0},
+            {"overlaySpeed", 100},
+            {"overlayBackground", ""},
+            {"overlayBorder", ""},
+            {"overlayForeground", ""},
+            {"overlayOpacity", 100},
+            {"borderOpacity", 20},
+            {"borderWidth", 1},
+            {"overlayShadow", true},
+            {"recordingDot", false},
+            {"recordingLoop", false},
+            {"loadingReactive", false},
+            {"followSystemMotion", false},
+            {"colorsLinked", true},
+            {"backgroundColor", ""},
+            {"foregroundColor", ""},
             {"loadingStyle", "studio"},
             {"pillShape", "capsule"},
             {"visualSensitivity", 100},
             {"visualSmoothness", 50},
             {"accentColor", "#48bc78"},
-            {"recordingColor", "#ffae52,#ee629c"},
-            {"loadingColor", "#77d9eb,#58a6ff,#aa9aff"},
+            {"recordingColor", ""},
+            {"loadingColor", ""},
             {"pasteAsked", false},
             {"pasteRevoked", false},
             {"style", "studio"},
@@ -313,11 +331,10 @@ QString validateValues(const QJsonObject& p) {
     if (!between("audioDays", 0, 36500) || !between("textDays", 0, 36500))
         return "Choose a retention period between 0 and 36500 days.";
     static const QRegularExpression color(R"(\A#[0-9a-fA-F]{6}\z)");
-    if (!color.match(p["accentColor"].toString()).hasMatch())
-        return "Choose a valid accent color.";
-    for (const auto* key : {"recordingColor", "loadingColor"}) {
+    for (const auto* key : {"accentColor", "backgroundColor", "foregroundColor", "recordingColor",
+                            "loadingColor","overlayBackground","overlayBorder","overlayForeground"}) {
         const auto value = p[key].toString();
-        if (value.isEmpty()) continue;
+        if (value.isEmpty() && QString::fromLatin1(key) != "accentColor") continue;
         const auto stops = value.split(',');
         if (stops.size() > 3) return "Too many gradient colors.";
         for (const auto& stop : stops)
@@ -338,13 +355,21 @@ QString validateValues(const QJsonObject& p) {
             return "Choose unique microphones with names up to 100 characters.";
         devices.insert(id);
     }
-    const QStringList styles{"wave",   "dots", "level",     "studio", "line", "sine",
-                             "ribbon", "echo", "fireflies", "scope",  "prism"};
-    if (!choice("pillShape", {"capsule", "rounded", "square"}) || !between("visualSensitivity", 50, 250))
+    if (!choice("pillShape", overlayShapes) || !between("visualSensitivity", 50, 250))
         return "Choose a valid overlay shape and visual sensitivity.";
+    if (!between("overlaySpeed",25,250) || !between("overlayOpacity",0,100) ||
+        !between("borderOpacity",0,100) || !between("borderWidth",0,4) ||
+        (p["overlayHeight"] != 0 && !between("overlayHeight",75,200)))
+        return "Check the overlay speed, height, opacity and border.";
+    QSet<QString> stages;
+    for (const auto& stage : p["statusStages"].toArray()) {
+        if (!overlayStages.contains(stage.toString()) || stages.contains(stage.toString()))
+            return "Choose unique overlay status labels.";
+        stages.insert(stage.toString());
+    }
     if (!between("visualSmoothness", 0, 100) || p["visualSmoothness"].toInt() % 5 != 0)
         return "Choose overlay smoothness from 0 to 100 in steps of 5.";
-    if (!choice("style", styles) || !choice("loadingStyle", styles) || !choice("theme", {"system", "dark", "light"}) || !choice("overlay", {"top", "bottom", "off"}) ||
+    if (!choice("style", indicatorStyles) || !choice("loadingStyle", indicatorStyles) || !choice("theme", {"system", "dark", "light"}) || !choice("overlay", overlayPositions) ||
         !between("scale", 75, 200))
         return "Check the theme, overlay position and scale.";
     const auto replacements = p["replacements"].toArray();

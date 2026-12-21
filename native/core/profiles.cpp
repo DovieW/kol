@@ -8,10 +8,14 @@ QStringList cleanupKeys() {
     return {"cleanupProvider", "cleanupModel", "cleanupPrompt", "serviceTier", "effort", "screenMode"};
 }
 QStringList overlayKeys() {
-    return {"overlay",          "style",          "loadingStyle", "scale",
-            "pillShape",        "timer",          "preview",      "meter",
-            "hoverControls",    "recordingColor", "loadingColor", "visualSensitivity",
-            "visualSmoothness", "statusWords",    "reduceMotion"};
+    return {"overlay",           "style",          "loadingStyle",      "scale",
+            "pillShape",         "timer",          "preview",           "meter",
+            "hoverControls",     "recordingColor", "loadingColor",      "visualSensitivity",
+            "visualSmoothness",  "statusWords",    "reduceMotion",      "followSystemMotion",
+            "overlayHeight",     "overlaySpeed",   "overlayBackground", "overlayBorder",
+            "overlayForeground", "overlayOpacity", "borderOpacity",     "borderWidth",
+            "overlayShadow",     "recordingDot",   "recordingLoop",     "loadingReactive",
+            "statusStages"};
 }
 QStringList profileKeys() {
     return QStringList{"provider",      "model",      "language",     "device",  "microphones",
@@ -27,14 +31,19 @@ QJsonObject subset(const QJsonObject& values, const QStringList& keys) {
     return result;
 }
 QJsonArray builtInOverlays() {
-    static const auto studio = subset(defaults(), overlayKeys());
+    auto studio = subset(defaults(), overlayKeys());
+    studio["recordingColor"] = "#ffae52,#ee629c";
+    studio["loadingColor"] = "#77d9eb,#58a6ff,#aa9aff";
     auto orbit = studio, minimal = studio;
     orbit["style"] = orbit["loadingStyle"] = QStringLiteral("fireflies");
     orbit["recordingColor"] = "#23aa93,#56d778,#c0ec68";
     orbit["loadingColor"] = "#ef5468,#ff984d,#ffe064";
     orbit["pillShape"] = "rounded";
+    orbit["recordingLoop"] = true;
     minimal["style"] = minimal["loadingStyle"] = QStringLiteral("line");
     minimal["scale"] = 85;
+    minimal["borderWidth"] = 0;
+    minimal["overlayShadow"] = false;
     minimal["recordingColor"] = minimal["loadingColor"] = QStringLiteral("");
     minimal["visualSmoothness"] = 70;
     return {QJsonObject{{"id", "studio"}, {"name", "Studio"}, {"values", studio}},

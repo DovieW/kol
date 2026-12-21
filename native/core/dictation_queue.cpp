@@ -56,6 +56,7 @@ QJsonArray DictationQueue::status() const {
                         {"state", QMetaEnum::fromType<State>().valueToKey(int(job->state()))},
                         {"issue", QMetaEnum::fromType<Dictation::Issue>().valueToKey(int(job->issue()))},
                         {"message", job->message()},
+                        {"detail", job->detail()},
                         {"wantsImage", job->wantsImage()},
                         {"hasImage", job->hasImage()}});
     }
@@ -91,6 +92,10 @@ QString DictationQueue::begin(bool record, bool parallel,
     };
     connect(job, &Dictation::preview, this, showPreview);
     connect(provider, &Provider::preview, this, showPreview);
+    connect(job, &Dictation::detailChanged, this, [this, job] {
+        if (job == current())
+            emit changed(state());
+    });
     connect(job, &Dictation::changed, this, [this, job](State s) {
         if (s == State::Idle)
             return; // ended removes the job before exposing the next one.

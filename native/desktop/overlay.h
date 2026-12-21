@@ -1,5 +1,5 @@
 #pragma once
-#include "audio/wave.h"
+#include "overlay_design.h"
 #include "core/dictation.h"
 #include <QElapsedTimer>
 #include <QImage>
@@ -8,21 +8,6 @@
 #include <QTimer>
 
 namespace kol {
-// One audio snapshot feeds every visual, including the side-by-side previews.
-struct IndicatorFrame {
-    QVector<float> bars;
-    float amplitude = 0;
-    float peak = 0;
-};
-class IndicatorMotion {
-  public:
-    void advance(const Levels& sample, qint64 elapsedMs, int smoothness);
-    const IndicatorFrame& frame() const { return display_; }
-
-  private:
-    IndicatorFrame envelope_, display_;
-    qint64 bytes_ = 0;
-};
 class Overlay final : public QRasterWindow {
     Q_OBJECT
   public:
@@ -35,6 +20,8 @@ class Overlay final : public QRasterWindow {
     bool problem(const QString& message, const QString& id);
     void preview(const QString& text);
     void levels(const Levels& sample);
+    void example(QJsonObject preferences, const QString& stage, const QJsonArray& peaks);
+    void closeExample();
     void paint(QPainter& painter) const;
   signals:
     void review(QString id);
@@ -64,11 +51,13 @@ class Overlay final : public QRasterWindow {
     void pointer(QPointF point);
     int button(QPointF point) const;
     bool recording() const;
-    QString loadingStyle_;
-    int radius_ = 25, sensitivity_ = 100, smoothness_ = 50;
+    OverlayDesign design_;
+    bool demo_ = false;
+    QJsonArray peaks_;
+    QString detail_;
+    int smoothness_ = 50;
     Dictation::State status_ = Dictation::State::Idle;
     QString text_;
-    QString style_;
     bool timer_ = false, meter_ = true;
     bool hoverControls_ = true, inside_ = false;
     bool initialEnter_ = false, waitForExit_ = false;
@@ -76,14 +65,9 @@ class Overlay final : public QRasterWindow {
     QImage frame_;
     QElapsedTimer exit_;
     QTimer dismiss_;
-    bool statusWords_ = false;
     bool previewEnabled_ = false;
-    QString recordingColor_, loadingColor_;
     IndicatorMotion motion_;
     qint64 lastFrame_ = 0;
-    bool reduced_ = false;
-    QString placement_ = "bottom";
-    qreal scale_ = 1;
     Levels sample_;
     QTimer problemTimeout_, capacityTimeout_;
     QString problem_, reviewId_;
@@ -91,8 +75,5 @@ class Overlay final : public QRasterWindow {
     QElapsedTimer clock_;
     int hover_ = 0, pressed_ = 0;
 };
-void drawIndicator(QPainter&, const QString&, QRectF, qint64, const IndicatorFrame*,
-                   const QString& palette, int sensitivity = 100);
-void drawControls(QPainter&, bool recording, int hover, int pressed);
 QIcon appIcon();
 } // namespace kol

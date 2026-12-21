@@ -354,10 +354,17 @@ void Provider::submit(quint64 token, const Submission& job, const QByteArray& ke
         form->setParent(reply_);
     }
     auto* reply = reply_.data();
+    emit progress(token,"Connecting");
+    connect(reply,&QNetworkReply::uploadProgress,this,[this,token,reply](qint64 sent,qint64 total) {
+        if (reply_ == reply && token == token_ && body_.isEmpty())
+            emit progress(token,sent < total || total < 0 ? QStringLiteral("Uploading") : QString{});
+    });
     reply->setReadBufferSize(maxResponse + 1);
     auto read = [this, token, reply, stream = job.cleanup && openai]() {
         if (reply_ != reply || token != token_)
             return false;
+        if (body_.isEmpty() && reply->bytesAvailable())
+            emit progress(token,"Receiving");
         body_.append(reply->readAll());
         if (stream && body_.size() <= maxResponse) {
             for (;;) {

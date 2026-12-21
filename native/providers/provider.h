@@ -35,6 +35,7 @@ class Provider : public QObject {
     virtual void cancel();
   signals:
     void preview(QString text);
+    void progress(quint64 token, const QString& phase);
     void completed(quint64 token, const kol::Outcome& result);
 
   protected:

@@ -1,0 +1,34 @@
+#pragma once
+#include "indicator.h"
+#include <QJsonObject>
+#include <QWindow>
+
+namespace kol {
+bool systemReducedMotion();
+QPoint overlayOrigin(const QRect& area, const QSize& window, const QString& position, int margin);
+void positionOverlay(QWindow* window, const QString& position, int margin, const QString& scope);
+Levels simulatedLevels(qint64 ms, const QByteArray& peaks = {});
+IndicatorFrame loopingLevels(qint64 ms);
+struct OverlayDesign {
+    QJsonObject values;
+    QString position, shape, recordingColor, loadingColor, background, border, foreground;
+    // Only the frame and meter stretch. Labels, dots and controls keep their aspect ratio.
+    qreal scale = 1, width = 242, height = 62;
+    bool reduced = false;
+    explicit OverlayDesign(const QJsonObject& prefs = {});
+    QSizeF contentSize(bool words) const;
+    QPointF offset(bool words) const;
+    QRectF body() const { return QRectF(6, 5, width - 12, height - 12); }
+    QRectF controls() const { return QRectF((width - 242) / 2, (height - 62) / 2, 242, 62); }
+    QString label(const QString& stage, const QString& detail) const;
+};
+struct OverlayScene {
+    QString stage, detail, words;
+    qint64 ms = 0, duration = 0;
+    IndicatorFrame audio;
+    bool controls = false, imageAction = false, attached = false;
+    int hover = 0, pressed = 0;
+    qreal opacity = 1;
+};
+void drawOverlay(QPainter& p, const OverlayDesign& design, const OverlayScene& scene);
+} // namespace kol
