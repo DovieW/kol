@@ -14,6 +14,8 @@ class MeetingTranscription final : public QObject {
     void start(const QString& id, const QJsonObject& request, bool recording);
     void cancel();
     void captureEnded();
+    bool matches(const QJsonObject& request) const { return request_ == request; }
+    void resume() { recording_ = true; }
     void committed();
     void progress(const MeetingTake& take, qint64 bytes, bool speech);
     bool active() const { return active_; }

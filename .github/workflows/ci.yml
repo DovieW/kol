@@ -68,6 +68,9 @@ jobs:
           cmake --build build --target workbench_test --parallel 3
       - name: Native offline tests
         run: ctest --test-dir build --output-on-failure
+      - name: Record a meeting on isolated microphone and monitor sources
+        if: runner.os == 'Linux'
+        run: KOL_TEST_MEETING_AUDIO=1 dbus-run-session -- build/meeting_test virtualAudio
       - name: Test the real file engine
         run: ./build/workbench_test
       - name: Package and exercise Linux

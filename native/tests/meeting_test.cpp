@@ -1,8 +1,10 @@
 #include "audio/wave.h"
 #include "core/settings.h"
 #include "meetings/mix.h"
+#include "meetings/session.h"
 #include "meetings/store.h"
 #include "meetings/transcription.h"
+#include <QProcess>
 #include <QTemporaryDir>
 #include <QtEndian>
 #include <QtTest>
@@ -27,6 +29,94 @@ class FakeProvider final : public Provider {
 class MeetingTest final : public QObject {
     Q_OBJECT
   private slots:
+#ifdef Q_OS_LINUX
+    void virtualAudio() {
+        // Never open a host microphone or monitor. Use a private PulseAudio
+        // server with a dedicated silent source and a generated output tone.
+        if (!qEnvironmentVariableIsSet("KOL_TEST_MEETING_AUDIO"))
+            QSKIP("Opt-in isolated PulseAudio test");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("sound");
+        qputenv("PULSE_SERVER", "unix:" + path.toUtf8());
+        qputenv("PULSE_RUNTIME_PATH", dir.filePath("pulse").toUtf8());
+        qputenv("XDG_RUNTIME_DIR", dir.path().toUtf8());
+        qputenv("XDG_CONFIG_HOME", dir.filePath("config").toUtf8());
+        qputenv("QT_AUDIO_BACKEND", "pulseaudio");
+        QProcess sound;
+        QStringList args{
+            "-n",
+            "--daemonize=no",
+            "--exit-idle-time=-1",
+            "-L",
+            "module-native-protocol-unix socket=" + path + " auth-anonymous=1",
+            "-L",
+            "module-null-source source_name=kol_meeting_input rate=16000 channels=1 max_latency_msec=10",
+            "-L",
+            "module-null-sink sink_name=kol_meeting_output rate=16000 channels=1"};
+        const auto modules = qEnvironmentVariable("KOL_PULSE_MODULES");
+        if (!modules.isEmpty())
+            args.prepend("--dl-search-path=" + modules);
+        sound.setProcessChannelMode(QProcess::ForwardedChannels);
+        sound.start("pulseaudio", args);
+        QVERIFY(sound.waitForStarted());
+        QTRY_VERIFY(QFileInfo::exists(path));
+        const auto device =
+            QString::fromLatin1(QByteArray("kol_meeting_input").toBase64(QByteArray::Base64UrlEncoding));
+        const QJsonObject opts{{"device", device},
+                               {"micFallback", false},
+                               {"provider", "openai"},
+                               {"model", "gpt-transcribe"}};
+        QTRY_VERIFY(!Capture::candidates(Capture::devices(), opts).isEmpty());
+        MeetingStore store(dir.path());
+        QVERIFY(store.open());
+        const auto id = newId();
+        QVERIFY(store.create(id, "Synthetic input", 1));
+        MeetingSession session(store);
+        QSignalSpy levels(&session, &MeetingSession::meter);
+        QSignalSpy opened(&session, &MeetingSession::microphone);
+        QCOMPARE(session.start(id, opts, true, false), QString{});
+        QTRY_COMPARE(session.status()["phase"].toString(), "recording");
+        QProcess play;
+        play.start("pacat", {"--playback", "--raw", "--channels=1", "--rate=16000", "--format=s16le",
+                             "--device=kol_meeting_output"});
+        QVERIFY(play.waitForStarted());
+        QByteArray tone(second * 7, 0);
+        for (int i = 0; i < tone.size(); i += 2)
+            qToLittleEndian(qint16(9000 * std::sin(i * 0.1)), tone.data() + i);
+        QCOMPARE(play.write(tone), tone.size());
+        play.closeWriteChannel();
+        QTRY_VERIFY(session.status()["system"] != "starting");
+        QVERIFY2(session.status()["system"] == "on",
+                 qPrintable(session.status()["systemIssue"].toString()));
+        QTRY_VERIFY(!levels.isEmpty() &&
+                    levels.last().first().toJsonObject()["computer"].toDouble() > .4);
+        QVERIFY(session.mute(true, true).isEmpty());
+        QVERIFY(session.mute(false, true).isEmpty());
+        const auto unmuted = session.position();
+        QTRY_VERIFY(session.position() >= unmuted + second);
+        QCOMPARE(levels.last().first().toJsonObject()["computer"].toDouble(), 0.);
+        QVERIFY(session.pause().isEmpty());
+        QTRY_VERIFY(!session.recording());
+        QCOMPARE(store.summary(id)["status"], "draft");
+        const auto saved = wavePart(store.wave(id, 1), 0);
+        QVERIFY(!saved.isEmpty());
+        QVERIFY(saved.mid(WaveHeaderSize).count(char(0)) < saved.size() - WaveHeaderSize);
+        QCOMPARE(saved.last(second / 2), QByteArray(second / 2, 0));
+        play.kill();
+        play.waitForFinished(2000);
+        QVERIFY(session.start(id, opts, false, false).isEmpty());
+        QTRY_VERIFY(session.position() > saved.size());
+        QVERIFY(session.pause(true).isEmpty());
+        QTRY_VERIFY(!session.recording());
+        QCOMPARE(opened.size(), 1);
+        QCOMPARE(store.summary(id)["status"], "completed");
+        QCOMPARE(store.detail(id)["files"].toArray().size(), 2);
+        QCOMPARE(store.pending(id), 0);
+        sound.terminate();
+        QVERIFY(sound.waitForFinished(3000));
+    }
+#endif
     void offlineGapFill() {
         QTemporaryDir dir;
         MeetingStore store(dir.path());

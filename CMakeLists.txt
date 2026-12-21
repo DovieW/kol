@@ -39,6 +39,7 @@ add_library(kol_core STATIC
   native/meetings/store.cpp
   native/meetings/mix.cpp
   native/meetings/transcription.cpp
+  native/meetings/session.cpp
   native/platform/computer_audio.h
   native/core/catalog.cpp
   native/core/dictation.cpp
