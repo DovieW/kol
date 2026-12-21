@@ -9,8 +9,10 @@ Rectangle {
     required property var entry
     property bool editable: false
     property bool detached: false
-    property bool gettingEarlier: false
-    property bool more: false
+    property bool fetching: false
+    property int generation: 0
+    property bool hasEarlier: false
+    property bool hasLater: false
     property bool saving: false
     readonly property bool current: !!entry.id && host.meeting?.id===entry.id
     readonly property bool recording: current && !!host.meeting.recording
@@ -22,41 +24,85 @@ Rectangle {
     radius:14; color:Theme.paper; border.color:Theme.line
     ListModel { id: lines }
     function asLine(line) { return {position:Number(line.position),part:Number(line.part),caption:line.text} }
-    function reset() {
+    function showPage(data, end) {
+        const key=++generation
+        prefetch.stop()
+        fetching=true
         lines.clear()
-        if (entry.lines) for (const line of entry.lines) lines.append(asLine(line))
-        more=lines.count===80
-        if (recording) Qt.callLater(view.positionViewAtEnd)
+        if (data.lines) for (const line of data.lines) lines.append(asLine(line))
+        hasEarlier=!!data.hasEarlier
+        hasLater=!!data.hasLater
+        Qt.callLater(()=>{
+            if (detached || key!==generation) return
+            view.forceLayout()
+            if (end) view.positionViewAtEnd()
+            else view.positionViewAtBeginning()
+            fetching=false
+        })
+    }
+    function fetch(forward, jump=false) {
+        if (fetching || !lines.count) return
+        const key=generation
+        const args={id:entry.id}
+        args[forward ? "after":"before"]=jump ? -1 : lines.get(forward ? lines.count-1 : 0).position
+        fetching=true
+        host.call("meeting.lines",args,data=>{
+            if (detached || key!==generation) return
+            if (jump) {
+                showPage(data,!forward)
+                return
+            }
+            // Keep the scrolled-to captions in view and unload the opposite end.
+            const rows=data.lines
+            if (forward) {
+                hasLater=data.hasLater
+                for (const row of rows) lines.append(asLine(row))
+                if (lines.count>240) {
+                    lines.remove(0,80)
+                    hasEarlier=true
+                }
+            } else {
+                hasEarlier=data.hasEarlier
+                for(let i=rows.length-1;i>=0;--i) lines.insert(0,asLine(rows[i]))
+                if (lines.count>240) {
+                    lines.remove(lines.count-80,80)
+                    hasLater=true
+                }
+            }
+            fetching=false
+        },()=>{ if (!detached && key===generation) fetching=false })
+    }
+    function jump(end) {
+        if (end ? hasLater : hasEarlier) fetch(!end,true)
+        else if (end) view.positionViewAtEnd()
         else view.positionViewAtBeginning()
     }
-    function earlier() {
-        if (!lines.count || gettingEarlier) return
-        const id=entry.id
-        gettingEarlier=true
-        host.call("meeting.lines",{id,before:lines.get(0).position}, data=>{
-            if (detached) return
-            gettingEarlier=false
-            if (entry.id!==id) return
-            for(let i=data.length-1;i>=0;--i) lines.insert(0,asLine(data[i]))
-            more=data.length===80
-        },()=>gettingEarlier=false)
-    }
     function receive(line) {
-        if (line.id!==entry.id) return
+        if (line.id!==entry.id || hasLater) return
         if (lines.count && lines.get(lines.count-1).position>=line.position) return
         const follow=view.atYEnd || view.contentHeight<=view.height
-        lines.append(asLine(line))
-        if (follow) {
-            // Bound the live model even on multi-hour calls. Earlier pages
-            // stay in SQLite and are fetched only when explicitly requested.
-            if (lines.count>240 && !edit.opened && !gettingEarlier) {
-                lines.remove(0,80)
-                more=true
+        if (lines.count>=240) {
+            if (!follow || edit.opened || fetching) {
+                hasLater=true
+                return
             }
-            Qt.callLater(view.positionViewAtEnd)
+            lines.remove(0,80)
+            hasEarlier=true
+        }
+        lines.append(asLine(line))
+        if (follow) Qt.callLater(view.positionViewAtEnd)
+    }
+    Timer {
+        id:prefetch
+        interval:20
+        onTriggered:{
+            if (transcript.fetching || edit.opened) return
+            const top=view.contentY-view.originY
+            if (transcript.hasEarlier && top<view.height) transcript.fetch(false)
+            else if (transcript.hasLater && top+2*view.height>view.contentHeight) transcript.fetch(true)
         }
     }
-    onEntryChanged: reset()
+    onEntryChanged: showPage(entry,entry.status==="recording")
     Component.onDestruction: detached=true
     Connections {
         target:transcript.host
@@ -68,9 +114,14 @@ Rectangle {
             Layout.fillWidth:true
             Type { leadingIcon:"captions"; text:transcript.recording ? "Live transcript" : "Transcript"; size:16; strong:true; Layout.fillWidth:true }
             Tap {
-                visible:transcript.more; compact:true; enabled:!transcript.gettingEarlier; kind:"quiet"
-                text:"Earlier"; glyph:"up"; tip:"Load earlier captions"
-                onClicked:transcript.earlier()
+                visible:lines.count>=80; compact:true; enabled:!transcript.fetching && (transcript.hasEarlier || !view.atYBeginning)
+                kind:"quiet"; glyph:"up"; tip:"Jump to first caption"
+                onClicked:transcript.jump(false)
+            }
+            Tap {
+                visible:lines.count>=80; compact:true; enabled:!transcript.fetching && (transcript.hasLater || !view.atYEnd)
+                kind:"quiet"; glyph:"down"; tip:"Jump to latest caption"
+                onClicked:transcript.jump(true)
             }
             Tap {
                 compact:true; glyph:"copy"; tip:"Copy transcript"; kind:"quiet"; enabled:lines.count>0
@@ -85,6 +136,11 @@ Rectangle {
         Rectangle { Layout.fillWidth:true; implicitHeight:1; color:Theme.line }
         ListView {
             id:view
+            objectName:"meetingCaptions"
+            onContentYChanged:{
+                if (!transcript.fetching && (transcript.hasEarlier || transcript.hasLater) && !prefetch.running)
+                    prefetch.start()
+            }
             Layout.fillHeight:true; Layout.fillWidth:true
             clip:true
             model:lines; reuseItems:true
@@ -145,9 +201,9 @@ Rectangle {
             wrapMode:Text.Wrap; maximumLineCount:3; color:Theme.accent; size:15
         }
         Tap {
-            visible:transcript.recording && !view.atYEnd && view.contentHeight>view.height
+            visible:transcript.recording && (transcript.hasLater || (!view.atYEnd && view.contentHeight>view.height))
             Layout.alignment:Qt.AlignHCenter
-            glyph:"down"; text:"Latest"; compact:true; kind:"active"; onClicked:view.positionViewAtEnd()
+            glyph:"down"; text:"Latest"; compact:true; kind:"active"; onClicked:transcript.jump(true)
         }
     }
     Popup {

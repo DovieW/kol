@@ -74,7 +74,7 @@ Item {
             saveError=""
         }
         if (initial || fileIndex>=(data.files?.length || 0) || data.status==="recording")
-            fileIndex=Math.max(0,(data.files?.length || 0)-1)
+            fileIndex=0
     }
     function flag() {
         if (!ready) return

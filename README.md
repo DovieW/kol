@@ -448,6 +448,9 @@ screenshot locally with the meeting. Meeting audio, notes, captions and
 pictures stay until you delete the meeting, independently of dictation
 retention.
 
+- Live captions follow the speaker until you scroll back. Saved meetings
+  open at the beginning. Scroll in either direction or jump to the first or
+  last caption with the arrows. Select a timestamp to play from that point.
 - Closing the window during capture minimizes it. Use the floating controls
   to mute either source, take a screenshot, return to Kol, collapse the bar
   or hide it. Drag the handle to move it. Change the default position or

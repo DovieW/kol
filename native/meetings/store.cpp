@@ -356,16 +356,28 @@ QJsonObject MeetingStore::summary(const QString& id) const {
                                                                                   : QJsonObject{};
 }
 
-QJsonArray MeetingStore::lines(const QString& id, qint64 before) const {
+QJsonObject MeetingStore::captions(const QString& id, bool forward, qint64 cursor) const {
     QSqlQuery q(db_);
-    if (!query(q, R"(SELECT position,part,text FROM spans WHERE meeting=? AND text!=''
-                  AND position<? ORDER BY position DESC LIMIT ?)",
-               {id, before < 0 ? std::numeric_limits<qint64>::max() : before, lineLimit}))
+    // Seek by the same absolute PCM offset in both directions, including across takes.
+    // Read one extra caption so an exact multiple of 80 never offers an empty page.
+    const auto sql = forward ? "SELECT position,part,text FROM spans WHERE meeting=? AND text!='' AND "
+                               "position>? ORDER BY position LIMIT ?"
+                             : "SELECT position,part,text FROM spans WHERE meeting=? AND text!='' AND "
+                               "position<? ORDER BY position DESC LIMIT ?";
+    const auto bound = !forward && cursor < 0 ? std::numeric_limits<qint64>::max() : cursor;
+    if (!query(q, sql, {id, bound, lineLimit + 1}))
         return {};
-    QJsonArray result;
-    while (q.next())
-        result.prepend(row(q));
-    return result;
+    QJsonArray lines;
+    while (lines.size() < lineLimit && q.next()) {
+        if (forward)
+            lines.append(row(q));
+        else
+            lines.prepend(row(q));
+    }
+    const bool more = lines.size() == lineLimit && q.next();
+    return {{"lines", lines},
+            {"hasEarlier", forward ? cursor >= 0 : more},
+            {"hasLater", forward ? more : cursor >= 0}};
 }
 
 QJsonObject MeetingStore::detail(const QString& id) const {
@@ -399,7 +411,9 @@ QJsonObject MeetingStore::detail(const QString& id) const {
     }
     result["files"] = files;
     result["images"] = images;
-    result["lines"] = lines(id);
+    const auto page = captions(id, result["status"] != "recording");
+    for (auto it = page.begin(); it != page.end(); ++it)
+        result.insert(it.key(), it.value());
     return result;
 }
 

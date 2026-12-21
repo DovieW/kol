@@ -53,7 +53,7 @@ class MeetingStore final {
     bool revise(const QString& id, qint64 position, const QString& prior, const QString& text);
     QJsonObject summary(const QString& id) const;
     QJsonObject detail(const QString& id) const;
-    QJsonArray lines(const QString& id, qint64 before = -1) const;
+    QJsonObject captions(const QString& id, bool forward, qint64 cursor = -1) const;
     QJsonArray page(const QJsonObject& options) const;
     QString text(const QString& id, bool timestamps, QString& error) const;
 

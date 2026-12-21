@@ -139,8 +139,11 @@ void Desktop::meetingCommand(const QString& cmd, const QJsonObject& args, const 
         const auto detail = meetings_->detail(id);
         return reply(detail.isEmpty() ? problem("Meeting unavailable.") : ok(detail));
     }
-    if (cmd == "lines")
-        return reply(ok(meetings_->lines(id, args["before"].toInteger(-1))));
+    if (cmd == "lines") {
+        const bool forward = args.contains("after");
+        return reply(
+            ok(meetings_->captions(id, forward, args[forward ? "after" : "before"].toInteger(-1))));
+    }
     if (cmd == "start" || cmd == "retry") {
         if (importing_ || dictation_.busy() || !prefs["onboarded"].toBool())
             return reply(problem("Finish setup, import or active dictation first."));

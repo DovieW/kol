@@ -243,7 +243,7 @@ class MeetingTest final : public QObject {
         tx.start(id, prefs, false);
         fake.answer({{}, "No speech", false, true});
         QCOMPARE(store.pending(id), 0);
-        QVERIFY(store.lines(id).isEmpty());
+        QVERIFY(store.captions(id, false)["lines"].toArray().isEmpty());
     }
     void mixer() {
         MeetingMix mix;
@@ -457,15 +457,32 @@ class MeetingTest final : public QObject {
         QCOMPARE(detail["words"].toInt(), 2 * count);
         QCOMPARE(detail["seconds"].toInt(), 14400);
         QCOMPARE(detail["lines"].toArray().size(), 80);
+        QCOMPARE(detail["lines"].toArray().first().toObject()["position"].toInteger(), 0);
+        QCOMPARE(detail["hasEarlier"], false);
+        QCOMPARE(detail["hasLater"], true);
         auto cursor = -1LL;
+        for (int i = 0; i < count; i += 80) {
+            const auto slice = store.captions(id, true, cursor);
+            const auto page = slice["lines"].toArray();
+            QCOMPARE(page.size(), 80);
+            QCOMPARE(page.first().toObject()["position"].toInteger(), i * turn);
+            QCOMPARE(slice["hasEarlier"].toBool(), i > 0);
+            QCOMPARE(slice["hasLater"].toBool(), i + 80 < count);
+            cursor = page.last().toObject()["position"].toInteger();
+        }
+        QCOMPARE(cursor, (count - 1) * turn);
+        cursor = -1;
         for (int i = count; i > 0; i -= 80) {
-            const auto page = store.lines(id, cursor);
+            const auto slice = store.captions(id, false, cursor);
+            QCOMPARE(slice["hasEarlier"].toBool(), i > 80);
+            QCOMPARE(slice["hasLater"].toBool(), i < count);
+            const auto page = slice["lines"].toArray();
             QCOMPARE(page.size(), 80);
             QCOMPARE(page.last().toObject()["position"].toInteger(), (i - 1) * turn);
             cursor = page.first().toObject()["position"].toInteger();
         }
         QCOMPARE(cursor, 0);
-        QVERIFY(store.lines(id, cursor).isEmpty());
+        QVERIFY(store.captions(id, false, cursor)["lines"].toArray().isEmpty());
         QVERIFY(store.revise(id, turn, "Phrase 1", "A revised phrase"));
         QCOMPARE(store.summary(id)["words"].toInt(), 2 * count + 1);
         QCOMPARE(store.page({{"search", "revised"}}).size(), 1);
@@ -489,11 +506,26 @@ class MeetingTest final : public QObject {
         QCOMPARE(store.pending(id), 85);
         for (int i = 0; i < 85; ++i)
             QVERIFY(store.resolve(store.next(id), QString::number(i), prefs));
-        const auto newest = store.lines(id);
+        const auto page = store.detail(id);
+        const auto opening = page["lines"].toArray();
+        QCOMPARE(opening.size(), 80);
+        QCOMPARE(opening.first().toObject()["text"], "0");
+        const auto tail = store.captions(id, true, opening.last().toObject()["position"].toInteger());
+        QCOMPARE(tail["lines"].toArray().size(), 5);
+        QCOMPARE(tail["hasLater"], false);
+        MeetingTake resumed;
+        QVERIFY(store.begin(id, prefs, resumed));
+        const auto active = store.detail(id);
+        QCOMPARE(active["hasEarlier"], true);
+        QCOMPARE(active["hasLater"], false);
+        const auto newest = active["lines"].toArray();
         QCOMPARE(newest.size(), 80);
         QCOMPARE(newest.first().toObject()["text"], "5");
         QCOMPARE(newest.last().toObject()["text"], "84");
-        const auto earlier = store.lines(id, newest.first().toObject()["position"].toInteger());
+        const auto earlier =
+            store.captions(id, false, newest.first().toObject()["position"].toInteger())["lines"]
+                .toArray();
+        QVERIFY(store.close(resumed, 0, true));
         QCOMPARE(earlier.size(), 5);
         QCOMPARE(earlier.first().toObject()["text"], "0");
         QVERIFY(store.erase(id));
