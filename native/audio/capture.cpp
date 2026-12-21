@@ -36,6 +36,7 @@ class CaptureWorker final : public QObject {
             releaseInput();
         generation_ = generation;
         prefs_ = preferences;
+        waveformEnabled_ = !prefs_["skipWaveform"].toBool();
         failed_.clear();
         if (!writer_.open(path)) {
             releaseInput();
@@ -254,9 +255,11 @@ class CaptureWorker final : public QObject {
             }
             return true;
         }
-        preview_.append(pcm);
-        if (preview_.size() > WaveWindowBytes)
-            preview_.remove(0, preview_.size() - WaveWindowBytes);
+        if (waveformEnabled_) {
+            preview_.append(pcm);
+            if (preview_.size() > WaveWindowBytes)
+                preview_.remove(0, preview_.size() - WaveWindowBytes);
+        }
         if (first_ || clock_.elapsed() >= 33) {
             emit owner_.received(generation_, Levels{waveform(preview_, 28), writer_.size()});
             first_ = false;
@@ -275,7 +278,7 @@ class CaptureWorker final : public QObject {
     QElapsedTimer clock_, trigger_;
     QJsonObject timings_;
     PreRoll preRoll_;
-    bool warm_ = false;
+    bool warm_ = false, waveformEnabled_ = true;
     QByteArray preview_;
     bool first_ = true;
     WaveWriter writer_;
@@ -373,7 +376,7 @@ void Capture::start(quint64 generation, const QJsonObject& preferences, const QS
         trigger.start();
     QJsonObject prefs;
     for (const auto* key :
-         {"device", "micFallback", "microphones", "warmSeconds", "preRoll", "nativeInput"})
+         {"device", "micFallback", "microphones", "warmSeconds", "preRoll", "nativeInput", "skipWaveform"})
         prefs[key] = preferences[key];
     QMetaObject::invokeMethod(
         worker_, [=, worker = worker_] { worker->start(generation, prefs, path, trigger, mix); });

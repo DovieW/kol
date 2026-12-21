@@ -64,7 +64,7 @@ Panel {
         color: Theme.line; radius: 3; implicitHeight: 6
         Layout.fillWidth: true
         visible: form.testing
-        Rectangle { height: parent.height; radius: 3; color: Theme.solid; width: parent.width * Math.min(1,Math.max(0,...(form.host.levels.bars || []))) }
+        Rectangle { height: parent.height; radius: 3; color: Theme.solid; width: parent.width * Math.min(1,Math.max(0,form.host.levels.peak || 0)) }
     }
     Info {
         Layout.fillWidth:true

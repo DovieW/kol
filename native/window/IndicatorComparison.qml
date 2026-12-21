@@ -33,7 +33,8 @@ Popup {
     property bool retry:false
     readonly property bool liveAdjustment: !!host.status?.recording && changes.visualSmoothness!==undefined
     readonly property bool blocked: !!host.status?.busy
-    readonly property string token: visible && Theme.nativeIcons ? host.bridge.overlayToken(renderSettings()) : ""
+    readonly property var previewInfo: visible && Theme.nativeIcons ? host.bridge.configurePreview(renderSettings(), levels) : ({})
+    readonly property int token: previewInfo.revision || 0
     function renderSettings() {
         const subset={accentColor:config.accentColor || "#48bc78"}
         for(const key of host.profileData?.overlayKeys || []) subset[key]=config[key]
@@ -106,26 +107,9 @@ Popup {
             notice=data.length ? "Last dictation · local levels only" : "No saved audio. Using simulation."
         },()=>{if (id===request) notice="Audio unavailable. Using simulation."},true)
     }
-    readonly property string peaks: {
-        if (!levels.length || !visible) return "sim"
-        const pos=(ms*.084)%levels.length
-        let result=""
-        for (let i=0;i<28;++i) {
-            const t=pos+i
-            const left=Math.floor(t)
-            const a=levels[left%levels.length]
-            const b=levels[(left+1)%levels.length]
-            result+=Math.round(a+(b-a)*(t-left)).toString(16).padStart(2,"0")
-        }
-        return result
-    }
     function source(style,recording) {
-        if (!visible || !Theme.nativeIcons) return ""
-        const color=(recording ? config.recordingColor : config.loadingColor) || config.accentColor || "#48bc78"
-        const mode=recording ? "record" : "load"
-        const variant=recording ? (config.recordingLoop?"loop":"audio") : (config.loadingReactive?"reactive":"load")
-        return "image://indicator/"+style+"/"+mode+"/"+ms+"/"+color.replace(/#/g,"x")+"/wide/"+config.visualSensitivity+"/"
-            +(recording ? peaks : "sim")+"/"+config.visualSmoothness+"/"+config.overlaySpeed+"/"+variant+"/"+(reduced?"still":"animate")
+        if (!token) return ""
+        return "image://indicator/"+style+"/"+(recording?"record":"load")+"/"+ms+"/"+token
     }
     parent:Overlay.overlay
     anchors.centerIn:parent
@@ -156,7 +140,11 @@ Popup {
         options.contentItem.contentY=0
     }
     onAboutToHide: { flush(); if(external) example(false) }
-    onClosed:{ request++; levels=[] }
+    onClosed:{
+        request++
+        levels=[]
+        if (Theme.nativeIcons) host.bridge.releasePreview()
+    }
     onBlockedChanged: if (blocked && external) example(false)
     onTokenChanged: if (visible && external) syncExample.restart()
     onStageChanged: if (visible && external) syncExample.restart()
@@ -247,6 +235,7 @@ Popup {
             Image {
                 Layout.fillWidth:true; Layout.preferredHeight:36; Layout.preferredWidth:105
                 fillMode:Image.PreserveAspectFit; cache:false
+                sourceSize:Qt.size(164,36)
                 source:panel.gallery?"":panel.source(card.style,card.recording)
             }
             Type { text:card.name; size:13; color:Theme.muted; Layout.fillWidth:true }
@@ -292,12 +281,16 @@ Popup {
                     Image {
                         id:preview
                         anchors.centerIn:parent; cache:false; visible:panel.config.overlay!=="off"
-                        width:Math.min(parent.width-14,implicitWidth/2); height:Math.min(parent.height-8,implicitHeight/2)
-                        fillMode:Image.PreserveAspectFit; mipmap:true
+                        readonly property var natural: panel.config.preview && panel.stage!=="Starting" ?
+                            panel.previewInfo.words : panel.previewInfo.normal
+                        width:Math.min(parent.width-14,natural?.width || 242)
+                        height:Math.min(parent.height-8,natural?.height || 62)
+                        fillMode:Image.PreserveAspectFit
+                        sourceSize:Qt.size(Math.ceil(width),Math.ceil(height))
                         readonly property bool controls:hover.hovered && panel.config.hoverControls
                         HoverHandler { id:hover }
                         source:panel.token && visible ? "image://indicator/frame/"+panel.stage+"/"+panel.ms+"/"+panel.token+"/"
-                            +(preview.controls?"controls":"normal")+"/"+panel.peaks : ""
+                            +(preview.controls?"controls":"normal") : ""
                     }
                 }
                 RowLayout {
@@ -343,6 +336,7 @@ Popup {
                     visible:panel.gallery
                     Layout.fillWidth:true; Layout.fillHeight:true; clip:true; spacing:6
                     ScrollBar.vertical:ScrollBar {}
+                    cacheBuffer:0
                     model:panel.gallery ? panel.styles : []
                     delegate:Button {
                         id:row
@@ -355,7 +349,12 @@ Popup {
                         Accessible.checked:highlighted
                         contentItem:RowLayout {
                             Type { Layout.fillWidth:true; text:panel.names[row.index]; size:13 }
-                            Image { Layout.preferredWidth:132; Layout.preferredHeight:32; fillMode:Image.PreserveAspectFit; cache:false; source:panel.source(row.modelData,panel.showRecording) }
+                            Image {
+                                Layout.preferredWidth:132; Layout.preferredHeight:32
+                                fillMode:Image.PreserveAspectFit; cache:false
+                                sourceSize:Qt.size(146,32)
+                                source:panel.source(row.modelData,panel.showRecording)
+                            }
                         }
                         background:Rectangle {radius:10; border.color:row.highlighted || row.visualFocus?Theme.accent:Theme.line
                             color:row.highlighted?Theme.shade:row.hovered?Theme.hover:Theme.canvas}

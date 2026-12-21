@@ -65,85 +65,102 @@ class GlyphProvider final : public QQuickImageProvider {
         return image;
     }
 };
+// The window has one overlay editor. Share a single design and audio envelope
+// across its preview and the visible thumbnails. URLs only carry a revision,
+// animation time and style. No per-frame serialization or filesystem access.
 class IndicatorPreview final : public QQuickImageProvider {
   public:
     IndicatorPreview() : QQuickImageProvider(Image) {}
-    QImage requestImage(const QString& id, QSize* size, const QSize&) override {
+    QVariantMap configure(const QVariantMap& options, const QVariantList& peaks) {
+        QMutexLocker lock(&mutex_);
+        design_ = OverlayDesign(QJsonObject::fromVariantMap(options));
+        const auto levels = QJsonArray::fromVariantList(peaks);
+        if (levels != levels_) {
+            levels_ = levels;
+            resetMotion();
+        }
+        return {{"revision", ++revision_},
+                {"normal", design_.contentSize(false) * design_.scale},
+                {"words", design_.contentSize(true) * design_.scale}};
+    }
+    void release() {
+        QMutexLocker lock(&mutex_);
+        backdrop_ = {};
+        levels_ = {};
+        resetMotion();
+    }
+    QImage requestImage(const QString& id, QSize* size, const QSize& requested) override {
+        QMutexLocker lock(&mutex_);
         const auto parts = id.split('/');
         const auto ms = parts.value(2).toLongLong();
+        const auto& prefs = design_.values;
         if (parts.first() == "frame") {
-            const auto bytes = QByteArray::fromBase64(parts.value(3).toLatin1(), QByteArray::Base64UrlEncoding);
-            const OverlayDesign design(QJsonDocument::fromJson(bytes).object());
             OverlayScene scene;
             scene.stage = parts.value(1);
             scene.ms = ms;
             scene.duration = 60000 + ms;
-            scene.controls = parts.value(4)=="controls";
-            if (design.values["preview"].toBool() && scene.stage != "Starting")
+            scene.controls = parts.value(4) == "controls";
+            if (prefs["preview"].toBool() && scene.stage != "Starting")
                 scene.words = "A preview of your dictated words";
             if (scene.stage == "Recording")
-                scene.audio = recordingFrame(ms, parts.value(5), design.values["visualSmoothness"].toInt(50));
-            const auto factor = 2*design.scale;
-            QImage image((design.contentSize(!scene.words.isEmpty()) * factor).toSize(),QImage::Format_ARGB32_Premultiplied);
+                scene.audio = recordingFrame(ms);
+            const auto logical = design_.contentSize(!scene.words.isEmpty());
+            const auto factor = requested.isEmpty() ? design_.scale :
+                qMin(requested.width() / logical.width(), requested.height() / logical.height());
+            QImage image((logical * factor).toSize(), QImage::Format_ARGB32_Premultiplied);
             image.fill(Qt::transparent);
-            if (size) *size=image.size();
+            if (size)
+                *size = image.size();
             QPainter p(&image);
-            p.scale(factor,factor);
-            drawOverlay(p,design,scene);
+            p.scale(factor, factor);
+            drawOverlay(p, design_, scene, &backdrop_);
             return image;
         }
-        const int width = parts.value(4) == "wide" ? 146 : 104;
-        QImage image(width * 2, 64, QImage::Format_ARGB32_Premultiplied);
+
+        const bool recording = parts.value(1) == "record";
+        const bool reactive = !recording && prefs["loadingReactive"].toBool();
+        const auto elapsed = design_.reduced ? 0 : ms * prefs["overlaySpeed"].toInt(100) / 100;
+        IndicatorFrame frame;
+        if (recording)
+            frame = recordingFrame(ms);
+        else if (reactive)
+            frame = loopingLevels(elapsed);
+        const auto factor = requested.isEmpty() ? 1. : requested.height() / 32.;
+        QImage image(qRound(146 * factor), qRound(32 * factor), QImage::Format_ARGB32_Premultiplied);
         image.fill(Qt::transparent);
-        if (size) *size = image.size();
+        if (size)
+            *size = image.size();
         QPainter p(&image);
-        p.scale(2, 2);
+        p.scale(factor, factor);
         p.setRenderHint(QPainter::Antialiasing);
-        const bool recording = parts.value(1) != "load";
-        if (parts.value(0) == "controls") {
-            p.translate(width / 2., 16);
-            p.scale(.74, .74);
-            p.translate(-121, -30);
-            drawControls(p, recording, 0, 0);
-        } else {
-            IndicatorFrame frame;
-            if (parts.value(1) == "record")
-                frame = recordingFrame(ms, parts.value(6), parts.value(7, "50").toInt());
-            const auto elapsed = parts.value(10)=="still" ? 0 : ms * parts.value(8,"100").toInt()/100;
-            const bool reactive = !recording && parts.value(9)=="reactive";
-            if (reactive) frame=loopingLevels(elapsed);
-            drawIndicator(p, parts.value(0), {6, 2, width - 12., 28}, elapsed,
-                          recording || reactive ? &frame : nullptr, parts.value(3).replace('x', '#'),
-                          qBound(50, parts.value(5, "100").toInt(), 250), parts.value(9)=="loop");
-        }
+        drawIndicator(p, parts.first(), {6, 2, 134, 28}, elapsed, recording || reactive ? &frame : nullptr,
+                      recording ? design_.recordingColor : design_.loadingColor,
+                      prefs["visualSensitivity"].toInt(100), recording && prefs["recordingLoop"].toBool());
         return image;
     }
 
   private:
-    // A tick paints the main preview and several thumbnails. Advance a single
-    // shared snapshot once, regardless of which image Qt requests first.
-    IndicatorFrame recordingFrame(qint64 ms, const QString& levels, int smoothness) {
-        QMutexLocker lock(&mutex_);
-        const bool recorded = levels.size() == 56;
-        if (ms < lastFrame_ || recorded != recorded_) {
-            motion_ = {};
-            lastFrame_ = -1;
-            recorded_ = recorded;
+    void resetMotion() {
+        motion_ = {};
+        lastFrame_ = -1;
+    }
+    IndicatorFrame recordingFrame(qint64 ms) {
+        if (ms < lastFrame_)
+            resetMotion();
+        if (ms != lastFrame_) {
+            motion_.advance(simulatedLevels(ms, levels_), lastFrame_ < 0 ? 17 : ms - lastFrame_,
+                            design_.values["visualSmoothness"].toInt(50));
+            lastFrame_ = ms;
         }
-        if (ms == lastFrame_ && smoothness == smoothness_)
-            return motion_.frame();
-
-        const auto sample=simulatedLevels(ms, recorded ? QByteArray::fromHex(levels.toLatin1()) : QByteArray{});
-        motion_.advance(sample, lastFrame_ < 0 ? 17 : ms - lastFrame_, smoothness);
-        lastFrame_ = ms;
-        smoothness_ = smoothness;
         return motion_.frame();
     }
     QMutex mutex_;
+    OverlayDesign design_;
+    OverlayBackdrop backdrop_;
+    QJsonArray levels_;
     IndicatorMotion motion_;
     qint64 lastFrame_ = -1;
-    int smoothness_ = 50;
-    bool recorded_ = false;
+    int revision_ = 0;
 };
 class Bridge final : public QObject {
     Q_OBJECT
@@ -154,14 +171,11 @@ class Bridge final : public QObject {
 #endif
     ScrollFilter scroll;
     LibraryMonitor library;
-    Q_INVOKABLE QString overlayToken(const QVariantMap& options) const {
-        OverlayDesign design(QJsonObject::fromVariantMap(options));
-        // Never include app rules, device names or prompts in an image source.
-        design.values["followSystemMotion"]=false;
-        design.values["reduceMotion"]=design.reduced;
-        return QString::fromLatin1(QJsonDocument(design.values).toJson(QJsonDocument::Compact)
-            .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+    IndicatorPreview* preview = nullptr; // Owned by the QML engine.
+    Q_INVOKABLE QVariantMap configurePreview(const QVariantMap& options, const QVariantList& levels) {
+        return preview->configure(options, levels);
     }
+    Q_INVOKABLE void releasePreview() { preview->release(); }
     Q_INVOKABLE QRect availableArea(QWindow* window) const {
         auto* screen = window ? window->screen() : qApp->primaryScreen();
         return screen ? screen->availableGeometry() : QRect{};
@@ -297,7 +311,8 @@ int main(int argc, char** argv) {
         return 1;
     QQmlApplicationEngine engine;
     engine.addImageProvider("glyph", new GlyphProvider);
-    engine.addImageProvider("indicator", new IndicatorPreview);
+    bridge.preview = new IndicatorPreview;
+    engine.addImageProvider("indicator", bridge.preview);
     engine.setInitialProperties({{"bridge", QVariant::fromValue(&bridge)}});
     engine.load(QUrl("qrc:/ui/Main.qml"));
     if (engine.rootObjects().isEmpty())

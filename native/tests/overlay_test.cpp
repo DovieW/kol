@@ -473,6 +473,65 @@ class OverlayTest final : public QObject {
             QCOMPARE(frame(0), frame(3000));
         }
     }
+    void cachedRendering() {
+        OverlayBackdrop cache;
+        OverlayScene scene;
+        scene.stage = "Recording";
+        scene.words = "Transcript";
+        const auto render = [&](QJsonObject prefs, OverlayBackdrop* layer, double dpr = 1.) {
+            const OverlayDesign design(prefs);
+            QImage image(QSize(500, 150) * dpr, QImage::Format_ARGB32_Premultiplied);
+            image.setDevicePixelRatio(dpr);
+            image.fill(Qt::transparent);
+            QPainter painter(&image);
+            painter.translate(8.25, 3.5);
+            painter.scale(design.scale, design.scale);
+            drawOverlay(painter, design, scene, layer);
+            painter.end();
+            return image;
+        };
+        auto prefs = defaults();
+        prefs["scale"] = 105;
+        for (const auto dpr : {1., 1.25, 2.}) {
+            for (const auto& shape : overlayShapes) {
+                prefs["pillShape"] = shape;
+                QCOMPARE(render(prefs, &cache, dpr), render(prefs, nullptr, dpr));
+                const auto key = cache.pixels.cacheKey();
+                scene.ms += 90;
+                scene.audio.bars = simulatedLevels(scene.ms).bars;
+                scene.audio.amplitude = 1.f - scene.audio.amplitude;
+                QCOMPARE(render(prefs, &cache, dpr), render(prefs, nullptr, dpr));
+                QCOMPARE(cache.pixels.cacheKey(), key);
+            }
+        }
+        prefs["pillShape"] = "capsule";
+        const auto before = render(prefs, &cache);
+        scene.words = "A changed line";
+        const auto next = render(prefs, &cache);
+        QVERIFY(next != before);
+        QCOMPARE(next, render(prefs, nullptr));
+        prefs["overlayOpacity"] = 12;
+        QCOMPARE(render(prefs, &cache), render(prefs, nullptr));
+    }
+    void decayToSilence() {
+        IndicatorMotion motion;
+        const Levels loud{QVector<float>(28, 1.f), WaveWindowBytes};
+        const Levels silent{QVector<float>(28, 0.f), WaveWindowBytes * 2};
+        QVERIFY(motion.atRest());
+        motion.advance(loud, 80, 50);
+        QVERIFY(!motion.atRest());
+        motion.advance(silent, 20, 50);
+        QVERIFY(!motion.atRest());
+        motion.advance(silent, 3000, 50);
+        QVERIFY(motion.atRest());
+        motion.advance(loud, 17, 50);
+        QVERIFY(!motion.atRest());
+        QVERIFY(motion.frame().peak < .2f);
+        const auto loop = simulatedLevels(125, {0, 255});
+        QCOMPARE(loop.bars.size(), 28);
+        QCOMPARE(loop.bars[0], .5f);
+        QCOMPARE(loop.bars[1], .5f);
+    }
     void geometryAndPreview() {
         QCOMPARE(indicatorStyles.size(),21);
         QCOMPARE(overlayShapes.size(),8);

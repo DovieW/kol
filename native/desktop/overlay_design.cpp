@@ -80,12 +80,17 @@ void positionOverlay(QWindow* window, const QString& position, int margin, const
     if (screen)
         window->setPosition(overlayOrigin(screen->availableGeometry(), window->size(), position, margin));
 }
-Levels simulatedLevels(qint64 ms, const QByteArray& peaks) {
+Levels simulatedLevels(qint64 ms, const QJsonArray& peaks) {
     Levels result;
     result.bytes = WaveWindowBytes + ms * BytesPerSecond / 1000;
+    result.bars.reserve(28);
+    const auto pos = peaks.isEmpty() ? 0. : std::fmod(ms * .084, double(peaks.size()));
+    const int left = int(pos);
     for (int i = 0; i < 28; ++i) {
-        if (peaks.size() == 28) {
-            result.bars.append(static_cast<unsigned char>(peaks[i]) / 255.f);
+        if (!peaks.isEmpty()) {
+            const int a = peaks.at((left + i) % peaks.size()).toInt();
+            const int b = peaks.at((left + i + 1) % peaks.size()).toInt();
+            result.bars.append(float(a + (b - a) * (pos - left)) / 255.f);
         } else {
             const double t = (ms / 1000. + i / 84.) * 6.283185307179586;
             const auto volume = .6 + .25 * std::sin(t) + .15 * std::cos(t * 3);
@@ -359,9 +364,7 @@ void drawContents(QPainter& p, const OverlayDesign& design, const OverlayScene& 
     if (timer)
         p.drawText(QRectF(x, rect.y(), timeWidth, rect.height()), Qt::AlignCenter, time);
 }
-} // namespace
-
-void drawOverlay(QPainter& p, const OverlayDesign& design, const OverlayScene& scene) {
+void drawBackdrop(QPainter& p, const OverlayDesign& design, const OverlayScene& scene) {
     p.save();
     p.setRenderHint(QPainter::Antialiasing);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
@@ -386,7 +389,41 @@ void drawOverlay(QPainter& p, const OverlayDesign& design, const OverlayScene& s
         p.strokePath(path, QPen(gradient(design.border, rect), border, Qt::SolidLine, Qt::RoundCap,
                                 Qt::RoundJoin));
     }
-    p.setOpacity(1);
+    p.restore();
+}
+} // namespace
+
+void drawOverlay(QPainter& p, const OverlayDesign& design, const OverlayScene& scene,
+                 OverlayBackdrop* backdrop) {
+    p.save();
+    if (backdrop && design.shape != "contour" && p.device()->devType() == QInternal::Image) {
+        const QSize size(p.device()->width(), p.device()->height());
+        const qreal dpr = p.device()->devicePixelRatioF();
+        auto& pixels = backdrop->pixels;
+        if (pixels.size() != size || pixels.devicePixelRatio() != dpr ||
+            backdrop->transform != p.worldTransform() || backdrop->words != scene.words ||
+            backdrop->preferences != design.values) {
+            if (pixels.size() != size)
+                pixels = QImage(size, QImage::Format_ARGB32_Premultiplied);
+            pixels.setDevicePixelRatio(dpr);
+            pixels.fill(Qt::transparent);
+            backdrop->transform = p.worldTransform();
+            backdrop->preferences = design.values;
+            backdrop->words = scene.words;
+            QPainter layer(&pixels);
+            layer.setWorldTransform(backdrop->transform);
+            drawBackdrop(layer, design, scene);
+        }
+        p.save();
+        p.resetTransform();
+        p.drawImage(QPoint(), pixels);
+        p.restore();
+    } else {
+        drawBackdrop(p, design, scene);
+    }
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.translate(design.offset(!scene.words.isEmpty()));
     drawContents(p, design, scene);
     p.restore();
 }

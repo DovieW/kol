@@ -59,10 +59,12 @@ class Overlay final : public QRasterWindow {
     Dictation::State status_ = Dictation::State::Idle;
     QString text_;
     bool timer_ = false, meter_ = true;
+    bool audioDriven_ = false, resting_ = false;
     bool hoverControls_ = true, inside_ = false;
     bool initialEnter_ = false, waitForExit_ = false;
     QElapsedTimer fade_;
     QImage frame_;
+    mutable OverlayBackdrop backdrop_;
     QElapsedTimer exit_;
     QTimer dismiss_;
     bool previewEnabled_ = false;

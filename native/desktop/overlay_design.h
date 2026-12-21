@@ -1,5 +1,6 @@
 #pragma once
 #include "indicator.h"
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QWindow>
 
@@ -7,7 +8,7 @@ namespace kol {
 bool systemReducedMotion();
 QPoint overlayOrigin(const QRect& area, const QSize& window, const QString& position, int margin);
 void positionOverlay(QWindow* window, const QString& position, int margin, const QString& scope);
-Levels simulatedLevels(qint64 ms, const QByteArray& peaks = {});
+Levels simulatedLevels(qint64 ms, const QJsonArray& peaks = {});
 IndicatorFrame loopingLevels(qint64 ms);
 struct OverlayDesign {
     QJsonObject values;
@@ -30,5 +31,14 @@ struct OverlayScene {
     int hover = 0, pressed = 0;
     qreal opacity = 1;
 };
-void drawOverlay(QPainter& p, const OverlayDesign& design, const OverlayScene& scene);
+// The shell, shadow and transcript are stable across many meter frames.
+// Keep a single raster per surface and drop it when the overlay is dismissed.
+struct OverlayBackdrop {
+    QImage pixels;
+    QTransform transform;
+    QJsonObject preferences;
+    QString words;
+};
+void drawOverlay(QPainter& p, const OverlayDesign& design, const OverlayScene& scene,
+                 OverlayBackdrop* backdrop = nullptr);
 } // namespace kol

@@ -12,6 +12,10 @@ class IndicatorMotion {
   public:
     void advance(const Levels& sample, qint64 elapsedMs, int smoothness);
     const IndicatorFrame& frame() const { return display_; }
+    // Below a fraction of a pixel, including the slower syllable envelope.
+    bool atRest() const {
+        return display_.peak < .001f && envelope_.peak < .001f && display_.amplitude < .001f;
+    }
 
   private:
     IndicatorFrame envelope_, display_;

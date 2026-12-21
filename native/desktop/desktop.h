@@ -83,6 +83,7 @@ class Desktop final : public QObject {
     Overlay overlay_, example_;
     ScreenContext screen_;
     QElapsedTimer clock_;
+    qint64 lastTimerSecond_ = -1;
     bool warm_ = false;
     bool quickStart_ = false;
     QSet<QString> quietJobs_;

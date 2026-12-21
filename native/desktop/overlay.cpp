@@ -93,6 +93,13 @@ void Overlay::configure(const QJsonObject& preferences) {
     hoverControls_ = preferences["hoverControls"].toBool(true);
     setFlag(Qt::WindowTransparentForInput, !hoverControls_);
     meter_ = preferences["meter"].toBool(true);
+    // These meters have no time-based movement between syllables. Other
+    // styles (and the optional loop mode) keep animating through pauses.
+    static const QStringList meters{"studio", "wave", "level", "dots", "echo", "scope",
+                                    "prism", "fireflies", "needle"};
+    audioDriven_ = !preferences["recordingLoop"].toBool() &&
+                   meters.contains(preferences["style"].toString("studio"));
+    resting_ = false;
     previewEnabled_ = preferences["preview"].toBool();
     if (!previewEnabled_)
         preview({});
@@ -122,7 +129,7 @@ void Overlay::animation() {
             tick_.start(16);
         else
             tick_.stop();
-    } else if (status_ == Dictation::State::Selecting || (status_ == Dictation::State::Recording && !meter_)) {
+    } else if (status_ == Dictation::State::Selecting || (status_ == Dictation::State::Recording && (!meter_ || resting_))) {
         tick_.stop();
     } else {
         tick_.start(17);
@@ -131,6 +138,21 @@ void Overlay::animation() {
 void Overlay::levels(const Levels& sample) {
     const auto changed = sample_.milliseconds() / 1000 != sample.milliseconds() / 1000;
     sample_ = sample;
+    if (audioDriven_ && meter_ && !demo_ && status_ == Dictation::State::Recording) {
+        const bool still = motion_.atRest() &&
+            std::none_of(sample.bars.cbegin(), sample.bars.cend(), [](float v) { return v > 0; });
+        if (still != resting_) {
+            resting_ = still;
+            // After a long pause, start the next syllable with one frame of
+            // attack. Time spent resting must not turn it into a sudden jump.
+            if (!still)
+                lastFrame_ = qMax<qint64>(0, clock_.elapsed() - 17);
+            animation();
+            update();
+        }
+        if (still && !(timer_ && changed))
+            return;
+    }
     if (isVisible() && recording() && !inside_ && !tick_.isActive() &&
         (meter_ || (timer_ && changed)))
         update();
@@ -228,6 +250,7 @@ void Overlay::queue(const QJsonArray& jobs, Dictation::State current, const QStr
         if (old != activeId_) {
             sample_ = {};
             motion_ = {};
+            resting_ = false;
             clock_.start();
             lastFrame_ = 0;
         }
@@ -333,6 +356,7 @@ void Overlay::finishExit() {
     hide();
     setFlag(Qt::WindowTransparentForInput, !hoverControls_);
     frame_ = {};
+    backdrop_ = {};
     text_.clear();
     activeId_.clear();
     blockedId_.clear();
@@ -398,6 +422,7 @@ void Overlay::state(Dictation::State next) {
     const auto old = status_;
     status_ = next;
     if (old != next) {
+        resting_ = false;
         pressed_ = hover_ = 0;
         unsetCursor();
     }
@@ -536,20 +561,8 @@ bool Overlay::event(QEvent* event) {
     return QRasterWindow::event(event);
 }
 void Overlay::paintEvent(QPaintEvent*) {
-    if (demo_ && recording()) {
-        const auto now=clock_.elapsed();
-        QByteArray peaks;
-        if (!peaks_.isEmpty()) {
-            const auto pos=std::fmod(now*.084, double(peaks_.size()));
-            const int left=int(pos);
-            for (int i=0; i<28; ++i) {
-                const int a=peaks_.at((left+i)%peaks_.size()).toInt();
-                const int b=peaks_.at((left+i+1)%peaks_.size()).toInt();
-                peaks.append(char(qRound(a+(b-a)*(pos-left))));
-            }
-        }
-        sample_=simulatedLevels(now,peaks);
-    }
+    if (demo_ && recording())
+        sample_ = simulatedLevels(clock_.elapsed(), peaks_);
     if (recording() && meter_) {
         const auto now = clock_.elapsed();
         motion_.advance(sample_, now - lastFrame_, smoothness_);
@@ -637,6 +650,6 @@ void Overlay::paint(QPainter& p) const {
     scene.pressed = pressed_;
     if (scene.controls && !design_.reduced && fade_.isValid())
         scene.opacity=qMin(1., double(fade_.elapsed())/controlFadeMs);
-    drawOverlay(p,design_,scene);
+    drawOverlay(p, design_, scene, &backdrop_);
 }
 } // namespace kol

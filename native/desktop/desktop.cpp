@@ -13,6 +13,7 @@
 #include <QDesktopServices>
 #include <QDateTime>
 #include <QClipboard>
+#include <algorithm>
 #include <utility>
 #include <QFileInfo>
 #include <QFutureWatcher>
@@ -265,8 +266,11 @@ void Desktop::wire() {
                 auto prefs = job->preferences();
                 if (job->mode() == Dictation::Mode::Test)
                     prefs["warmSeconds"] = 0;
-                if (quickStart_)
+                lastTimerSecond_ = -1;
+                if (quickStart_) {
                     quietJobs_.insert(job->id());
+                    prefs["skipWaveform"] = true;
+                }
                 audio_.start(token, prefs, path, clock_);
                 updatePill();
                 keys_.recording(true, !screen_.selecting());
@@ -348,10 +352,17 @@ void Desktop::wire() {
     connect(&dictation_, &DictationQueue::levels, this, [this](const Levels& sample) {
         if (!server_.hasWindow())
             return;
-        QJsonArray bars;
-        for (auto peak : sample.bars)
-            bars.append(peak);
-        server_.notify("levels", QJsonObject{{"ms", sample.milliseconds()}, {"bars", bars}});
+        // Only the mic test has a meter in the library window. The live pill
+        // uses the original in-process signal, regardless of window activity.
+        const auto ms = sample.milliseconds();
+        const auto testing = dictation_.mode() == Dictation::Mode::Test;
+        if (!testing && ms / 1000 == lastTimerSecond_)
+            return;
+        lastTimerSecond_ = ms / 1000;
+        QJsonObject data{{"ms", ms}};
+        if (testing && !sample.bars.isEmpty())
+            data["peak"] = *std::max_element(sample.bars.cbegin(), sample.bars.cend());
+        server_.notify("levels", data);
     });
     connect(&dictation_, &DictationQueue::insert, this,
             [this](quint64 tag, const QString& text, bool send) {
