@@ -45,7 +45,7 @@ Item {
     function exportAs(name,text) { savedCopy=text }
     function call(action,params,done,failed,quiet) {
         if (action==="workbench.detach") return
-        if (action==="history.page") done(rows.slice(params.offset,params.offset+params.limit))
+        if (action==="history.page") done(rows.filter(r=>!params.before || r.created<params.before.started).slice(0,50))
         else if (action==="history.get") {
             optionalGet=params.optional
             done(rows.find(r=>r.id===params.id) || {})
@@ -118,12 +118,16 @@ Item {
             fixture.confirm()
             compare(panel.selected.id,"entry-1")
         }
-        function test_discardChangesPage() {
+        function test_appendKeepsEditUntilSwitch() {
             const panel=view.item
             control("Edit").clicked()
             find(panel,item=>item instanceof Area).text="unsaved"
             verify(panel.dirty)
-            panel.page(false)
+            panel.refresh(true,false,true)
+            tryVerify(()=>panel.rows.length===45)
+            verify(panel.dirty)
+            compare(panel.selected.id,"entry-0")
+            panel.activate(panel.rows[40])
             fixture.confirm()
             tryCompare(panel.selected,"id","entry-40")
             verify(!panel.dirty)

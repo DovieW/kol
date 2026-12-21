@@ -216,13 +216,16 @@ QString spellingHint(const QJsonObject& prefs) {
     if (!info["prompt"].toBool())
         return {};
     QStringList words;
+    QSet<QString> seen;
     for (const auto& entry : prefs["vocabulary"].toArray()) {
         const auto rule = entry.toObject();
         const auto word = rule["word"].toString().trimmed();
         if (!rule["model"].toString().isEmpty() && rule["model"] != prefs["model"])
             continue;
-        if (!word.isEmpty() && !words.contains(word))
+        if (!word.isEmpty() && !seen.contains(word)) {
+            seen.insert(word);
             words.append(word);
+        }
     }
     return words.join(", ");
 }
@@ -245,11 +248,55 @@ QString applySiteOverride(QJsonObject& prefs, bool& enter, QJsonObject rule) {
 QString customId(const QString& base) {
     const QUrl url(base, QUrl::StrictMode);
     const bool loopback = QStringList{"localhost","127.0.0.1","::1"}.contains(url.host());
-    if (base.size()>1024 || !url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty() ||
+    if (base.size()>2048 || !url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty() ||
         url.hasQuery() || url.hasFragment() || base.endsWith('/') || base.contains('\\') ||
         (url.scheme()!="https" && !(url.scheme()=="http" && loopback)))
         return {};
     return "custom-"+QString::fromLatin1(QCryptographicHash::hash(base.toUtf8(),QCryptographicHash::Sha256).toHex().left(32));
+}
+bool validCustomModel(const QString& model) {
+    // These are JSON or multipart field values, never URL components.
+    static const QRegularExpression valid(R"(\A[\p{L}\p{N}_.+@:/ -]{1,200}\z)");
+    return !model.isEmpty() && model.trimmed()==model && valid.match(model).hasMatch();
+}
+bool customModelEnabled(const QJsonObject& entry, const QString& task, const QString& model) {
+    if (model.isEmpty()) return false;
+    if (entry[task]==model) return true;
+    for (const auto& value:entry[task+"Models"].toArray())
+        if (value.toObject()["id"]==model) return true;
+    return false;
+}
+QString validateCustomProvider(const QJsonObject& c) {
+    const auto id=customId(c["base"].toString());
+    const auto name=c["name"].toString();
+    const auto voice=c["speech"].toString(), rewrite=c["text"].toString();
+    if (id.isEmpty() || id != c["id"].toString())
+        return "Use an HTTPS or loopback base URL without embedded credentials, a query or a fragment.";
+    if (c.size()!=6+int(c.contains("imageInput"))+int(c.contains("speechModels"))+int(c.contains("textModels")) ||
+        !c["speech"].isString() || !c["text"].isString() || name.trimmed().isEmpty() || name.size()>100 ||
+        name.contains('\n') || name.contains('\r') || (c["source"]!="local" && c["source"]!="mods") ||
+        (!voice.isEmpty() && c["source"]=="mods") ||
+        (c.contains("imageInput") && (!c["imageInput"].isBool() || rewrite.isEmpty() || c["source"]!="local")) ||
+        (voice.isEmpty() && rewrite.isEmpty()))
+        return "Enter a provider name and at least one model.";
+    for (const auto& task:QStringList{"speech","text"}) {
+        const auto first=c[task].toString();
+        if (!first.isEmpty() && !validCustomModel(first)) return "Check the model ID.";
+        if (!c.contains(task+"Models")) continue;
+        const auto rows=c[task+"Models"].toArray();
+        if (c["source"]!="local" || rows.isEmpty() || rows.size()>100 || rows.first().toObject()["id"]!=first)
+            return "Choose up to 100 models per provider task.";
+        QSet<QString> seen;
+        for (const auto& value:rows) {
+            const auto row=value.toObject();
+            const auto model=row["id"].toString(),label=row["label"].toString();
+            if (row.size()!=2 || !row["label"].isString() || !validCustomModel(model) ||
+                seen.contains(model) || label.size()>100 || label.contains('\n') || label.contains('\r'))
+                return "Each custom model needs a unique ID and a valid display name.";
+            seen.insert(model);
+        }
+    }
+    return {};
 }
 QString validate(const QJsonObject& p) {
     if (auto error = validateValues(p); !error.isEmpty())
@@ -266,27 +313,15 @@ QString validateValues(const QJsonObject& p) {
         return "Settings format not supported.";
     if (!QStringList{"standard", "simple", "copy"}.contains(p["plasmaPaste"].toString()))
         return "Choose a valid paste mode.";
-    QJsonObject speech, text;
-    static const QRegularExpression customModel(R"(\A[a-zA-Z0-9_./:-]{1,128}\z)");
+    QHash<QString,QJsonObject> compatible;
     const auto custom = p["customProviders"].toArray();
     if(custom.size()>32) return "Keep at most 32 compatible providers.";
-    for(const auto& item:custom) {
-        const auto c=item.toObject();
-        const auto id=customId(c["base"].toString());
-        const auto voice=c["speech"].toString(), rewrite=c["text"].toString();
-        if (id.isEmpty() || id != c["id"].toString() || speech.contains(id) ||
-            c.size() != 6 + int(c.contains("imageInput")) ||
-            (c.contains("imageInput") &&
-             (!c["imageInput"].isBool() || rewrite.isEmpty() || c["source"] != "local")) ||
-            c["name"].toString().trimmed().isEmpty() || c["name"].toString().size() > 80 ||
-            (c["source"] != "local" && c["source"] != "mods") ||
-            (!voice.isEmpty() && c["source"] == "mods") ||
-            (!voice.isEmpty() && !customModel.match(voice).hasMatch()) ||
-            (!rewrite.isEmpty() && !customModel.match(rewrite).hasMatch()) ||
-            (voice.isEmpty() && rewrite.isEmpty()))
-            return "Use a unique HTTPS or loopback base URL, a name and a valid model ID.";
-        speech[id]=voice;
-        text[id]=rewrite;
+    for (const auto& item:custom) {
+        const auto row=item.toObject();
+        if (const auto issue=validateCustomProvider(row);!issue.isEmpty()) return issue;
+        const auto id=row["id"].toString();
+        if (compatible.contains(id)) return "Choose a unique provider base URL.";
+        compatible.insert(id,row);
     }
     if (!QStringList{"inherit", "copy", "history"}.contains(p["delivery"].toString()))
         return "Choose a valid delivery option.";
@@ -297,14 +332,14 @@ QString validateValues(const QJsonObject& p) {
         (provider == "openai" || provider == "groq") && p[provider + "Source"] == "mods";
     if (modelInfo(managedBuiltin ? "mods:" + provider + ":" + provider : provider, p["model"].toString())
             .isEmpty() &&
-        (p["model"].toString().isEmpty() || speech.value(p["provider"].toString()) != p["model"]))
+        !customModelEnabled(compatible.value(provider),"speech",p["model"].toString()))
         return "Select an available transcription model.";
     const auto choice = [&](QString key, QStringList options) {
         return options.contains(p[key].toString());
     };
     if ((!choice("cleanupProvider", {"openai", "groq"}) &&
          modsKind(p["cleanupProvider"].toString()).isEmpty() &&
-         text.value(p["cleanupProvider"].toString()) != p["cleanupModel"]) ||
+         !customModelEnabled(compatible.value(p["cleanupProvider"].toString()),"text",p["cleanupModel"].toString())) ||
         !choice("openaiSource", {"local", "mods"}) || !choice("groqSource", {"local", "mods"}))
         return "Choose a supported provider and credential source.";
     static const QRegularExpression model(R"(\A[a-zA-Z0-9_./:-]{1,128}\z)");
@@ -319,7 +354,7 @@ QString validateValues(const QJsonObject& p) {
     const auto writer = p["cleanupProvider"].toString();
     const bool managed = !modsKind(writer).isEmpty() || p[writer + "Source"] == "mods";
     const auto writingId = p["cleanupModel"].toString();
-    if (!(managed ? validModsModel(writingId) : model.match(writingId).hasMatch()) ||
+    if (!(managed ? validModsModel(writingId) : compatible.contains(writer) ? validCustomModel(writingId) : model.match(writingId).hasMatch()) ||
         p["cleanupPrompt"].toString().trimmed().isEmpty() || p["cleanupPrompt"].toString().size() > 8192)
         return "Enter a cleanup model ID and instructions (up to 8192 characters).";
     if (!language.match(p["language"].toString()).hasMatch())
@@ -394,7 +429,7 @@ QString validateValues(const QJsonObject& p) {
             rule.size() != 2 || !rule["model"].isString() ||
             (!scope.isEmpty() && !validModsModel(scope) && modelInfo("openai", scope).isEmpty() &&
              modelInfo("groq", scope).isEmpty() &&
-             !std::any_of(speech.constBegin(), speech.constEnd(), [&](auto v) { return v == scope; })))
+             !std::any_of(compatible.cbegin(), compatible.cend(), [&](const auto& c) { return customModelEnabled(c,"speech",scope); })))
             return "Each spelling hint needs a word and a valid scope.";
     }
     for (const auto& item : dictationModels()) {

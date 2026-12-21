@@ -19,9 +19,11 @@ ColumnLayout {
         "qwen/qwen3.8-27b": "Qwen 3.8 27B",
         "meta-models/muse-spark-open": "Muse Spark Open"
     })
-    readonly property var ids: allowed !== null ? allowed : provider.startsWith("custom-") ? [Theme.firstModel(provider)] :
+    readonly property var compatible: Theme.customModels(provider, "text")
+    readonly property var ids: allowed !== null ? allowed : provider.startsWith("custom-") ? compatible.map(m=>m.id) :
                                provider === "groq" ? Object.keys(groqModels) : Theme.writing.map(m=>m.id)
     function modelName(id) {
+        if (provider.startsWith("custom-")) return compatible.find(m=>m.id===id)?.label || id
         if (provider === "groq" || provider.startsWith("mods:groq:")) return groqModels[id] || id
         return openai ? Theme.writing.find(m=>m.id===id)?.label || id : id
     }

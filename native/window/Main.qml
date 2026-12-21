@@ -65,6 +65,7 @@ ApplicationWindow {
         const name=device ? micName(device) : "Automatic"
         save({device:device?.id || ""}, ()=>flash((status.recording ? "Next recording · " : "Microphone · ") + name))
     }
+    property var importProgress: ({})
     property var checkedKeys: ({})
     property var fileJobs:[]
     property var keys: ({})
@@ -172,7 +173,7 @@ ApplicationWindow {
         Theme.writing = data.writing || []
         Theme.custom = data.settings.customProviders || []
         Theme.sources=data.settings
-        catalog = data.models.concat(Theme.custom.filter(c=>c.speech).map(c=>({provider:c.id,id:c.speech,label:c.speech,prompt:false,live:false})))
+        catalog = data.models.concat(Theme.speechCatalog())
         keys = data.shortcuts
         input = data.input
         imageCapable=!!data.imageCapable
@@ -292,6 +293,7 @@ ApplicationWindow {
                 app.status = data
                 if (!data.recording) { app.levels = {}; app.liveMic = "" }
                 break
+            case "import.progress": app.importProgress=data; break
             case "history": app.refreshHistory(); break
             case "settings": app.setSnapshot(data); break
             case "shortcuts": app.keys = data; break

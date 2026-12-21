@@ -263,7 +263,20 @@ Item {
                         }
                     }
                     Section { page: 5; sourceComponent: Component { DataPanel { host: root.host } } }
-                    Section { id:importer; page: root.setup ? 0 : 5; sourceComponent: Component { ImportPanel { host: root.host } } }
+                    Section {
+                        id:importer
+                        page:root.setup?0:5
+                        sourceComponent:Component {
+                            ImportPanel {
+                                host:root.host
+                                onShowResult:target=>{
+                                    const viewport=scroll.contentItem as Flickable
+                                    const y=target.mapToItem(viewport.contentItem,0,0).y
+                                    viewport.contentY=Math.max(0,Math.min(y-16,viewport.contentHeight-viewport.height))
+                                }
+                            }
+                        }
+                    }
                 }
             }
             Rectangle {

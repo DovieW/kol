@@ -82,6 +82,19 @@ QtObject {
             .filter(id=>!managed(id) || options(id,task).length>0)
     }
     readonly property var rewrites: forTask("text").concat(custom.filter(c=>c.text).map(c=>c.id))
+    function customModels(provider, task) {
+        const row = custom.find(item=>item.id===provider)
+        if (!row || !row[task]) return []
+        return row[task + "Models"] || [{id:row[task],label:row[task]}]
+    }
+    function speechCatalog() {
+        const models = []
+        for (const provider of custom) {
+            for (const item of customModels(provider.id, "speech"))
+                models.push({provider:provider.id, id:item.id, label:item.label || item.id, prompt:false, live:false})
+        }
+        return models
+    }
     function firstModel(id) {
         if(id && managed(id)) return options(id,"text")[0] || ""
         return id==="openai" ? "gpt-6-luna" : id==="groq" ? "llama-3.3-70b-versatile" : custom.find(c=>c.id===id)?.text || ""

@@ -3,7 +3,6 @@
 #include "platform/files.h"
 #include <QScopedValueRollback>
 #include "ipc/browser.h"
-#include "core/import.h"
 #include "core/profiles.h"
 #include "providers/wallet.h"
 #include "providers/mods.h"
@@ -40,6 +39,7 @@ Desktop::Desktop(const QString& root)
 }
 Desktop::~Desktop() {
     quitting_ = true;
+    if (importStop_) importStop_->store(true);
     tray_.hide();
     input_.cancel();
     if (ui_.state() != QProcess::NotRunning) {
@@ -612,7 +612,7 @@ void Desktop::publish() {
     toggle_->setEnabled(recording || (!importing_ && dictation_.canStart(prefs["allowQueue"].toBool())));
     send_->setEnabled(input_.pasteMode != "copy" && recording && dictation_.mode() == Dictation::Mode::Toggle &&
                       settings_.effective()["paste"].toBool());
-    cancel_->setEnabled(busy);
+    cancel_->setEnabled(dictation_.busy());
     const QString tip = dictation_.state() == State::Starting ? "Kol · Starting microphone" :
                         recording ? "Kol · Recording" : warm_ ? "Kol · Microphone warm" :
                         busy ? "Kol · Working" : "Kol";
@@ -632,6 +632,7 @@ QJsonObject Desktop::status() const {
             {"jobs", dictation_.status()},
             {"capacity", settings_.effective()["allowQueue"].toBool() ? 5 : 1},
             {"busy", dictation_.busy() || importing_},
+            {"importing", importing_},
             {"recording", dictation_.capturing()},
             {"warm", warm_},
             {"startup", startup_},
@@ -978,8 +979,10 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         reply(ok(row));
         return;
     }
+    if (window && cmd.startsWith("import."))
+        return importData(cmd, args, reply);
     if (importing_ && (cmd.startsWith("history.") || cmd == "settings.save" ||
-                       cmd.startsWith("import.") || cmd == "quit")) {
+                       cmd == "provider.add" || cmd.startsWith("auth.") || cmd == "quit")) {
         reply(problem("Wait for the local import to finish."));
         return;
     }
@@ -1051,43 +1054,6 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
     }
     if (!window) {
         reply(problem("Unknown command."));
-        return;
-    }
-    if (cmd == "import.preview" || cmd == "import.apply") {
-        const auto token = args["token"].toString();
-        const bool apply = cmd == "import.apply";
-        if (dictation_.busy() || (apply && token.isEmpty())) {
-            reply(problem("Finish dictation and preview the import first."));
-            return;
-        }
-        importing_ = true;
-        publish();
-        auto* watcher = new QFutureWatcher<ImportReport>(this);
-        connect(watcher, &QFutureWatcher<ImportReport>::finished, this, [this, watcher, reply, apply] {
-            watcher->deleteLater();
-            importing_ = false;
-            publish();
-            const auto result = watcher->result();
-            if (apply) {
-                pruneHistory();
-                server_.notify("history");
-            }
-            if (!result.error.isEmpty()) {
-                reply(problem(result.error));
-                return;
-            }
-            if (apply && !result.patch.isEmpty()) {
-                if (const auto issue = configure(result.patch); !issue.isEmpty()) {
-                    reply(problem("History import finished. Settings: " + issue));
-                    return;
-                }
-                server_.notify("settings", snapshot());
-            }
-            reply(ok(result.summary));
-        });
-        watcher->setFuture(QtConcurrent::run(
-            [root = root_, prefs = settings_.values(), options = args["options"].toObject(), apply,
-             token] { return importKolboo(root, prefs, options, apply, token); }));
         return;
     }
     if (cmd == "provider.add") {

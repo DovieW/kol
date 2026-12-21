@@ -158,7 +158,8 @@ Item {
                     Layout.fillWidth: true
                     spacing: 5
                     Type { Layout.fillWidth: true; size: 20; strong: true; text: root.entry.created ? Theme.date(root.entry.created) : "" }
-                    Type { Layout.fillWidth: true; color: Theme.muted; size: 13; leadingIcon:Theme.providerIcon(root.entry.provider); text: root.entry.model ? Theme.provider(root.entry.provider) + "  ·  " + root.entry.model : "" }
+                    Type { Layout.fillWidth: true; color: Theme.muted; size: 13; leadingIcon:Theme.providerIcon(root.entry.provider); text: root.entry.model ? Theme.provider(root.entry.provider) + "  ·  " + root.entry.model +
+                        (root.entry.importedMode ? (root.entry.moved ? "  ·  Moved from Kolboo" : "  ·  From Kolboo") : "") : "" }
                 }
                 Tap {
                     id: audioMenu
@@ -320,7 +321,9 @@ Item {
                     glyph: "trash"; tip: "Delete dictation"; kind: "delete"
                     onClicked: {
                         const id = root.entry.id
-                        root.host.ask("Delete dictation", "Permanently delete the saved audio and all text for this dictation?", () => {
+                        root.host.ask("Delete dictation", root.entry.moved
+                            ? "Delete this transcript and its audio? If this is the last copy in Kol, the original moved from Kolboo will be deleted too. You can return it first in Data & privacy."
+                            : "Permanently delete the saved audio and all text for this dictation?", () => {
                             sound.removing = true
                             root.host.call("history.delete", {id,confirmed:true}, () => {
                                 root.entry = {}

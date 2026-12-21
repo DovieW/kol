@@ -34,11 +34,13 @@ add_library(kol_core STATIC
   native/core/profiles.cpp
   native/core/import.cpp
   native/core/kolboo_store.cpp
+  native/core/kolboo_providers.cpp
   native/core/history.cpp
   native/core/catalog.cpp
   native/core/dictation.cpp
   native/core/dictation_queue.cpp
   native/providers/wallet.cpp
+  native/providers/kolboo_wallet.cpp
   native/providers/mods.cpp
   native/providers/live.cpp
   native/providers/provider.cpp
@@ -75,7 +77,7 @@ else()
   target_link_libraries(kol_core PRIVATE X11::X11 X11::Xtst)
   target_link_libraries(kol_core PUBLIC Qt6::DBus)
 endif()
-add_library(kol_desktop STATIC native/desktop/overlay.cpp native/desktop/desktop.cpp native/desktop/runtime.cpp native/desktop/workbench.cpp native/ipc/channel.cpp native/ipc/browser.cpp
+add_library(kol_desktop STATIC native/desktop/overlay.cpp native/desktop/desktop.cpp native/desktop/desktop_import.cpp native/desktop/runtime.cpp native/desktop/workbench.cpp native/ipc/channel.cpp native/ipc/browser.cpp
   native/desktop/screen_context.cpp native/platform/screen_grab.cpp native/platform/files.cpp)
 # Package only extension files. Chrome requires manifest.json at the ZIP root.
 set(kol_extension manifest.json popup.html popup.js rules.js store.js style.css worker.js)

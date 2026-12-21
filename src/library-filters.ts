@@ -11,6 +11,7 @@ export function libraryCursor(args: Values) {
 export function matchesLibrary(row: Values, options: unknown) {
   if (!options || typeof options !== "object") return true
   const f = options as Values
+  if (typeof f.imported === "boolean" && f.imported !== Boolean(row.imported)) return false
   if (typeof f.from === "number" && Number(row.started) < f.from) return false
   if (typeof f.until === "number" && Number(row.started) >= f.until) return false
   for (const key of ["bytes", "seconds", "words"]) {

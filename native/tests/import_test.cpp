@@ -3,6 +3,8 @@
 #include "core/import.h"
 #include "core/kolboo_store.h"
 #include "core/settings.h"
+#include "platform/shortcuts.h"
+#include "providers/provider.h"
 #include <QtEndian>
 #include <QtTest>
 using namespace kol;
@@ -53,6 +55,104 @@ class ImportTest final : public QObject {
         const auto clean = importKolboo(destination.path(), defaults(), options);
         QVERIFY(clean.patch.isEmpty());
         QCOMPARE(clean.summary["unsupported"], 2);
+    }
+    void sharedShortcutActions() {
+        QTemporaryDir from, to;
+        writeFile(from.filePath("settings.json"), R"({"hotkey_shortcuts":[
+         {"type":"toggle","hotkey":{"key":"F5"}},
+         {"type":"toggle","hotkey":{"key":"F6"}},
+         {"type":"stop_and_send","hotkey":{"key":"F5"}},
+         {"type":"paste_last","hotkey":{"key":"KeyG","modifiers":["control","alt"]}},
+         {"type":"quick_ask_toggle","hotkey":null},
+         {"type":"quick_ask_hold","hotkey":{"key":"F7"}},
+         {"type":"hold","hotkey":{"key":"A"}}]})");
+        const auto result =
+            importKolboo(to.path(), defaults(), {{"folder", from.path()}, {"shortcuts", true}});
+        QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+        QCOMPARE(result.summary["unsupported"], 2);
+        QCOMPARE(result.summary["reasons"].toArray().size(), 2);
+        const auto actions = shortcutActions(result.patch);
+        QCOMPARE(actions["start"].toArray(), (QJsonArray{"F5", "F6"}));
+        QCOMPARE(actions["send"].toArray(), QJsonArray{"F5"});
+        QCOMPARE(actions["stop"].toArray(), QJsonArray{"F6"});
+        QCOMPARE(actions["pasteLast"].toArray(), QJsonArray{"Ctrl+Alt+G"});
+        QVERIFY(validateShortcuts(result.patch).isEmpty());
+    }
+    void selectProviders() {
+        QTemporaryDir from, to;
+        const QString base = "https://example.org/v1";
+        const auto id = customId(base);
+        const QByteArray fixture = R"({
+            "custom_providers":[
+              {"id":"custom_test","name":"Tests","base_url":"https:\/\/example.org/v1/",
+               "stt_models":["audio-1","audio-2"], "stt_model_names":{"audio-1":"First"},
+               "llm_models":["writer","writer-fast"], "llm_model_names":{"writer-fast":"Fast edit"}},
+              {"id":"custom_bad","name":"Broken","base_url":"https:\/\/example.com?key=never-copy","stt_models":["abc"]}],
+            "model_selection_transcription":{"provider_id":"custom_test","model_id":"audio-2","source":"byok"},
+            "model_selection_rewrite":{"provider_id":"custom_test","model_id":"writer-fast","source":"byok"},
+            "custom_test_api_key":"never-copy","session":"never-copy"})";
+        writeFile(from.filePath("settings.json"), fixture);
+        const auto discovery = inspectKolboo(from.path(), defaults());
+        QVERIFY(!discovery["local"].toBool());
+        QVERIFY(!QJsonDocument(discovery).toJson().contains("never-copy"));
+        const auto choices = discovery["providers"].toArray();
+        auto custom = choices.at(choices.size() - 2).toObject();
+        QCOMPARE(custom["speech"], 2);
+        QCOMPARE(custom["text"], 2);
+        QCOMPARE(custom["name"], "Tests");
+        QVERIFY(choices.last().toObject().contains("issue"));
+        QJsonObject option{{"folder", from.path()}, {"settings", true}, {"providers", QJsonObject{}}};
+        QVERIFY(importKolboo(to.path(), defaults(), option).patch.isEmpty());
+        const auto select = [&](QString key) {
+            option["providers"] = QJsonObject{{"custom_test", QJsonObject{{"id", id}, {"key", key}}}};
+        };
+        select("missing");
+        QVERIFY(!importKolboo(to.path(), defaults(), option).error.isEmpty());
+        select("new");
+        auto preview = importKolboo(to.path(), defaults(), option);
+        QVERIFY2(preview.error.isEmpty(), qPrintable(preview.error));
+        QVERIFY(!QJsonDocument(preview.patch).toJson().contains("never-copy"));
+        QCOMPARE(preview.summary["addedProviders"], 1);
+        QVERIFY(preview.transfers.isEmpty());
+        const auto token = preview.summary["token"].toString();
+        select("keep");
+        QVERIFY(!importKolboo(to.path(), defaults(), option, true, token).error.isEmpty());
+        select("new");
+        const auto result = importKolboo(to.path(), defaults(), option, true, token);
+        QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+        QCOMPARE(result.patch["provider"], id);
+        QCOMPARE(result.patch["model"], "audio-2");
+        QCOMPARE(result.patch["cleanupProvider"], id);
+        QCOMPARE(result.patch["cleanupModel"], "writer-fast");
+        const auto config = result.patch["customProviders"].toArray().first().toObject();
+        QCOMPARE(config["textModels"].toArray().last().toObject()["label"], "Fast edit");
+        QCOMPARE(config["speechModels"].toArray().first().toObject()["label"], "First");
+        Settings prefs(to.path());
+        QVERIFY(prefs.update(result.patch).isEmpty());
+        QVERIFY(prefs.load().isEmpty());
+        auto job = sampleSubmission(prefs.values(), id, "audio-2");
+        QCOMPARE(job.request[id + "Base"], base);
+        QVERIFY(job.validate().isEmpty());
+        auto again = importKolboo(to.path(), prefs.values(), option);
+        QVERIFY2(again.error.isEmpty(), qPrintable(again.error));
+        QVERIFY(again.patch.isEmpty());
+        auto values = prefs.values();
+        values["model"] = "missing";
+        QVERIFY(!validate(values).isEmpty());
+        // Approval creates only opaque pairings. The test never accesses a wallet.
+        const auto old = QJsonDocument::fromJson(fixture).object();
+        const KolbooProviders metadata(old, defaults());
+        QList<ProviderTransfer> actions;
+        QJsonObject summary;
+        auto next = defaults();
+        select("missing");
+        QVERIFY(metadata.apply(option, true, next, summary, actions).isEmpty());
+        QCOMPARE(actions.size(), 1);
+        QCOMPARE(actions.first().id, id);
+        QVERIFY(!actions.first().replace);
+        option["providers"] =
+            QJsonObject{{"custom_test", QJsonObject{{"id", "openai"}, {"key", "replace"}}}};
+        QVERIFY(!metadata.apply(option, true, next, summary, actions).isEmpty());
     }
     void incrementalMove() {
         QTemporaryDir source, dest;

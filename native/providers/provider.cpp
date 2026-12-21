@@ -30,7 +30,7 @@ Submission sampleSubmission(const QJsonObject& settings, const QString& provider
         request[provider + "Source"] = settings[provider + "Source"];
     for (const auto& item : settings["customProviders"].toArray()) {
         const auto row = item.toObject();
-        if (row["id"] == provider && row["speech"] == model && !model.isEmpty()) {
+        if (row["id"] == provider && customModelEnabled(row,"speech",model)) {
             request[provider + "Source"] = row["source"];
             request[provider + "Base"] = row["base"];
         }
@@ -101,7 +101,7 @@ QString Submission::validate() const {
                 return "Unsupported rewrite model or service settings.";
         }
         if (!request["cleanup"].toBool() ||
-            !(source() == "mods" ? validModsModel(model()) : valid.match(model()).hasMatch()) ||
+            !(source() == "mods" ? validModsModel(model()) : custom ? validCustomModel(model()) : valid.match(model()).hasMatch()) ||
             input.isEmpty() || request["cleanupPrompt"].toString().trimmed().isEmpty() ||
             instructions().size() > 16384)
             return "Check your cleanup model and instructions.";
@@ -112,7 +112,7 @@ QString Submission::validate() const {
         const auto id = source() == "mods" && !account && !custom
                             ? "mods:" + provider() + ":" + provider()
                             : provider();
-        if ((!custom && modelInfo(id, model()).isEmpty()) || model().isEmpty() ||
+        if ((custom ? !validCustomModel(model()) : modelInfo(id, model()).isEmpty()) || model().isEmpty() ||
             !language.match(request["language"].toString()).hasMatch() ||
             request["hint"].toString().toUtf8().size() > 2048)
             return "Check your transcription model and language.";

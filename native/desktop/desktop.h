@@ -14,6 +14,7 @@
 #include <QSystemTrayIcon>
 #include <QTimer>
 #include <memory>
+#include <atomic>
 #ifdef KOL_KDE_TRAY
 class KStatusNotifierItem;
 #endif
@@ -91,5 +92,7 @@ class Desktop final : public QObject {
     bool walletBusy_ = false;
     bool testingProvider_ = false;
     bool importing_ = false;
+    std::shared_ptr<std::atomic_bool> importStop_;
+    void importData(const QString& command, const QJsonObject& args, const std::function<void(QJsonObject)>& reply);
 };
 } // namespace kol

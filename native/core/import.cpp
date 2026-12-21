@@ -2,6 +2,8 @@
 #include "audio/wave.h"
 #include "history.h"
 #include "kolboo_store.h"
+#include "platform/shortcuts.h"
+#include "profiles.h"
 #include "settings.h"
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -54,117 +56,272 @@ QString shortcut(QJsonObject h) {
         else
             return {};
     }
-    const auto code = h["key"].toString();
+    auto code = h["key"].toString();
+    if ((code.startsWith("Key") && code.size() == 4) || (code.startsWith("Digit") && code.size() == 6))
+        code = code.right(1);
+    if (code.startsWith("Arrow"))
+        code = code.mid(5);
     if (code.isEmpty() || code.contains('+') || code.contains(','))
         return {};
     keys << code;
     return QKeySequence::fromString(keys.join('+'), QKeySequence::PortableText)
         .toString(QKeySequence::PortableText);
 }
-QJsonObject preferences(const QJsonObject& old, const QJsonObject& current, const QJsonObject& options,
-                        QJsonObject& summary) {
+QString preferences(const QJsonObject& old, const QJsonObject& current, const QJsonObject& options,
+                    bool local, ImportReport& report) {
+    auto& summary = report.summary;
     auto next = current;
+    const KolbooProviders providers(old, current);
+    if (auto issue = providers.apply(options, local, next, summary, report.transfers); !issue.isEmpty())
+        return issue;
     int skipped = 0;
+    QJsonArray reasons;
+    const auto skip = [&](const QString& why, int amount = 1) {
+        skipped += amount;
+        if (reasons.size() < 10 && !reasons.contains(why))
+            reasons.append(why);
+    };
+    const auto selected = [&](const QString& id) {
+        return !options.contains("providers") || options["providers"].toObject().contains(id);
+    };
     if (options["settings"].toBool()) {
-        const auto selection = old["model_selection_transcription"].toObject();
-        const auto provider =
-            selection.isEmpty() ? old["stt_provider"].toString() : selection["provider_id"].toString();
-        const auto model =
-            selection.isEmpty() ? old["stt_model"].toString() : selection["model_id"].toString();
-        const bool byok = selection.isEmpty() ? old["stt_use_managed_inference"] == false
-                                              : selection["source"] == "byok";
-        if (byok && !modelInfo(provider, model).isEmpty() && current[provider + "Source"] == "local") {
-            next["provider"] = provider;
-            next["model"] = model;
-        } else if (!provider.isEmpty() || !model.isEmpty())
-            ++skipped;
-        auto candidate = next;
-        if (old["stt_language"].isString()) {
-            candidate["language"] = old["stt_language"].toString().toLower();
-            if (validate(candidate).isEmpty())
+        for (const auto& task : QStringList{"transcription", "rewrite"}) {
+            const auto selection = old["model_selection_" + task].toObject();
+            const bool speech = task == "transcription";
+            if (selection.isEmpty() && !speech)
+                continue;
+            const auto label = speech ? QString("Dictation model") : QString("Cleanup model");
+            const auto source = selection.isEmpty() ? old["stt_provider"].toString()
+                                                    : selection["provider_id"].toString();
+            auto model =
+                selection.isEmpty() ? old["stt_model"].toString() : selection["model_id"].toString();
+            if ((source.isEmpty() && model.isEmpty()) || !selected(source))
+                continue;
+            const auto provider = providers.resolve(source, next);
+            const bool byok = selection.isEmpty() ? old["stt_use_managed_inference"] == false
+                                                  : selection["source"] == "byok";
+            if (!byok) {
+                skip(label + " uses a managed account in the source app.");
+                continue;
+            }
+            if (provider.isEmpty() || next.value(provider + "Source") == "mods") {
+                skip(label + " needs an available provider with a local key.");
+                continue;
+            }
+            if (speech && provider == "openai" &&
+                QStringList{"gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1"}.contains(model))
+                model = "gpt-transcribe";
+            auto candidate = next;
+            candidate[speech ? "provider" : "cleanupProvider"] = provider;
+            candidate[speech ? "model" : "cleanupModel"] = model;
+            if (!speech) {
+                candidate["serviceTier"] = "default";
+                candidate["effort"] = "auto";
+            }
+            if (validateValues(candidate).isEmpty())
                 next = candidate;
             else
-                ++skipped;
+                skip(label + " is unavailable. Choose another model in Settings.");
+        }
+        if (old["stt_language"].isString()) {
+            auto candidate = next;
+            candidate["language"] = old["stt_language"].toString().trimmed().toLower();
+            if (candidate["language"] == "")
+                candidate["language"] = "auto";
+            if (validateValues(candidate).isEmpty())
+                next = candidate;
+            else
+                skip("Language must be auto or a two-letter code.");
         }
         if (old["theme"] == "light" || old["theme"] == "dark" || old["theme"] == "system")
             next["theme"] = old["theme"];
     }
     if (options["shortcuts"].toBool()) {
-        const QHash<QString, QString> actions{{"toggle", "toggle"},
+        const QHash<QString, QString> actions{{"toggle", "start"},
                                               {"stop_and_send", "send"},
                                               {"hold", "hold"},
                                               {"paste_last", "pasteLast"},
                                               {"show_window", "open"}};
-        QSet<QString> seen;
-        auto candidate = next;
-        auto shortcuts = old["hotkey_shortcuts"].toArray();
-        if (!old.contains("hotkey_shortcuts")) {
-            for (auto type : QStringList{"toggle", "hold", "paste_last"}) {
+        auto cards = old["hotkey_shortcuts"].toArray();
+        if (!old.contains("hotkey_shortcuts"))
+            for (const auto& type : QStringList{"toggle", "hold", "paste_last"})
                 if (old[type + "_hotkey"].isObject())
-                    shortcuts << QJsonObject{{"type", type}, {"hotkey", old[type + "_hotkey"]}};
-            }
-        }
-        for (auto value : shortcuts) {
-            const auto card = value.toObject();
-            const auto action = actions.value(card["type"].toString());
-            const auto keys = shortcut(card["hotkey"].toObject());
-            if (action.isEmpty() || keys.isEmpty() || seen.contains(action)) {
-                ++skipped;
+                    cards.append(QJsonObject{{"type", type}, {"hotkey", old[type + "_hotkey"]}});
+        QMap<QString, QJsonArray> incoming;
+        for (const auto& item : cards) {
+            const auto card = item.toObject();
+            if (!card["hotkey"].isObject())
+                continue;
+            const auto type = card["type"].toString();
+            const auto action = actions.value(type);
+            if (action.isEmpty()) {
+                if (type.startsWith("quick_ask"))
+                    skip("Quick Ask shortcuts have no equivalent.");
+                else if (type == "retry")
+                    skip("Retry is available from history without a global shortcut.");
+                else
+                    skip("An unsupported shortcut was skipped.");
                 continue;
             }
-            candidate[action] = keys;
-            seen.insert(action);
+            const auto key = shortcut(card["hotkey"].toObject());
+            QJsonObject check{{"shortcutBindings", QJsonObject{{action, QJsonArray{key}}}}};
+            if (auto issue = validateShortcuts(check); !issue.isEmpty()) {
+                skip(shortcutLabel(action) + " · " + issue);
+                continue;
+            }
+            auto& keys = incoming[action];
+            if (keys.contains(key))
+                continue;
+            if (keys.size() >= 8) {
+                skip(shortcutLabel(action) + " already has eight shortcuts.");
+                continue;
+            }
+            keys.append(key);
         }
-        // Validate together: an F3/F4 swap must not fail halfway through.
-        if (validate(candidate).isEmpty())
-            next = candidate;
-        else
-            skipped += seen.size();
+        if (incoming.contains("start")) {
+            QJsonArray stops;
+            for (const auto& key : incoming.value("start"))
+                if (!incoming.value("send").contains(key))
+                    stops.append(key);
+            incoming.insert("stop", stops);
+        }
+        // Validate state-specific sets together so F3/F4 swaps survive. If
+        // they conflict, keep unrelated valid actions and explain the rest.
+        const auto previous = shortcutActions(next);
+        auto merged = previous;
+        for (auto it = incoming.cbegin(); it != incoming.cend(); ++it)
+            merged[it.key()] = it.value();
+        auto validateMap = [](const QJsonObject& map) {
+            return validateShortcuts({{"shortcutBindings", map}});
+        };
+        if (!validateMap(merged).isEmpty()) {
+            merged = previous;
+            for (auto it = incoming.cbegin(); it != incoming.cend(); ++it) {
+                auto partial = merged;
+                partial[it.key()] = it.value();
+                const auto issue = validateMap(partial);
+                if (issue.isEmpty())
+                    merged = partial;
+                else
+                    skip(shortcutLabel(it.key()) + " · " + issue);
+            }
+        }
+        if (merged != previous) {
+            next["shortcutBindings"] = merged;
+            const auto first = [&](const QString& action) {
+                const auto list = merged[action].toArray();
+                return list.isEmpty() ? QString("") : list.first().toString();
+            };
+            if (merged["start"] == merged["stop"])
+                next["toggle"] = first("start");
+            for (const auto& action : QStringList{"send", "hold", "open", "pasteLast"})
+                if (incoming.contains(action))
+                    next[action] = first(action);
+        }
     }
     int added = 0;
     if (options["words"].toBool()) {
         auto words = next["vocabulary"].toArray();
-        const auto entries = old["stt_vocabulary"].toObject()["entries"].toArray();
-        for (auto item : entries) {
+        QSet<QPair<QString, QString>> seen;
+        for (const auto& word : words)
+            seen.insert({word.toObject()["word"].toString(), word.toObject()["model"].toString()});
+        QHash<QString, int> remaining;
+        QHash<QString, QSet<QString>> hints;
+        for (const auto& item : dictationModels()) {
+            const auto entry = item.toObject();
+            if (!entry["prompt"].toBool())
+                continue;
+            const auto model = entry["id"].toString();
+            auto config = next;
+            config["model"] = model;
+            config["provider"] = entry["provider"];
+            const auto used = spellingHint(config);
+            remaining[model] = (entry["provider"] == "groq" ? 224 : 2048) - int(used.toUtf8().size());
+            for (const auto& value : words) {
+                const auto rule = value.toObject();
+                if (rule["model"] == model || rule["model"] == "")
+                    hints[model].insert(rule["word"].toString());
+            }
+        }
+        for (const auto& item : old["stt_vocabulary"].toObject()["entries"].toArray()) {
             const auto entry = item.toObject();
             const auto term = entry["term"].toString().trimmed();
-            QString scope;
+            QString scope = "";
             if (!entry["model"].isNull() && !entry["model"].isUndefined()) {
                 const auto fields = entry["model"].toString().split("::");
-                if (fields.size() != 2 || modelInfo(fields[0], fields[1]).isEmpty()) {
-                    ++skipped;
+                if (fields.size() != 2) {
+                    skip("Some spelling hints have invalid model scopes.");
                     continue;
                 }
+                const auto provider = providers.resolve(fields[0], next);
                 scope = fields[1];
+                if (modelInfo(provider, scope).isEmpty()) {
+                    bool supported = false;
+                    for (const auto& value : next["customProviders"].toArray())
+                        if (value.toObject()["id"] == provider &&
+                            customModelEnabled(value.toObject(), "speech", scope))
+                            supported = true;
+                    if (!supported) {
+                        skip("Some spelling hints belong to unavailable models.");
+                        continue;
+                    }
+                }
             }
-            const QJsonObject word{{"word", term}, {"model", scope.isNull() ? QString("") : scope}};
-            if (words.contains(word))
+            if (seen.contains({term, scope}))
                 continue;
-            auto candidate = next;
-            auto plus = words;
-            plus.append(word);
-            candidate["vocabulary"] = plus;
-            if (!validate(candidate).isEmpty()) {
-                ++skipped;
+            if (words.size() >= 1000 || term.isEmpty() || term.size() > 128 || term.contains('\n') ||
+                term.contains('\r')) {
+                skip("Some spelling hints exceed the list or word limits.");
                 continue;
             }
-            next = candidate;
-            words = plus;
+            const auto bytes = term.toUtf8().size();
+            QStringList targets;
+            bool fits = true;
+            for (auto it = remaining.cbegin(); it != remaining.cend(); ++it) {
+                if ((!scope.isEmpty() && scope != it.key()) || hints[it.key()].contains(term))
+                    continue;
+                if (bytes + (hints[it.key()].isEmpty() ? 0 : 2) > it.value()) {
+                    fits = false;
+                    break;
+                }
+                targets.append(it.key());
+            }
+            if (!fits) {
+                skip("Some spelling hints exceed the model’s prompt limit.");
+                continue;
+            }
+            for (const auto& key : targets) {
+                remaining[key] -= bytes + (hints[key].isEmpty() ? 0 : 2);
+                hints[key].insert(term);
+            }
+            seen.insert({term, scope});
+            words.append(QJsonObject{{"word", term}, {"model", scope}});
             ++added;
         }
+        next["vocabulary"] = words;
+        if (added && !validateValues(next).isEmpty()) {
+            next["vocabulary"] = current["vocabulary"];
+            skip("Spelling hints exceed the cleanup instructions limit.", added);
+            added = 0;
+        }
     }
-    QJsonObject patch, changes;
-    for (auto it = next.begin(); it != next.end(); ++it) {
+    if (auto issue = validate(next); !issue.isEmpty())
+        return "Check your import choices. " + issue;
+    if (QJsonDocument(next).toJson().size() > 1024 * 1024)
+        return "The selected settings exceed Kol’s limit. Choose fewer items.";
+    QJsonObject changes;
+    for (auto it = next.constBegin(); it != next.constEnd(); ++it) {
         if (it.value() == current[it.key()])
             continue;
-        patch.insert(it.key(), it.value());
-        if (it.key() != "vocabulary")
+        report.patch.insert(it.key(), it.value());
+        if (it.key() != "vocabulary" && it.key() != "customProviders")
             changes.insert(it.key(), it.value());
     }
     summary["changes"] = changes;
     summary["words"] = added;
     summary["unsupported"] = skipped;
-    return patch;
+    summary["reasons"] = reasons;
+    return {};
 }
 struct Entry {
     QJsonObject row;
@@ -178,27 +335,43 @@ bool retained(qint64 created, qint64 now, int days) {
     return !days || created >= now - qint64(days) * 86400000;
 }
 } // namespace
+QJsonObject inspectKolboo(const QString& folder, const QJsonObject& current) {
+    const QFileInfo dir(folder.isEmpty() ? kolbooFolder() : folder);
+    if (!dir.isDir() || dir.isSymLink())
+        return {};
+    const auto base = dir.canonicalFilePath();
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    const auto settings = readObject(base + "/settings.json", 8 * MiB, hash);
+    const auto history = QFileInfo(base + "/history.json");
+    const bool local =
+        base == QFileInfo(kolbooFolder()).canonicalFilePath() && !QFileInfo(kolbooFolder()).isSymLink();
+    return {
+        {"settings", !settings.isEmpty()},
+        {"history", history.isFile() && !history.isSymLink()},
+        {"local", local},
+        {"providers", settings.isEmpty() ? QJsonArray{} : KolbooProviders(settings, current).choices()}};
+}
 ImportReport importKolboo(const QString& root, const QJsonObject& current, const QJsonObject& options,
                           bool apply, const QString& previewToken, const ImportTask& task) {
     ImportReport report;
     auto& summary = report.summary;
-    const auto error = [](const QString& message) { return ImportReport{{}, {}, message}; };
+    const auto error = [](const QString& message) { return ImportReport{{}, {}, message, {}}; };
     const QString source =
         options["folder"].toString().isEmpty() ? kolbooFolder() : options["folder"].toString();
     const QFileInfo dir(source);
     if (!dir.isDir() || dir.isSymLink() || dir.canonicalFilePath() == QFileInfo(root).canonicalFilePath())
         return error("Choose the Kolboo data folder containing settings.json or history.json.");
     const auto base = dir.canonicalFilePath();
-    const bool prefs =
-        options["settings"].toBool() || options["shortcuts"].toBool() || options["words"].toBool();
+    const bool prefs = options["settings"].toBool() || options["shortcuts"].toBool() ||
+                       options["words"].toBool() || !options["providers"].toObject().isEmpty();
     const bool audio = options["audio"].toBool();
     const bool text = options["history"].toBool();
     const bool move = audio && options["transfer"] == "move";
     const auto mode = options["mode"].toString("all");
     if (!QStringList{"all", "dictation", "meeting"}.contains(mode))
         return error("Choose which history types to import.");
-    if (apply && move && previewToken.isEmpty())
-        return error("Preview and confirm before moving recordings.");
+    if (apply && (move || !options["providers"].toObject().isEmpty()) && previewToken.isEmpty())
+        return error("Preview and confirm before importing providers or moving recordings.");
     if (!prefs && !audio && !text)
         return error("Choose at least one item to import.");
     if ((audio && !current["keepAudio"].toBool()) || (text && !current["keepText"].toBool()))
@@ -212,7 +385,15 @@ ImportReport importKolboo(const QString& root, const QJsonObject& current, const
         if (settings.isEmpty())
             return error("Cannot read Kolboo settings. Choose another folder or deselect settings, "
                          "shortcuts and vocabulary.");
-        report.patch = preferences(settings, current, options, summary);
+        const auto app = QFileInfo(kolbooFolder());
+        const bool local = base == app.canonicalFilePath() && !app.isSymLink();
+        if (const auto issue = preferences(settings, current, options, local, report); !issue.isEmpty())
+            return error(issue);
+    }
+    QHash<QString, QString> aliases;
+    for (const auto& item : summary["providers"].toArray()) {
+        const auto row = item.toObject();
+        aliases.insert(row["legacy"].toString(), row["id"].toString());
     }
     QList<Entry> entries;
     int skipped = 0, duplicates = 0, waves = 0, missing = 0, edits = 0;
@@ -277,8 +458,11 @@ ImportReport importKolboo(const QString& root, const QJsonObject& current, const
                 continue;
             }
             const auto model = item["stt_model"].toString();
-            const auto provider = item["stt_provider"].toString();
-            const bool recognized = !modelInfo(provider, model).isEmpty();
+            const auto previous = item["stt_provider"].toString();
+            const auto provider = aliases.value(previous, previous);
+            const bool recognized =
+                !modelInfo(provider, model).isEmpty() ||
+                ((aliases.contains(previous) || kolbooBuiltin(provider)) && validCustomModel(model));
             QJsonObject row{{"created", created},
                             {"id", id},
                             {"model", recognized ? model : "Imported"},
@@ -474,6 +658,7 @@ ImportReport importKolboo(const QString& root, const QJsonObject& current, const
         if (task.stopped()) {
             summary["cancelled"] = true;
             report.patch = {};
+            report.transfers.clear();
         } else
             task.status(done, entries.size(), "Saved");
     }

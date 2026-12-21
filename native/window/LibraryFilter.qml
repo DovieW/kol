@@ -120,6 +120,13 @@ Popup {
                         currentIndex:[undefined,true,false].indexOf(dialog.draft.hasAudio)
                         onActivated:i=>dialog.update("hasAudio",[undefined,true,false][i])
                     }
+                    Type { text:"Origin" }
+                    Choice {
+                        Layout.fillWidth:true; Accessible.name:"Origin"
+                        model:["Any origin","From Kolboo","Exclude Kolboo"]
+                        currentIndex:[undefined,true,false].indexOf(dialog.draft.imported)
+                        onActivated:i=>dialog.update("imported",[undefined,true,false][i])
+                    }
                     Type { text:"Provider" }
                     FilterField { key:"provider"; title:"Provider"; placeholderText:"Name contains…" }
                     Type { text:"Model" }

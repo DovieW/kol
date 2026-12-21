@@ -76,6 +76,7 @@ export function criteria(draft) {
     for (const name of ["status","model","provider","app","profile"])
         if(draft[name]?.trim()) values[name]=draft[name].trim()
     if (typeof draft.hasAudio==="boolean") values.hasAudio=draft.hasAudio
+    if (typeof draft.imported==="boolean") values.imported=draft.imported
     for (const name of ["seconds","bytes","words"]) {
         for (const side of ["Min","Max"]) {
             const key=name+side

@@ -1,4 +1,5 @@
 #pragma once
+#include "kolboo_providers.h"
 #include <QJsonObject>
 #include <functional>
 
@@ -16,8 +17,10 @@ struct ImportReport {
     QJsonObject summary;
     QJsonObject patch;
     QString error;
+    QList<ProviderTransfer> transfers;
 };
 QString kolbooFolder();
+QJsonObject inspectKolboo(const QString& folder, const QJsonObject& current);
 ImportReport importKolboo(const QString& root, const QJsonObject& preferences, const QJsonObject& options,
                           bool apply = false, const QString& previewToken = {},
                           const ImportTask& task = {});

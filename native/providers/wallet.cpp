@@ -1,5 +1,4 @@
 #include "wallet.h"
-#include <QRegularExpression>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QUrl>
@@ -186,6 +185,12 @@ QString environmentKey(const QString& provider) {
         return "FIREWORKS_API_KEY";
     if (provider == "microsoft")
         return "AZURE_SPEECH_KEY";
+    if (provider == "assemblyai")
+        return "ASSEMBLYAI_API_KEY";
+    if (provider == "deepgram")
+        return "DEEPGRAM_API_KEY";
+    if (provider == "elevenlabs")
+        return "ELEVENLABS_API_KEY";
     return {};
 }
 QJsonObject Credential::status() const {

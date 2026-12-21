@@ -20,6 +20,7 @@ inline int wordCount(QStringView text) {
 // a half-open interval in local time, converted to epoch milliseconds by the UI.
 inline bool matchesLibrary(const QJsonObject& row,const QJsonObject& filters) {
     if (filters.isEmpty()) return true;
+    if (filters["imported"].isBool() && filters["imported"].toBool()!=row["imported"].toBool()) return false;
     const auto started=row["started"].toInteger();
     if ((filters.contains("from") && started<filters["from"].toInteger()) ||
         (filters.contains("until") && started>=filters["until"].toInteger()))

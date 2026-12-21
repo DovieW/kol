@@ -263,7 +263,7 @@ Item {
                         padding:10
                         hoverEnabled:true
                         highlighted:panel.same(panel.selected,modelData)
-                        readonly property string category: ({meeting:"Meeting",voice:"Voice message",file:"File",dictation:"Dictation"})[modelData.workflow] || modelData.workflow || "Shared"
+                        readonly property string category: modelData.importedMode==="meeting" ? "Meeting" : ({meeting:"Meeting",voice:"Voice message",file:"File",dictation:"Dictation"})[modelData.workflow] || modelData.workflow || "Shared"
                         readonly property string title:(modelData.title || "Untitled").replace(/\s+/g," ")
                         readonly property string stateText: modelData.status && modelData.status!=="completed" ? modelData.status : ""
                         readonly property string stats: {
@@ -273,11 +273,11 @@ Item {
                             bits.push(Theme.date(modelData.started))
                             return bits.join(" · ")
                         }
-                        readonly property string badge:panel.sources.find(s=>s.id===modelData.source)?.icon || "shared"
+                        readonly property string badge:modelData.importedMode==="meeting"?"meeting":panel.sources.find(s=>s.id===modelData.source)?.icon || "shared"
                         Accessible.name:title + ", " + category + ", " + stats + " " + stateText
                         ToolTip.visible:hovered
                         ToolTip.delay:650
-                        ToolTip.text:category+" · "+stats+(stateText ? " · "+stateText : "")
+                        ToolTip.text:category+(modelData.imported?" · From Kolboo":"")+" · "+stats+(stateText ? " · "+stateText : "")
                         background:Rectangle {
                             radius:9
                             color:cell.highlighted ? Theme.shade : cell.hovered ? Theme.hover : "transparent"
