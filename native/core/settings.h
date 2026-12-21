@@ -24,6 +24,7 @@ bool validCustomModel(const QString& model);
 bool customModelEnabled(const QJsonObject& entry, const QString& task, const QString& model);
 QString validateCustomProvider(const QJsonObject& entry);
 QJsonObject defaults();
+QString defaultPasteMode();
 QString validate(const QJsonObject& preferences);
 QString applyOverride(QJsonObject& prefs, bool& enter, const QJsonObject& rule);
 QString applySiteOverride(QJsonObject& prefs, bool& enter, QJsonObject rule);

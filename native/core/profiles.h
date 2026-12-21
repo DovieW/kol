@@ -18,6 +18,10 @@ QStringList profileKeys();
 QJsonArray builtInOverlays();
 QJsonObject subset(const QJsonObject& values, const QStringList& keys);
 Resolution resolveSettings(const QJsonObject& settings, const QStringList& appIds = {});
+// Keyboard access is shared by all jobs. Each recording still snapshots its
+// own destination, including when two queued jobs have different rules.
+bool needsPasteAccess(const QJsonObject& effective);
+void selectDelivery(QJsonObject& recording, const QString& pasteMode);
 QString validateValues(const QJsonObject& settings);
 // Local to one validation pass. Presets and rules generally share their
 // provider and vocabulary arrays, even when other settings differ.

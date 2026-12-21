@@ -85,6 +85,7 @@ ApplicationWindow {
     property var overlayInitial: ({})
     property bool systemReducedMotion: false
     property string defaultPasteMode:"standard"
+    property bool needsPasteAccess: false
     property var catalog: []
     readonly property var models: {
         const out=catalog.filter(m=>!Theme.managed(m.provider))
@@ -231,6 +232,7 @@ ApplicationWindow {
         overlayInitial=data.overlayInitial || {}
         systemReducedMotion=!!data.systemReducedMotion
         defaultPasteMode=data.defaultPasteMode || "standard"
+        needsPasteAccess=data.needsPasteAccess ?? (data.settings.paste && data.settings.plasmaPaste!=="copy")
         profileData = {sources:data.profileSources, profileKeys:data.profileKeys, cleanupKeys:data.cleanupKeys,
                        overlayKeys:data.overlayKeys, overlayDefaults:data.overlayDefaults}
         config = data.settings

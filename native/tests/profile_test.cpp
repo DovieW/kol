@@ -115,6 +115,46 @@ class ProfileTest final : public QObject {
         QVERIFY(!local.values["readySound"].toBool());
         QVERIFY(local.values["nativeInput"].toBool());
     }
+    void pinPasteAcrossDefaultChanges() {
+        auto p = sample();
+        p["plasmaPaste"] = "copy";
+        p["delivery"] = "copy";
+        p["pasteRevoked"] = true;
+        p["appRules"] = QJsonArray{QJsonObject{{"app", "editor"}, {"delivery", "paste"}}};
+        for (bool global : {true, false}) {
+            p["paste"] = global;
+            QCOMPARE(validate(p), QString{});
+            QVERIFY(needsPasteAccess(resolveSettings(p).values));
+            auto local = resolveSettings(p, {"editor"}).values;
+            selectDelivery(local, "standard");
+            QVERIFY(local["paste"].toBool());
+            QCOMPARE(local["plasmaPaste"].toString(), QString("standard"));
+            QVERIFY(local["pasteRevoked"].toBool());
+            auto other = resolveSettings(p, {"chat"}).values;
+            selectDelivery(other, "standard");
+            QCOMPARE(other["paste"].toBool(), global);
+            QCOMPARE(other["plasmaPaste"].toString(), QString("copy"));
+        }
+        bool enter = false;
+        QVERIFY(!applySiteOverride(p, enter, {{"delivery", "paste"}}).isEmpty());
+        p["featureRules"] = false;
+        QVERIFY(!needsPasteAccess(resolveSettings(p).values));
+        p["featureRules"] = true;
+        p["activeProfile"] = "";
+        p["profiles"] = QJsonArray{
+            QJsonObject{{"id", work}, {"name", "Work"}, {"values", QJsonObject{{"delivery", "paste"}}}},
+            QJsonObject{{"id", code}, {"name", "Code"}, {"parent", work}, {"values", QJsonObject{}}}};
+        p["appRules"] = QJsonArray{QJsonObject{{"app", "editor"}, {"profile", code}}};
+        QCOMPARE(validate(p), QString{});
+        QVERIFY(needsPasteAccess(resolveSettings(p).values));
+        p["appRules"] = QJsonArray{
+            QJsonObject{{"app", "editor"}, {"profile", code}, {"delivery", "history"}}};
+        QVERIFY(!needsPasteAccess(resolveSettings(p).values));
+        p["appRules"] = QJsonArray{};
+        QVERIFY(!needsPasteAccess(resolveSettings(p).values));
+        p["activeProfile"] = code;
+        QVERIFY(needsPasteAccess(resolveSettings(p).values));
+    }
     void restrictOverrides() {
         auto p = sample();
         for (const auto* key : {"screenEnabled", "keepAudio", "openaiSource", "paste", "warmSeconds",

@@ -182,6 +182,50 @@ Resolution resolveSettings(const QJsonObject& base, const QStringList& apps) {
     }
     return out;
 }
+bool needsPasteAccess(const QJsonObject& effective) {
+    if ((effective["paste"].toBool() && effective["plasmaPaste"] != "copy") ||
+        effective["delivery"] == "paste")
+        return true;
+    if (!effective["featureRules"].toBool())
+        return false;
+    QHash<QString, QJsonObject> profiles;
+    for (const auto& entry : effective["profiles"].toArray()) {
+        const auto profile = entry.toObject();
+        profiles.insert(profile["id"].toString(), profile);
+    }
+    for (const auto& entry : effective["appRules"].toArray()) {
+        const auto rule = entry.toObject();
+        if (rule.contains("delivery")) {
+            if (rule["delivery"] == "paste")
+                return true;
+            continue;
+        }
+        // Only a profile reachable through an enabled app rule can change
+        // the shared input requirements. The nearest explicit choice wins.
+        auto id = rule["profile"].toString();
+        for (qsizetype depth = 0; !id.isEmpty() && depth < profiles.size(); ++depth) {
+            const auto profile = profiles.value(id);
+            const auto values = profile["values"].toObject();
+            if (values["delivery"] == "paste")
+                return true;
+            if (values.contains("delivery"))
+                break;
+            id = profile["parent"].toString();
+        }
+    }
+    return false;
+}
+void selectDelivery(QJsonObject& recording, const QString& pasteMode) {
+    const auto choice = recording["delivery"];
+    if (choice == "paste") {
+        recording["paste"] = true;
+        recording["plasmaPaste"] = pasteMode;
+    } else if (choice == "copy") {
+        recording["plasmaPaste"] = "copy";
+    } else if (choice == "history") {
+        recording["paste"] = false;
+    }
+}
 QString applyOverride(QJsonObject& prefs, bool& enter, const QJsonObject& rule) {
     Resolution out;
     out.values = prefs;

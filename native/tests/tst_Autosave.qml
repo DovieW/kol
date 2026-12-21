@@ -95,5 +95,22 @@ Item {
             compare(rules.editing,1)
             verify(!rules.modified)
         }
+        function test_ruleStoresExplicitDefaults() {
+            cleanup.visible=false
+            rules.edit(-1)
+            const app=find(rules,item=>item instanceof Field && item.placeholderText==="Application ID or executable")
+            app.text="Code"
+            rules.delivery="paste"
+            rules.overlayId="personal"
+            rules.cleanupId="default"
+            rules.save()
+            fixture.respond(true)
+            const index=fixture.config.appRules.length-1
+            compare(fixture.config.appRules[index],{app:"Code",delivery:"paste",overlayPreset:"",cleanupProfile:""})
+            rules.edit(index)
+            compare(rules.delivery,"paste")
+            compare(rules.overlayId,"personal")
+            compare(rules.cleanupId,"default")
+        }
     }
 }

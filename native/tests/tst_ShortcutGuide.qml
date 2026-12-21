@@ -5,6 +5,20 @@ import "../window/ShortcutGuide.mjs" as Guide
 TestCase {
     name:"ShortcutGuide"
 
+    function test_pinnedPasteKeepsItsDestination() {
+        const config={paste:false,plasmaPaste:"copy",profiles:[
+            {id:"family",values:{delivery:"paste"}},
+            {id:"editor",parent:"family",values:{}}
+        ]}
+        compare(Guide.ruleDelivery(config,"editor"),"paste")
+        compare(Guide.ruleDelivery(config,""),"history")
+        config.paste=true
+        compare(Guide.ruleDelivery(config,""),"copy")
+        compare(Guide.delivery(config,"paste"),"paste")
+        config.profiles[1].values.delivery="history"
+        compare(Guide.ruleDelivery(config,"editor"),"history")
+    }
+
     function test_nativeKeyLabels() {
         const config={onboarded:false,paste:true,toggle:"Ctrl+K"}
         const bridge={shortcutText:key=>key==="Ctrl+K" ? "⌘K" : key}

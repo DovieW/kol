@@ -9,9 +9,21 @@ export function bindings(config) {
     return result
 }
 
-export function delivery(config) {
-    if (!config.paste || config.delivery==="history") return "history"
-    return config.plasmaPaste==="copy" || config.delivery==="copy" ? "copy" : "paste"
+export function delivery(config, choice=config.delivery) {
+    if (choice==="paste") return "paste"
+    if (!config.paste || choice==="history") return "history"
+    return config.plasmaPaste==="copy" || choice==="copy" ? "copy" : "paste"
+}
+
+export function ruleDelivery(config, profileId) {
+    const rows=config.profiles || []
+    let id=profileId
+    for (let depth=0; id && depth<rows.length; ++depth) {
+        const row=rows.find(item=>item.id===id)
+        if (row?.values?.delivery) return delivery(config,row.values.delivery)
+        id=row?.parent
+    }
+    return delivery(config)
 }
 
 // Persist Qt portable strings but show the local physical key names.

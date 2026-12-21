@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
+import "ShortcutGuide.mjs" as Guide
 Panel {
     id: panel
     title: "App rules"
@@ -16,7 +17,11 @@ Panel {
     property string language:""
     property string micId:""
     readonly property var devices:host.devices || []
-    readonly property var destinations:["","copy","history"]
+    readonly property var destinations:["","paste","copy","history"]
+    readonly property string inherited: Guide.ruleDelivery(host.config, profileId)
+    readonly property string destination: delivery || inherited
+    readonly property bool simplePaste: (host.config.plasmaPaste==="copy" ? host.defaultPasteMode :
+                                          host.config.plasmaPaste)==="simple"
     readonly property bool advanced:!!(profileId || cleanupId || overlayId || delivery || language || micId)
     readonly property bool validLanguage:!language || /^(auto|[a-z]{2})$/.test(language)
     readonly property var additional: Object.keys(original).filter(field =>
@@ -66,8 +71,8 @@ Panel {
         const r = rules[i] || {}
         original=r
         profileId=r.profile || ""
-        overlayId=r.overlayPreset || ""
-        cleanupId=r.cleanupProfile || ""
+        overlayId=r.overlayPreset==="" ? "personal" : r.overlayPreset || ""
+        cleanupId=r.cleanupProfile==="" ? "default" : r.cleanupProfile || ""
         micId=r.device === "" ? "auto" : r.device || ""
         delivery=r.delivery || ""
         language=r.language || ""
@@ -90,8 +95,8 @@ Panel {
         const item={app:app.text.trim()}
         for (const key of additional) item[key]=original[key]
         if (profileId) item.profile=profileId
-        if (overlayId) item.overlayPreset=overlayId
-        if (cleanupId) item.cleanupProfile=cleanupId
+        if (overlayId) item.overlayPreset=overlayId==="personal" ? "" : overlayId
+        if (cleanupId) item.cleanupProfile=cleanupId==="default" ? "" : cleanupId
         if (micId) item.device=micId==="auto" ? "" : micId
         if (delivery) item.delivery=delivery
         if (language) item.language=language
@@ -177,24 +182,26 @@ Panel {
     Setting {
         label:"Overlay preset"; glyph:"wave"
         Choice {
-            model:["Inherit"].concat(panel.presets.map(row=>row.name))
-            currentIndex:panel.presets.findIndex(row=>row.id===panel.overlayId)+1
-            onActivated:i=>{panel.overlayId=panel.presets[i-1]?.id || ""; panel.changed()}
+            model:["Inherit","Personal"].concat(panel.presets.map(row=>row.name))
+            currentIndex:!panel.overlayId ? 0 : panel.presets.findIndex(row=>row.id===panel.overlayId)+2
+            onActivated:i=>{panel.overlayId=i===1 ? "personal" : panel.presets[i-2]?.id || ""; panel.changed()}
         }
     }
     Setting {
-        label:"Delivery"
+        label:"Delivery"; glyph:"send"
+        help:panel.delivery==="paste" ? "Always paste in this app, even if the default changes. Requires system access." : ""
         Choice {
-            model:["Inherit","Copy only","Save to history only"]
+            model:["Inherit · "+({paste:"Paste",copy:"Copy",history:"History"})[panel.inherited],
+                   "Paste at cursor","Copy only","Save to history only"]
             currentIndex:panel.destinations.indexOf(panel.delivery)
             onActivated:i=>{panel.delivery=panel.destinations[i]; panel.changed()}
         }
     }
-    Setting { label:"Auto-enter"; help:!!panel.delivery || !panel.host.config.paste || (panel.host.input.plasma && ["copy","simple"].includes(panel.host.config.plasmaPaste)) ? "Inactive. Auto-enter requires standard verified paste." : "Send after verified paste on toggle stop. Chrome requires Kol’s extension."
-        Choice { id:enter; onActivated:panel.changed(); model:["Default","Off","On"] }
+    Setting { label:"Auto-enter"; glyph:"keyboard"; help:panel.destination!=="paste" || panel.simplePaste ? "Inactive. Auto-enter requires standard verified paste." : "Send after verified paste on toggle stop. Chrome requires Kol’s extension."
+        Choice { id:enter; onActivated:panel.changed(); model:["Inherit","Off","On"] }
     }
     Setting {
-        label:"Microphone"
+        label:"Microphone"; glyph:"mic"
         Choice {
             model:["Inherit","Automatic"].concat(panel.devices.map(d=>panel.host.micName(d)))
             savedLabel:"Disconnected"
@@ -204,12 +211,12 @@ Panel {
         }
     }
     Setting {
-        label:"Language hint"
+        label:"Language hint"; glyph:"captions"
         help:panel.validLanguage ? "Blank inherits. Use auto or a two-letter code." : "Enter auto or a two-letter code."
         Field { implicitWidth:100; placeholderText:"Inherit"; maximumLength:4; text:panel.language
             onTextEdited:{panel.language=text.toLowerCase().trim(); panel.changed()} }
     }
-    Setting { label:"Transcription"
+    Setting { label:"Transcription"; glyph:"file-text"
         Choice {
             implicitWidth:270
             currentIndex:panel.missingSpeech?-1:panel.speechIndex+1
@@ -221,40 +228,39 @@ Panel {
                 panel.speechModel=m?.id || ""
             }
             icons:[""].concat(panel.models.map(m=>Theme.providerIcon(m.provider)))
-            model:["Default"].concat(panel.models.map(m=>Theme.provider(m.provider)+" · "+m.label))
+            model:["Inherit"].concat(panel.models.map(m=>Theme.provider(m.provider)+" · "+m.label))
         }
     }
-    Setting { visible:!!panel.host.config.featureCleanup; label:"Cleanup"; help:"On sends text to a second model."
-        Choice { id:cleanup; onActivated:panel.changed(); model:["Default","Off","On"] }
+    Setting { visible:!!panel.host.config.featureCleanup; label:"Cleanup"; glyph:"cleanup"; help:"On sends text to a second model."
+        Choice { id:cleanup; onActivated:panel.changed(); model:["Inherit","Off","On"] }
     }
     Setting {
-        label:"Cleanup profile"; glyph:"cleanup"
+        label:"Cleanup profile"; glyph:"layers"
         visible:!!panel.host.config.featureCleanup && cleanup.currentIndex!==1
         help:panel.cleanups.length ? "Choose On above to enable cleanup even if it’s off by default." :
               "Create profiles in Cleanup."
         Choice {
-            enabled:!!panel.cleanups.length
-            model:["Inherit"].concat(panel.cleanups.map(row=>row.name))
-            currentIndex:panel.cleanups.findIndex(row=>row.id===panel.cleanupId)+1
-            onActivated:i=>{panel.cleanupId=panel.cleanups[i-1]?.id || ""; panel.changed()}
+            model:["Inherit","Default settings"].concat(panel.cleanups.map(row=>row.name))
+            currentIndex:!panel.cleanupId ? 0 : panel.cleanups.findIndex(row=>row.id===panel.cleanupId)+2
+            onActivated:i=>{panel.cleanupId=i===1 ? "default" : panel.cleanups[i-2]?.id || ""; panel.changed()}
         }
     }
     Setting {
-        label:"Screenshot"
+        label:"Screenshot"; glyph:"camera"
         visible:!!panel.host.config.featureCleanup
         active:!!panel.host.config.screenEnabled && cleanup.currentIndex!==1
-        help:!panel.host.config.screenEnabled ? "Disabled by the master switch in Cleanup." : "Used only when cleanup runs. Default follows Cleanup."
+        help:!panel.host.config.screenEnabled ? "Disabled by the master switch in Cleanup." : "Used only when cleanup runs."
         Choice {
             id:image
-            model:["Default"].concat(Theme.screenLabels)
+            model:["Inherit"].concat(Theme.screenLabels)
             onActivated:panel.changed()
         }
     }
-    Setting { label:"Cleanup provider"; visible:!!panel.host.config.featureCleanup && (cleanup.currentIndex===2 || !!panel.cleanupId && cleanup.currentIndex!==1)
+    Setting { label:"Cleanup provider"; glyph:"server"; visible:!!panel.host.config.featureCleanup && (cleanup.currentIndex===2 || !!panel.cleanupId && cleanup.currentIndex!==1)
         Choice {
             id:rewrite
             icons:[""].concat(Theme.rewrites.map(id=>Theme.providerIcon(id)))
-            model:["Default"].concat(Theme.rewrites.map(id=>Theme.provider(id)))
+            model:["Inherit"].concat(Theme.rewrites.map(id=>Theme.provider(id)))
             currentIndex:panel.writer ? Theme.rewrites.indexOf(panel.writer)+1 : 0
             displayText:panel.missingWriter?"Unavailable · "+panel.original.cleanupModel:currentText
             onActivated:i=>{
@@ -275,6 +281,27 @@ Panel {
     }
     Type { text:"Instructions (blank uses default)"; visible:!!panel.host.config.featureCleanup && (cleanup.currentIndex===2 || !!panel.cleanupId && cleanup.currentIndex!==1) }
     Area { id:prompt; onTextChanged:if(activeFocus)panel.changed(); visible:!!panel.host.config.featureCleanup && (cleanup.currentIndex===2 || !!panel.cleanupId && cleanup.currentIndex!==1); Layout.fillWidth:true; Layout.minimumHeight:82 }
+    RowLayout {
+        Layout.fillWidth:true
+        Info {
+            Layout.fillWidth:true
+            text:panel.existing ? (panel.canSave ? "Changes save automatically" : "Choose an override, or remove the rule.") :
+                 panel.canSave ? "" : "Enter an app and choose at least one override."
+        }
+        Tap {
+            text:panel.editing>=0 ? "New rule" : "Clear"; kind:"quiet"
+            onClicked:panel.switchRule(-1)
+        }
+        Tap {
+            id:saveRule
+            visible:!panel.existing
+            text:panel.editing>=0 ? "Rename rule" : "Add rule"
+            kind:"primary"; enabled:panel.canSave
+            onClicked:panel.save()
+        }
+        Shortcut { sequences:[StandardKey.Save]; enabled:saveRule.visible && saveRule.enabled; onActivated:saveRule.clicked() }
+    }
+    Rectangle { Layout.fillWidth:true; height:1; color:Theme.line }
     Type { objectName:text; text:"Browser connection"; strong:true }
     Info { Layout.fillWidth:true; text:"In chrome://extensions, enable Developer mode and drag the ZIP onto the page. If your browser requires a folder, extract the ZIP, choose Load unpacked and keep the folder in place." }
     Tap { text:"Download extension ZIP"; glyph:"download"; onClicked:panel.host.call("browser.export",{},name=>panel.host.flash("Saved "+name+" in Downloads.")) }

@@ -7,6 +7,7 @@ Panel {
     required property var host
     property bool setup: false
     readonly property bool portal: host.keys.backend === "Wayland portal"
+    readonly property bool useKeyboard: host.needsPasteAccess ?? (host.config.paste && !host.copyOnly)
     title: "Shortcuts"
     readonly property var actions: [
         ["start","Start dictation","idle"],
@@ -173,8 +174,9 @@ Panel {
     Tap { visible: panel.portal && !panel.setup; objectName:text; text: "System shortcuts"; onClicked: panel.host.call("shortcuts.configure") }
     Setting {
         label: "After dictation"
-        help: !panel.host.config.paste ? "Keep the result in Kol. Requires Save text in Data & privacy." : panel.host.copyOnly ?
-              "Paste manually. For queued dictations, paste each result before choosing Copy next." : "Paste at the cursor in the active app."
+        help: (panel.host.config.paste && !panel.host.copyOnly || !panel.useKeyboard ? "" :
+              "Pinned paste rules still apply. ") + (!panel.host.config.paste ? "Keep the result in Kol. Requires Save text in Data & privacy." : panel.host.copyOnly ?
+              "Paste manually. For queued dictations, paste each result before choosing Copy next." : "Paste at the cursor in the active app.")
         active: !panel.host.status.busy
         Choice {
             model: ["Paste at cursor", "Copy to clipboard", "Save to history only"]
@@ -183,25 +185,25 @@ Panel {
         }
     }
     Setting {
-        visible: panel.host.config.paste && !panel.host.copyOnly
+        visible: panel.useKeyboard
         label: "Check focus before pasting"
         help: panel.host.config.protectPasteFocus ? "Stop if the destination changes before paste or Enter." : "Use the current cursor, even after switching windows."
         active: !panel.host.status.busy
         Toggle { checked: panel.host.config.protectPasteFocus; onClicked: panel.host.save({protectPasteFocus:checked}) }
     }
     Setting {
-        visible: panel.host.input.backend === "Wayland" && ((panel.host.config.paste && !panel.host.copyOnly) || !!panel.host.input.ready)
+        visible: panel.host.input.backend === "Wayland" && (panel.useKeyboard || !!panel.host.input.ready)
         label: "Keyboard & clipboard"
         help: panel.host.input.pending ? "Waiting for desktop permission…" : panel.host.input.ready ? "Paste is available." : "Allow Kol to paste on Wayland, or copy your text from the transcript."
         active: !panel.host.input.pending
         Tap {
             text: panel.host.input.ready ? "Revoke" : "Grant access"
-            enabled: panel.host.config.paste || !!panel.host.input.ready
+            enabled: panel.useKeyboard || !!panel.host.input.ready
             onClicked: panel.host.call(panel.host.input.ready ? "paste.revoke" : "paste.grant")
         }
     }
     Setting {
-        visible: panel.host.input.backend === "macOS" && !!panel.host.config.paste
+        visible: panel.host.input.backend === "macOS" && panel.useKeyboard
         label: "Accessibility"
         help: panel.host.input.ready ? "Paste is available." : "In System Settings, open Privacy & Security and allow Kol under Accessibility."
         Tap {

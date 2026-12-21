@@ -68,6 +68,7 @@ class Desktop final : public QObject {
     bool windowActive_ = false;
     bool inKol() const;
     void checkAccess();
+    void configureInput();
     bool restoringAccess_ = false;
     bool requestedAccess_ = false;
     bool renewingAccess_ = false;

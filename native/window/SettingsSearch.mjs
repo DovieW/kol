@@ -77,7 +77,7 @@ export function results(text,cfg,mods,platform,portal) {
     if(cfg.featureRules) {
         add(6,"App rules","application new match website")
         for(const name of ["Settings profile","Overlay preset","Delivery","Auto-enter","Microphone","Language hint","Transcription"])
-            add(6,name,"per application override")
+            add(6,name,"per application override"+(name==="Delivery"?" force paste pin clipboard history":""))
         if (cfg.featureCleanup) {
             add(6,"Cleanup profile","per application preset","Cleanup profile|Cleanup")
             add(6,"Screenshot","context privacy","Screenshot|Cleanup")

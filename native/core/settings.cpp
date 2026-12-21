@@ -108,6 +108,15 @@ QJsonObject modelInfo(const QString& provider, const QString& model) {
     }
     return {};
 }
+QString defaultPasteMode() {
+    return qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains("KDE") &&
+                   qEnvironmentVariable("XDG_SESSION_TYPE") == "wayland" &&
+                   QFileInfo("/usr/bin/ydotool").isExecutable() &&
+                   QFileInfo::exists(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) +
+                                     "/.ydotool_socket")
+               ? "simple"
+               : "standard";
+}
 QJsonObject defaults() {
     return {{"version", 1},
             {"onboarded", false},
@@ -204,14 +213,7 @@ QJsonObject defaults() {
             {"reduceMotion", false},
             {"paste", true},
             {"protectPasteFocus", false},
-            {"plasmaPaste",
-             qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains("KDE") &&
-                     qEnvironmentVariable("XDG_SESSION_TYPE") == "wayland" &&
-                     QFileInfo("/usr/bin/ydotool").isExecutable() &&
-                     QFileInfo::exists(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) +
-                                       "/.ydotool_socket")
-                 ? "simple"
-                 : "standard"},
+            {"plasmaPaste", defaultPasteMode()},
             {"startAtLogin", false}};
 }
 QString spellingHint(const QJsonObject& prefs) {
@@ -356,7 +358,7 @@ QString SettingsValidation::check(const QJsonObject& p) {
             compatible.insert(id, row);
         }
     }
-    if (!QStringList{"inherit", "copy", "history"}.contains(p["delivery"].toString()))
+    if (!QStringList{"inherit", "paste", "copy", "history"}.contains(p["delivery"].toString()))
         return "Choose a valid delivery option.";
     if (p["delivery"] == "history" && !p["keepText"].toBool())
         return "A history-only profile requires Save text. Change its delivery option first.";

@@ -328,7 +328,7 @@ Use F3 instead of F4 when you want to review before submitting.
 
 Choose **Global settings → New settings profile** in the toolbar.
 Choose its parent, then edit the settings you want to override. Use the
-pencil to change the parent or return individual settings to inheritance.
+**Edit settings profile** menu item to change the parent or restore inheritance for individual settings.
 A profile can choose the microphone, fallbacks, input format, ready sound,
 language, speech model, spelling, replacements, recording queue, delivery,
 cleanup and overlay.
@@ -354,6 +354,12 @@ then layers on the app’s profile and individual app overrides. Each chain
 runs from parent to child. For example, use one Work profile for two apps,
 then assign a different overlay to your editor and turn cleanup off in chat.
 The last matched setup is shown in App rules.
+
+**Inherit** follows the selected profile. **Paste at cursor** pins paste for
+this app even if you later change the default to copy or history only. It
+still needs system permission and respects focus checks. To stop pasting
+everywhere, clear any pinned paste choices as well. Site rules cannot
+change delivery.
 
 To use site rules, install Kol and connect one Chrome or Chromium profile:
 

@@ -135,6 +135,8 @@ Item {
                 contentWidth: availableWidth
                 contentHeight: column.implicitHeight + 48
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ScrollBar.vertical.policy: root.section===6 && contentHeight>availableHeight ?
+                    ScrollBar.AlwaysOn : ScrollBar.AsNeeded
                 ColumnLayout {
                     id: column
                     x: (scroll.availableWidth - width) / 2; y: 24
@@ -191,11 +193,12 @@ Item {
                         Setting {
                             label:"Delivery override"
                             visible:!!root.cfg.activeProfile
-                            help:"Choose a more limited destination for this profile. Global privacy settings still apply."
+                            help:"Pin a destination or inherit it from the parent profile. Paste still needs system access."
                             Choice {
-                                model:["Use global setting","Copy only","Save to history only"]
-                                currentIndex:["inherit","copy","history"].indexOf(root.cfg.delivery)
-                                onActivated:i => root.host.save({delivery:["inherit","copy","history"][i]})
+                                readonly property var profile: root.cfg.profiles?.find(row=>row.id===root.cfg.activeProfile)
+                                model:["Inherit","Paste at cursor","Copy only","Save to history only"]
+                                currentIndex:Math.max(0,["inherit","paste","copy","history"].indexOf(profile?.values.delivery))
+                                onActivated:i => root.host.save(i ? {delivery:["","paste","copy","history"][i]} : {inherit:["delivery"]})
                             }
                         }
                         Setting {
@@ -310,24 +313,6 @@ Item {
                             }
                         }
                     }
-                }
-            }
-            Rectangle {
-                visible:!root.setup && root.section===6
-                implicitHeight:58; Layout.fillWidth:true; color:Theme.paper
-                RowLayout {
-                    anchors.centerIn:parent; width:column.width
-                    Item { Layout.fillWidth:true }
-                    Info { visible:!!(rules.item as AppRules)?.existing; text:(rules.item as AppRules)?.canSave ? "Changes save automatically" : "Choose an override, or remove the rule." }
-                    Tap { text:(rules.item as AppRules)?.editing>=0 ? "New rule" : "Clear"; onClicked:(rules.item as AppRules).switchRule(-1) }
-                    Tap {
-                        id:saveRule
-                        visible:!(rules.item as AppRules)?.existing
-                        text:(rules.item as AppRules)?.editing>=0 ? "Rename rule" : "Add rule"
-                        kind:"primary"; enabled:!!(rules.item as AppRules)?.canSave
-                        onClicked:(rules.item as AppRules).save()
-                    }
-                    Shortcut { sequences:[StandardKey.Save]; enabled:saveRule.visible && saveRule.enabled; onActivated:saveRule.clicked() }
                 }
             }
             Rectangle {

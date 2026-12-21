@@ -117,9 +117,7 @@ QString Desktop::start(bool trayOnly) {
         });
     }
     if (!trayOnly || prefs["onboarded"].toBool()) {
-        input_.mode(prefs["paste"].toBool() ? prefs["plasmaPaste"].toString() : "standard",
-                    prefs["protectPasteFocus"].toBool());
-        input_.enable(prefs["paste"].toBool(), prefs["pasteRevoked"].toBool());
+        configureInput();
         restoringAccess_ = input_.status()["pending"].toBool();
         checkAccess();
     }
@@ -141,14 +139,24 @@ void Desktop::rememberTarget(const QString& id, const QString& app, const QJsonO
                (site["token"].toString().isEmpty() || siteContext(root_) == site);
     };
 }
+void Desktop::configureInput() {
+    const auto& p = settings_.effective();
+    const bool keyboard = needsPasteAccess(p);
+    auto mode = p["plasmaPaste"].toString();
+    if (keyboard && mode == "copy")
+        mode = defaultPasteMode();
+    input_.mode(mode, p["protectPasteFocus"].toBool());
+    if (!renewingAccess_)
+        input_.enable(keyboard || p["paste"].toBool(), p["pasteRevoked"].toBool());
+}
 void Desktop::checkAccess() {
     const auto status = input_.status();
     if (status["pending"].toBool())
         return;
     const auto& p = settings_.effective();
     const bool restoreFailed = std::exchange(restoringAccess_, false) && !status["ready"].toBool();
-    if (requestedAccess_ || status["ready"].toBool() || !p["paste"].toBool() ||
-        p["plasmaPaste"] == "copy" || p["pasteRevoked"].toBool() ||
+    if (requestedAccess_ || status["ready"].toBool() || !needsPasteAccess(p) ||
+        p["pasteRevoked"].toBool() ||
         (p["pasteAsked"].toBool() && !restoreFailed) ||
         (status["backend"] != "Wayland" && status["backend"] != "macOS"))
         return;
@@ -567,7 +575,7 @@ void Desktop::wire() {
             if (status["ready"].toBool()) {
                 if (auto error = settings_.update({{"pasteRevoked", false}}); !error.isEmpty())
                     return notify(error);
-                input_.enable(settings_.effective()["paste"].toBool());
+                configureInput();
                 server_.notify("settings", snapshot());
             }
         }
@@ -753,6 +761,7 @@ QJsonObject Desktop::snapshot() {
         {"overlayInitial",subset(initial,overlayKeys())},
         {"systemReducedMotion", systemReducedMotion()},
         {"defaultPasteMode", initial["plasmaPaste"]},
+        {"needsPasteAccess", needsPasteAccess(settings_.effective())},
         {"state", state},
         {"activeMic", activeMic_},
         {"fileJobs", workbench_.jobs()},
@@ -814,6 +823,13 @@ QString Desktop::action(const QString& command) {
         const auto text = history_.lastText();
         if (text.isEmpty())
             return "There is no saved text to paste.";
+        // A pinned app may keep the keyboard backend ready while the
+        // independent global Copy last text shortcut must still only copy.
+        if (settings_.effective()["plasmaPaste"] == "copy" && input_.pasteMode != "copy") {
+            auto* clipboard = QApplication::clipboard();
+            clipboard->setText(text);
+            return clipboard->text() == text ? QString{} : "Unable to copy the dictation.";
+        }
         input_.mark();
         input_.paste(lastPaste, text, false);
         return {};
@@ -870,10 +886,7 @@ QString Desktop::action(const QString& command) {
     }
     if (!prefs["featureCleanup"].toBool())
         prefs["cleanup"] = false;
-    if (prefs["delivery"] == "copy")
-        prefs["plasmaPaste"] = "copy";
-    if (prefs["delivery"] == "history")
-        prefs["paste"] = false;
+    selectDelivery(prefs, input_.pasteMode);
     if (!prefs["paste"].toBool() || prefs["plasmaPaste"] == "copy")
         enter = false;
     QScopedValueRollback quick(quickStart_, command == "quick");
@@ -921,6 +934,16 @@ QString Desktop::configure(const QJsonObject& patch) {
     }
     const auto raw = settings_.values();
     const auto before = settings_.effective();
+    const bool routesChanged = patch.contains("appRules") || patch.contains("profiles") ||
+                               patch.contains("featureRules") || patch.contains("activeProfile") ||
+                               patch.contains("delivery");
+    if (routesChanged && (dictation_.busy() || input_.busy())) {
+        auto next = raw;
+        for (auto it = patch.begin(); it != patch.end(); ++it)
+            next.insert(it.key(), it.value());
+        if (needsPasteAccess(before) != needsPasteAccess(resolveSettings(next).values))
+            return "Finish pending dictations before changing paste access.";
+    }
     if ((patch.contains("paste") || patch.contains("keepText")) &&
         !patch["paste"].toBool(before["paste"].toBool()) &&
         !patch["keepText"].toBool(before["keepText"].toBool()))
@@ -984,12 +1007,10 @@ QString Desktop::configure(const QJsonObject& patch) {
     const bool inputChanged = onboarding || before["paste"] != prefs["paste"] ||
                               before["plasmaPaste"] != prefs["plasmaPaste"] ||
                               before["protectPasteFocus"] != prefs["protectPasteFocus"] ||
-                              before["pasteRevoked"] != prefs["pasteRevoked"];
+                              before["pasteRevoked"] != prefs["pasteRevoked"] ||
+                              (routesChanged && needsPasteAccess(before) != needsPasteAccess(prefs));
     if (inputChanged && prefs["onboarded"].toBool() && !dictation_.busy()) {
-        input_.mode(prefs["paste"].toBool() ? prefs["plasmaPaste"].toString() : "standard",
-                    prefs["protectPasteFocus"].toBool());
-        if (!renewingAccess_)
-            input_.enable(prefs["paste"].toBool(), prefs["pasteRevoked"].toBool());
+        configureInput();
         checkAccess();
     }
     if (before["audioDays"] != prefs["audioDays"] || before["textDays"] != prefs["textDays"]) {
