@@ -11,6 +11,7 @@
 #include <filesystem>
 #ifdef Q_OS_WIN
 #include <io.h>
+#include <windows.h>
 #else
 #include <fcntl.h>
 #include <unistd.h>
@@ -54,8 +55,24 @@ bool linkCopy(const QString& from, const QString& to) {
     return !error;
 }
 bool unshared(const QString& path) {
+#ifdef Q_OS_WIN
+    // Some Windows C++ runtimes report a single link for shared files. Use
+    // the file handle's link count, copying whenever it cannot be confirmed.
+    const auto native = QDir::toNativeSeparators(path);
+    HANDLE file = CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()), FILE_READ_ATTRIBUTES,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                              OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return false;
+    BY_HANDLE_FILE_INFORMATION info{};
+    const bool single = GetFileInformationByHandle(file, &info) && info.nNumberOfLinks == 1 &&
+                        !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
+    CloseHandle(file);
+    return single;
+#else
     std::error_code error;
     return std::filesystem::hard_link_count(QFileInfo(path).filesystemFilePath(), error) == 1 && !error;
+#endif
 }
 bool copyVerified(const QString& from, const QString& to, const QByteArray& expected,
                   const std::function<bool()>& cancelled, bool allowLink = true) {
