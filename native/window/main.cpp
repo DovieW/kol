@@ -86,6 +86,7 @@ class IndicatorPreview final : public QQuickImageProvider {
     void release() {
         QMutexLocker lock(&mutex_);
         backdrop_ = {};
+        recordingGrid_ = loadingGrid_ = {};
         levels_ = {};
         resetMotion();
     }
@@ -135,7 +136,8 @@ class IndicatorPreview final : public QQuickImageProvider {
         p.setRenderHint(QPainter::Antialiasing);
         drawIndicator(p, parts.first(), {6, 2, 134, 28}, elapsed, recording || reactive ? &frame : nullptr,
                       recording ? design_.recordingColor : design_.loadingColor,
-                      prefs["visualSensitivity"].toInt(100), recording && prefs["recordingLoop"].toBool());
+                      prefs["visualSensitivity"].toInt(100), recording && prefs["recordingLoop"].toBool(),
+                      recording ? &recordingGrid_ : &loadingGrid_);
         return image;
     }
 
@@ -157,6 +159,7 @@ class IndicatorPreview final : public QQuickImageProvider {
     QMutex mutex_;
     OverlayDesign design_;
     OverlayBackdrop backdrop_;
+    StudioGrid recordingGrid_, loadingGrid_;
     QJsonArray levels_;
     IndicatorMotion motion_;
     qint64 lastFrame_ = -1;

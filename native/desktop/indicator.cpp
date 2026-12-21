@@ -72,8 +72,75 @@ void IndicatorMotion::advance(const Levels& sample, qint64 elapsedMs, int smooth
     curve.apply(amplitude, envelope_.amplitude, display_.amplitude);
 }
 
+namespace {
+QRectF studioCell(double x, double center, double pitch, int row) {
+    return {x, center + 9 - row * 4, pitch - 1.4, 2.6};
+}
+} // namespace
+// The six rows never move. Paint their rounded corners and gradient once at
+// device resolution. Split halfway through the gaps so adjacent cells cannot
+// share a pixel, even on fractional-DPI displays.
+bool StudioGrid::prepare(QPainter& painter, QRectF bounds, int count) {
+    const auto transform = painter.deviceTransform();
+    if (transform.type() > QTransform::TxScale || transform.m11() < .72 || transform.m22() < .72 ||
+        painter.device()->devType() != QInternal::Image)
+        return false;
+    if (matrix == transform && brush == painter.brush() && box == bounds && !cells.isNull())
+        return true;
+    const auto area =
+        transform.mapRect(QRectF(bounds.left(), bounds.center().y() - 12, bounds.width(), 25))
+            .toAlignedRect();
+    if (area.isEmpty() || area.width() > 4096 || area.height() > 1024)
+        return false;
+    if (area.size() != cells.size())
+        cells = QImage(area.size(), QImage::Format_ARGB32_Premultiplied);
+    if (cells.isNull())
+        return false;
+    matrix = transform;
+    brush = painter.brush();
+    box = bounds;
+    pixels = area;
+    cells.fill(Qt::transparent);
+    QPainter layer(&cells);
+    layer.translate(-pixels.topLeft());
+    layer.setWorldTransform(matrix, true);
+    layer.setRenderHint(QPainter::Antialiasing);
+    layer.setPen(Qt::NoPen);
+    layer.setBrush(brush);
+    const auto pitch = box.width() / count;
+    const auto center = box.center().y();
+    cols.resize(count + 1);
+    for (int i = 0; i < count; ++i) {
+        const auto x = box.left() + pitch * i;
+        cols[i] = i ? qRound(matrix.map(QPointF(x - .7, 0)).x()) : pixels.x();
+        for (int j = 0; j < 6; ++j)
+            layer.drawRoundedRect(studioCell(x, center, pitch, j), 1, 1);
+    }
+    cols[count] = pixels.x() + pixels.width();
+    rows[0] = pixels.y() + pixels.height();
+    for (int j = 1; j < 6; ++j)
+        rows[j] = qRound(matrix.map(QPointF(0, studioCell(0, center, pitch, j - 1).top() - .7)).y());
+    rows[6] = pixels.y();
+    return true;
+}
+void StudioGrid::column(QPainter& painter, int index, double value) const {
+    const auto strip = [&](int lo, int hi, double alpha) {
+        if (lo >= hi)
+            return;
+        const QRect r(cols[index], rows[hi], cols[index + 1] - cols[index], rows[lo] - rows[hi]);
+        painter.setOpacity(alpha);
+        painter.drawImage(r.topLeft(), cells, r.translated(-pixels.topLeft()));
+    };
+    const double height = 1 + 5 * value;
+    const int full = int(height);
+    strip(0, full, 1);
+    if (full < 6) {
+        strip(full, full + 1, .11 + .89 * (height - full));
+        strip(full + 1, 6, .11);
+    }
+}
 void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, const IndicatorFrame* audio,
-                   const QString& palette, int sensitivity, bool useLoop) {
+                   const QString& palette, int sensitivity, bool useLoop, StudioGrid* grid) {
     constexpr auto tau = 6.283185307179586;
     const bool reactive = audio && !useLoop;
     const auto phase = tau * (ms % 3000) / 3000.;
@@ -361,6 +428,16 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
     } else {
         const auto count = qMax(1, qRound(box.width() / (style == "wave" ? 4 : 6)));
         const double pitch = box.width() / count;
+        if (studio && grid && grid->prepare(p, box, count)) {
+            const auto pixel = 1. / p.device()->devicePixelRatioF();
+            p.resetTransform();
+            p.scale(pixel, pixel);
+            p.setRenderHint(QPainter::SmoothPixmapTransform, false);
+            for (int i = 0; i < count; ++i)
+                grid->column(p, i, peak(double(i) / count));
+            p.restore();
+            return;
+        }
 
         for (int i = 0; i < count; ++i) {
             const auto t = double(i) / count;
@@ -384,7 +461,7 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
                 for (int j = 0; j < 6; ++j) {
                     const auto lit = qBound(0., 1. + value * 5 - j, 1.);
                     p.setOpacity(.11 + .89 * lit);
-                    p.drawRoundedRect(QRectF(x, center + 9 - j * 4, pitch - 1.4, 2.6), 1, 1);
+                    p.drawRoundedRect(studioCell(x, center, pitch, j), 1, 1);
                 }
             } else {
                 const auto h = 3 + value * 22;

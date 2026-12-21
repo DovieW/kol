@@ -473,6 +473,47 @@ class OverlayTest final : public QObject {
             QCOMPARE(frame(0), frame(3000));
         }
     }
+    void studioRendering() {
+        StudioGrid cache;
+        IndicatorFrame audio;
+        QString palette = "#23aa93,#56d778,#c0ec68";
+        const auto render = [&](StudioGrid* layer, qreal ratio, qreal scale) {
+            QImage image(QSize(300, 64) * ratio, QImage::Format_ARGB32_Premultiplied);
+            image.setDevicePixelRatio(ratio);
+            image.fill(Qt::transparent);
+            QPainter painter(&image);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.translate(35.25, 29.75);
+            painter.scale(scale, scale);
+            drawIndicator(painter, "studio", {0, -12.5, 184, 25}, 0, &audio, palette, 100, false, layer);
+            painter.end();
+            return image;
+        };
+        for (const auto ratio : {1., 1.25, 1.5, 2.}) {
+            for (const auto scale : {.75, 1., 1.125}) {
+                audio.bars = {1.f, .5f, .1f, 0.f, .3f, .89f, .99f};
+                auto first = render(&cache, ratio, scale);
+                auto key = cache.cells.cacheKey();
+                QVERIFY(key);
+                const auto direct = render(nullptr, ratio, scale);
+                // Alpha rounding may differ between native vector fills and
+                // blending the cached pixels. Compare coverage, including gaps.
+                qint64 error = 0;
+                for (int y = 0; y < first.height(); ++y)
+                    for (int x = 0; x < first.width(); ++x)
+                        error += qAbs(qAlpha(first.pixel(x, y)) - qAlpha(direct.pixel(x, y)));
+                QVERIFY(error < first.width() * first.height() / 2);
+                audio.bars.fill(0.f);
+                const auto quiet = render(&cache, ratio, scale);
+                QVERIFY(first != quiet);
+                QCOMPARE(cache.cells.cacheKey(), key);
+                palette = palette.contains(',') ? "#e75a70" : "#23aa93,#56d778,#c0ec68";
+                QVERIFY(quiet != render(&cache, ratio, scale));
+                QVERIFY(cache.cells.cacheKey() != key);
+            }
+        }
+        QCOMPARE(render(&cache, 1., .6), render(nullptr, 1., .6));
+    }
     void cachedRendering() {
         OverlayBackdrop cache;
         OverlayScene scene;

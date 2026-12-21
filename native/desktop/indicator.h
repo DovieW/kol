@@ -1,6 +1,7 @@
 #pragma once
 #include "audio/wave.h"
 #include <QPainter>
+#include <array>
 namespace kol {
 // One audio snapshot feeds every visual, including the side-by-side previews.
 struct IndicatorFrame {
@@ -21,7 +22,22 @@ class IndicatorMotion {
     IndicatorFrame envelope_, display_;
     qint64 bytes_ = 0;
 };
+// One cache per live surface or thumbnail. No cross-window or thread state.
+struct StudioGrid {
+    bool prepare(QPainter& painter, QRectF bounds, int count);
+    void column(QPainter& painter, int index, double value) const;
+    QImage cells;
+
+  private:
+    QTransform matrix;
+    QBrush brush;
+    QRectF box;
+    QRect pixels;
+    QList<int> cols;
+    std::array<int, 7> rows{};
+};
 void drawIndicator(QPainter&, const QString&, QRectF, qint64, const IndicatorFrame*,
-                   const QString& palette, int sensitivity = 100, bool useLoop = false);
+                   const QString& palette, int sensitivity = 100, bool useLoop = false,
+                   StudioGrid* grid = nullptr);
 void drawControls(QPainter&, bool recording, int hover, int pressed);
 } // namespace kol
