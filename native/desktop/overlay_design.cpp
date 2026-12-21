@@ -357,16 +357,19 @@ void drawContents(QPainter& p, const OverlayDesign& design, const OverlayScene& 
     p.setFont(font);
     p.setPen(textPen);
     p.setBrush(Qt::NoBrush);
-    if (scene.imageAction || scene.attached) {
+    const bool hasImage = scene.imageAction || scene.attached;
+    if (hasImage) {
         p.save();
-        p.translate(design.controls().topLeft());
-        p.translate(scene.controls && scene.imageAction ? 205 : 219, 30);
         if (scene.controls && scene.imageAction) {
+            p.translate(design.controls().topLeft() + QPointF(205, 30));
             p.setBrush(QColor(scene.hover == 8 ? "#65333d" : "#45242a"));
             p.setPen(Qt::NoPen);
             p.drawEllipse(QPointF(), 17, 17);
-        } else
+        } else {
+            // The passive badge follows the right edge of a wide overlay.
+            p.translate(rect.right() - 17, mid.y());
             p.scale(.62, .62);
+        }
         static const auto remove = iconImage("image-off", QColor("#ff8386"), 54);
         static const auto saved = iconImage("image", QColor("#55df98"), 54);
         static const auto pending = iconImage("image", QColor("#b1bac4"), 54);
@@ -403,15 +406,24 @@ void drawContents(QPainter& p, const OverlayDesign& design, const OverlayScene& 
     const int timeWidth = timer ? qMax(44, p.fontMetrics().horizontalAdvance(time) + 2) : 0;
     const bool standalone = marker && !meter && !timer && label.isEmpty();
     const double markerWidth = !marker ? 0. : standalone ? (playing ? 10. : 14.) : (playing ? 25. : 29.);
-    const auto inset = (scene.imageAction || scene.attached) ? 35. : 23.;
-    const auto space = rect.width() - inset * 2 - markerWidth;
+    const double badgeWidth = hasImage ? 12. : 0.;
+    const auto space = rect.width() - 46. - badgeWidth - markerWidth;
+    // Keep the selected animation visible even with the badge, marker,
+    // duration and status all enabled. Stack the two labels only if needed.
+    const int reserve = meter ? 38 : 0;
+    const bool stack = timer && !label.isEmpty() &&
+                       p.fontMetrics().horizontalAdvance(label) + 12 + timeWidth + reserve > space;
+    const int timeSpace = timer && !stack ? timeWidth + 10 : 0;
     if (!label.isEmpty())
-        label = p.fontMetrics().elidedText(label, Qt::ElideRight, int(space) - timeWidth - (timer ? 12 : 2));
+        label = p.fontMetrics().elidedText(label, Qt::ElideRight, int(space) - timeSpace - reserve - 2);
     const int textWidth = label.isEmpty() ? 0 : p.fontMetrics().horizontalAdvance(label) + 2;
-    const int infoWidth = textWidth + timeWidth + (timer && textWidth ? 10 : 0);
+    const int infoWidth =
+        stack ? qMax(textWidth, timeWidth) : textWidth + timeWidth + (timer && textWidth ? 10 : 0);
     const double room = space - infoWidth - (infoWidth ? 10 : 0);
     const double visualWidth = meter && room >= 22 ? room : 0.;
-    double x = mid.x() - (visualWidth + infoWidth + (infoWidth && visualWidth ? 10 : 0) + markerWidth) * .5;
+    double x =
+        mid.x() -
+        (badgeWidth + visualWidth + infoWidth + (infoWidth && visualWidth ? 10 : 0) + markerWidth) * .5;
     if (marker) {
         if (playing) {
             p.setPen(Qt::NoPen);
@@ -443,6 +455,15 @@ void drawContents(QPainter& p, const OverlayDesign& design, const OverlayScene& 
         x += visualWidth + 10;
     }
     p.setPen(textPen);
+    if (stack) {
+        p.drawText(QRectF(x, mid.y() - 19, infoWidth, 21), Qt::AlignCenter, label);
+        font.setPixelSize(12);
+        font.setWeight(QFont::Medium);
+        p.setFont(font);
+        p.setOpacity(.86 * p.opacity());
+        p.drawText(QRectF(x, mid.y(), infoWidth, 18), Qt::AlignCenter, time);
+        return;
+    }
     if (textWidth) {
         p.drawText(QRectF(x, rect.y(), textWidth, rect.height()), Qt::AlignCenter, label);
         x += textWidth + 10;

@@ -230,6 +230,34 @@ class OverlayTest final : public QObject {
         prefs["statusWords"] = true;
         QVERIFY(!OverlayDesign(prefs).label("Starting", {}).isEmpty());
     }
+    void crowdedIndicators() {
+        auto prefs = defaults();
+        prefs["timer"] = prefs["loadingTimer"] = true;
+        prefs["recordingDot"] = prefs["loadingSpinner"] = true;
+        prefs["statusWords"] = true;
+        prefs["statusStages"] = QJsonArray{"Recording", "Transcribing", "Receiving"};
+        OverlayScene scene;
+        scene.duration = 7322000;
+        scene.ms = 300;
+        scene.audio = loopingLevels(scene.ms);
+        const auto render = [&](const QString& style) {
+            prefs["style"] = prefs["loadingStyle"] = style;
+            const OverlayDesign design(prefs);
+            QImage frame(design.contentSize(false).toSize(), QImage::Format_ARGB32_Premultiplied);
+            frame.fill(Qt::transparent);
+            QPainter painter(&frame);
+            drawOverlay(painter, design, scene);
+            painter.end();
+            return frame;
+        };
+        for (const auto stage : {"Recording", "Transcribing", "Receiving"}) {
+            scene.stage = stage;
+            for (const bool attached : {false, true}) {
+                scene.attached = attached;
+                QVERIFY(render("studio") != render("wave"));
+            }
+        }
+    }
     void staticLoading() {
         auto prefs = defaults();
         prefs["hoverControls"] = false;
