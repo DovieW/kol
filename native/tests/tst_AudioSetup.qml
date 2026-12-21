@@ -49,6 +49,8 @@ Item {
             compare(name.text,"dj")
             const up=find(panel,item=>item.tip==="Move up" && item.enabled)
             verify(up)
+            // Exercise platforms where clicking a button keeps the field focused.
+            up.focusPolicy = Qt.NoFocus
             waitForRendering(up)
             mouseClick(up)
             compare(fixture.writes.length,2)

@@ -35,6 +35,9 @@ Panel {
         commit(next)
     }
     function move(index,delta) {
+        // A macOS button click can leave keyboard focus in the text field.
+        // Save the name against its old row before changing device order.
+        flush()
         const next=mics.slice()
         const item=next.splice(index,1)[0]
         next.splice(index+delta,0,item)
@@ -126,6 +129,7 @@ Panel {
     Tap {
         id:expand; objectName:text; visible:!form.host.config.onboarded ? false : form.mics.length>0
         text:"Names & priority"; glyph:checked?"down":"next"; alignLeft:true
+        onPressed: if (checked) form.flush()
         checkable:true; kind:"quiet"
     }
     Info {
@@ -167,7 +171,11 @@ Panel {
                 }
                 Tap { glyph:"up"; compact:true; kind:"quiet"; tip:"Move up"; enabled:row.index>0; onClicked:form.move(row.index,-1) }
                 Tap { glyph:"down"; compact:true; kind:"quiet"; tip:"Move down"; enabled:row.index+1<form.mics.length; onClicked:form.move(row.index,1) }
-                Toggle { checked:!!row.modelData.enabled; Accessible.name:"Use "+row.original; onClicked:form.change(row.index,{enabled:checked}) }
+                Toggle {
+                    checked:!!row.modelData.enabled
+                    Accessible.name:"Use "+row.original
+                    onClicked:{ form.flush(); form.change(row.index,{enabled:checked}) }
+                }
             }
             Info {
                 Layout.fillWidth:true; Layout.leftMargin:26
@@ -179,7 +187,7 @@ Panel {
     Tap {
         visible:expand.checked && !!form.host.config.microphones?.length
         text:"Reset names, priority and enabled mics"; kind:"quiet"
-        onClicked:form.host.save({microphones:[],device:""})
+        onClicked:{ form.flush(); form.host.save({microphones:[],device:""}) }
     }
     onVisibleChanged: if (!visible && testing) host.call("test.end")
     Component.onDestruction: if (host && testing) host.call("test.end")
