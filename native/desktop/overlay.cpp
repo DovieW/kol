@@ -395,7 +395,7 @@ void Overlay::animation() {
             tick_.start(16);
         else
             tick_.stop();
-    } else if (status_ == Dictation::State::Selecting || (recording() && !meter_)) {
+    } else if (status_ == Dictation::State::Selecting || (status_ == Dictation::State::Recording && !meter_)) {
         tick_.stop();
     } else {
         tick_.start(17);
@@ -972,9 +972,10 @@ void Overlay::paint(QPainter& p) const {
         p.setPen(ink);
         p.drawText(QRectF(16, 5, 186, 50), Qt::AlignCenter, "Select area");
     } else if (recording()) {
-        if (statusWords_ && status_ == Dictation::State::Starting) {
-            p.setPen(ink);
-            p.drawText(QRectF(50, 5, 143, 50), Qt::AlignCenter, "Opening mic…");
+        if (status_ == Dictation::State::Starting) {
+            p.setPen(QPen(ink, 1.8, Qt::SolidLine, Qt::RoundCap));
+            p.drawArc(QRectF(56, 24, 12, 12), -int(elapsed % 1000 * 5760 / 1000), 16 * 255);
+            p.drawText(QRectF(72, 5, 118, 50), Qt::AlignCenter, "Starting mic…");
         } else {
             const auto sec = sample_.milliseconds() / 1000;
             const auto minutes = sec >= 60 ? QString::number(sec / 60) : QStringLiteral("0");

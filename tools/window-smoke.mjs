@@ -27,7 +27,7 @@ const settings = {
   theme:process.env.KOL_TEST_THEME === "dark" ? "dark" : "light",overlay:"bottom",scale:100,reduceMotion:false,paste:true,protectPasteFocus:false,startAtLogin:false
 }
 const models = JSON.parse(readFileSync("src/catalog.json")).filter(m=>["groq","openai"].includes(m.provider) && !m.diarization)
-const init = {writing:JSON.parse(readFileSync("src/writing.json")),settings, models, page:"", notice:"",imageCapable:true,state:{state:"Idle",canStart:true,jobs:[],version:"3.0.1",busy:false,recording:false},devices:[{id:"usb1",name:"Wireless #1",default:true},{id:"usb2",name:"Wireless #2",default:false}],
+const init = {writing:JSON.parse(readFileSync("src/writing.json")),settings, models, page:"", notice:"",imageCapable:true,state:{state:"Idle",canStart:true,jobs:[],version:JSON.parse(readFileSync("package.json")).version,busy:false,recording:false},devices:[{id:"usb1",name:"Wireless #1",default:true},{id:"usb2",name:"Wireless #2",default:false}],
   shortcuts:{backend:"Wayland portal",assigned:{toggle:"F3",send:"F4"},error:""},input:{backend:"Wayland",ready:true,pending:false,error:""}}
 const text = [
   "We should move the design review to Thursday morning. That gives us a day to check the new shortcuts and make sure the export works on all three platforms.",

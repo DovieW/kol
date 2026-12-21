@@ -43,6 +43,8 @@ Panel {
         Choice {
             Layout.fillWidth: true
             model: form.host.micOptions
+            details: form.host.micCounts || []
+            popup.width: Math.max(width,400)
             currentIndex: !form.host.config.device ? 0 : form.host.micIndex < 0 ? -1 : form.host.micIndex + 1
             displayText: currentIndex < 0 ? "Microphone disconnected" : currentText
             onActivated: index => form.host.selectMic(index)
@@ -69,6 +71,52 @@ Panel {
         label:"Automatic fallback"
         help:"If a mic disconnects or stops sending audio, continue the same recording on the next enabled mic."
         Toggle { checked:!!form.host.config.micFallback; onClicked:form.host.save({micFallback:checked}) }
+    }
+    Tap {
+        id: startup
+        visible: !!form.host.config.onboarded
+        text: "Microphone startup"
+        glyph: checked ? "down" : "next"
+        alignLeft: true; checkable: true; kind: "quiet"
+    }
+    ColumnLayout {
+        visible: startup.checked
+        Layout.fillWidth: true
+        spacing: 14
+        Setting {
+            label: "Keep microphone warm"
+            help: "Leave the mic open briefly after dictation for a faster next start. Kol shows when the mic is warm."
+            Choice {
+                readonly property var times: [0,15,30,60,120]
+                model: ["Off","15 seconds","30 seconds","1 minute","2 minutes"]
+                currentIndex: times.indexOf(form.host.config.warmSeconds || 0)
+                onActivated: index => form.host.save(index ? {warmSeconds:times[index]} : {warmSeconds:0,preRoll:false})
+            }
+        }
+        Setting {
+            label: "Include the last half second"
+            visible: !!form.host.config.warmSeconds
+            help: "While warm, keep up to 500 ms in memory and include it in the next dictation. Otherwise Kol discards idle audio."
+            Toggle { checked: !!form.host.config.preRoll; onClicked: form.host.save({preRoll:checked}) }
+        }
+        Setting {
+            label: "Ready sound"
+            help: "Play a sound when the first audio reaches the recording."
+            Toggle { checked: !!form.host.config.readySound; onClicked: form.host.save({readySound:checked}) }
+        }
+        Setting {
+            label: "Use the microphone’s native format"
+            help: "Try this if your microphone starts slowly. Kol still saves 16 kHz speech audio."
+            Toggle { checked: !!form.host.config.nativeInput; onClicked: form.host.save({nativeInput:checked}) }
+        }
+        Info {
+            Layout.fillWidth: true
+            readonly property var timing: form.host.status.startup
+            text: timing?.rate ? (timing.reused ? "Warm start" : "Cold start") + " · " + timing.rate / 1000 +
+                  " kHz · Time from start in ms\nDevice list " + timing.discovery + " · Open " + timing.opened +
+                  " · First audio " + timing.buffer + " · First write " + timing.saved :
+                  "Test the microphone or dictate to see startup times."
+        }
     }
     Tap {
         id:expand; visible:!form.host.config.onboarded ? false : form.mics.length>0

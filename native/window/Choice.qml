@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 ComboBox {
     id: root
     wheelEnabled: false
@@ -10,6 +11,7 @@ ComboBox {
     rightPadding: 34
     font.pixelSize: 14
     opacity: enabled ? 1 : 0.48
+    property var details: []
     property string savedLabel: ""
     contentItem: Type { text: root.currentIndex < 0 && root.savedLabel ? root.savedLabel : root.displayText }
     delegate: ItemDelegate {
@@ -18,10 +20,19 @@ ComboBox {
         width: ListView.view.width
         height: 36
         highlighted: root.highlightedIndex === option.index
-        contentItem: Type {
-            text: root.textAt(option.index)
-            color: root.currentIndex === option.index ? Theme.accent : Theme.ink
-            strong: root.currentIndex === option.index
+        contentItem: RowLayout {
+            spacing: 8
+            Type {
+                Layout.fillWidth: true
+                text: root.textAt(option.index)
+                color: root.currentIndex === option.index ? Theme.accent : Theme.ink
+                strong: root.currentIndex === option.index
+            }
+            Type {
+                visible: !!text
+                text: root.details?.[option.index] || ""
+                size: 12; color: Theme.muted
+            }
         }
         background: Rectangle {
             color: option.highlighted ? Theme.hover : Theme.paper

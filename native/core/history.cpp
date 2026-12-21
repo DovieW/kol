@@ -1,4 +1,5 @@
 #include "history.h"
+#include <QCryptographicHash>
 #include "audio/wave.h"
 #include "settings.h"
 #include <QDir>
@@ -100,7 +101,26 @@ bool History::open() {
         id TEXT NOT NULL REFERENCES dictations(id) ON DELETE CASCADE,
         part INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY(id,part)
     ))") && exec("CREATE INDEX IF NOT EXISTS recent ON dictations(created DESC,id DESC)") &&
+           exec("CREATE TABLE IF NOT EXISTS microphones(device BLOB PRIMARY KEY, uses INTEGER NOT NULL)") &&
            exec("PRAGMA user_version=1") && db_.commit();
+}
+// Keep counts independent of history retention and avoid storing hardware IDs.
+bool History::countMicrophone(const QString& id) {
+    return !id.isEmpty() && exec("INSERT INTO microphones(device,uses) VALUES(?,1) "
+                                "ON CONFLICT(device) DO UPDATE SET uses=uses+1",
+                                {QCryptographicHash::hash(id.toUtf8(), QCryptographicHash::Sha256)});
+}
+QJsonArray History::withUsage(QJsonArray devices) const {
+    QSqlQuery query(db_);
+    for (qsizetype i = 0; i < devices.size(); ++i) {
+        auto row = devices.at(i).toObject();
+        const auto digest = QCryptographicHash::hash(row["id"].toString().toUtf8(),
+                                                      QCryptographicHash::Sha256);
+        row["uses"] = bind(query, "SELECT uses FROM microphones WHERE device=?", {digest})
+                      && query.next() ? query.value(0).toLongLong() : 0LL;
+        devices[i] = row;
+    }
+    return devices;
 }
 QString History::audioPath(const QString& id) const {
     return validId(id) ? root_ + "/audio/" + id + ".wav" : QString();

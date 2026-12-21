@@ -33,7 +33,13 @@ ApplicationWindow {
     readonly property var enabledMics: devices.filter(d=>!config.microphones?.some(m=>m.id===d.id && !m.enabled))
     readonly property var selectedMic: devices.find(d=>d.id===(liveMic || microphoneOrder[0]))
     readonly property string micLabel: selectedMic ? micName(selectedMic) : config.device ? "Disconnected" : "No microphone"
+    function micUsage(device) {
+        const count = device?.uses || 0
+        return count + (count === 1 ? " use" : " uses")
+    }
     readonly property var micOptions: ["Automatic"].concat(enabledMics.map(d=>micName(d)))
+    readonly property var micCounts: [config.device || !selectedMic ? "" : micUsage(selectedMic)]
+        .concat(enabledMics.map(d=>micUsage(d)))
     readonly property int micIndex: config.device ? enabledMics.findIndex(d=>d.id===config.device) : -1
     function selectMic(index) {
         if (index < 0 || index > enabledMics.length) return
@@ -65,7 +71,7 @@ ApplicationWindow {
     property var opening: null
     readonly property bool allowFiles: !!config.featureFiles
     readonly property bool allowYouTube: !!config.featureYouTube
-    readonly property bool showNew: config.onboarded===true && (allowFiles || allowYouTube)
+    readonly property bool showNew: config.onboarded===true
     readonly property var blocked: status.jobs?.[0]?.state==="NeedsAttention" ? status.jobs[0] : null
     readonly property bool retryInEditor: blocked?.issue === "Paste" || blocked?.issue === "Enter"
     property bool accessDismissed:false
@@ -309,12 +315,9 @@ ApplicationWindow {
                     id:newButton
                     visible:app.showNew
                     glyph:"plus"
-                    text:app.allowFiles && app.allowYouTube ? "New  ▾" : app.allowFiles ? "File" : "YouTube"
+                    text:"New"
                     compact:app.width<860
-                    onClicked: {
-                        if (app.allowFiles && app.allowYouTube) createMenu.open()
-                        else app.switchTo(app.allowFiles ? "file" : "youtube")
-                    }
+                    onClicked: createMenu.open()
                     Popup {
                         id:createMenu
                         y:newButton.height+6
@@ -323,10 +326,18 @@ ApplicationWindow {
                         contentItem:ColumnLayout {
                             spacing:2
                             Tap {
+                                text:"Quick transcribe"; glyph:"mic"; alignLeft:true; kind:"quiet"; Layout.fillWidth:true
+                                tip:"Dictate without showing the recording overlay"
+                                enabled:!!app.status.canStart
+                                onClicked:{createMenu.close();app.call("record",{command:"quick"})}
+                            }
+                            Tap {
+                                visible:app.allowFiles
                                 text:"Transcribe a file"; glyph:"file"; alignLeft:true; kind:"quiet"; Layout.fillWidth:true
                                 onClicked:{createMenu.close();app.switchTo("file")}
                             }
                             Tap {
+                                visible:app.allowYouTube
                                 text:"YouTube link"; glyph:"video"; alignLeft:true; kind:"quiet"; Layout.fillWidth:true
                                 onClicked:{createMenu.close();app.switchTo("youtube")}
                             }
@@ -380,6 +391,7 @@ ApplicationWindow {
                     Layout.minimumWidth: 62
                     Accessible.name: "Microphone · " + app.micLabel
                     model: app.micOptions
+                    details: app.micCounts
                     currentIndex: !app.config.device ? 0 : app.micIndex < 0 ? -1 : app.micIndex + 1
                     leftPadding: 32
                     displayText: width < 100 ? "" : app.micLabel
@@ -391,24 +403,54 @@ ApplicationWindow {
                     ToolTip.text: (app.status.busy ? "Next recording · " : "Microphone · ") + currentText
                     onActivated: index => app.selectMic(index)
                 }
-                Type {
-                    visible: !!app.status.busy
-                    color: Theme.accent
-                    text: app.status.recording ? Theme.duration((app.levels.ms || 0) / 1000) : app.status.jobs?.length>1 ? app.status.jobs.length+" queued" : app.blocked ? "Paused" : app.status.state || ""
-                    strong: true
-                }
                 Tap {
-                    visible: !!app.status.busy && (!app.blocked || !!app.status.recording)
-                    text: "Cancel"; kind: "quiet"; compact:app.width<860
-                    onClicked: app.call("record", {command:"cancel"})
+                    visible: !!app.status.warm && !app.status.recording
+                    text: app.width > 920 ? "Mic warm" : ""
+                    glyph: "mic"
+                    tip: "The microphone is still open. Click to release it now."
+                    kind: "active"
+                    onClicked: app.call("record",{command:"cool"})
                 }
-                Tap {
-                    visible: app.config.onboarded === true && (!!app.status.recording || (!!app.config.showDictate && !!app.status.canStart))
-                    compact:app.width<860
-                    text: app.status.recording ? (app.status.route?.enter ? "Stop & send" : app.copyOnly ? "Stop & copy" : "Stop") : "Dictate"
-                    glyph: app.status.recording ? "stop" : "mic"
-                    kind: "primary"
-                    onClicked: app.call("record", {command:"toggle"})
+                Rectangle {
+                    visible: !!app.status.busy || (app.config.onboarded === true && !!app.config.showDictate && !!app.status.canStart)
+                    implicitWidth: transport.implicitWidth + 8
+                    implicitHeight: transport.implicitHeight + 8
+                    color: app.status.busy ? Theme.canvas : "transparent"
+                    border.color: app.status.busy ? Theme.line : "transparent"
+                    radius: 12
+                    RowLayout {
+                        id: transport
+                        anchors.centerIn: parent
+                        spacing: 4
+                        Type {
+                            visible: !!app.status.busy
+                            Layout.preferredWidth: app.status.recording ? 76 : 105
+                            Layout.minimumWidth: Layout.preferredWidth
+                            Layout.maximumWidth: Layout.preferredWidth
+                            horizontalAlignment: Text.AlignHCenter
+                            color: Theme.accent
+                            size: 13
+                            text: app.status.state === "Starting" ? "Starting…" :
+                                  app.status.recording ? Theme.duration((app.levels.ms || 0) / 1000) :
+                                  app.status.jobs?.length>1 ? app.status.jobs.length+" queued" :
+                                  app.blocked ? "Paused" : app.status.state || ""
+                            strong: true
+                        }
+                        Tap {
+                            visible: !!app.status.busy && (!app.blocked || !!app.status.recording)
+                            text: app.width<900 ? "" : "Cancel"
+                            glyph:"close"; tip:"Cancel dictation"; kind: "quiet"; compact:app.width<860
+                            onClicked: app.call("record", {command:"cancel"})
+                        }
+                        Tap {
+                            visible: app.config.onboarded === true && (!!app.status.recording || (!!app.config.showDictate && !!app.status.canStart))
+                            compact:app.width<860
+                            text: app.status.recording ? (app.status.route?.enter ? "Stop & send" : app.copyOnly ? "Stop & copy" : "Stop") : "Dictate"
+                            glyph: app.status.recording ? "stop" : "mic"
+                            kind: "primary"
+                            onClicked: app.call("record", {command:"toggle"})
+                        }
+                    }
                 }
                 Tap {
                     visible: app.config.onboarded === true

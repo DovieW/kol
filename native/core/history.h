@@ -15,6 +15,8 @@ class History final {
     bool open();
     bool openReadOnly(const QJsonObject& preferences = {}, qint64 now = 0);
     bool recover();
+    bool countMicrophone(const QString& id);
+    QJsonArray withUsage(QJsonArray devices) const;
     bool importEntry(const QJsonObject& row, const QString& audio);
     QString audioPath(const QString& id) const;
     bool start(const QString& id, const QJsonObject& snapshot, qint64 timestamp);

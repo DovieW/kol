@@ -44,6 +44,7 @@ class Dictation final : public QObject {
     void queueDelivery() { queued_ = true; }
     void deliver();
     void waitForClipboard();
+    const QJsonObject& preferences() const { return preferences_; }
     bool copyOnly() const { return copyOnly_; }
     Issue issue() const { return issue_; }
     QString message() const { return notice_; }
@@ -92,7 +93,7 @@ class Dictation final : public QObject {
     quint64 token_ = 0;
     QString id_;
     QString notice_;
-    QJsonObject request_;
+    QJsonObject request_, preferences_;
     QStringList parts_;
     qint64 bytes_ = 0;
     bool send_ = false;

@@ -22,7 +22,7 @@ constexpr auto help = R"(Kol — dictation and transcription
   kol                              Terminal workbench (also: transcribe)
   kol desktop [--tray]             Open the native app or start in the tray
   kol dictate                      Start or stop a toggled dictation
-  kol recording start|stop|send|cancel|status|test
+  kol recording start|quick|stop|send|cancel|status|test|cool
   kol recording retry|skip|use-original|omit-image|copy ID
   kol history list [SEARCH] [--offset N] [--limit 1-100]
                                  Default 50. Increase offset for older matches.
@@ -49,6 +49,8 @@ QJsonObject schema() {
         {"desktop", QJsonArray{"desktop",
                                "dictate",
                                "recording start",
+                               "recording quick",
+                               "recording cool",
                                "recording stop",
                                "recording send",
                                "recording cancel",
@@ -171,7 +173,7 @@ QJsonObject dispatch(const QString& root, const QString& command, const QJsonObj
         row.remove("request");
         return ok(row);
     }
-    if (command != "show" && command != "history.retry" && command != "history.retryCurrent" && action != "start" && action != "test" && action != "toggle")
+    if (command != "show" && command != "history.retry" && command != "history.retryCurrent" && action != "start" && action != "test" && action != "quick" && action != "toggle")
         return result;
     QProcess child;
     child.setProgram(desktopProgram());
@@ -285,7 +287,7 @@ int terminal(QStringList args) {
     if (command == "recording" && args.size() == 1) {
         if (sub == "status")
             return report(dispatch(root, "status"), json);
-        if (QStringList{"start", "stop", "send", "cancel", "test"}.contains(sub))
+        if (QStringList{"start", "quick", "stop", "send", "cancel", "test", "cool"}.contains(sub))
             return report(dispatch(root, "record", {{"command", sub}}), json);
     }
     if (command == "recording" && args.size() == 2 && validId(args[1])) {

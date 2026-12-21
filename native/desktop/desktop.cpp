@@ -1,4 +1,6 @@
 #include "desktop.h"
+#include "platform/session.h"
+#include <QScopedValueRollback>
 #include "ipc/browser.h"
 #include "core/import.h"
 #include "providers/wallet.h"
@@ -162,6 +164,8 @@ void Desktop::setupTray() {
     menu_ = std::make_unique<QMenu>();
     menu_->addAction("Show Kol", this, [this] { show(); });
     menu_->addSeparator();
+    releaseMic_ = menu_->addAction("Microphone warm · Turn off now", &audio_, &Capture::cool);
+    releaseMic_->setVisible(false);
     toggle_ = menu_->addAction("Start dictation", this, [this] { action("toggle"); });
     send_ = menu_->addAction("Stop and send", this, [this] { action("send"); });
     cancel_ = menu_->addAction("Cancel", this, [this] { action("cancel"); });
@@ -208,8 +212,20 @@ void Desktop::setupTray() {
     publish();
 }
 void Desktop::updatePill() {
-    if (dictation_.busy())
-        overlay_.queue(dictation_.status(), dictation_.state(), screen_.selectionId());
+    auto* job = dictation_.current();
+    if (!job)
+        return;
+    if (overlayJob_ != job->id()) {
+        overlayJob_ = job->id();
+        overlay_.configure(job->preferences().isEmpty() ? settings_.values() : job->preferences());
+    }
+    QJsonArray visible;
+    for (const auto& row : dictation_.status())
+        if (!quietJobs_.contains(row.toObject()["id"].toString()))
+            visible.append(row);
+    if (quietJobs_.contains(job->id()))
+        return overlay_.state(State::Idle);
+    overlay_.queue(visible, dictation_.state(), screen_.selectionId());
 }
 void Desktop::wire() {
     connect(&server_, &Server::request, this, &Desktop::handle);
@@ -240,7 +256,13 @@ void Desktop::wire() {
     });
     connect(&dictation_, &DictationQueue::beginCapture, this,
             [this](quint64 token, const QString&, const QString& path) {
-                audio_.start(token, settings_.values(), path);
+                auto* job = dictation_.current();
+                auto prefs = job->preferences();
+                if (job->mode() == Dictation::Mode::Test)
+                    prefs["warmSeconds"] = 0;
+                if (quickStart_)
+                    quietJobs_.insert(job->id());
+                audio_.start(token, prefs, path, clock_);
                 updatePill();
                 keys_.recording(!screen_.selecting());
                 publish();
@@ -279,7 +301,35 @@ void Desktop::wire() {
             screen_.stopped(dictation_.id());
         }
     });
-    connect(&dictation_, &DictationQueue::endCapture, &audio_, &Capture::stop);
+    connect(&dictation_, &DictationQueue::endCapture, this, [this](quint64 generation) {
+        audio_.stop(generation, dictation_.state() == State::Stopping &&
+                               dictation_.mode() != Dictation::Mode::Test);
+    });
+    watchSession(&audio_);
+    connect(&audio_, &Capture::warmChanged, this, [this](bool active) {
+        warm_ = active;
+        releaseMic_->setVisible(active);
+        publish();
+    });
+    connect(&audio_, &Capture::ready, this, [this](quint64 generation, const QString& id,
+                                                  const QJsonObject& timing) {
+        if (!dictation_.ownsCapture(generation))
+            return;
+        startup_ = timing;
+        events_.append(Code::CaptureDispatched, timing["dispatch"].toInteger());
+        events_.append(Code::DevicesReady, timing["discovery"].toInteger());
+        events_.append(Code::InputOpened, timing["opened"].toInteger());
+        events_.append(Code::FirstBuffer, timing["buffer"].toInteger());
+        events_.append(Code::FirstWrite, timing["saved"].toInteger());
+        events_.append(Code::InputRate, timing["rate"].toInteger());
+        events_.append(Code::InputReused, timing["reused"].toBool());
+        if (dictation_.mode() != Dictation::Mode::Test) {
+            if (history_.countMicrophone(id))
+                refreshDevices();
+            if (dictation_.capturing() && settings_.values()["readySound"].toBool())
+                QApplication::beep();
+        }
+    });
     connect(&audio_, &Capture::received, &dictation_, &DictationQueue::received);
     connect(&audio_, &Capture::finished, &dictation_, &DictationQueue::captured);
     connect(&dictation_, &DictationQueue::preview, &overlay_, &Overlay::preview);
@@ -343,7 +393,6 @@ void Desktop::wire() {
         }
         switch (state) {
         case State::Starting:
-            clock_.start();
             events_.append(Code::CaptureStart);
             return;
         case State::Recording:
@@ -377,7 +426,7 @@ void Desktop::wire() {
         auto* head = dictation_.front();
         if (!head || head->state() != State::NeedsAttention)
             alertedId_.clear();
-        else if (head->id() != alertedId_ && settings_.values()["overlay"] == "off" &&
+        else if (head->id() != alertedId_ && (quietJobs_.contains(head->id()) || head->preferences()["overlay"] == "off") &&
                  !server_.hasWindow()) {
             alertedId_ = head->id();
             notify("Dictation paused. Open Kol to retry or skip.");
@@ -392,6 +441,7 @@ void Desktop::wire() {
     connect(&dictation_, &DictationQueue::ended, this,
             [this](const QString& id, const QString& message, bool cancelled) {
                 targets_.remove(id);
+                const bool quiet = quietJobs_.remove(id);
                 screen_.cancel(id);
                 if (!cancelled || !message.isEmpty())
                     events_.append(message.isEmpty() ? Code::Completed : Code::Problem);
@@ -403,7 +453,7 @@ void Desktop::wire() {
                     return;
                 }
                 bool displayed = false;
-                if (!cancelled && !message.isEmpty() &&
+                if (!quiet && !cancelled && !message.isEmpty() &&
                     !message.startsWith("Microphone test complete.")) {
                     const auto row = history_.get(id);
                     auto summary = message;
@@ -476,15 +526,8 @@ void Desktop::wire() {
     });
     auto* devices = new QMediaDevices(this);
     connect(devices, &QMediaDevices::audioInputsChanged, this, [this] {
-        if (dictation_.capturing())
-            audio_.devicesChanged();
-        if (server_.hasWindow()) {
-            const auto devices = Capture::devices();
-            server_.notify("devices",
-                           QJsonObject{{"devices", devices},
-                                       {"order", QJsonArray::fromStringList(
-                                                     Capture::candidates(devices, settings_.values()))}});
-        }
+        audio_.devicesChanged();
+        refreshDevices();
     });
     connect(&audio_, &Capture::opened, this,
             [this](quint64 generation, const QString& id, bool fallback) {
@@ -495,6 +538,13 @@ void Desktop::wire() {
                 if (fallback && !server_.hasWindow())
                     notify("Recording continues on the next available microphone.");
             });
+}
+void Desktop::refreshDevices() {
+    if (!server_.hasWindow())
+        return;
+    const auto devices = history_.withUsage(Capture::devices());
+    server_.notify("devices", QJsonObject{{"devices", devices},
+        {"order", QJsonArray::fromStringList(Capture::candidates(devices, settings_.values()))}});
 }
 void Desktop::show(const QString& page, const QString& activation) {
     page_ = page;
@@ -559,7 +609,9 @@ void Desktop::publish() {
     send_->setEnabled(input_.pasteMode != "copy" && recording && dictation_.mode() == Dictation::Mode::Toggle &&
                       settings_.values()["paste"].toBool());
     cancel_->setEnabled(busy);
-    const QString tip = recording ? "Kol · Recording" : busy ? "Kol · Working" : "Kol";
+    const QString tip = dictation_.state() == State::Starting ? "Kol · Starting microphone" :
+                        recording ? "Kol · Recording" : warm_ ? "Kol · Microphone warm" :
+                        busy ? "Kol · Working" : "Kol";
 #ifdef KOL_KDE_TRAY
     if (kdeTray_)
         kdeTray_->setToolTipTitle(tip);
@@ -577,6 +629,8 @@ QJsonObject Desktop::status() const {
             {"capacity", settings_.values()["allowQueue"].toBool() ? 5 : 1},
             {"busy", dictation_.busy() || importing_},
             {"recording", dictation_.capturing()},
+            {"warm", warm_},
+            {"startup", startup_},
             {"test", dictation_.mode() == Dictation::Mode::Test},
             {"lastApp", lastApp_},
             {"pasteMode", settings_.values()["plasmaPaste"]},
@@ -587,7 +641,7 @@ QJsonObject Desktop::status() const {
             {"version", KOL_VERSION}};
 }
 QJsonObject Desktop::snapshot() const {
-    const auto devices = Capture::devices();
+    const auto devices = history_.withUsage(Capture::devices());
     auto state=status();
     state["route"]=lastRoute_;
     auto cleanupPrefs = settings_.values();
@@ -638,6 +692,10 @@ QString Desktop::action(const QString& command) {
         show();
         return {};
     }
+    if (command == "cool") {
+        audio_.cool();
+        return {};
+    }
     if (command == "cancel")
         return dictation_.cancel();
     if (command == "send")
@@ -662,7 +720,7 @@ QString Desktop::action(const QString& command) {
         input_.paste(lastPaste, text, false);
         return {};
     }
-    if (command != "toggle" && command != "hold" && command != "start" && command != "test")
+    if (command != "toggle" && command != "hold" && command != "start" && command != "quick" && command != "test")
         return "Unknown recording command.";
     if (command != "test" && !settings_.values()["onboarded"].toBool()) {
         show();
@@ -685,6 +743,7 @@ QString Desktop::action(const QString& command) {
     if (!dictation_.canStart(command != "test" && prefs["allowQueue"].toBool()))
         return dictation_.status().size() >= 5 ? "Five dictations pending"
                                                : "Another operation is still in progress.";
+    clock_.start();
     if (command == "test")
         return dictation_.start(prefs, Dictation::Mode::Test);
     const auto app = input_.application();
@@ -718,6 +777,9 @@ QString Desktop::action(const QString& command) {
     }
     if (!prefs["featureCleanup"].toBool())
         prefs["cleanup"] = false;
+    QScopedValueRollback quick(quickStart_, command == "quick");
+    if (quickStart_)
+        prefs["overlay"] = "off";
     lastRoute_={{"origin",origin},{"provider",prefs["provider"]},{"model",prefs["model"]},
                 {"cleanup",prefs["cleanup"]},{"enter", enter && command!="hold" && prefs["paste"].toBool() &&
                     input_.pasteMode!="simple" && input_.pasteMode!="copy"}};
@@ -788,7 +850,13 @@ QString Desktop::configure(const QJsonObject& patch) {
         }
         updatePill();
     }
-    overlay_.configure(prefs);
+    for (const auto* key : {"warmSeconds", "preRoll", "nativeInput", "device", "microphones", "micFallback"})
+        if (before[key] != prefs[key]) {
+            audio_.cool();
+            break;
+        }
+    if (!quietJobs_.contains(dictation_.id()))
+        overlay_.configure(prefs);
     if (before["overlay"] != prefs["overlay"])
         updatePill();
     if (prefs["onboarded"].toBool()) {

@@ -126,6 +126,10 @@ QJsonObject defaults() {
             {"allowQueue", true},
             {"scrollSpeed", 100},
             {"micFallback", true},
+            {"warmSeconds", 0},
+            {"preRoll", false},
+            {"readySound", false},
+            {"nativeInput", false},
             {"microphones", QJsonArray{}},
             {"screenEnabled", false},
             {"screenMode", "off"},
@@ -347,6 +351,9 @@ QString validate(const QJsonObject& p) {
         return "Choose a screen capture mode.";
     if (!between("scrollSpeed", 25, 500))
         return "Choose a scrolling speed between 25% and 500%.";
+    if (!QList<int>{0, 15, 30, 60, 120}.contains(p["warmSeconds"].toInt(-1)) ||
+        (p["preRoll"].toBool() && p["warmSeconds"] == 0))
+        return "Choose a warm-up interval before enabling microphone pre-roll.";
     QSet<QString> devices;
     for (const auto& entry : p["microphones"].toArray()) {
         const auto mic = entry.toObject();

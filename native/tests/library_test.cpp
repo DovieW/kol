@@ -8,6 +8,29 @@ using namespace kol;
 class LibraryTest final : public QObject {
     Q_OBJECT
   private slots:
+    void microphoneUsageAndPrivacy() {
+        QTemporaryDir dir;
+        Settings settings(dir.path());
+        QCOMPARE(settings.values()["warmSeconds"].toInt(),0);
+        QVERIFY(!settings.values()["readySound"].toBool());
+        QVERIFY(!settings.update({{"preRoll",true}}).isEmpty());
+        QVERIFY(!settings.update({{"warmSeconds",600}}).isEmpty());
+        QVERIFY(settings.update({{"warmSeconds",60},{"preRoll",true}}).isEmpty());
+        {
+            History history(dir.path());
+            QVERIFY(history.open());
+            QVERIFY(history.countMicrophone("one"));
+            QVERIFY(history.countMicrophone("one"));
+            QVERIFY(history.countMicrophone("two"));
+        }
+        History history(dir.path());
+        QVERIFY(history.open());
+        const auto rows = history.withUsage({QJsonObject{{"id","two"}}, QJsonObject{{"id","one"}},
+                                             QJsonObject{{"id","unused"}}});
+        QCOMPARE(rows.at(0).toObject()["uses"].toInt(),1);
+        QCOMPARE(rows.at(1).toObject()["uses"].toInt(),2);
+        QCOMPARE(rows.at(2).toObject()["uses"].toInt(),0);
+    }
     void appearanceMigrationAndFeatures() {
         QTemporaryDir dir;
         Settings fresh(dir.path());

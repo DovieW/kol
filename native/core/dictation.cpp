@@ -38,6 +38,7 @@ void Dictation::reset(QString message) {
     delivery_.clear();
     parts_.clear();
     request_ = {};
+    preferences_ = {};
     automaticEnter_ = send_ = paste_ = copyOnly_ = false;
     bytes_ = 0;
     mode_ = Mode::Toggle;
@@ -62,6 +63,7 @@ QString Dictation::start(const QJsonObject& prefs, Mode mode, bool autoEnter) {
     id_ = key;
     mode_ = mode;
     request_ = snapshot;
+    preferences_ = prefs;
     imageRequested_ = mode != Mode::Test && snapshot["cleanup"].toBool() &&
                       prefs["screenEnabled"].toBool() && prefs["screenMode"] != "off";
     manualImage_ = imageRequested_ && prefs["screenMode"].toString().startsWith("area");

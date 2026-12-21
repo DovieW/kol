@@ -9,6 +9,16 @@ using namespace kol;
 class AudioTest final : public QObject {
     Q_OBJECT
   private slots:
+    void preRollWindow() {
+        PreRoll roll;
+        roll.push(QByteArray(BytesPerSecond, 'a'));
+        QCOMPARE(roll.bytes().size(), BytesPerSecond / 2);
+        roll.push("bb");
+        QVERIFY(roll.bytes().endsWith("abb"));
+        QCOMPARE(roll.bytes().size(), BytesPerSecond / 2);
+        roll.clear();
+        QVERIFY(roll.bytes().isEmpty());
+    }
     void fallbackOrder() {
         QJsonArray devices{QJsonObject{{"id", "a"}, {"default", true}}, QJsonObject{{"id", "b"}},
                            QJsonObject{{"id", "c"}}, QJsonObject{{"id", "d"}}};

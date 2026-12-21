@@ -1,0 +1,22 @@
+#include "audio/capture.h"
+#include "session.h"
+#import <AppKit/AppKit.h>
+
+namespace kol {
+void watchSession(Capture* audio) {
+    auto observe = [audio](NSNotificationCenter* center, NSString* name) {
+        id token = [center addObserverForName:name
+                                       object:nil
+                                        queue:NSOperationQueue.mainQueue
+                                   usingBlock:^(NSNotification*) {
+                                     audio->cool();
+                                   }];
+        QObject::connect(audio, &QObject::destroyed, [center, token] { [center removeObserver:token]; });
+    };
+    auto* workspace = NSWorkspace.sharedWorkspace.notificationCenter;
+    observe(workspace, NSWorkspaceWillSleepNotification);
+    observe(workspace, NSWorkspaceScreensDidSleepNotification);
+    observe(workspace, NSWorkspaceSessionDidResignActiveNotification);
+    observe(NSDistributedNotificationCenter.defaultCenter, @"com.apple.screenIsLocked");
+}
+} // namespace kol

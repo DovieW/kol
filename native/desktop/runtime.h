@@ -26,7 +26,14 @@ class Events {
         Completed,
         Cancelled,
         Problem,
-        Recovered
+        Recovered,
+        CaptureDispatched,
+        DevicesReady,
+        InputOpened,
+        FirstBuffer,
+        FirstWrite,
+        InputRate,
+        InputReused
     };
     Q_ENUM(Code)
     void append(Code code, qint64 metric = -1);

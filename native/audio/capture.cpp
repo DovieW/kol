@@ -14,26 +14,42 @@ namespace {
 QString deviceId(const QAudioDevice& device) {
     return QString::fromLatin1(device.id().toBase64(QByteArray::Base64UrlEncoding));
 }
+QJsonArray describe(const QList<QAudioDevice>& inputs);
 } // namespace
 
 class CaptureWorker final : public QObject {
   public:
     explicit CaptureWorker(Capture& owner) : owner_(owner) {}
-    void start(quint64 generation, const QJsonObject& preferences, const QString& path) {
-        if (source_) {
+    void start(quint64 generation, const QJsonObject& preferences, const QString& path,
+               QElapsedTimer trigger) {
+        if (source_ && !warm_) {
             emit owner_.finished(generation, 0, "Another recording is in progress.");
             return;
         }
+        trigger_ = trigger;
+        timings_ = {{"dispatch", trigger_.elapsed()}};
+        if (warm_ &&
+            (!preferences["warmSeconds"].toInt() || prefs_["nativeInput"] != preferences["nativeInput"] ||
+             prefs_["preRoll"] != preferences["preRoll"]))
+            releaseInput();
         generation_ = generation;
         prefs_ = preferences;
         failed_.clear();
         if (!writer_.open(path)) {
+            releaseInput();
             emit owner_.finished(generation, 0, "Cannot prepare the recording. Check free disk space.");
             return;
         }
         openNext("Microphone unavailable. Check Audio settings.");
     }
+    void cool() {
+        prefs_["warmSeconds"] = 0;
+        if (warm_)
+            releaseInput();
+    }
     void devicesChanged() {
+        if (warm_)
+            return releaseInput();
         if (!source_)
             return;
         for (const auto& input : QMediaDevices::audioInputs())
@@ -43,7 +59,12 @@ class CaptureWorker final : public QObject {
     }
     void openNext(const QString& error) {
         const auto inputs = QMediaDevices::audioInputs();
-        const auto available = Capture::candidates(Capture::devices(), prefs_);
+        const auto available = Capture::candidates(describe(inputs), prefs_);
+        timings_["discovery"] = trigger_.elapsed();
+        // Do not carry samples across a change in the effective device.
+        if (warm_ && (available.value(0) != current_ || !stream_ || source_->error() != QAudio::NoError ||
+                      !deadline_->isActive()))
+            releaseInput();
         for (const auto& id : available) {
             if (failed_.contains(id))
                 continue;
@@ -51,7 +72,19 @@ class CaptureWorker final : public QObject {
                 if (id != deviceId(input))
                     continue;
                 current_ = id;
-                if (openInput(input)) {
+                const bool reused = warm_;
+                if (reused) {
+                    // Drain pending OS buffers while still idle. Without explicit pre-roll
+                    // no audio received before the new request may enter the writer.
+                    drain();
+                    normalizer_ = std::make_unique<Normalizer>(source_->format());
+                    setWarm(false);
+                    arm();
+                }
+                if (reused || openInput(input)) {
+                    timings_["reused"] = reused;
+                    timings_["rate"] = source_->format().sampleRate();
+                    timings_["opened"] = trigger_.elapsed();
                     const bool fallback = !failed_.isEmpty() || (!prefs_["device"].toString().isEmpty() &&
                                                                  prefs_["device"] != id);
                     emit owner_.opened(generation_, id, fallback);
@@ -66,7 +99,15 @@ class CaptureWorker final : public QObject {
         writer_.finish();
         emit owner_.finished(generation_, writer_.size(), error);
     }
+    void setWarm(bool value) {
+        if (value == warm_)
+            return;
+        warm_ = value;
+        emit owner_.warmChanged(value);
+    }
     void recover(const QString& error) {
+        if (warm_)
+            return releaseInput();
         if (!source_)
             return;
         if (stream_ && stream_->isOpen() && !drain()) {
@@ -81,6 +122,10 @@ class CaptureWorker final : public QObject {
         if (!source_)
             return;
         deadline_->stop();
+        setWarm(false);
+        preRoll_.clear();
+        preview_.clear();
+        normalizer_.reset();
         auto* source = std::exchange(source_, nullptr);
         stream_ = nullptr;
         source->stop();
@@ -92,7 +137,7 @@ class CaptureWorker final : public QObject {
         format.setChannelCount(1);
         format.setSampleRate(SampleRate);
         format.setSampleFormat(QAudioFormat::Int16);
-        if (!input.isFormatSupported(format))
+        if (prefs_["nativeInput"].toBool() || !input.isFormatSupported(format))
             format = input.preferredFormat();
         normalizer_ = std::make_unique<Normalizer>(format);
         if (!normalizer_->usable())
@@ -100,6 +145,7 @@ class CaptureWorker final : public QObject {
         source_ = new QAudioSource(input, format, this);
         source_->setBufferSize(format.bytesForDuration(100000));
         deadline_ = new QTimer(source_);
+        deadline_->setTimerType(Qt::PreciseTimer);
         deadline_->setSingleShot(true);
         connect(deadline_, &QTimer::timeout, this, [this, epoch] {
             if (epoch == epoch_)
@@ -117,10 +163,7 @@ class CaptureWorker final : public QObject {
         stream_ = source_->start();
         if (!stream_ || source_->error() != QAudio::NoError)
             return false;
-        preview_.clear();
-        first_ = true;
-        clock_.start();
-        deadline_->start(4000);
+        arm();
         connect(
             stream_, &QIODevice::readyRead, this,
             [this, epoch] {
@@ -130,19 +173,36 @@ class CaptureWorker final : public QObject {
             Qt::QueuedConnection);
         return true;
     }
-    void stop(quint64 generation, QString reason = {}) {
-        if (!source_ || generation != generation_)
+    void arm() {
+        preview_.clear();
+        first_ = true;
+        clock_.start();
+        deadline_->start(4000);
+    }
+    void stop(quint64 generation, QString reason = {}, bool allowWarm = false) {
+        if (warm_ || !source_ || generation != generation_)
             return;
         deadline_->stop();
         if (reason.isEmpty() &&
             (!drain() || normalizer_->hasPartialFrame() || source_->error() != QAudio::NoError))
             reason = "The recording ended with incomplete audio.";
-        releaseInput();
         if (!writer_.finish() && reason.isEmpty())
             reason = writer_.size() ? "Could not finish saving audio." : "No audio received.";
+        const int seconds = prefs_["warmSeconds"].toInt();
+        if (allowWarm && seconds > 0 && reason.isEmpty() && !first_) {
+            preview_.clear();
+            normalizer_ = std::make_unique<Normalizer>(source_->format());
+            setWarm(true);
+            deadline_->start(seconds * 1000);
+        } else {
+            releaseInput();
+        }
         emit owner_.finished(generation, writer_.size(), reason);
     }
-    void shutdown() { stop(generation_, "Recording interrupted by shutdown."); }
+    void shutdown() {
+        cool();
+        stop(generation_, "Recording interrupted by shutdown.");
+    }
 
   private:
     bool drain() {
@@ -151,11 +211,29 @@ class CaptureWorker final : public QObject {
         const auto raw = stream_->readAll();
         if (raw.isEmpty())
             return true;
+        if (warm_ && !prefs_["preRoll"].toBool())
+            return true;
         const auto pcm = normalizer_->convert(raw);
         if (pcm.isEmpty())
             return true;
+        if (warm_) {
+            preRoll_.push(pcm);
+            return true;
+        }
+        if (first_) {
+            timings_["buffer"] = trigger_.elapsed();
+            if (!preRoll_.bytes().isEmpty()) {
+                if (!writer_.append(preRoll_.bytes()))
+                    return false;
+                preRoll_.clear();
+            }
+        }
         if (!writer_.append(pcm))
             return false;
+        if (first_) {
+            timings_["saved"] = trigger_.elapsed();
+            emit owner_.ready(generation_, current_, timings_);
+        }
         deadline_->start(3000);
         preview_.append(pcm);
         if (preview_.size() > WaveWindowBytes)
@@ -175,7 +253,10 @@ class CaptureWorker final : public QObject {
     QAudioSource* source_ = nullptr;
     QPointer<QIODevice> stream_;
     QTimer* deadline_ = nullptr;
-    QElapsedTimer clock_;
+    QElapsedTimer clock_, trigger_;
+    QJsonObject timings_;
+    PreRoll preRoll_;
+    bool warm_ = false;
     QByteArray preview_;
     bool first_ = true;
     WaveWriter writer_;
@@ -193,9 +274,9 @@ Capture::~Capture() {
     thread_.quit();
     thread_.wait();
 }
-QJsonArray Capture::devices() {
+namespace {
+QJsonArray describe(const QList<QAudioDevice>& inputs) {
     QJsonArray devices;
-    const auto inputs = QMediaDevices::audioInputs();
     for (const auto& device : inputs) {
         QString name = device.description();
         int count = 0;
@@ -219,10 +300,14 @@ QJsonArray Capture::devices() {
             }
 #endif
         }
-        devices.append(QJsonObject{
-            {"id", deviceId(device)}, {"name", name}, {"default", device.isDefault()}});
+        devices.append(
+            QJsonObject{{"id", deviceId(device)}, {"name", name}, {"default", device.isDefault()}});
     }
     return devices;
+}
+} // namespace
+QJsonArray Capture::devices() {
+    return describe(QMediaDevices::audioInputs());
 }
 QStringList Capture::candidates(const QJsonArray& devices, const QJsonObject& prefs) {
     QStringList available, result, priority;
@@ -262,13 +347,22 @@ QStringList Capture::candidates(const QJsonArray& devices, const QJsonObject& pr
 void Capture::devicesChanged() {
     QMetaObject::invokeMethod(worker_, &CaptureWorker::devicesChanged);
 }
-void Capture::start(quint64 generation, const QJsonObject& preferences, const QString& path) {
+void Capture::start(quint64 generation, const QJsonObject& preferences, const QString& path,
+                    QElapsedTimer trigger) {
+    if (!trigger.isValid())
+        trigger.start();
     QJsonObject prefs;
-    for (const auto* key : {"device", "micFallback", "microphones"})
+    for (const auto* key :
+         {"device", "micFallback", "microphones", "warmSeconds", "preRoll", "nativeInput"})
         prefs[key] = preferences[key];
-    QMetaObject::invokeMethod(worker_, [=, worker = worker_] { worker->start(generation, prefs, path); });
+    QMetaObject::invokeMethod(worker_,
+                              [=, worker = worker_] { worker->start(generation, prefs, path, trigger); });
 }
-void Capture::stop(quint64 generation) {
-    QMetaObject::invokeMethod(worker_, [=, worker = worker_] { worker->stop(generation); });
+void Capture::cool() {
+    QMetaObject::invokeMethod(worker_, &CaptureWorker::cool);
+}
+void Capture::stop(quint64 generation, bool allowWarm) {
+    QMetaObject::invokeMethod(worker_,
+                              [=, worker = worker_] { worker->stop(generation, {}, allowWarm); });
 }
 } // namespace kol

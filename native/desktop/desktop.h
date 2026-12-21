@@ -71,9 +71,16 @@ class Desktop final : public QObject {
     Overlay overlay_;
     ScreenContext screen_;
     QElapsedTimer clock_;
+    bool warm_ = false;
+    bool quickStart_ = false;
+    QSet<QString> quietJobs_;
+    QString overlayJob_;
+    QJsonObject startup_;
+    void refreshDevices();
     QString root_, page_, notice_;
     QJsonObject lastRoute_;
     QString lastApp_, lastPasteFailure_, activeMic_, alertedId_;
+    QAction* releaseMic_ = nullptr;
     QAction* toggle_ = nullptr;
     QAction* send_ = nullptr;
     QAction* cancel_ = nullptr;

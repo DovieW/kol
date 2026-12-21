@@ -11,7 +11,8 @@ import { createAndRun } from "./service"
 import { Library } from "./storage"
 import type { Provider, Settings } from "./types"
 
-export const VERSION = "3.0.1"
+import { version } from "../package.json"
+export const VERSION = version
 
 export const HELP = `Usage:
   transcribe
