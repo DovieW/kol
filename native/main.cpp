@@ -380,10 +380,10 @@ int main(int argc, char** argv) {
     }
 #endif
     if (gui) {
-#if defined(Q_OS_LINUX)
-        // The tray needs only QAudioSource and QMediaDevices. Qt 6's
-        // fallback integration provides both without loading a video codec
-        // or graphics plugin. The separate window keeps normal media support.
+#if defined(Q_OS_LINUX) || QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+        // QMediaDevices and QAudioSource are built into Qt Multimedia.
+        // Keep FFmpeg and video plugins out of the long-lived tray. The
+        // separate playback window drops this override in stripCredentials.
         if (qEnvironmentVariableIsEmpty("QT_MEDIA_BACKEND"))
             qputenv("QT_MEDIA_BACKEND", "fallback");
 #endif

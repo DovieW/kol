@@ -35,6 +35,9 @@ codesign --verify --deep --strict "$app"
 test "$("$bin/kol-cli" --version)" = "kol $version"
 test "$("$bin/kol-cli" workbench version)" = "transcribe $version"
 KOL_TEST_WINDOW=package node tools/window-smoke.mjs "$bin/kol-window"
+if [[ ${RUNNER_ENVIRONMENT:-} = github-hosted ]]; then
+  node tools/tray-smoke.mjs "$bin/Kol" "$bin/kol-cli"
+fi
 ln -s /Applications "$stage/Applications"
 hdiutil create -ov -volname Kol -srcfolder "$stage" -format UDZO "$dist/kol-$version-macos-$arch.dmg"
 hdiutil verify "$dist/kol-$version-macos-$arch.dmg"
