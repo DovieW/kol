@@ -36,8 +36,12 @@ struct StudioGrid {
     QList<int> cols;
     std::array<int, 7> rows{};
 };
+struct IndicatorCache {
+    StudioGrid studio;
+    QImage coverage;
+};
 void drawIndicator(QPainter&, const QString&, QRectF, qint64, const IndicatorFrame*,
                    const QString& palette, int sensitivity = 100, bool useLoop = false,
-                   StudioGrid* grid = nullptr);
+                   IndicatorCache* cache = nullptr);
 void drawControls(QPainter&, bool recording, int hover, int pressed);
 } // namespace kol

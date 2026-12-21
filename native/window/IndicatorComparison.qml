@@ -394,7 +394,7 @@ Popup {
                     ColorSetting { id:recordingColor; host:panel; key:"recordingColor"; label:"Recording color" }
                     ColorSetting { id:loadingColor; host:panel; key:"loadingColor"; label:"Loading color" }
                     Adjustment { key:"visualSmoothness"; label:"Smoothness"; help:"50% follows syllables with a soft falloff." }
-                    Adjustment { key:"overlaySpeed"; label:"Animation speed"; low:25; high:250 }
+                    Adjustment { key:"overlaySpeed"; label:"Animation speed"; low:25; high:250; help:"Changes loops and moving patterns. Audio meters follow speech in real time." }
                     SwitchSetting { key:"timer"; label:"Recording time" }
                     Tap {
                         id:more; objectName:"advancedOverlay"

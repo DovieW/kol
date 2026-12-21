@@ -34,7 +34,7 @@ struct OverlayScene {
 // The shell, shadow and transcript are stable across many meter frames.
 // Keep a single raster per surface and drop it when the overlay is dismissed.
 struct OverlayBackdrop {
-    StudioGrid grid;
+    IndicatorCache indicatorCache;
     QImage pixels;
     QTransform transform;
     QJsonObject preferences;

@@ -473,11 +473,50 @@ class OverlayTest final : public QObject {
             QCOMPARE(frame(0), frame(3000));
         }
     }
+    void particleRendering() {
+        IndicatorCache cache;
+        IndicatorFrame audio{{.45f, .89f, .1f, .98f, .09f, .52f}, .67f, .98f};
+        for (const auto style : {"waterfall", "fountain"}) {
+            for (const auto dpr : {1., 1.25, 1.5, 2.}) {
+                for (const auto scale : {.6, .75, 1., 1.6}) {
+                    const auto render = [&](IndicatorCache* layer, int time) {
+                        QImage image(QSize(260, 64) * dpr, QImage::Format_ARGB32_Premultiplied);
+                        image.setDevicePixelRatio(dpr);
+                        image.fill(Qt::transparent);
+                        QPainter painter(&image);
+                        painter.setRenderHint(QPainter::Antialiasing);
+                        painter.translate(35.25, 29.75);
+                        painter.scale(1., scale);
+                        drawIndicator(painter, style, {0, -12.5, 184, 25}, time, &audio,
+                                      "#23aa93,#56d778,#c0ec68", 100, false, layer);
+                        painter.end();
+                        return image;
+                    };
+                    const auto first = render(&cache, 205);
+                    QVERIFY(!cache.coverage.isNull());
+                    const auto* pixels = cache.coverage.constBits();
+                    const auto next = render(&cache, 578);
+                    QVERIFY(first != next);
+                    QVERIFY(cache.coverage.constBits() == pixels);
+                    const auto direct = render(nullptr, 578);
+                    // Integrating a disc can give slightly different edge
+                    // coverage from Qt's path rasterizer. Compare all channels.
+                    qint64 error = 0, energy = 0;
+                    for (int i = 0; i < next.sizeInBytes(); ++i) {
+                        error += qAbs(int(next.constBits()[i]) - int(direct.constBits()[i]));
+                        energy += direct.constBits()[i];
+                    }
+                    QVERIFY2(error * 5 < energy, qPrintable(QString("%1 @%2 x %3, difference %4/%5")
+                              .arg(style).arg(dpr).arg(scale).arg(error).arg(energy)));
+                }
+            }
+        }
+    }
     void studioRendering() {
-        StudioGrid cache;
+        IndicatorCache cache;
         IndicatorFrame audio;
         QString palette = "#23aa93,#56d778,#c0ec68";
-        const auto render = [&](StudioGrid* layer, qreal ratio, qreal scale) {
+        const auto render = [&](IndicatorCache* layer, qreal ratio, qreal scale) {
             QImage image(QSize(300, 64) * ratio, QImage::Format_ARGB32_Premultiplied);
             image.setDevicePixelRatio(ratio);
             image.fill(Qt::transparent);
@@ -493,7 +532,7 @@ class OverlayTest final : public QObject {
             for (const auto scale : {.75, 1., 1.125}) {
                 audio.bars = {1.f, .5f, .1f, 0.f, .3f, .89f, .99f};
                 auto first = render(&cache, ratio, scale);
-                auto key = cache.cells.cacheKey();
+                auto key = cache.studio.cells.cacheKey();
                 QVERIFY(key);
                 const auto direct = render(nullptr, ratio, scale);
                 // Alpha rounding may differ between native vector fills and
@@ -506,10 +545,10 @@ class OverlayTest final : public QObject {
                 audio.bars.fill(0.f);
                 const auto quiet = render(&cache, ratio, scale);
                 QVERIFY(first != quiet);
-                QCOMPARE(cache.cells.cacheKey(), key);
+                QCOMPARE(cache.studio.cells.cacheKey(), key);
                 palette = palette.contains(',') ? "#e75a70" : "#23aa93,#56d778,#c0ec68";
                 QVERIFY(quiet != render(&cache, ratio, scale));
-                QVERIFY(cache.cells.cacheKey() != key);
+                QVERIFY(cache.studio.cells.cacheKey() != key);
             }
         }
         QCOMPARE(render(&cache, 1., .6), render(nullptr, 1., .6));

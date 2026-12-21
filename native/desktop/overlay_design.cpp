@@ -269,7 +269,7 @@ void transcript(QPainter& p, const OverlayDesign& design, const QString& words) 
         layout.lineAt(i).draw(&p, QPointF(20, 27 - (layout.lineCount() - start) * 10 + (i - start) * 20));
     p.restore();
 }
-void drawContents(QPainter& p, const OverlayDesign& design, const OverlayScene& scene, StudioGrid& grid) {
+void drawContents(QPainter& p, const OverlayDesign& design, const OverlayScene& scene, IndicatorCache& indicatorCache) {
     const auto& v = design.values;
     const auto rect = design.body();
     const auto mid = rect.center();
@@ -352,7 +352,7 @@ void drawContents(QPainter& p, const OverlayDesign& design, const OverlayScene& 
         }
         drawIndicator(p, style, {0, -12.5, visualWidth, 25}, elapsed, audio,
                       playing ? design.recordingColor : design.loadingColor,
-                      v["visualSensitivity"].toInt(100), playing && v["recordingLoop"].toBool(), &grid);
+                      v["visualSensitivity"].toInt(100), playing && v["recordingLoop"].toBool(), &indicatorCache);
         p.restore();
         x += visualWidth + 10;
     }
@@ -425,10 +425,10 @@ void drawOverlay(QPainter& p, const OverlayDesign& design, const OverlayScene& s
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     p.translate(design.offset(!scene.words.isEmpty()));
     if (backdrop)
-        drawContents(p, design, scene, backdrop->grid);
+        drawContents(p, design, scene, backdrop->indicatorCache);
     else {
-        StudioGrid grid;
-        drawContents(p, design, scene, grid);
+        IndicatorCache indicatorCache;
+        drawContents(p, design, scene, indicatorCache);
     }
     p.restore();
 }

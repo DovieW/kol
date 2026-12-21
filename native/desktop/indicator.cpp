@@ -73,6 +73,81 @@ void IndicatorMotion::advance(const Levels& sample, qint64 elapsedMs, int smooth
 }
 
 namespace {
+// Coverage of small antialiased dots. All dots share a gradient, so
+// accumulate their alpha first and apply the gradient to the entire field
+// once instead of tessellating and shading hundreds of separate paths.
+class DotField {
+    QPainter& p;
+    QTransform matrix;
+    QRect area;
+    QImage* mask = nullptr;
+
+  public:
+    DotField(QPainter& painter, QRectF box, IndicatorCache* cache)
+        : p(painter), matrix(p.deviceTransform()) {
+        if (!cache || matrix.type() > QTransform::TxScale || matrix.m11() < .5 || matrix.m22() < .5)
+            return;
+        area = matrix.mapRect(box.adjusted(-4, -4, 4, 4)).toAlignedRect();
+        if (!area.isEmpty() && area.width() <= 4096 && area.height() <= 1024) {
+            auto& image = cache->coverage;
+            if (image.size() != area.size())
+                image = QImage(area.size(), QImage::Format_ARGB32_Premultiplied);
+            if (!image.isNull()) {
+                image.fill(Qt::transparent);
+                mask = &image;
+            }
+        }
+    }
+    void dot(QPointF point, double radius, double opacity) {
+        if (!mask) {
+            p.setOpacity(opacity);
+            p.drawEllipse(point, radius, radius);
+            return;
+        }
+        const auto local = matrix.map(point) - area.topLeft();
+        const auto rx = radius * matrix.m11(), ry = radius * matrix.m22();
+        const auto l = qMax(0, int(std::floor(local.x() - rx)));
+        const auto r = qMin(mask->width(), int(std::ceil(local.x() + rx)));
+        const auto top = qMax(0, int(std::floor(local.y() - ry)));
+        const auto end = qMin(mask->height(), int(std::ceil(local.y() + ry)));
+        if (l >= r)
+            return;
+        for (int y = top; y < end; ++y) {
+            auto* row = reinterpret_cast<QRgb*>(mask->scanLine(y));
+            // Integrate horizontal coverage at a few evenly spaced heights.
+            constexpr int steps = 8;
+            double spans[steps];
+            for (int i = 0; i < steps; ++i) {
+                const double dy = (y + (i + .5) / steps - local.y()) / ry;
+                spans[i] = rx * std::sqrt(qMax(0., 1 - dy * dy));
+            }
+            for (int x = l; x < r; ++x) {
+                double coverage = 0;
+                const auto left = x - local.x();
+                for (const auto span : spans)
+                    coverage += qMax(0., qMin(left + 1, span) - qMax(left, -span));
+                const int prev = qAlpha(row[x]);
+                const int alpha = prev + qRound((255 - prev) * opacity * coverage / steps);
+                row[x] = qRgba(0, 0, 0, alpha);
+            }
+        }
+    }
+    void draw() {
+        if (!mask)
+            return;
+        QPainter shader(mask);
+        shader.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        shader.translate(-area.topLeft());
+        shader.setWorldTransform(matrix, true);
+        shader.fillRect(matrix.inverted().mapRect(QRectF(area)).adjusted(-1, -1, 1, 1), p.brush());
+        shader.end();
+        const auto pixel = 1. / p.device()->devicePixelRatioF();
+        p.resetTransform();
+        p.scale(pixel, pixel);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, false);
+        p.drawImage(area.topLeft(), *mask);
+    }
+};
 QRectF studioCell(double x, double center, double pitch, int row) {
     return {x, center + 9 - row * 4, pitch - 1.4, 2.6};
 }
@@ -140,7 +215,7 @@ void StudioGrid::column(QPainter& painter, int index, double value) const {
     }
 }
 void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, const IndicatorFrame* audio,
-                   const QString& palette, int sensitivity, bool useLoop, StudioGrid* grid) {
+                   const QString& palette, int sensitivity, bool useLoop, IndicatorCache* cache) {
     constexpr auto tau = 6.283185307179586;
     const bool reactive = audio && !useLoop;
     const auto phase = tau * (ms % 3000) / 3000.;
@@ -194,7 +269,9 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
     } else if (style == "ribbon" || style == "scope") {
         const bool scope = style == "scope";
         p.setBrush(Qt::NoBrush);
-        const int steps = qMax(32, qRound(box.width()));
+        // The cycle count is fixed. Sample by phase, independent of the
+        // width left after showing the timer, status or screenshot control.
+        const int steps = scope ? 176 : 81;
         for (int line = 0; line < (scope ? 1 : 2); ++line) {
             QPainterPath path;
             for (int i = 0; i <= steps; ++i) {
@@ -211,7 +288,7 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
                     path.lineTo(pt);
             }
             p.setOpacity(line ? .58 : 1.);
-            p.setPen(QPen(brush, scope ? 1.6 : 2.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setPen(QPen(brush, scope ? 1.6 : 2.7, Qt::SolidLine, Qt::RoundCap, Qt::BevelJoin));
             p.drawPath(path);
         }
     } else if (style == "echo") {
@@ -272,9 +349,10 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
             trace.lineTo(xAt(t), center - y * (3 + 9 * peak(t)));
         }
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(brush, 1.85, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setPen(QPen(brush, 1.85, Qt::SolidLine, Qt::RoundCap, Qt::BevelJoin));
         p.drawPath(trace);
     } else if (style == "waterfall") {
+        DotField field(p, box, cache);
         const int count = qMax(6, qRound(box.width() / 5.));
         for (int i = 0; i < count; ++i) {
             const auto t = (i + .5) / count;
@@ -282,10 +360,11 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
             for (int j = 0; j < 6; ++j) {
                 const auto row = std::fmod(j + phase / tau * 6 + t * 4, 6.);
                 const auto r = .6 + amount * (1 - row / 8.);
-                p.setOpacity((.15 + .85 * amount) * (1 - std::abs(3 - row) / 3));
-                p.drawEllipse(QPointF(xAt(t), center + 4 * (row - 3)), r, r);
+                field.dot({xAt(t), center + 4 * (row - 3)}, r,
+                          (.15 + .85 * amount) * (1 - std::abs(3 - row) / 3));
             }
         }
+        field.draw();
     } else if (style == "radial") {
         p.setBrush(Qt::NoBrush);
         p.setPen(QPen(brush, 1.7, Qt::SolidLine, Qt::RoundCap));
@@ -347,14 +426,16 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
             }
         }
     } else if (style == "fountain") {
+        DotField field(p, box, cache);
         for (int i = 0; i < 42; ++i) {
             const auto t = std::fmod(i * .61803399 + phase / tau * 2, 1.);
             const auto level = peak(i / 42.);
             const double dx = (i % 2 ? 1 : -1) * (.1 + .39 * (i % 9) / 8.);
             const double y = 10 - (5 + 17 * level) * 4 * t * (1 - t);
-            p.setOpacity((.42 + .58 * level) * std::sin(tau * .5 * t));
-            p.drawEllipse(QPointF(xAt(.5 + dx * t), center + y), 1.1 + level, 1.1 + level);
+            field.dot({xAt(.5 + dx * t), center + y}, 1.1 + level,
+                      (.42 + .58 * level) * std::sin(tau * .5 * t));
         }
+        field.draw();
     } else if (style == "ripples") {
         p.setBrush(Qt::NoBrush);
         for (int i = 0; i < 5; ++i) {
@@ -368,7 +449,7 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
         p.setBrush(Qt::NoBrush);
         for (int k = 0; k < 3; ++k) {
             p.setOpacity(1 - k * .25);
-            p.setPen(QPen(brush, 2.1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setPen(QPen(brush, 2.1, Qt::SolidLine, Qt::RoundCap, Qt::BevelJoin));
             QPainterPath path;
             for (int i = 0; i <= 96; ++i) {
                 const auto t = i / 96.;
@@ -403,7 +484,7 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
     } else if (curved) {
         const double amplitude = reactive ? 2 + 9 * peak(.5) : 7;
         QPainterPath curve;
-        const int steps = qMax(2, style == "line" ? qRound(box.width() / 5) : qRound(box.width()));
+        const int steps = style == "line" ? qMax(2, qRound(box.width() / 5)) : 64;
         for (int i = 0; i <= steps; ++i) {
             const double t = double(i) / steps;
             const auto y = center - amplitude * std::sin(tau * 1.5 * t - phase) * std::sin(tau * .5 * t);
@@ -415,7 +496,7 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
                 curve.lineTo(xAt(t), y);
         }
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(brush, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setPen(QPen(brush, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::BevelJoin));
         p.drawPath(curve);
     } else if (style == "dots") {
         for (int i = 0; i < 5; ++i) {
@@ -428,13 +509,13 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
     } else {
         const auto count = qMax(1, qRound(box.width() / (style == "wave" ? 4 : 6)));
         const double pitch = box.width() / count;
-        if (studio && grid && grid->prepare(p, box, count)) {
+        if (studio && cache && cache->studio.prepare(p, box, count)) {
             const auto pixel = 1. / p.device()->devicePixelRatioF();
             p.resetTransform();
             p.scale(pixel, pixel);
             p.setRenderHint(QPainter::SmoothPixmapTransform, false);
             for (int i = 0; i < count; ++i)
-                grid->column(p, i, peak(double(i) / count));
+                cache->studio.column(p, i, peak(double(i) / count));
             p.restore();
             return;
         }
