@@ -61,11 +61,38 @@ Item {
         host.call("catalog.refresh",{file},data=>{host.setSnapshot(data);host.flash("Updated rewrite models.")})
     }
     FileDialog { id:catalogFile; nameFilters:["JSON files (*.json)"]; onAccepted: root.refresh(root.host.bridge.path(selectedFile)) }
-    function setSection(next) {
-        if (section===next) return
+    property var pendingJump: null
+    readonly property bool searching: sidebar.searching
+    function clearSearch() { sidebar.clearSearch() }
+    SettingHighlight { id:marker; viewport:scroll.contentItem as Flickable }
+    function reveal(result) {
+        pendingJump=result
+        if (!result) return
+        if (result.expand==="header") { host.highlightProfile(); return }
+        if (result.expand.startsWith("overlay")) {
+            comparison.active=true
+            ;(comparison.item as IndicatorComparison).reveal(result)
+            return
+        }
+        if (result.expand==="mods") (providers.item as ProviderPanel).showIntegration()
+        if (result.expand==="import") (importer.item as ImportPanel).expanded=true
+        audio.reveal(result.expand)
+        settled.restart()
+    }
+    // Loaders and nested layouts need a polish pass before the final coordinates exist.
+    Timer {
+        id:settled; interval:55
+        onTriggered: {
+            const item=root.pendingJump
+            if (!item || item.page!==root.section) return
+            marker.jump(column,item.anchor)
+        }
+    }
+    function setSection(next,result=null) {
+        if (section===next) { reveal(result); return }
         function go() {
             root.flush()
-            root.host.whenSaved(()=>{ root.section = next; scroll.contentItem.contentY = 0 })
+            root.host.whenSaved(()=>{ root.section = next; scroll.contentItem.contentY = 0; Qt.callLater(()=>root.reveal(result)) })
         }
         if (dirty) host.ask("Discard edits", "Leave without saving your changes?", () => {
             if (section===1) (cleanup.item as CleanupPanel).discard()
@@ -81,39 +108,12 @@ Item {
             visible: !root.setup
             color: Theme.paper
             Rectangle { anchors.right: parent.right; height: parent.height; width: 1; color: Theme.line }
-            FocusScroll {
-                id: navigation
-                anchors.fill: parent
-                anchors.margins: 16
-                clip: true
-                contentWidth: availableWidth
-                contentHeight: nav.implicitHeight
-                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-                ColumnLayout {
-                    id: nav
-                    width: navigation.availableWidth
-                    height: Math.max(implicitHeight, navigation.availableHeight)
-                    spacing: root.height < 520 ? 2 : 6
-                    Type { text: "Settings"; size: 19; strong: true; Layout.leftMargin: 10; Layout.bottomMargin: 12 }
-                    Repeater {
-                        model: [
-                            [0,"Dictation","mic"],[1,"Cleanup","cleanup"],[7,"AI providers","provider"],
-                            [3,"Shortcuts","keyboard"],[6,"App rules","rules"],[4,"Appearance","appearance"],
-                            [2,"Features","features"],[5,"Data & privacy","lock"]
-                        ]
-                        delegate: Tap {
-                            required property var modelData
-                            Layout.fillWidth:true
-                            visible:(modelData[0]!==1 || !!root.cfg.featureCleanup) && (modelData[0]!==6 || !!root.cfg.featureRules)
-                            compact: root.height < 405
-                            text:modelData[1]; glyph:modelData[2]; alignLeft:true
-                            kind: root.section === modelData[0] ? "active" : "quiet"
-                            onClicked: root.setSection(modelData[0])
-                        }
-                    }
-                    Item { Layout.fillHeight: true }
-                    Type { visible:root.height>=390; Layout.leftMargin: 12; size: 12; color: Theme.muted; text: "Kol " + (root.host.status.version || "") }
-                }
+            SettingsNavigation {
+                id:sidebar
+                anchors.fill:parent; anchors.margins:14
+                cfg:root.cfg; portal:root.host.keys.backend==="Wayland portal"
+                section:root.section; version:root.host.status.version || ""
+                onSelect:(page,result)=>root.setSection(page,result)
             }
         }
         ColumnLayout {
@@ -257,13 +257,13 @@ Item {
                             Toggle { checked: root.cfg.startAtLogin; onClicked: root.host.save({startAtLogin:checked}) }
                         }
                         Tap {
-                            text:"Restore theme and overlay styles"
+                            objectName:text; text:"Restore theme and overlay styles"
                             kind:"quiet"
                             onClicked:root.host.ask("Restore appearance", "Use dark mode, linked green colors and the Studio overlay? Your saved presets will remain available.", () => root.host.save(root.host.appearanceDefaults))
                         }
                     }
                     Section { page: 5; sourceComponent: Component { DataPanel { host: root.host } } }
-                    Section { page: root.setup ? 0 : 5; sourceComponent: Component { ImportPanel { host: root.host } } }
+                    Section { id:importer; page: root.setup ? 0 : 5; sourceComponent: Component { ImportPanel { host: root.host } } }
                 }
             }
             Rectangle {

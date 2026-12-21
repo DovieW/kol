@@ -53,6 +53,7 @@ Panel {
         model: panel.actions
         delegate: ColumnLayout {
             id: row
+            objectName: "shortcut-"+key
             required property var modelData
             required property int index
             property string key: modelData[0]
@@ -161,7 +162,7 @@ Panel {
         Layout.fillWidth: true
         text: panel.portal ? "Wayland controls global shortcuts. You can also cancel in Kol or on the recording overlay." : "Hold Escape for 0.6 seconds during recording to cancel."
     }
-    Tap { visible: panel.portal && !panel.setup; text: "System shortcuts"; onClicked: panel.host.call("shortcuts.configure") }
+    Tap { visible: panel.portal && !panel.setup; objectName:text; text: "System shortcuts"; onClicked: panel.host.call("shortcuts.configure") }
     Setting {
         label: "After dictation"
         help: !panel.host.config.paste ? "Keep the result in Kol. Requires Save text in Data & privacy." : panel.host.copyOnly ?

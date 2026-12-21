@@ -3,6 +3,7 @@ import QtQuick.Layouts
 
 GridLayout {
     id: item
+    objectName: label
     required property string label
     property string glyph: ""
     property string help: ""

@@ -97,6 +97,8 @@ ApplicationWindow {
     readonly property bool retryInEditor: blocked?.issue === "Paste" || blocked?.issue === "Enter"
     property bool accessDismissed:false
     property int settingsPage: 0
+    SettingHighlight { id:profileGlow; parent:app.contentItem }
+    function highlightProfile() { profileGlow.show(topProfile) }
     function configurePage(index) {
         if (view==="settings") { currentPage.setSection(index); return }
         settingsPage = index
@@ -315,7 +317,7 @@ ApplicationWindow {
     Shortcut { sequences: [StandardKey.Close]; onActivated: app.close() }
     Shortcut { sequences: [StandardKey.Quit]; onActivated: app.finish(true) }
     Shortcut { sequences: [StandardKey.Preferences]; enabled: app.config.onboarded === true; onActivated: app.configurePage(0) }
-    Shortcut { sequence:"Escape"; enabled:app.view==="settings" && !confirm.visible && !app.currentPage?.popupOpen; onActivated:app.switchTo("library") }
+    Shortcut { sequence:"Escape"; enabled:app.view==="settings" && !confirm.visible && !app.currentPage?.popupOpen; onActivated:app.currentPage?.searching ? app.currentPage.clearSearch() : app.switchTo("library") }
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
@@ -413,6 +415,7 @@ ApplicationWindow {
                 }
                 Item { Layout.fillWidth: true }
                 ProfilePicker {
+                    id:topProfile
                     host:app; group:"profiles"
                     visible:app.config.onboarded === true
                     narrow:app.width < (app.status.busy || app.fileJobs.length ? 1200 : 910)

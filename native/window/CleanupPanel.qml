@@ -75,7 +75,7 @@ Panel {
         missing: !choices.ids.includes(panel.cfg.cleanupModel)
         hasOptions: choices.ids.length > 0
     }
-    Type { text: "Instructions"; strong: true }
+    Type { objectName:text; text: "Instructions"; strong: true }
     Area {
         id: prompt; Layout.fillWidth: true
         Layout.minimumHeight: 112

@@ -13,6 +13,7 @@ ColumnLayout {
     property bool testing: false
     property var imports: []
     spacing: 16
+    function showIntegration() { integration.checked=true }
     function add(row) {
         host.call("provider.add",row,data=>{
             host.setSnapshot(data)
@@ -23,7 +24,7 @@ ColumnLayout {
     Panel {
         visible: Theme.modsInstalled
         Tap {
-            id: integration
+            id: integration; objectName:text
             text:"Desktop Mods"
             kind:"quiet"; checkable:true; glyph:checked?"down":"next"; alignLeft:true
             Layout.fillWidth:true
@@ -76,6 +77,7 @@ ColumnLayout {
         model:[{id:"openai"},{id:"groq"}].concat(root.cfg.customProviders || [])
         delegate: Panel {
             id: row
+            objectName: "provider-"+key
             required property var modelData
             readonly property string key:modelData.id
             readonly property string sourceKey:key+"Source"

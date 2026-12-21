@@ -133,6 +133,22 @@ Popup {
     height: Math.min(660,parent.height-24)
     padding:20; modal:true; focus:true
     closePolicy:Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    SettingHighlight { id:marker; viewport:options.contentItem as Flickable }
+    function reveal(result) {
+        open()
+        if (result.expand==="overlayAdvanced") advanced=true
+        if (result.anchor) { settled.anchorName=result.anchor; settled.restart() }
+        else profileMarker.restart()
+    }
+    Timer {
+        id:settled; interval:55; property string anchorName
+        onTriggered:if (panel.visible) marker.jump(controls,anchorName)
+    }
+    SettingHighlight { id:presetGlow; parent:panel.contentItem }
+    Timer {
+        id:profileMarker; interval:55
+        onTriggered:if (panel.visible) presetGlow.jump(panel.contentItem,"overlayPreset")
+    }
     onAboutToShow: {
         if (!retry) { changes={}; notice="" }
         play("Recording")
@@ -355,7 +371,7 @@ Popup {
                 clip:true; contentWidth:availableWidth; contentHeight:controls.implicitHeight+8
                 ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
                 ColumnLayout {
-                    id:controls; spacing:12; width:options.availableWidth-13
+                    id:controls; spacing:12; x:5; width:options.availableWidth-18
                     Setting {
                         label:"Position"
                         Choice {

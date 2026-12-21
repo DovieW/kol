@@ -4,6 +4,10 @@ import QtQuick.Layouts
 Panel {
     id: form
     required property var host
+    function reveal(group) {
+        if (group==="startup") startup.checked=true
+        if (group==="mic" && expand.visible) expand.checked=true
+    }
     readonly property bool testing: !!host.status.test && !!host.status.recording
     // An edit can lose focus on the same click that reorders the device.
     // Keep the latest write until acknowledged so neither change is lost.
@@ -73,7 +77,7 @@ Panel {
         Toggle { checked:!!form.host.config.micFallback; onClicked:form.host.save({micFallback:checked}) }
     }
     Tap {
-        id: startup
+        id: startup; objectName:text
         visible: !!form.host.config.onboarded
         text: "Microphone startup"
         glyph: checked ? "down" : "next"
@@ -119,7 +123,7 @@ Panel {
         }
     }
     Tap {
-        id:expand; visible:!form.host.config.onboarded ? false : form.mics.length>0
+        id:expand; objectName:text; visible:!form.host.config.onboarded ? false : form.mics.length>0
         text:"Names & priority"; glyph:checked?"down":"next"; alignLeft:true
         checkable:true; kind:"quiet"
     }

@@ -26,6 +26,9 @@
     <file>ProfilePicker.qml</file>
     <file>Player.qml</file>
     <file>Preferences.qml</file>
+    <file>SettingsSearch.mjs</file>
+    <file>SettingsNavigation.qml</file>
+    <file>SettingHighlight.qml</file>
     <file>RewriteChoices.qml</file>
     <file>RunDetail.qml</file>
     <file>RunForm.qml</file>

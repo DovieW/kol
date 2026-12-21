@@ -272,7 +272,7 @@ Panel {
     }
     Type { text:"Instructions (blank uses default)"; visible:!!panel.host.config.featureCleanup && (cleanup.currentIndex===2 || !!panel.cleanupId && cleanup.currentIndex!==1) }
     Area { id:prompt; onTextChanged:if(activeFocus)panel.changed(); visible:!!panel.host.config.featureCleanup && (cleanup.currentIndex===2 || !!panel.cleanupId && cleanup.currentIndex!==1); Layout.fillWidth:true; Layout.minimumHeight:82 }
-    Type { text:"Browser connection"; strong:true }
+    Type { objectName:text; text:"Browser connection"; strong:true }
     Info { Layout.fillWidth:true; text:"In chrome://extensions, enable Developer mode and drag the ZIP onto the page. If your browser requires a folder, extract the ZIP, choose Load unpacked and keep the folder in place." }
     Tap { text:"Download extension ZIP"; glyph:"download"; onClicked:panel.host.call("browser.export",{},name=>panel.host.flash("Saved "+name+" in Downloads.")) }
     Tap { text:"Connect Chrome / Chromium"; onClicked:panel.host.ask("Connect browser","Register Kol’s local helper for this user?",()=>panel.host.call("browser.install",{},()=>panel.host.flash("Registered. Reconnect in the Kol extension."))) }

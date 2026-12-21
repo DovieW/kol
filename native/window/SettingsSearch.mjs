@@ -1,0 +1,108 @@
+// Keep the index independent of layout so searching never loads a page, opens
+// a device or fetches account data. Anchor names refer to visible controls.
+export const tabs = [
+    [0,"Dictation","mic"],[1,"Cleanup","cleanup"],[7,"AI providers","provider"],
+    [3,"Shortcuts","keyboard"],[6,"App rules","rules"],[4,"Appearance","appearance"],
+    [2,"Features","features"],[5,"Data & privacy","lock"]
+]
+
+function normalize(text) {
+    return text.toLowerCase().replace(/[’']/g,"").replace(/[^\p{L}\p{N}]+/gu," ").trim()
+}
+
+export function results(text,cfg,mods,platform,portal) {
+    const query=normalize(text)
+    if (!query) return []
+    const terms=query.split(" ")
+    const rows=[]
+    function add(page,name,hints="",anchor=name,expand="") {
+        const tab=tabs.find(row=>row[0]===page)
+        const group=expand.startsWith("overlay") ? "Recording overlay" : tab[1]
+        const title=normalize(name)
+        const index=title+" "+normalize(group+" "+hints)
+        if (!terms.every(term=>index.includes(term))) return
+        const score=title===query ? 0 : title.startsWith(query) ? 1 :
+            terms.every(term=>title.includes(term)) ? 2 : 3
+        rows.push({page,name,anchor,group,expand,score})
+    }
+    add(0,"Dictation provider","speech to text api","Provider")
+    add(0,"Dictation model","transcribe speech","Model")
+    add(0,"Microphone","input device default test mic")
+    add(0,"Automatic fallback","microphone switch disconnect")
+    add(0,"Microphone priority","rename names order inputs enable disable","Names & priority|Microphone","mic")
+    add(0,"Keep microphone warm","startup delay latency pre roll",undefined,"startup")
+    if(cfg.warmSeconds) add(0,"Include the last half second","pre roll buffer audio microphone",undefined,"startup")
+    add(0,"Ready sound","microphone startup chime",undefined,"startup")
+    add(0,"Native mic format","startup latency sample rate kHz audio","Use the microphone’s native format","startup")
+    add(0,"Microphone timings","startup diagnostics delay latency","Microphone startup","startup")
+    add(0,"Language hint","automatic detect locale")
+    add(0,"Names & spelling","dictionary vocabulary phrases replacements")
+    add(0,"Record while processing","queue concurrency")
+    if (cfg.activeProfile) add(0,"Delivery override","copy paste save profile")
+    add(0,"Settings profiles","create rename inherit cascade switch","activeProfile","header")
+    if (cfg.featureCleanup) {
+        add(1,"Cleanup profile","preset default")
+        add(1,"Clean up after dictation","automatic rewrite")
+        add(1,"Cleanup provider","api text rewrite","Provider")
+        add(1,"Cleanup model","llm rewrite")
+        add(1,"Reasoning","effort thinking","Reasoning|Cleanup model")
+        add(1,"Service tier","standard flex priority fast","Service tier|Cleanup model")
+        add(1,"Instructions","rewrite prompt")
+        add(1,"Allow screenshot context","image screen global privacy")
+        add(1,"Profile screenshot","image screen context","Profile screenshot|Allow screenshot context")
+    }
+    for(const item of [{id:"openai",name:"OpenAI"},{id:"groq",name:"Groq"}].concat(cfg.customProviders || []))
+        add(7,item.name,"access key api token test transcription credentials "+(item.id.startsWith("custom-")?"custom":""),"provider-"+item.id)
+    add(7,"Custom provider","add openai compatible endpoint url api key","Add OpenAI-compatible provider")
+    if(mods) add(7,"Desktop Mods","shared keys file permissions","Desktop Mods","mods")
+    add(7,"Model catalog","update refresh import json")
+    add(7,"Check on launch","models metadata auto catalog")
+    for(const [label,key] of [["Start dictation","start"],["Quick transcribe","quick"],["Hold to dictate","hold"],
+        ["Paste last text","pasteLast"],["Stop dictation","stop"],["Stop and send","send"],
+        ["Cancel dictation","cancel"],["Open Kol","open"]])
+        add(3,label,"key binding hotkey keyboard "+(key==="pasteLast"?"copy":"")+(key==="send"?" enter":""),"shortcut-"+key)
+    if(portal) add(3,"System shortcuts","wayland desktop keyboard","System shortcuts|Shortcuts")
+    add(3,"After dictation","paste clipboard copy history")
+    add(3,"Check focus before pasting","cursor window verify","Check focus before pasting|After dictation")
+    if(platform==="linux") add(3,"Keyboard & clipboard","permissions paste","Keyboard & clipboard|After dictation")
+    if(platform==="osx") add(3,"Accessibility","permissions paste","Accessibility|After dictation")
+    for(const [name,keywords] of [["Files","file transcription video"],["YouTube","links videos playlists captions"],
+        ["Meetings & shared","external transcripts"],["Cleanup","enable rewrite"],["App rules","enable websites"]])
+        add(2,name,keywords)
+    if(cfg.featureRules) {
+        add(6,"App rules","application new match website")
+        for(const name of ["Settings profile","Overlay preset","Delivery","Auto-enter","Microphone","Language hint","Transcription"])
+            add(6,name,"per application override")
+        if (cfg.featureCleanup) {
+            add(6,"Cleanup profile","per application preset","Cleanup profile|Cleanup")
+            add(6,"Screenshot","context privacy","Screenshot|Cleanup")
+        }
+        add(6,"Browser connection","chrome extension download zip chromium site rules")
+    }
+    add(4,"Theme","system light dark")
+    add(4,"Show Dictate button","record header toolbar")
+    add(4,"App accent","color palette gradient")
+    add(4,"Link colors","palette foreground background")
+    add(4,"Foreground","text color gradient","Foreground|Link colors")
+    add(4,"Background","app color gradient","Background|Link colors")
+    add(4,"Recording overlay","pill floating")
+    add(4,"Start Kol at login","startup automatic autostart")
+    add(4,"Restore theme and overlay styles","reset defaults")
+    add(4,"Overlay presets","style match loading recording pop out preview","", "overlay")
+    for(const [name,hints,anchor] of [["Position","move hide off location"],["Shape","rounded square capsule pill"],
+        ["Overlay size","width height scale split","Overlay size|Width"],["Recording color","gradient"],["Loading color","gradient"],
+        ["Smoothness","jitter smoothing response"],["Animation speed","motion"],["Recording time","timer clock"]])
+        add(4,name,hints,anchor,"overlay")
+    for(const [name,hints] of [["Recording dot","indicator"],["Show status words","stages transcribing pasting loading"],
+        ["Background","gradient color"],["Background opacity","transparency"],["Status text","foreground color"],
+        ["Border color","gradient"],["Border width","outline"],["Border opacity","transparent"],["Shadow",""],
+        ["Visual sensitivity","gain"],["Recording motion","reactive loop"],["Loading motion","reactive loop"],
+        ["Audio activity","meter"],["Show controls on hover","buttons"],["Show dictated words","preview transcript"],
+        ["Motion","reduce animations system settings"]])
+        add(4,name,"advanced "+hints,undefined,"overlayAdvanced")
+    add(5,"Save text","dictation history expire days retention transcripts")
+    add(5,"Save audio","dictation history recordings expire days retention")
+    add(5,"Export local events","diagnostics logs")
+    add(5,"Import from Kolboo","migration move copy restore recordings history api keys","Import from Kolboo","import")
+    return rows.sort((a,b)=>a.score-b.score)
+}

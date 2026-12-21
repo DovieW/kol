@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 Rectangle {
     id: panel
+    objectName: title
     default property alias contents: column.data
     property int inset: 22
     property string glyph: ""
