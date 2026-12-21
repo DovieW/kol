@@ -718,7 +718,10 @@ processing sensitive recordings.
 
 ## Development
 
-For native builds, packaging and the offline test matrix see [development.md](docs/development.md). See [architecture.md](docs/architecture.md) for the process and data boundaries.
+See the [Kol 4 verification log](docs/kol-4-verification.md) for fixes, performance
+measurements and outstanding hardware checks. The [build guide](docs/development.md)
+covers native builds, packaging and offline tests. The [architecture guide](docs/architecture.md)
+covers process and data boundaries.
 
 ```bash
 npm ci

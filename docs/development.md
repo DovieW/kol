@@ -169,6 +169,9 @@ and assembles a draft release for review.
 
 ## Acceptance before release
 
+See the [Kol 4 verification log](kol-4-verification.md) for the findings,
+regression tests and measurements from this release.
+
 Linux offline checks use a virtual input, isolated X11 session, synthetic
 Wayland portal, synthetic library and mock providers. Don't infer real
 microphone, KDE session, network or other platform acceptance from them.
