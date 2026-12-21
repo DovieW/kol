@@ -227,6 +227,7 @@ class CaptureWorker final : public QObject {
         }
         if (first_) {
             timings_["buffer"] = trigger_.elapsed();
+            timings_["preRollMs"] = int(preRoll_.bytes().size() * 1000 / BytesPerSecond);
             if (!preRoll_.bytes().isEmpty()) {
                 if (!writer_.append(preRoll_.bytes()))
                     return false;

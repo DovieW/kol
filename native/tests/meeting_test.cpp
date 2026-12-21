@@ -368,6 +368,61 @@ class MeetingTest final : public QObject {
         QVERIFY(store.erase(id));
     }
 
+    void longOfflineMeeting() {
+        // Replay metadata for two continuous two-hour takes. No need to
+        // allocate 460 MB of audio to verify paging and the recovery queue.
+        QTemporaryDir dir;
+        MeetingStore store(dir.path());
+        QVERIFY(store.open());
+        const auto id = newId();
+        QVERIFY(store.create(id, "Offline", 1234));
+        MeetingTake take;
+        const qint64 turn = 12LL * second;
+        const int count = 1200;
+        for (int part = 0; part < 2; ++part) {
+            QVERIFY(store.begin(id, prefs, take));
+            QCOMPARE(take.base, turn * count / 2 * part);
+            QVERIFY(store.close(take, turn * count / 2, part == 1));
+        }
+        QCOMPARE(store.pending(id), count);
+        QString error;
+        QCOMPARE(store.text(id, false, error).count("[Pending transcription]"), count);
+        QElapsedTimer timer;
+        timer.start();
+        for (int i = 0; i < count; ++i) {
+            const auto span = store.next(id);
+            QCOMPARE(span.position, i * turn);
+            QCOMPARE(span.offset, (i % (count / 2)) * turn);
+            QCOMPARE(span.part, i < count / 2 ? 1 : 2);
+            QVERIFY(store.resolve(span, "Phrase " + QString::number(i), prefs));
+        }
+        const auto backfill = timer.restart();
+        QVERIFY(!store.next(id));
+        const auto detail = store.detail(id);
+        QCOMPARE(detail["pending"].toInt(), 0);
+        QCOMPARE(detail["words"].toInt(), 2 * count);
+        QCOMPARE(detail["seconds"].toInt(), 14400);
+        QCOMPARE(detail["lines"].toArray().size(), 80);
+        auto cursor = -1LL;
+        for (int i = count; i > 0; i -= 80) {
+            const auto page = store.lines(id, cursor);
+            QCOMPARE(page.size(), 80);
+            QCOMPARE(page.last().toObject()["position"].toInteger(), (i - 1) * turn);
+            cursor = page.first().toObject()["position"].toInteger();
+        }
+        QCOMPARE(cursor, 0);
+        QVERIFY(store.lines(id, cursor).isEmpty());
+        QVERIFY(store.revise(id, turn, "Phrase 1", "A revised phrase"));
+        QCOMPARE(store.summary(id)["words"].toInt(), 2 * count + 1);
+        QCOMPARE(store.page({{"search", "revised"}}).size(), 1);
+        const auto transcript = store.text(id, true, error);
+        QVERIFY(error.isEmpty());
+        QVERIFY(transcript.contains("2:00:00  Phrase 600"));
+        QVERIFY(transcript.endsWith("3:59:48  Phrase 1199"));
+        qInfo() << "Four hours of metadata, 1200 caption commits in" << backfill
+                << "ms, page traversal, edit, search and export in" << timer.elapsed() << "ms";
+        QVERIFY(store.erase(id));
+    }
     void longMeetingHasBoundedPages() {
         QTemporaryDir dir;
         MeetingStore store(dir.path());

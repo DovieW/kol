@@ -1,13 +1,13 @@
 // Real resident + Qt window, connected only to the private PulseAudio instance
 // and local fixture in linux-smoke.mjs. Screenshots contain synthetic Xvfb data.
 import { execFileSync, spawnSync } from "node:child_process"
-import { existsSync, writeFileSync, rmSync } from "node:fs"
+import { existsSync, writeFileSync, rmSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import assert from "node:assert/strict"
 import { setTimeout as delay } from "node:timers/promises"
 
-export async function meetingWindow({env,profile,work,executable,until,x,id,click,shot,status,processStats,pid}) {
+export async function meetingWindow({env,profile,work,executable,until,x,id,click,shot,status,processStats,children,pid}) {
   assert.equal(env.PULSE_SERVER,"unix:"+join(work,"sound"))
   assert.equal(env.KOL_ISOLATED_X11,"1")
   const pulse=(...args)=>execFileSync("pactl",["--server="+env.PULSE_SERVER,...args],{env}).toString().trim()
@@ -53,7 +53,30 @@ export async function meetingWindow({env,profile,work,executable,until,x,id,clic
     const active=processStats(pid)
     // Stop the tone after a phrase. Silence should commit captions without
     // having to wait for Finish or for the next maximum-length chunk.
-    await delay(4900)
+    const samples = []
+    const duration = Number(env.KOL_MEETING_SECONDS)
+    if (duration > 5) {
+      const wav = join(profile, "meetings", state().id, "audio-001.wav")
+      const start = performance.now()
+      const sample = () => {
+        const stats = { resident: processStats(pid) }
+        for (const match of children().matchAll(/(\d+)\s+(parec|kol-window|transcribe)\b/g)) {
+          try { stats[match[2]] = processStats(Number(match[1])) }
+          catch { /* A short-lived helper can exit during sampling. */ }
+        }
+        // The database only advances at phrase boundaries, up to 10 s apart.
+        const { bytes: checkpoint, words } = state()
+        const bytes = statSync(wav).size - 44
+        samples.push({ ms: Math.round(performance.now() - start), bytes, checkpoint, words, stats })
+      }
+      sample()
+      while (performance.now() - start < duration * 1000) {
+        await delay(5000)
+        sample()
+        assert.ok(samples.at(-1).bytes > samples.at(-2).bytes, "meeting input stalled")
+      }
+      assert.ok(samples.at(-1).bytes - samples[0].bytes >= duration * 32000 * .9, "meeting audio missing")
+    } else await delay(4900)
     pulse("unload-module",tone)
     await until(()=>state().words>0,"live captions from the local fixture",11000)
     assert.equal(state().status,"recording")
@@ -87,7 +110,7 @@ export async function meetingWindow({env,profile,work,executable,until,x,id,clic
     click(627,405)
     await until(()=>!state(),"discard with explicit confirmation")
     await delay(300)
-    return {words,active,after}
+    return {words,active,after,...(samples.length && {samples})}
   } finally {
     db?.close()
     rmSync(marker,{force:true})

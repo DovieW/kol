@@ -81,6 +81,7 @@ jobs:
           dpkg-deb -x dist/*.deb build/installed
           node tools/import-smoke.mjs build/installed/usr/bin/kol
           KOL_TEST_WINDOW=xvfb xvfb-run -a -s "-screen 0 1280x880x24" dbus-run-session -- node tools/window-smoke.mjs build/installed/usr/bin/kol-window
+          KOL_TEST_CAPTURE=1 KOL_PREROLL=1 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/installed/usr/bin/kol
           KOL_TEST_QUEUE_EDITOR=build/x11_test KOL_INTEGRATION=1 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/installed/usr/bin/kol
           images=("$PWD"/dist/*.AppImage)
           test "${#images[@]}" = 1

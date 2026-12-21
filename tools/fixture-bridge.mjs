@@ -26,7 +26,12 @@ if (request.op === "status") {
 } else if (request.op === "transcribe") {
   assert.equal(request.model, "gpt-transcribe")
   assert.equal(Buffer.from(request.data.audio, "base64").toString("ascii", 0, 4), "RIFF")
-  if (existsSync(join(dir,"meeting-mode"))) {
+  if (process.env.KOL_TEST_CAPTURE === "1") {
+    assert.equal(process.env.KOL_ISOLATED_X11, "1")
+    assert.equal(request.data.image, undefined)
+    assert.ok(Buffer.byteLength(request.data.audio, "base64") > 44)
+    respond({text:"Synthetic dictation"})
+  } else if (existsSync(join(dir,"meeting-mode"))) {
     assert.equal(request.data.image,undefined)
     assert.ok(Buffer.byteLength(request.data.audio,"base64")<=12*32000+44)
     respond({text:"Synthetic meeting captions"})

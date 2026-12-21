@@ -51,13 +51,18 @@ try {
     "Use xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs")
   mkdirSync(profile, { mode: 0o700 })
   const queue = env.KOL_TEST_QUEUE_EDITOR
-  if (queue) {
+  const capture = env.KOL_TEST_CAPTURE === "1"
+  if (capture) assert.ok(!queue && !env.KOL_INTEGRATION, "Use a separate process for the capture fixture")
+  if (queue || capture) {
     env.KOL_QUEUE_TEST = work
     env.DESKTOP_MODS_BIN = join(work, "bridge.mjs")
     writeFileSync(env.DESKTOP_MODS_BIN, readFileSync(new URL("./fixture-bridge.mjs", import.meta.url)), { mode: 0o700 })
   }
   writeFileSync(join(profile, "settings.json"), JSON.stringify({
     onboarded: true, device: Buffer.from("kol_virtual_input0").toString("base64url"),
+    ...(capture && { sourceChosen:true, openaiSource:"mods", keepAudio:true, keepText:true,
+      warmSeconds:15, preRoll:env.KOL_PREROLL==="1", paste:false, cleanup:false, screenEnabled:false,
+      style:env.KOL_PILL || "studio", scale:Number(env.KOL_SIZE || 100) }),
     ...(queue && { sourceChosen:true, openaiSource:"mods", groqSource:"mods", cleanup:true,
       microphones:[1,2].map(i=>({id:Buffer.from("kol_virtual_input"+i).toString("base64url"),
         name:"Studio "+i,enabled:i===2})),
@@ -69,7 +74,11 @@ try {
   }))
   sound = run("pulseaudio", ["-n", ...(process.env.KOL_PULSE_MODULES ? ["--dl-search-path="+process.env.KOL_PULSE_MODULES] : []), "--daemonize=no", "--exit-idle-time=-1",
     "-L", "module-native-protocol-unix socket=" + join(work, "sound") + " auth-anonymous=1",
-    "-L", "module-null-source source_name=kol_virtual_input0 rate=16000 channels=1 max_latency_msec=10"])
+    ...(capture && env.KOL_TONE === "1"
+      ? ["-L", "module-null-sink sink_name=kol_signal rate=16000 channels=1",
+         "-L", "module-remap-source source_name=kol_virtual_input0 master=kol_signal.monitor",
+         "-L", "module-sine sink=kol_signal frequency=440"]
+      : ["-L", "module-null-source source_name=kol_virtual_input0 rate=16000 channels=1 max_latency_msec=10"])])
   await until(() => existsSync(join(work, "sound")), "virtual microphone")
   app = run(executable, ["desktop", "--tray"])
   const status = () => cli("recording", "status")
@@ -107,6 +116,10 @@ try {
     await delay(seconds * 1000)
     data.idle = processStats(app.pid)
     data.cpuPercent = 100000 * (data.idle.ticks - startIdle.ticks) / (hz * (performance.now()-started))
+  }
+  if (capture) {
+    const { capturePerformance } = await import("./capture-perf.mjs")
+    data.capture = await capturePerformance({ env, cli, status, until, processStats, pid:app.pid })
   }
   if (process.env.KOL_INTEGRATION) {
     const { DatabaseSync } = await import("node:sqlite")
@@ -147,7 +160,7 @@ try {
     click(1020,90) // Dismiss the completed microphone test notice.
     if (queue) {
       const { meetingWindow }=await import("./meeting-window.mjs")
-      data.meeting=await meetingWindow({env,profile,work,executable,until,x,id,click,shot,status,processStats,pid:app.pid})
+      data.meeting=await meetingWindow({env,profile,work,executable,until,x,id,click,shot,status,processStats,children,pid:app.pid})
     }
     click(153,30) // New → Transcribe a file.
     await shot(id,"new")

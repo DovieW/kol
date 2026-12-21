@@ -117,8 +117,9 @@ Panel {
             Layout.fillWidth: true
             readonly property var timing: form.host.status.startup
             text: timing?.rate ? (timing.reused ? "Warm start" : "Cold start") + " · " + timing.rate / 1000 +
-                  " kHz · Time from start in ms\nDevice list " + timing.discovery + " · Open " + timing.opened +
-                  " · First audio " + timing.buffer + " · First write " + timing.saved :
+                  " kHz" + (timing.preRollMs ? " · " + timing.preRollMs + " ms pre-roll" : "") +
+                  "\nTime from start in ms · Dispatch " + timing.dispatch + " · Device list " + timing.discovery +
+                  " · Open " + timing.opened + " · First audio " + timing.buffer + " · First write " + timing.saved :
                   "Test the microphone or dictate to see startup times."
         }
     }
