@@ -39,6 +39,7 @@
     <file>RunDetail.qml</file>
     <file>RunForm.qml</file>
     <file>Setting.qml</file>
+    <file>ShortcutGuide.mjs</file>
     <file>ShortcutsPanel.qml</file>
     <file>Tap.qml</file>
     <file>Theme.qml</file>

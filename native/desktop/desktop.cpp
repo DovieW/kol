@@ -166,7 +166,9 @@ void Desktop::setupTray() {
     menu_->addSeparator();
     releaseMic_ = menu_->addAction("Microphone warm · Turn off now", &audio_, &Capture::cool);
     releaseMic_->setVisible(false);
-    toggle_ = menu_->addAction("Start dictation", this, [this] { action("toggle"); });
+    toggle_ = menu_->addAction("Start dictation", this, [this] {
+        action(dictation_.capturing() ? "stop" : "start");
+    });
     send_ = menu_->addAction("Stop and send", this, [this] { action("send"); });
     cancel_ = menu_->addAction("Cancel", this, [this] { action("cancel"); });
     menu_->addSeparator();
@@ -860,12 +862,17 @@ QString Desktop::action(const QString& command) {
     QScopedValueRollback quick(quickStart_, command == "quick");
     if (quickStart_)
         prefs["overlay"] = "off";
-    lastRoute_={{"origin",origin},{"sources",resolved.sources},{"app",resolved.app},{"provider",prefs["provider"]},{"model",prefs["model"]},
-                {"cleanup",prefs["cleanup"]},{"enter", enter && command!="hold" && prefs["paste"].toBool() &&
-                    input_.pasteMode!="simple" && input_.pasteMode!="copy"}};
-    const auto error =
-        dictation_.start(prefs, command == "hold" ? Dictation::Mode::Hold : Dictation::Mode::Toggle,
-                         enter && input_.pasteMode != "simple" && input_.pasteMode != "copy",resolved.app);
+    const auto delivery = !prefs["paste"].toBool()         ? "history"
+                          : prefs["plasmaPaste"] == "copy" ? "copy"
+                                                           : "paste";
+    const auto mode = command == "hold" ? Dictation::Mode::Hold : Dictation::Mode::Toggle;
+    const bool autoEnter = enter && mode == Dictation::Mode::Toggle && input_.pasteMode != "simple" &&
+                           input_.pasteMode != "copy";
+    lastRoute_ = {{"delivery", delivery},          {"origin", origin},
+                  {"sources", resolved.sources},   {"app", resolved.app},
+                  {"provider", prefs["provider"]}, {"model", prefs["model"]},
+                  {"cleanup", prefs["cleanup"]},   {"enter", autoEnter}};
+    const auto error = dictation_.start(prefs, mode, autoEnter, resolved.app);
     // Bind delivery to the same tab that supplied the rule. A second request
     // here can capture a different tab while the first frame is starting.
     if (error.isEmpty() && prefs["paste"].toBool() && !dictation_.current()->copyOnly() &&
@@ -1016,6 +1023,8 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         return;
     }
     if (cmd == "record") {
+        if (args.contains("dictationId") && args["dictationId"].toString() != dictation_.id())
+            return reply(problem("The active dictation changed. Check the recording controls."));
         const auto error = action(args["command"].toString());
         reply(error.isEmpty() ? ok(status()) : problem(error));
         return;

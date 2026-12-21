@@ -1,0 +1,38 @@
+import QtQuick
+import QtTest
+import "../window/ShortcutGuide.mjs" as Guide
+
+TestCase {
+    name:"ShortcutGuide"
+
+    function test_onboardingAndPortal() {
+        const config={onboarded:false,paste:true,toggle:"F3",send:"F4"}
+        const keys={requested:{toggle:"F3",send:"F4"},assigned:{send:"F4"}}
+        compare(Guide.guide(config,keys).key,"F3")
+        config.onboarded=true
+        compare(Guide.guide(config,keys).key,"")
+        keys.assigned.toggle="F10"
+        compare(Guide.guide(config,keys).text,"Press F10 to start. Press it again to paste into the active app.")
+    }
+    function test_splitAndShared() {
+        const config={onboarded:true,paste:true,shortcutBindings:{start:["F5","F3"],stop:["F6"],send:["F3"]}}
+        const keys={requested:{start:"F5",stop:"F6","start-send":"F3"},
+                    assigned:{start:"F5",stop:"F7","start-send":"F3"}}
+        compare(Guide.guide(config,keys).text,"Press F5 to start. Press F7 to paste into the active app.")
+        delete keys.assigned.start
+        compare(Guide.guide(config,keys).text,"Press F3 to start. Press it again to paste and send Enter.")
+        config.delivery="copy"
+        compare(Guide.guide(config,keys).text,"Press F3 to start. Press it again to copy to the clipboard.")
+        config.delivery="history"
+        compare(Guide.guide(config,keys).text,"Press F3 to start. Press it again to save to history.")
+    }
+    function test_otherWaysToRecord() {
+        const config={onboarded:true,toggle:"F3",shortcutBindings:{hold:["F8"],quick:["F9"]}}
+        const keys={requested:{hold:"F8",quick:"F9"},assigned:{hold:"F8",quick:"F9"}}
+        compare(Guide.guide(config,keys).text,"Press F9 to record without an overlay. Choose Stop in Kol to finish.")
+        delete keys.assigned.quick
+        compare(Guide.guide(config,keys).text,"Hold F8 to dictate. Release it to finish.")
+        config.shortcutBindings={start:[]}
+        compare(Guide.guide(config,keys).label,"No start shortcut")
+    }
+}

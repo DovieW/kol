@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import "ShortcutGuide.mjs" as Guide
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
@@ -146,7 +147,7 @@ ApplicationWindow {
         switchTo("settings")
     }
     readonly property bool copyOnly: config.plasmaPaste === "copy"
-    readonly property string outcome: !config.paste ? "finish without pasting" : copyOnly ? "copy to the clipboard" : "paste into the active app"
+    readonly property string delivery: Guide.delivery(config)
     property string notice: ""
     readonly property var currentPage: body.item
     property string hint: ""
@@ -512,7 +513,9 @@ ApplicationWindow {
                     popup.x: width - popup.width
                     hoverEnabled: true
                     ToolTip.visible: hovered && !down
-                    ToolTip.text: (app.status.busy ? "Next recording · " : "Microphone · ") + currentText
+                    ToolTip.delay: 450
+                    ToolTip.text: app.status.recording ? "Recording with "+app.micLabel+". Changes apply to the next recording." :
+                                  (app.config.device ? "Microphone · " : "Automatic · ")+app.micLabel
                     onActivated: index => app.selectMic(index)
                 }
                 Tap {
@@ -566,16 +569,32 @@ ApplicationWindow {
                             visible: !transport.importing && !!app.status.busy && (!app.status.test || !app.config.onboarded) && (!app.blocked || !!app.status.recording)
                             text: app.width<900 ? "" : "Cancel"
                             glyph:"close"; tip:app.status.test ? "Cancel microphone test" : "Cancel dictation"; kind: "quiet"; compact:app.width<860
-                            onClicked: app.call("record", {command:"cancel"})
+                            property string targetId: ""
+                            onPressed: targetId=app.status.id || ""
+                            onCanceled: targetId=""
+                            onClicked: {
+                                app.call("record",{command:"cancel",dictationId:targetId || app.status.id})
+                                targetId=""
+                            }
                         }
                         Tap {
                             visible: app.config.onboarded === true && (!!app.status.recording || (!!app.config.showDictate && !!app.status.canStart))
                             compact:app.width<860
                             text: app.status.test ? "Stop test" :
-                                  app.status.recording ? (app.status.route?.enter ? "Stop & send" : app.copyOnly ? "Stop & copy" : "Stop") : "Dictate"
+                                  app.status.recording ? (app.status.route?.enter ? "Stop & send" : app.status.route?.delivery==="copy" ? "Stop & copy" : "Stop") : "Dictate"
                             glyph: app.status.recording ? "stop" : "mic"
                             kind: "primary"
-                            onClicked: app.call("record", {command:"toggle"})
+                            // A shortcut can stop or replace the recording while the
+                            // mouse is down. Keep the action the user actually pressed.
+                            readonly property var controlAction: app.status.recording ?
+                                {command:"stop",dictationId:app.status.id} : {command:"start"}
+                            property var target: null
+                            onPressed: target=controlAction
+                            onCanceled: target=null
+                            onClicked: {
+                                app.call("record",target || controlAction)
+                                target=null
+                            }
                         }
                     }
                 }
@@ -628,7 +647,7 @@ ApplicationWindow {
             }
         }
         Rectangle {
-            visible: app.view!=="meeting" && app.config.onboarded===true && !!app.config.paste && !app.copyOnly && !app.accessDismissed &&
+            visible: app.view!=="meeting" && app.config.onboarded===true && app.delivery==="paste" && !app.accessDismissed &&
                      !app.input.ready && !app.input.pending && ["Wayland","macOS"].includes(app.input.backend) &&
                      (!app.blocked || !app.notice)
             Layout.fillWidth:true; implicitHeight:access.implicitHeight+14

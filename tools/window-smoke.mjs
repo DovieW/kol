@@ -53,7 +53,7 @@ const overlayKeys = "scale style overlay pillShape overlaySpeed overlayHeight me
 const init = {modsInstalled:true,overlayKeys,overlayInitial:Object.fromEntries(overlayKeys.map(key=>[key,settings[key]])),
   overlayDefaults:[{id:"studio",name:"Studio"},{id:"orbit",name:"Orbit"},{id:"minimal",name:"Minimal"}],
   writing:JSON.parse(readFileSync("src/writing.json")),settings, models, page:"", notice:"",imageCapable:true,state:{state:"Idle",canStart:true,jobs:[],version:JSON.parse(readFileSync("package.json")).version,busy:false,recording:false},devices:[{id:"usb1",name:"Wireless #1",default:true},{id:"usb2",name:"Wireless #2",default:false}],
-  shortcuts:{backend:"Wayland portal",assigned:{toggle:"F3",send:"F4"},error:""},input:{backend:"Wayland",ready:true,pending:false,error:""}}
+  shortcuts:{backend:"Wayland portal",requested:{toggle:"F3",send:"F4"},assigned:{toggle:"F3",send:"F4"},error:""},input:{backend:"Wayland",ready:true,pending:false,error:""}}
 const text = [
   "We should move the design review to Thursday morning. That gives us a day to check the new shortcuts and make sure the export works on all three platforms.",
   "שלום עולם. This is a bilingual note about a train journey.",
@@ -90,7 +90,7 @@ const server = createServer(client=>{
       assert.equal(ticket, "test-ticket")
       ticketUsed = true
     } else assert.ok(ticketUsed)
-    if(action === "record") assert.equal(params.command,"toggle")
+    if(action === "record") assert.deepEqual(params,{command:"stop",dictationId:"test-recording"})
     if(action === "init") data = init
     if(action === "mods.status" || action === "workbench.providers") {
       const row = {configured:true,granted:true,protocol:"chat"}
@@ -358,10 +358,16 @@ async function exerciseWindow() {
   await until(()=>events.includes("import.cancel"),"stop the current transfer")
   assert.ok(!events.includes("record"))
   send({event:"import.progress",data:{}})
-  send({event:"status",data:{busy:true,recording:true,state:"Recording"}})
+  send({event:"status",data:{busy:true,recording:true,state:"Recording",id:"test-recording"}})
   await delay(160)
   await shot("compact-recording")
-  await click(646,32)
+  // A global shortcut can replace the recording before the pointer is released.
+  // The button must send Stop for the original recording only.
+  x("mousemove","--window",wid,"646","32","mousedown","1")
+  await delay(100)
+  send({event:"status",data:{busy:true,recording:true,state:"Recording",id:"replacement"}})
+  await delay(100)
+  x("mouseup","1")
   await until(()=>events.includes("record"),"visible stop at minimum size")
   // A window-close request must not drop the final settings write. A failed
   // save leaves the window open with the durable value and an actionable error.

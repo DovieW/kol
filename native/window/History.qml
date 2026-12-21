@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import "ShortcutGuide.mjs" as Guide
 import QtQuick.Controls
 import QtQuick.Layouts
 
@@ -22,7 +23,7 @@ Item {
     readonly property bool needsProvider: Theme.managed(host.config.provider)
         ? !Theme.options(host.config.provider,"transcribe").includes(host.config.model)
         : host.checkedKeys[host.config.provider]===false
-    readonly property string hint: host.keys.assigned?.toggle || host.config.shortcutBindings?.start?.[0] || ""
+    readonly property var guide: Guide.guide(host.config,host.keys)
     function choose(id, optional=false) {
         const token = ++detailId
         host.call("history.get", {id,optional}, data => {
@@ -128,7 +129,7 @@ Item {
             }
             Type {
                 Layout.alignment: Qt.AlignHCenter; size: 22; strong: true
-                text: root.searchText ? "No matches" : !root.host.selectedMic ? "Choose a microphone" : root.host.status.recording ? "Recording…" : root.needsProvider ? "Check provider access" : "Ready when you are"
+                text: root.searchText ? "No matches" : !root.host.selectedMic ? "Choose a microphone" : root.host.status.state==="Starting" ? "Starting mic…" : root.host.status.recording ? "Recording…" : root.needsProvider ? "Check provider access" : "Ready when you are"
             }
             Info {
                 Layout.fillWidth: true
@@ -136,15 +137,24 @@ Item {
                 size: 15
                 text: root.searchText ? "Try another word or model." :
                       !root.host.selectedMic ? "Connect a microphone or enable one in Settings → Dictation." :
+                      root.host.status.state==="Starting" ? "Wait for the microphone before speaking." :
+                      root.host.status.recording ? "Choose Stop to finish or Cancel to discard this recording." :
                       root.needsProvider ? "Choose a provider and model for dictation in Settings." :
-                      root.hint ? "Press " + root.hint + " to start. Press again to " + root.host.outcome + "." :
+                      root.guide.key ? root.guide.text :
                       root.host.config.showDictate ? "Choose Dictate, or assign a shortcut in Settings." :
                       "Assign a shortcut in Settings to start dictating."
             }
             Tap {
                 Layout.alignment:Qt.AlignHCenter; visible:!root.searchText && !root.host.status.busy
-                text:!root.host.selectedMic?"Check microphone":root.needsProvider?"Connect provider":!root.hint?"Set shortcut":root.host.config.paste && !root.host.copyOnly && !root.host.input.ready?"Check paste access":"Try dictation"
-                onClicked: text==="Try dictation"?root.host.call("record",{command:"toggle"}):root.host.configurePage(!root.host.selectedMic?0:root.needsProvider?7:3)
+                readonly property bool checkPaste: Guide.delivery(root.host.config)==="paste" && !root.host.input.ready
+                text: !root.host.selectedMic ? "Check microphone" : root.needsProvider ? "Connect provider" :
+                      !root.guide.key ? "Set shortcut" : checkPaste ? "Check paste access" : "Try dictation"
+                onClicked: {
+                    if (!root.host.selectedMic) root.host.configurePage(0)
+                    else if (root.needsProvider) root.host.configurePage(7)
+                    else if (!root.guide.key || checkPaste) root.host.configurePage(3)
+                    else root.host.call("record",{command:root.guide.quick?"quick":"start"})
+                }
             }
         }
         ColumnLayout {

@@ -24,7 +24,10 @@ Panel {
           "cleanupModel","cleanupProvider","screenMode","effort","serviceTier","cleanupPrompt","autoEnter"].includes(field))
     Info {
         Layout.fillWidth:true; visible:!!panel.route?.origin
-        text:visible ? "Last setup · "+panel.route.origin+" · "+Theme.provider(panel.route.provider)+" · "+panel.route.model+(panel.host.config.featureCleanup ? " · Cleanup "+(panel.route.cleanup?"on":"off") : "")+" · Auto-enter "+(panel.route.enter?"on":"off") : ""
+        text:visible ? "Last setup · "+panel.route.origin+" · "+Theme.provider(panel.route.provider)+" · "+panel.route.model+
+            (panel.host.config.featureCleanup ? " · Cleanup "+(panel.route.cleanup?"on":"off") : "")+
+            (panel.route.delivery==="history" ? " · History only" : panel.route.delivery==="copy" ? " · Copy to clipboard" :
+             " · Auto-enter "+(panel.route.enter?"on":"off")) : ""
     }
     Component.onCompleted: {
         if(host.settingsPage===6 && host.status.lastApp) {

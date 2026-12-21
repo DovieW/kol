@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import "ShortcutGuide.mjs" as Guide
 import QtQuick.Layouts
 Panel {
     id: panel
@@ -17,17 +18,7 @@ Panel {
         ["cancel","Cancel dictation","recording"],
         ["open","Open Kol","any"]
     ]
-    readonly property var bindings: {
-        const cfg=host.config
-        if (Object.keys(cfg.shortcutBindings || {}).length) return cfg.shortcutBindings
-        const result={}
-        for (const action of actions) {
-            const key=action[0]
-            const combo=cfg[key==="start" || key==="stop" ? "toggle" : key]
-            result[key]=combo ? [combo] : []
-        }
-        return result
-    }
+    readonly property var bindings: Guide.bindings(host.config)
     function assign(action,index,combo) {
         const key=action[0]
         const next=Object.assign({},bindings)

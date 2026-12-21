@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import "ShortcutGuide.mjs" as Guide
 import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
@@ -327,7 +328,7 @@ Item {
                 RowLayout {
                     anchors.centerIn: parent
                     width: column.width
-                    Info { Layout.fillWidth:true; text: (root.host.selectedMic ? "Mic detected" : "No microphone") + " · " + (root.host.keys.assigned?.toggle || root.cfg.shortcutBindings?.start?.[0] || root.cfg.toggle || "No start shortcut") + " · " + (!root.cfg.paste ? "Save to history only" : root.host.copyOnly ? "Copy to clipboard" : root.host.input.ready ? "Paste available" : "Paste not ready") }
+                    Info { Layout.fillWidth:true; text: (root.host.selectedMic ? "Mic detected" : "No microphone") + " · " + Guide.guide(root.cfg,root.host.keys).label + " · " + (!root.cfg.paste ? "Save to history only" : root.host.copyOnly ? "Copy to clipboard" : root.host.input.ready ? "Paste available" : "Paste not ready") }
                     Tap {
                         text: "Open library"; kind: "primary"
                         enabled: !root.host.status.busy
