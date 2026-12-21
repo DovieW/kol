@@ -3,20 +3,39 @@ import { spawn, execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { createServer } from "node:net"
+import { randomUUID } from "node:crypto"
+import { pathToFileURL } from "node:url"
 import { tmpdir } from "node:os"
 import { createInterface } from "node:readline"
 import { setTimeout as delay } from "node:timers/promises"
 import { once } from "node:events"
 import assert from "node:assert/strict"
 
-assert.equal(process.env.KOL_TEST_WINDOW, "xvfb")
-assert.match(process.env.DISPLAY, /^:\d{2,}$/)
+const packaged = process.env.KOL_TEST_WINDOW === "package"
+if (!packaged) {
+  assert.equal(process.env.KOL_TEST_WINDOW, "xvfb")
+  assert.match(process.env.DISPLAY, /^:\d{2,}$/)
+}
 const screenshots = process.env.KOL_WINDOW_SHOTS
 const work = mkdtempSync(join(tmpdir(), "kol-ui-"))
 let sharedRevision = 1, fileRevision = 1
 const env = { ...process.env, HOME:work, XDG_RUNTIME_DIR: work, XDG_STATE_HOME: work, XDG_CACHE_HOME: work, XDG_CONFIG_HOME: work,
   TRANSCRIBE_STATE_DIR: join(work, "transcribe"),
   QT_QUICK_BACKEND:"software", QT_QPA_PLATFORM:"xcb", WAYLAND_DISPLAY:"", QT_MEDIA_BACKEND:"ffmpeg", PULSE_SERVER:"unix:" + work + "/none" }
+if (packaged) {
+  // A build-machine Qt installation can mask missing plugins in the bundle.
+  for (const key of ["QML2_IMPORT_PATH","QML_IMPORT_PATH","QT_PLUGIN_PATH","QT_QPA_PLATFORM_PLUGIN_PATH",
+    "QT_QUICK_CONTROLS_STYLE","DYLD_FRAMEWORK_PATH","DYLD_LIBRARY_PATH"]) delete env[key]
+  if (process.platform === "win32") {
+    env.QT_QPA_PLATFORM = "windows"
+    env.APPDATA = env.LOCALAPPDATA = work
+    const path = Object.keys(env).find(key=>key.toLowerCase()==="path")
+    if (path && env.QT_ROOT_DIR) env[path] = env[path].split(";").filter(folder=>
+      !folder.toLowerCase().startsWith(env.QT_ROOT_DIR.toLowerCase())).join(";")
+  } else if (process.platform === "darwin") env.QT_QPA_PLATFORM = "cocoa"
+  else env.QT_QPA_PLATFORM = "offscreen"
+  env.QT_FORCE_STDERR_LOGGING = "1"
+}
 for (const key of Object.keys(env)) if (key.endsWith("_API_KEY") || key.startsWith("AZURE_SPEECH")) delete env[key]
 const settings = {
   featureMeetings:true, featureFiles:true, featureYouTube:true, featureShared:true, featureCleanup:true, featureRules:true,
@@ -49,11 +68,13 @@ wav.writeUInt16LE(1,20); wav.writeUInt16LE(1,22); wav.writeUInt32LE(16000,24); w
 wav.writeUInt16LE(2,32); wav.writeUInt16LE(16,34); wav.write("data",36); wav.writeUInt32LE(wav.length - 44,40)
 for(let i=44;i<wav.length;i+=2) wav.writeInt16LE(6000*Math.sin(i / 11)*Math.sin(i/6300)**4*Math.cos(i/3175)**4,i)
 writeFileSync(join(work,"test.wav"),wav)
-items[0].audio = "file://" + join(work,"test.wav")
+items[0].audio = pathToFileURL(join(work,"test.wav")).href
 items[0].cleaned = items[0].text
 items[2].status = "interrupted"
 items[2].error = "Audio input was interrupted."
-const socket = join(work,"ui.sock")
+const windowsPipe = "kol-package-" + randomUUID()
+const socket = process.platform === "win32" ? windowsPipe : join(work,"ui.sock")
+const endpoint = process.platform === "win32" ? "\\\\.\\pipe\\" + windowsPipe : socket
 let conn, child, stderr = "", ticketUsed = false
 let holdSave = false, heldSave
 const events = []
@@ -121,7 +142,7 @@ const server = createServer(client=>{
 })
 const x = (...args) => execFileSync("xdotool",args.map(String),{env,timeout:3000,stdio:["ignore","pipe","ignore"]}).toString().trim()
 const until = async (predicate,what) => {
-  const expires = Date.now()+5000
+  const expires = Date.now()+(packaged ? 15000 : 5000)
   while (!predicate()) {
     if(child.exitCode !== null || child.signalCode) throw new Error("Kol window quit early")
     assert.ok(Date.now()<expires,"Timed out: "+what)
@@ -145,12 +166,23 @@ const shot = async name => {
   await delay(130)
   execFileSync("import",["-window",wid,join(screenshots,name+".png")],{env,timeout:3500})
 }
-try {
-  server.listen(socket)
-  await once(server,"listening")
-  child = spawn(resolve(process.argv[2] || "build/kol-window"),["--attach"],{env,stdio:["pipe","ignore","pipe"]})
-  child.stderr.on("data",s=>{stderr+=s})
-  child.stdin.end(JSON.stringify({socket,ticket:"test-ticket"})+"\n")
+// Exercise the staged binaries through their normal private window protocol.
+// No capture, user settings, real file engine, or OS-level input is involved.
+async function exercisePackage() {
+  await until(()=>events.includes("history.get"), "opening a dictation")
+  for (const page of ["appRules","meeting","file","history:example-1"]) {
+    send({event:"show",data:page})
+    await delay(240)
+  }
+  await until(()=>opened.at(-1)==="example-1", "returning to history")
+  assert.ok(events.includes("workbench.providers") && events.includes("meeting.list"))
+  assert.ok(!events.includes("record") && !events.includes("meeting.start"))
+  const exited = once(child,"exit",{signal:AbortSignal.timeout(8000)})
+  send({event:"exit"})
+  const [code] = await exited
+  assert.equal(code,0)
+}
+async function exerciseWindow() {
   await until(()=>{
     try { wid=x("search","--onlyvisible","--pid",child.pid,"--name","^Kol$").split("\n")[0] } catch { return false }
     return !!wid
@@ -348,6 +380,16 @@ try {
   const [code] = await once(child,"exit",{signal:AbortSignal.timeout(5000)})
   assert.equal(code,0)
   assert.ok(events.includes("mods.status") && events.includes("workbench.providers"), events.join(", "))
+}
+try {
+  if (packaged) settings.onboarded = true
+  server.listen(endpoint)
+  await once(server,"listening")
+  child = spawn(resolve(process.argv[2] || "build/kol-window"),["--attach"],{env,stdio:["pipe","ignore","pipe"]})
+  child.stderr.on("data",s=>{stderr+=s})
+  child.stdin.end(JSON.stringify({socket,ticket:"test-ticket"})+"\n")
+  if (packaged) await exercisePackage()
+  else await exerciseWindow()
   assert.doesNotMatch(stderr,/qrc:|TypeError|ReferenceError|QQml|binding loop/i)
   console.log(JSON.stringify({events,ok:true}))
 } finally {

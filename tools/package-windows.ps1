@@ -20,6 +20,11 @@ try {
   }
   if ((& "$stage\kol.exe" --version) -ne "kol $version") { throw "Kol version mismatch" }
   if ((& "$stage\kol.exe" workbench version) -ne "transcribe $version") { throw "Workbench version mismatch" }
+  $oldTestMode = $env:KOL_TEST_WINDOW
+  $env:KOL_TEST_WINDOW = "package"
+  try {
+    node tools/window-smoke.mjs "$stage\kol-window.exe"
+  } finally { $env:KOL_TEST_WINDOW = $oldTestMode }
   & ISCC.exe "/DKolVersion=$version" "/DKolIcon=$build\icons\kol.ico" "/DKolStage=$stage" "/DKolOutput=$dist" "packaging\windows\kol.iss"
   if (!(Test-Path "$dist\kol-$version-windows-x64.exe")) { throw "Installer not produced" }
 } finally {

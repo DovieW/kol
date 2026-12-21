@@ -28,7 +28,10 @@ const notices = [
   "Qt libraries can be replaced. Reverse engineering for debugging such modifications is permitted.",
   "Some distributions include FFmpeg libraries. Source: https://ffmpeg.org/download.html.",
   "",
+  readFileSync("native/window/icons/README.md", "utf8"),
 ]
+for (const license of ["LICENSE-Lucide.txt", "LICENSE-SimpleIcons.md", "LICENSE-LobeHub.txt"])
+  writeFileSync(join(target,license), readFileSync(join("native/window/icons",license)))
 for (const [folder, pkg] of Object.entries(packages)) {
   if (!folder || pkg.dev || !existsSync(folder)) continue
   assert.ok(folder.startsWith("node_modules/") && !folder.includes(".."))

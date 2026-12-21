@@ -101,6 +101,7 @@ jobs:
           images=("$PWD"/dist/*.AppImage)
           test "${#images[@]}" = 1
           (cd build && "${images[0]}" --appimage-extract >/dev/null)
+          KOL_TEST_WINDOW=package node tools/window-smoke.mjs build/squashfs-root/usr/bin/kol-window
           node tools/meetings-smoke.mjs build/squashfs-root/AppRun
           KOL_INTEGRATION=1 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/squashfs-root/AppRun
       - name: Package macOS
