@@ -8,15 +8,19 @@ Item {
     height: 700
     property bool active: false
     property var status: ({})
-    property var overlayInitial: ({statusStages:["Transcribing","Inserting"]})
+    property var overlayInitial: ({statusStages:["Transcribing","Inserting"],loadingOverrides:{},
+        overlaySpeed:100,scale:100,overlayHeight:0,loadingSpinner:false,loadingTimer:false})
+    property var profileData: ({loadingKeys:["overlaySpeed","scale","overlayHeight","overlay","preview",
+        "statusWords","statusStages","borderWidth","borderOpacity","visualSensitivity","hoverControls"]})
     property var config: ({})
     property var examples: []
     function save(patch, done) {
         config=Object.assign({},config,patch)
         done()
     }
-    function call(command, args) {
+    function call(command, args, done) {
         if (command==="overlay.example") examples.push(args.open)
+        if (command==="overlay.levels") done([0,10,86,0])
     }
     IndicatorComparison { id: panel; host: fixture }
     TestCase {
@@ -107,6 +111,55 @@ Item {
             panel.match(false)
             compare(panel.config.loadingStyle,"scope")
             verify(panel.config.loadingReactive)
+        }
+        function test_sampleInGallery() {
+            panel.editStyle(false)
+            const button=find(panel.contentItem,o=>o.objectName==="lastRecording")
+            verify(button.visible)
+            button.clicked()
+            compare(panel.localLevels,[0,10,86,0])
+            verify(panel.gallery && panel.showRecording)
+            panel.sample(3)
+            compare(panel.localLevels,[])
+            compare(panel.environment,3)
+        }
+        function test_phaseOverridesAndSliderReset() {
+            const reset=find(panel.contentItem,o=>o.objectName==="reset-overlaySpeed")
+            verify(!reset.visible)
+            panel.save({overlaySpeed:125,scale:140})
+            panel.selectPhase(false)
+            compare(panel.config.overlaySpeed,125)
+            verify(!reset.visible)
+            panel.save({overlaySpeed:170,overlayHeight:90,loadingSpinner:true})
+            verify(reset.visible)
+            compare(panel.config.scale,140)
+            panel.selectPhase(true)
+            compare(panel.config.overlayHeight,0)
+            compare(panel.config.overlaySpeed,125)
+            panel.save({overlaySpeed:80})
+            panel.selectPhase(false)
+            compare(panel.config.overlaySpeed,170)
+            reset.clicked()
+            compare(panel.config.overlaySpeed,80)
+            panel.flush()
+            compare(fixture.config.loadingOverrides,{overlayHeight:90})
+            verify(fixture.config.loadingSpinner)
+            panel.restore()
+            panel.flush()
+            compare(fixture.config.loadingOverrides,{})
+            compare(fixture.config.overlaySpeed,100)
+            verify(!fixture.config.loadingSpinner)
+        }
+        function test_customizedRowsOutsideAdvanced() {
+            const row=find(panel.contentItem,o=>o.objectName==="Border width")
+            verify(!row.visible)
+            panel.advanced=true
+            verify(row.visible)
+            panel.save({borderWidth:3})
+            panel.advanced=false
+            verify(row.visible)
+            find(row,o=>o.objectName==="reset-borderWidth").clicked()
+            verify(!row.visible)
         }
         function test_realRecordingClosesDesktopPreview() {
             panel.example(true)

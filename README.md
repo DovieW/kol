@@ -220,19 +220,29 @@ creates an editable copy. Existing installations keep their previous choices.
 
 ![Recording and loading styles, preview and motion controls](assets/recording-overlay.png)
 
-- Select the Recording or Loading card to browse 21 styles. Match the two
-  cards to copy the movement pattern too. For spinning Fireflies while
-  speaking, try Orbit or switch **Recording motion** to the loading loop.
+- Choose **Recording** or **Loading** to edit that part of the preset.
+  Select a style card to browse 21 styles. Matching copies the style and
+  motion. Recording follows the microphone by default. For spinning Fireflies
+  while speaking, try Orbit or choose **Loading loop** for recording motion.
+- Loading follows the recording size, position, speed and appearance until
+  you change a shared setting. Use the reset arrow beside that setting to
+  follow recording again, or **Relink** for all shared settings. The loading
+  style, motion, color, spinner, timer and meter stay independent.
+  App rules can select a complete preset for a particular app.
 - **Smoothness** defaults to 50% for distinct syllables and a soft falloff.
   At 0% the motion tracks the input directly. **Animation speed** controls
   moving patterns. Neither affects the recorded sound.
 - Choose one of eight positions or Off and one of eight shapes. Unlink
-  **Overlay size** to set width and height separately. **Use last recording**
-  previews up to 12 seconds of local levels without playback or upload.
-  **Pop out** previews the overlay on the desktop when idle.
-- Expand **Advanced** to set a recording dot, background, border, opacity,
-  shadow, text, sensitivity and controls. Use the gear beside **Show status
-  words** to select stages such as uploading and pasting. The microphone
+  **Overlay size** to set width and height separately. A percentage above
+  the preview indicates when the editor has scaled it to fit.
+  **Pop out** shows the actual size on the desktop when idle.
+- Try quiet or normal speech, office noise, or bus and plane noise.
+  These simulations use a bundled speech sample. **Use last recording**
+  instead previews up to 12 seconds of local levels without playback or upload.
+- Expand **Advanced** to set background, border, opacity, shadow, text,
+  sensitivity and controls. Customized rows stay visible after you collapse
+  the section. Use the gear beside **Show status words** to select stages
+  such as uploading and pasting. The microphone
   startup indicator and required actions always appear when the overlay is on.
   Turn off **Show status words** for a silent spinner without a startup label.
   **Show dictated words** places available live text above the meter.

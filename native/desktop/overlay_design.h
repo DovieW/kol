@@ -9,12 +9,13 @@ namespace kol {
 constexpr int controlDwellMs = 170;
 constexpr int controlLeaveMs = 100;
 constexpr int controlFadeMs = 110;
-inline const QString captionSample = QStringLiteral("A preview of your dictated words as you speak");
+inline const QString captionSample = QStringLiteral("Your words as you speak");
 bool systemReducedMotion();
 void showFloatingWindow(QWindow* window);
 QPoint overlayOrigin(const QRect& area, const QSize& window, const QString& position, int margin);
 void positionOverlay(QWindow* window, const QString& position, int margin, const QString& scope);
 Levels simulatedLevels(qint64 ms, const QJsonArray& peaks = {});
+QJsonArray previewLevels(int environment);
 IndicatorFrame loopingLevels(qint64 ms);
 struct OverlayCaption {
     QRectF pill;

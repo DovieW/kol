@@ -41,6 +41,9 @@ const settings = {
   featureMeetings:true, featureFiles:true, featureYouTube:true, featureShared:true, featureCleanup:true, featureRules:true,
   screenEnabled:false, screenMode:"off", showDictate:false, micFallback:true, microphones:[], allowQueue:true,
   activeProfile:"",profiles:[],cleanupProfiles:[],overlayPresets:[],overlayHeight:0,overlaySpeed:100,
+  loadingOverrides:{},loadingSpinner:false,loadingMeter:true,loadingTimer:false,recordingLoop:false,
+  loadingReactive:false,recordingDot:false,overlayBackground:"",overlayBorder:"",overlayForeground:"",
+  overlayOpacity:100,borderWidth:1,borderOpacity:20,overlayShadow:true,followSystemMotion:false,hoverControls:true,
   visualSmoothness:50,visualSensitivity:100,accentColor:"#48bc78",pillShape:"capsule",statusWords:true,
   statusStages:["Transcribing","Cleaning","Inserting"],recordingColor:"#23aa93,#56d778,#c0ec68",loadingColor:"#ef5468,#ff984d,#ffe064",
   appRules:[], loadingStyle:"wave", onboarded: false, customProviders:[], timer:true,meter:true,style:"wave", provider:"openai", model:"gpt-transcribe", openaiSource:"mods",groqSource:"local", language:"auto", device:"",
@@ -49,8 +52,10 @@ const settings = {
   theme:process.env.KOL_TEST_THEME === "dark" ? "dark" : "light",overlay:"bottom",scale:100,reduceMotion:false,paste:true,protectPasteFocus:false,startAtLogin:false
 }
 const models = JSON.parse(readFileSync("src/catalog.json")).filter(m=>["groq","openai"].includes(m.provider) && !m.diarization)
-const overlayKeys = "scale style overlay pillShape overlaySpeed overlayHeight meter timer visualSensitivity visualSmoothness recordingDot recordingColor loadingColor hoverControls preview loadingStyle overlayBackground overlayOpacity statusWords statusStages".split(" ")
-const init = {modsInstalled:true,overlayKeys,overlayInitial:Object.fromEntries(overlayKeys.map(key=>[key,settings[key]])),
+const loadingKeys = "overlay pillShape scale preview hoverControls statusWords visualSensitivity statusStages overlayShadow reduceMotion followSystemMotion overlayHeight overlaySpeed overlayBackground overlayBorder overlayForeground overlayOpacity borderOpacity borderWidth".split(" ")
+const overlayKeys = loadingKeys.concat("style loadingStyle meter loadingMeter visualSmoothness recordingColor loadingColor recordingLoop loadingReactive loadingOverrides recordingDot loadingSpinner timer loadingTimer".split(" "))
+const init = {modsInstalled:true,overlayKeys,loadingKeys,
+  overlayInitial:{...Object.fromEntries(overlayKeys.map(key=>[key,settings[key]])),preview:false,timer:false,statusWords:false},
   overlayDefaults:[{id:"studio",name:"Studio"},{id:"orbit",name:"Orbit"},{id:"minimal",name:"Minimal"}],
   writing:JSON.parse(readFileSync("src/writing.json")),settings, models, page:"", notice:"",imageCapable:true,state:{state:"Idle",canStart:true,jobs:[],version:JSON.parse(readFileSync("package.json")).version,busy:false,recording:false},devices:[{id:"usb1",name:"Wireless #1",default:true},{id:"usb2",name:"Wireless #2",default:false}],
   shortcuts:{backend:"Wayland portal",requested:{toggle:"F3",send:"F4"},assigned:{toggle:"F3",send:"F4"},error:""},input:{backend:"Wayland",ready:true,pending:false,error:""}}
@@ -218,39 +223,45 @@ async function exerciseWindow() {
     if (name === "appearance") {
       await click(841,400)
       await shot("styles")
-      await click(908,369)
+      await click(923,405)
       await until(()=>settings.visualSmoothness===100,"smoothest simulated preview")
       x("key","Left")
       await until(()=>settings.visualSmoothness===95,"smoothness keyboard step")
-      await click(152,326)
-      await until(()=>events.includes("overlay.levels"),"sample previous levels")
-      await click(791,369)
+      await click(798,405)
       await until(()=>settings.visualSmoothness===0,"raw recording preview")
-      await shot("raw-recording")
       await click(165,398) // Open the style gallery only when editing.
+      await click(370,274) // Local levels remain available inside the gallery.
+      await until(()=>events.includes("overlay.levels"),"sample previous levels")
+      await shot("raw-recording")
+      await click(208,520) // Sine wave
+      await click(880,102) // Loading
+      await click(200,573) // Pulsing dots
+      await click(912,449)
+      await until(()=>settings.loadingOverrides.overlaySpeed>100,"custom loading speed")
+      assert.equal(settings.overlaySpeed,100)
       await shot("style-gallery")
-      await click(215,475) // Sine wave
-      await click(443,316)
-      await click(208,529) // Pulsing dots
-      await click(875,265)
+      await click(620,106)
+      await click(935,306)
       await shot("palette")
-      await click(820,553) // Mix colors.
-      await click(936,382) // Remove one stop from Forest.
+      await click(842,594) // Mix colors.
+      await click(983,424) // Remove one stop from Forest.
       await shot("custom")
-      await click(936,318)
-      await click(897,316)
-      await click(907,494) // Aurora
-      await click(959,68) // Close immediately. Pending changes must be saved.
+      await click(982,359)
+      await click(877,106)
+      await click(940,351)
+      await click(950,538) // Aurora
+      await click(1004,50) // Close immediately. Pending changes must be saved.
       await until(()=>settings.style === "sine" && settings.loadingStyle === "dots"
         && settings.recordingColor?.split(",").length===2
         && settings.loadingColor === "#77d9eb,#58a6ff,#aa9aff","independent overlay autosaves")
       assert.equal(settings.visualSmoothness,0)
       await click(841,400)
-      await click(118,652)
+      await click(73,669)
       await shot("reset")
       await click(692,401) // Confirm Reset overlay in the centered dialog.
-      await click(959,68)
+      await click(1004,50)
       await until(()=>settings.visualSmoothness===50,"reset recording smoothness")
+      assert.deepEqual(settings.loadingOverrides,{})
     }
   }
   await click(85,437)

@@ -388,7 +388,7 @@ class OverlayTest final : public QObject {
         QCOMPARE(shortLine.overflow, 0.);
         QCOMPARE(shortLine.pill.center().x(), design.body().center().x());
         QVERIFY(shortLine.pill.bottom() < design.offset(true).y());
-        const auto longLine = design.caption(captionSample);
+        const auto longLine = design.caption(captionSample.repeated(3));
         QVERIFY(longLine.pill.width() <= design.body().width());
         QVERIFY(longLine.overflow > 0);
         for (const auto& words : {captionSample.repeated(3), QStringLiteral("שלום עולם ").repeated(12)}) {
@@ -422,6 +422,21 @@ class OverlayTest final : public QObject {
             pill.preview("Done");
             QVERIFY(pill.flags() & Qt::WindowTransparentForInput);
             pill.state(Dictation::State::Idle);
+        }
+    }
+    void exampleAudioEnvironments() {
+        int previous = -1;
+        for (int environment = 0; environment < 4; ++environment) {
+            const auto levels = previewLevels(environment);
+            QCOMPARE(levels, previewLevels(environment));
+            QVERIFY(levels.size() > 500 && levels.size() <= 1024);
+            int total = 0;
+            for (const auto& sample : levels) {
+                QVERIFY(sample.toInt(-1) >= 0 && sample.toInt() <= 255);
+                total += sample.toInt();
+            }
+            QVERIFY(total > previous);
+            previous = total;
         }
     }
     void speechMotion() {

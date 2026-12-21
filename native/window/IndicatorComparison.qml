@@ -15,11 +15,22 @@ Popup {
     readonly property var statusIds: ["Recording","Stopping","Copying","Connecting","Uploading","Transcribing","Receiving","Cleaning","Waiting","Copy","Inserting","Cancelling"]
     readonly property var statusNames: ["Recording","Finishing audio","Preparing file","Connecting","Uploading","Transcribing","Receiving text","Cleaning up","Waiting in queue","Copying","Pasting","Cancelling"]
     property var changes: ({})
-    readonly property var config: Object.assign({pillShape:"capsule",visualSensitivity:100,visualSmoothness:50,hoverControls:true,
+    readonly property var initial: Object.assign({pillShape:"capsule",visualSensitivity:100,visualSmoothness:50,hoverControls:true,
         loadingStyle:"studio",meter:true,timer:false,style:"studio",scale:100,overlayHeight:0,overlaySpeed:100,
-        overlayOpacity:100,borderOpacity:20,borderWidth:1,overlayShadow:true,statusStages:["Transcribing","Cleaning","Inserting"]},
-        host.config, changes)
-    readonly property bool reduced: config.followSystemMotion ? !!host.systemReducedMotion : !!config.reduceMotion
+        overlay:"bottom",overlayShadow:true,recordingLoop:false,loadingReactive:false,loadingMeter:true,
+        loadingTimer:false,recordingDot:false,loadingSpinner:false,loadingOverrides:{},reduceMotion:false,
+        followSystemMotion:false,preview:false,statusWords:false,overlayBackground:"",overlayBorder:"",overlayForeground:"",
+        overlayOpacity:100,borderOpacity:20,borderWidth:1,statusStages:["Transcribing","Cleaning","Inserting"]},host.overlayInitial)
+    readonly property var base: Object.assign({},initial,host.config,changes)
+    readonly property var overrides: base.loadingOverrides
+    readonly property var loading: Object.assign({},base,overrides)
+    readonly property var config: showRecording ? base : loading
+    readonly property bool previewRecording: stage==="Recording" || stage==="Starting"
+    readonly property var previewConfig: previewRecording ? base : loading
+    readonly property var sharedKeys:host.profileData?.loadingKeys || []
+    readonly property int overrideCount:Object.keys(overrides).length
+    readonly property var enabledStages:statusIds.filter(id=>id!=="Recording" && config.statusStages.includes(id))
+    readonly property bool reduced: previewConfig.followSystemMotion ? !!host.systemReducedMotion : !!previewConfig.reduceMotion
     property bool gallery:false
     property bool advanced:false
     property bool choosingStages:false
@@ -27,18 +38,22 @@ Popup {
     property bool showRecording:true
     property string stage:"Recording"
     property int ms:0
-    property var levels:[]
+    property var localLevels:[]
+    property bool reading:false
+    property int environment:1
+    readonly property var levels:localLevels.length ? localLevels :
+        visible && Theme.nativeIcons ? host.bridge.sampleLevels(environment) : []
     property string notice:""
     property int request:0
     property bool saving:false
     property bool retry:false
     readonly property bool liveAdjustment: !!host.status?.recording && changes.visualSmoothness!==undefined
     readonly property bool blocked: !!host.status?.busy
-    readonly property var previewInfo: visible && Theme.nativeIcons ? host.bridge.configurePreview(renderSettings(), levels,!showRecording) : ({})
+    readonly property var previewInfo: visible && Theme.nativeIcons ? host.bridge.configurePreview(renderSettings(), levels,!previewRecording) : ({})
     readonly property int token: previewInfo.revision || 0
     function renderSettings() {
-        const subset={accentColor:config.accentColor || "#48bc78"}
-        for(const key of host.profileData?.overlayKeys || []) subset[key]=config[key]
+        const subset={accentColor:base.accentColor || "#48bc78"}
+        for(const key of host.profileData?.overlayKeys || []) subset[key]=base[key]
         return subset
     }
     function example(on) {
@@ -54,33 +69,49 @@ Popup {
         },true)
     }
     function play(mode) {
+        const recording=mode==="Recording" || mode==="Starting"
+        if (recording!==showRecording) flushColors()
         stage=mode
-        showRecording=mode==="Recording" || mode==="Starting"
+        showRecording=recording
+        if (config.overlay==="off" && external) example(false)
+    }
+    function selectPhase(recording) {
+        play(recording ? "Recording" : "Transcribing")
+        if (!recording && config.statusWords && enabledStages.length && !enabledStages.includes(stage))
+            stage=enabledStages[0]
+        if (gallery) scrollToStyle()
+        options.contentItem.contentY=0
     }
     function toggleStatus(enabled) {
         const patch={statusWords:enabled}
-        if (enabled && !config.statusStages.length)
-            patch.statusStages=host.overlayInitial.statusStages
+        if (enabled && !(showRecording ? config.statusStages : enabledStages).length)
+            patch.statusStages=initial.statusStages
         save(patch)
-        const selected=config.statusStages
-        play(selected.includes("Transcribing") ? "Transcribing" : selected[0] || "Transcribing")
+        if (!showRecording) selectPhase(false)
+        else if (enabled && !config.statusStages.includes("Recording") && !pinned("statusWords"))
+            selectPhase(false)
+    }
+    function scrollToStyle() {
+        Qt.callLater(()=>stylesList.positionViewAtIndex(styles.indexOf(config[showRecording?"style":"loadingStyle"]),ListView.Contain))
     }
     function editStyle(recording) {
-        play(recording?"Recording":"Transcribing")
         gallery=true
-        Qt.callLater(()=>stylesList.positionViewAtIndex(styles.indexOf(config[recording?"style":"loadingStyle"]),ListView.Contain))
+        selectPhase(recording)
     }
     function match(recording) {
         save(recording ? {style:config.loadingStyle,recordingLoop:!config.loadingReactive}
                        : {loadingStyle:config.style,loadingReactive:!config.recordingLoop})
-        play(recording?"Recording":"Transcribing")
+        selectPhase(recording)
     }
-    function flush() {
+    function flushColors() {
         recordingColor.flush()
         loadingColor.flush()
         backgroundColor.flush()
         borderColor.flush()
         foregroundColor.flush()
+    }
+    function flush() {
+        flushColors()
         commit()
     }
     function commit() {
@@ -98,23 +129,70 @@ Popup {
             panel.notice=error
         })
     }
-    function save(patch) {
+    function write(patch) {
         changes=Object.assign({},changes,patch)
         if (!liveAdjustment || !autosave.running) autosave.restart()
-        if (patch.timer!==undefined || patch.meter!==undefined || patch.recordingColor!==undefined ||
-            patch.recordingDot!==undefined || patch.visualSmoothness!==undefined || patch.visualSensitivity!==undefined) play("Recording")
-        if (patch.loadingColor!==undefined) play("Transcribing")
+    }
+    function save(patch) {
+        if (showRecording) {
+            write(patch)
+            return
+        }
+        const edit={}
+        for (const key of Object.keys(patch)) {
+            if (sharedKeys.includes(key)) {
+                if (!edit.loadingOverrides) edit.loadingOverrides=Object.assign({},overrides)
+                edit.loadingOverrides[key]=patch[key]
+            } else edit[key]=patch[key]
+        }
+        write(edit)
+    }
+    function pinned(key) {
+        return !showRecording && overrides[key]!==undefined
+    }
+    function changed(key) {
+        return pinned(key) || JSON.stringify(config[key])!==JSON.stringify(initial[key])
+    }
+    function resetKeys(keys) {
+        const edit={}
+        for (const key of keys) {
+            if (!showRecording && sharedKeys.includes(key)) {
+                if (!edit.loadingOverrides) edit.loadingOverrides=Object.assign({},overrides)
+                delete edit.loadingOverrides[key]
+            } else edit[key]=key==="overlayHeight" ? 100 : initial[key]
+        }
+        write(edit)
+    }
+    function restore() {
+        flushColors()
+        write(host.overlayInitial)
+        selectPhase(true)
+    }
+    function sample(index) {
+        request++
+        reading=false
+        localLevels=[]
+        environment=index
+        notice=""
+        selectPhase(true)
     }
     function useRecording() {
+        const wasRecording=showRecording
+        selectPhase(true)
+        if (localLevels.length) {
+            if (wasRecording) sample(environment)
+            return
+        }
+        if (reading) return
         const id=++request
-        if (levels.length) { levels=[]; notice=""; return }
-        play("Recording")
+        reading=true
         notice="Reading local levels…"
         host.call("overlay.levels",{},data=>{
             if (id!==request) return
-            levels=data
-            notice=data.length ? "Last dictation · local levels only" : "No saved audio. Using simulation."
-        },()=>{if (id===request) notice="Audio unavailable. Using simulation."},true)
+            reading=false
+            localLevels=data
+            notice=data.length ? "" : "No saved audio. Using simulation."
+        },()=>{if (id===request) {reading=false;notice="Audio unavailable. Using simulation."}},true)
     }
     function source(style,recording) {
         if (!token) return ""
@@ -122,15 +200,16 @@ Popup {
     }
     parent:Overlay.overlay
     anchors.centerIn:parent
-    width: Math.min(936,parent.width-24)
-    implicitHeight:660
+    width: Math.min(1160,parent.width-32)
+    implicitHeight:820
     height:Math.min(implicitHeight,parent.height-24)
     readonly property bool compactView:height<620
-    padding:compactView?14:20; modal:true; focus:true
+    padding:compactView?14:20; modal:true; focus:true; enter:Appear {}
     closePolicy:Popup.CloseOnEscape | Popup.CloseOnPressOutside
     SettingHighlight { id:marker; viewport:options.contentItem as Flickable }
     function reveal(result) {
         open()
+        if (result.anchor?.startsWith("Loading") || result.name?.startsWith("Loading")) selectPhase(false)
         if (result.expand==="overlayAdvanced") advanced=true
         if (result.anchor) { settled.anchorName=result.anchor; settled.restart() }
         else profileMarker.restart()
@@ -153,7 +232,8 @@ Popup {
     onAboutToHide: { flush(); if(external) example(false) }
     onClosed:{
         request++
-        levels=[]
+        localLevels=[]
+        reading=false
         if (Theme.nativeIcons) host.bridge.releasePreview()
     }
     onBlockedChanged: if (blocked && external) example(false)
@@ -176,6 +256,22 @@ Popup {
         }
     }
     background:Rectangle { color:Theme.paper; radius:16; border.color:Theme.line }
+    component AdvancedButton: Tap {
+        objectName:"advancedOverlay"
+        text:"Advanced"; Layout.fillWidth:true; alignLeft:true
+        kind:panel.advanced?"active":"normal"; glyph:panel.advanced?"down":"next"
+        onClicked:{
+            panel.advanced=!panel.advanced
+            if (panel.advanced) revealAdvanced.restart()
+        }
+    }
+    component Follow: Tap {
+        required property var fields
+        visible:fields.some(key=>panel.pinned(key))
+        glyph:"rotate-ccw"; compact:true; kind:"quiet"
+        tip:"Follow the recording setting"
+        onClicked:panel.resetKeys(fields)
+    }
     component SwitchSetting: Setting {
         id: setting
         required property string key
@@ -184,6 +280,7 @@ Popup {
             Accessible.name:setting.label
             onClicked:panel.save({[setting.key]:checked})
         }
+        Follow { fields:[setting.key] }
     }
     component Adjustment: Setting {
         id: adjustment
@@ -192,6 +289,8 @@ Popup {
         property int high:100
         property int step:5
         property string unit:"%"
+        readonly property bool canReset:!panel.showRecording && panel.sharedKeys.includes(key)
+            ? panel.pinned(key) : key==="overlayHeight" ? panel.config[key]!==100 : panel.changed(key)
         Tap {
             visible:adjustment.key==="scale"
             glyph:panel.config.overlayHeight?"unlink":"link"
@@ -201,7 +300,7 @@ Popup {
         }
         Slider {
             id:slider
-            implicitWidth:122; implicitHeight:32
+            implicitWidth:panel.width<900?106:132; implicitHeight:32
             horizontalPadding:1
             background:Rectangle {
                 x:slider.leftPadding; y:slider.topPadding+slider.availableHeight/2-2
@@ -223,14 +322,24 @@ Popup {
             onMoved:panel.save({[adjustment.key]:Math.round(value)})
             onPressedChanged:if (!pressed && panel.liveAdjustment && autosave.running) panel.commit()
         }
-        Type { text:Math.round(slider.value)+adjustment.unit; Layout.preferredWidth:46 }
+        Type { text:Math.round(slider.value)+adjustment.unit; Layout.preferredWidth:42 }
+        Item {
+            implicitWidth:30; implicitHeight:30
+            Tap {
+                objectName:"reset-"+adjustment.key
+                compact:true; visible:adjustment.canReset
+                glyph:"rotate-ccw"; kind:"quiet"
+                tip:(panel.pinned(adjustment.key) ? "Follow recording · " : "Reset ")+adjustment.label.toLowerCase()
+                onClicked:panel.resetKeys([adjustment.key])
+            }
+        }
     }
     component StyleCard: Button {
         id: card
         required property bool recording
         readonly property string style:panel.config[recording?"style":"loadingStyle"]
         readonly property string name:panel.names[panel.styles.indexOf(style)] || style
-        implicitWidth:136; implicitHeight:104
+        implicitWidth:136; implicitHeight:panel.compactView?78:104
         Layout.fillWidth:true; padding:10; hoverEnabled:true
         Accessible.name:(recording?"Recording":"Loading")+" · "+name
         background:Rectangle {
@@ -244,7 +353,7 @@ Popup {
                 Glyph { name:"edit"; implicitWidth:14 }
             }
             Image {
-                Layout.fillWidth:true; Layout.preferredHeight:36; Layout.preferredWidth:105
+                Layout.fillWidth:true; Layout.preferredHeight:panel.compactView?22:36; Layout.preferredWidth:105
                 fillMode:Image.PreserveAspectFit; cache:false
                 sourceSize:Qt.size(164,36)
                 source:panel.gallery?"":panel.source(card.style,card.recording)
@@ -257,29 +366,30 @@ Popup {
     contentItem:ColumnLayout {
         spacing:panel.compactView?10:14
         RowLayout {
+            spacing:10
             Type { text:"Recording overlay"; size:20; strong:true; Layout.fillWidth:true }
             ProfilePicker { host:panel.host; group:"overlayPresets" }
+            Rectangle { implicitWidth:1; implicitHeight:22; color:Theme.line }
             Tap { glyph:"close"; tip:"Close overlay settings"; kind:"quiet"; onClicked:panel.close() }
         }
         RowLayout {
-            spacing:20; Layout.fillWidth:true; Layout.fillHeight:true; Layout.minimumHeight:0
+            spacing:panel.compactView?12:20; Layout.fillWidth:true; Layout.fillHeight:true; Layout.minimumHeight:0
             ColumnLayout {
                 Layout.fillHeight:true
                 Layout.fillWidth:true
                 Layout.preferredWidth:378; Layout.minimumWidth:292
-                spacing:panel.compactView?8:12
+                spacing:panel.compactView?6:12
                 RowLayout {
-                    Type { Layout.fillWidth:true; text:"Preview"; strong:true }
-                    Choice {
-                        implicitHeight:32; implicitWidth:154
-                        model:["Starting mic"].concat(panel.statusNames)
-                        currentIndex:panel.statusIds.indexOf(panel.stage)+1
-                        onActivated:i=>panel.play(i?panel.statusIds[i-1]:"Starting")
+                    Type { text:panel.previewRecording?"Recording preview":"Loading preview"; strong:true }
+                    Info {
+                        Layout.fillWidth:true; horizontalAlignment:Text.AlignHCenter
+                        text:preview.fit<.99 ? Math.round(preview.fit*100)+"% view" : ""
                     }
                     Tap {
-                        visible:panel.gallery; glyph:panel.external?"shrink":"external-link"; compact:true
+                        glyph:panel.external?"shrink":"external-link"; compact:true
+                        text:panel.external?"Close preview":"Pop out"
                         kind:panel.external?"active":"normal"
-                        enabled:!panel.blocked && panel.config.overlay!=="off"
+                        enabled:!panel.blocked && panel.previewConfig.overlay!=="off"
                         tip:panel.blocked ? "Wait until recording finishes" : panel.external?"Close desktop preview":"Preview on desktop"
                         onClicked:panel.example(!panel.external)
                     }
@@ -288,11 +398,11 @@ Popup {
                     Layout.fillWidth:true; radius:12; color:Theme.canvas; border.color:Theme.line
                     Layout.preferredHeight:Math.max(panel.compactView ? 84 : 104, preview.height+22)
                     Layout.minimumHeight:Layout.preferredHeight
-                    Type { anchors.centerIn:parent; visible:panel.config.overlay==="off"; text:"Overlay off"; color:Theme.muted }
+                    Type { anchors.centerIn:parent; visible:panel.previewConfig.overlay==="off"; text:"Overlay off"; color:Theme.muted }
                     Image {
                         id:preview; objectName:"overlayFrame"
-                        anchors.centerIn:parent; cache:false; visible:panel.config.overlay!=="off"
-                        readonly property bool hasWords: !!panel.config.preview && panel.stage!=="Starting"
+                        anchors.centerIn:parent; cache:false; visible:panel.previewConfig.overlay!=="off"
+                        readonly property bool hasWords: !!panel.previewConfig.preview && panel.stage!=="Starting"
                         readonly property var natural: hasWords ? panel.previewInfo.words : panel.previewInfo.normal
                         // Never shrink the meter just because its height or the caption changed.
                         readonly property real fit:Math.min(1,Math.max(1,parent.width-14)/(natural?.width || 242))
@@ -308,7 +418,7 @@ Popup {
                         sourceSize:Qt.size(Math.ceil(width),Math.ceil(height))
                         property bool controls:false
                         property real fade:1
-                        readonly property bool overBody:hover.hovered && panel.config.hoverControls
+                        readonly property bool overBody:hover.hovered && panel.previewConfig.hoverControls
                         onOverBodyChanged:{
                             if (overBody===controls) hoverDelay.stop()
                             else hoverDelay.restart()
@@ -356,46 +466,80 @@ Popup {
                     }
                 }
                 RowLayout {
-                    visible:!panel.gallery
-                    Tap { glyph:"wave"; kind:"quiet"; compact:true; text:panel.levels.length?"Simulate audio":"Use last recording"; onClicked:panel.useRecording() }
-                    Item { Layout.fillWidth:true }
-                    Tap { glyph:"external-link"; kind:panel.external?"active":"quiet"; compact:true
-                        enabled:!panel.blocked && panel.config.overlay!=="off"
-                        text:panel.external?"Close preview":"Pop out"; onClicked:panel.example(!panel.external) }
+                    Layout.fillWidth:true
+                    visible:!panel.choosingStages
+                    Choice {
+                        objectName:"sampleEnvironment"
+                        visible:panel.showRecording
+                        model:["Quiet speech","Normal speech","Office","Bus or plane"]
+                        displayText:panel.localLevels.length?"Last recording":currentText
+                        Layout.fillWidth:true; Layout.minimumWidth:108; implicitHeight:34
+                        currentIndex:panel.environment
+                        Accessible.name:"Simulated audio environment"
+                        onActivated:i=>panel.sample(i)
+                    }
+                    Type {
+                        visible:!panel.showRecording; Layout.fillWidth:true; color:Theme.muted
+                        text:panel.config.loadingReactive?"Simulated levels":"Loading loop"
+                    }
+                    Tap {
+                        objectName:"lastRecording"; enabled:!panel.reading
+                        glyph:"wave"; kind:panel.localLevels.length && panel.showRecording?"active":"quiet"; compact:true
+                        text:panel.localLevels.length && panel.showRecording?"Use simulation":"Use last recording"
+                        tip:"Use up to 12 seconds of local audio levels without playing or sending audio"
+                        onClicked:panel.useRecording()
+                    }
                 }
                 RowLayout {
-                    visible:!panel.gallery
+                    Layout.fillWidth:true
+                    visible:!panel.choosingStages && (panel.showRecording ? !panel.compactView : panel.config.statusWords && !!panel.enabledStages.length)
+                    Type {
+                        Layout.fillWidth:true; color:Theme.muted; size:13
+                        text:panel.showRecording ? (panel.localLevels.length ? "Local levels only" : "Simulated audio") : "Preview status"
+                    }
+                    Tap {
+                        visible:panel.showRecording
+                        compact:true; kind:panel.stage==="Starting"?"active":"quiet"; glyph:"mic"
+                        text:panel.stage==="Starting"?"Preview recording":"Preview mic startup"
+                        onClicked:panel.play(panel.stage==="Starting"?"Recording":"Starting")
+                    }
+                    Choice {
+                        visible:!panel.showRecording
+                        implicitHeight:32; implicitWidth:178
+                        Accessible.name:"Preview status text during loading"
+                        model:panel.enabledStages.map(id=>panel.statusNames[panel.statusIds.indexOf(id)])
+                        currentIndex:panel.enabledStages.indexOf(panel.stage)
+                        onActivated:i=>panel.play(panel.enabledStages[i])
+                    }
+                }
+                Info {
+                    visible:panel.choosingStages
+                    Layout.fillWidth:true
+                    text:"Previewing "+(panel.statusNames[panel.statusIds.indexOf(panel.stage)] || "microphone startup")+"."
+                }
+                RowLayout {
+                    visible:!panel.gallery && !panel.choosingStages
                     StyleCard { recording:true }
                     StyleCard { recording:false }
                 }
                 RowLayout {
-                    visible:!panel.gallery
+                    visible:!panel.gallery && !panel.choosingStages
                     Tap { compact:true; kind:"quiet"; glyph:"copy"; text:"Match loading"; Layout.fillWidth:true; onClicked:panel.match(true) }
                     Tap { compact:true; kind:"quiet"; glyph:"copy"; text:"Match recording"; Layout.fillWidth:true; onClicked:panel.match(false) }
                 }
                 Info {
-                    visible:!panel.gallery; Layout.fillWidth:true
-                    text:"Select a style to browse all "+panel.styles.length+"."+(panel.compactView?"":" Matching also copies the movement pattern.")
+                    visible:!panel.gallery && !panel.compactView && !panel.choosingStages; Layout.fillWidth:true
+                    text:"Select a card to browse all "+panel.styles.length+" styles. Matching copies the style and motion."
                 }
-                Item { visible:!panel.gallery; Layout.fillHeight:true }
+                Item { visible:!panel.gallery || panel.choosingStages; Layout.fillHeight:true }
                 RowLayout {
-                    visible:panel.gallery
+                    visible:panel.gallery && !panel.choosingStages
                     Tap { glyph:"back"; text:"Back"; compact:true; kind:"quiet"; onClicked:panel.gallery=false }
-                    Item { Layout.fillWidth:true }
-                    Repeater {
-                        model:["Recording","Loading"]
-                        delegate:Tap {
-                            required property int index
-                            required property string modelData
-                            text:modelData; compact:true
-                            kind:panel.showRecording===(index===0)?"active":"quiet"
-                            onClicked:panel.editStyle(index===0)
-                        }
-                    }
+                    Type { Layout.fillWidth:true; horizontalAlignment:Text.AlignRight; strong:true; text:panel.showRecording?"Recording styles":"Loading styles" }
                 }
                 ListView {
                     id:stylesList
-                    visible:panel.gallery
+                    visible:panel.gallery && !panel.choosingStages
                     Layout.fillWidth:true; Layout.fillHeight:true; clip:true; spacing:6
                     ScrollBar.vertical:ScrollBar {}
                     cacheBuffer:0
@@ -421,95 +565,175 @@ Popup {
                         background:Rectangle {radius:10; border.color:row.highlighted || row.visualFocus?Theme.accent:Theme.line
                             color:row.highlighted?Theme.shade:row.hovered?Theme.hover:Theme.canvas}
                         onVisualFocusChanged:if(visualFocus) stylesList.positionViewAtIndex(index,ListView.Contain)
-                        onClicked:panel.save({[key]:modelData})
+                        onClicked:{
+                            if(panel.showRecording) panel.stage="Recording"
+                            panel.save({[key]:modelData})
+                        }
                     }
                 }
             }
             Rectangle { Layout.fillHeight:true; implicitWidth:1; color:Theme.line }
-            FocusScroll {
-                id:options
+            ColumnLayout {
                 visible:!panel.choosingStages
-                Layout.fillHeight:true; Layout.fillWidth:true; Layout.preferredWidth:436; Layout.minimumWidth:310
-                clip:true; contentWidth:availableWidth; contentHeight:controls.implicitHeight+8
-                ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
-                ColumnLayout {
-                    id:controls; spacing:12; x:5; width:options.availableWidth-18
-                    Setting {
-                        label:"Position"
-                        Choice {
-                            implicitWidth:162
-                            model:["Top left","Top center","Top right","Middle left","Middle right","Bottom left","Bottom center","Bottom right","Off"]
-                            currentIndex:panel.positions.indexOf(panel.config.overlay)
-                            onActivated:i=>{panel.save({overlay:panel.positions[i]}); if(panel.external && panel.positions[i]==="off") panel.example(false)}
-                        }
-                    }
-                    Setting {
-                        label:"Shape"
-                        Choice {
-                            implicitWidth:162
-                            model:["Capsule","Rounded","Square","Squircle","Beveled","Asymmetric","Ticket","Audio contour"]
-                            currentIndex:panel.shapes.indexOf(panel.config.pillShape)
-                            onActivated:i=>panel.save({pillShape:panel.shapes[i]})
-                        }
-                    }
-                    Adjustment { key:"scale"; label:panel.config.overlayHeight?"Width":"Overlay size"; low:75; high:200 }
-                    Adjustment { key:"overlayHeight"; visible:!!panel.config.overlayHeight; label:"Height"; low:75; high:200 }
-                    ColorSetting { id:recordingColor; host:panel; key:"recordingColor"; label:"Recording color" }
-                    ColorSetting { id:loadingColor; host:panel; key:"loadingColor"; label:"Loading color" }
-                    Adjustment { key:"visualSmoothness"; label:"Smoothness"; help:"50% follows syllables with a soft falloff." }
-                    Adjustment { key:"overlaySpeed"; label:"Animation speed"; low:25; high:250; help:"Changes loops and moving patterns. Audio meters follow speech in real time." }
-                    SwitchSetting { key:"timer"; label:"Recording time" }
-                    Tap {
-                        id:more; objectName:"advancedOverlay"
-                        text:"Advanced"; Layout.fillWidth:true; alignLeft:true
-                        kind:panel.advanced?"active":"normal"; glyph:panel.advanced?"down":"next"
-                        onClicked:{
-                            panel.advanced=!panel.advanced
-                            if(panel.advanced) revealAdvanced.restart()
-                        }
-                    }
-                    ColumnLayout {
-                        visible:panel.advanced; spacing:12; Layout.fillWidth:true
-                        SwitchSetting { key:"recordingDot"; label:"Recording dot" }
-                        Setting {
-                            label:"Show status words"
-                            help:!panel.config.statusWords ? "Choose which stages to show." :
-                                panel.config.statusStages.length===1 ? "1 stage selected" : panel.config.statusStages.length+" stages selected"
-                            Tap {
-                                id:chooseStages
-                                glyph:"settings"; compact:true; kind:"quiet"; tip:"Choose status words"
-                                onClicked:{ panel.choosingStages=true; stageBack.forceActiveFocus() }
+                Layout.fillHeight:true; Layout.fillWidth:true; Layout.preferredWidth:450; Layout.minimumWidth:310
+                spacing:12
+                Rectangle {
+                    Layout.fillWidth:true; implicitHeight:42
+                    radius:11; color:Theme.canvas; border.color:Theme.line
+                    RowLayout {
+                        anchors.fill:parent; anchors.margins:4; spacing:4
+                        Repeater {
+                            model:["Recording","Loading"]
+                            delegate:Tap {
+                                required property int index
+                                required property string modelData
+                                text:modelData; glyph:index===0?"mic":"refresh-cw"
+                                Layout.fillWidth:true; Layout.fillHeight:true; compact:true
+                                kind:panel.showRecording===(index===0)?"active":"quiet"
+                                Accessible.checked:panel.showRecording===(index===0)
+                                onClicked:panel.selectPhase(index===0)
                             }
-                            Toggle { checked:!!panel.config.statusWords; onClicked:panel.toggleStatus(checked) }
                         }
-                        ColorSetting { id:backgroundColor; host:panel; key:"overlayBackground"; label:"Background" }
-                        Adjustment { key:"overlayOpacity"; label:"Background opacity" }
-                        ColorSetting { id:foregroundColor; host:panel; key:"overlayForeground"; label:"Status text" }
-                        ColorSetting { id:borderColor; host:panel; key:"overlayBorder"; label:"Border color" }
-                        Adjustment { key:"borderWidth"; label:"Border width"; high:4; step:1; unit:" px" }
-                        Adjustment { key:"borderOpacity"; label:"Border opacity" }
-                        SwitchSetting { key:"overlayShadow"; label:"Shadow" }
-                        Adjustment { key:"visualSensitivity"; label:"Visual sensitivity"; low:50; high:250 }
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth:true
+                    visible:!panel.showRecording
+                    Layout.minimumHeight:32
+                    Info {
+                        Layout.fillWidth:true
+                        text:panel.overrideCount ? "Loading uses custom settings." :
+                            "Follows recording until you change a shared setting."
+                    }
+                    Tap {
+                        visible:!!panel.overrideCount
+                        compact:true; glyph:"link"; text:"Relink"
+                        tip:"Restore shared settings. Keep the loading style, motion, color and indicators."
+                        onClicked:panel.write({loadingOverrides:{}})
+                    }
+                }
+                FocusScroll {
+                    id:options
+                    Layout.fillHeight:true; Layout.fillWidth:true; Layout.minimumHeight:0
+                    clip:true; contentWidth:availableWidth; contentHeight:controls.implicitHeight+8
+                    ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
+                    ColumnLayout {
+                        id:controls; spacing:panel.height<750?9:12; x:5; width:options.availableWidth-18
                         Setting {
-                            label:"Recording motion"
-                            Choice { implicitWidth:156; model:["Audio pattern","Loading loop"]; currentIndex:panel.config.recordingLoop?1:0
-                                onActivated:i=>{panel.play("Recording");panel.save({recordingLoop:i===1})} }
+                            label:"Position"
+                            Choice {
+                                implicitWidth:162
+                                model:["Top left","Top center","Top right","Middle left","Middle right","Bottom left","Bottom center","Bottom right","Off"]
+                                currentIndex:panel.positions.indexOf(panel.config.overlay)
+                                onActivated:i=>{
+                                    panel.save({overlay:panel.positions[i]})
+                                    if(panel.external && panel.positions[i]==="off") panel.example(false)
+                                }
+                            }
+                            Follow { fields:["overlay"] }
                         }
                         Setting {
-                            label:"Loading motion"
-                            Choice { implicitWidth:156; model:["Loading loop","Audio pattern"]; currentIndex:panel.config.loadingReactive?1:0
-                                onActivated:i=>{panel.play("Transcribing");panel.save({loadingReactive:i===1})} }
+                            label:"Shape"
+                            Choice {
+                                implicitWidth:162
+                                model:["Capsule","Rounded","Square","Squircle","Beveled","Asymmetric","Ticket","Audio contour"]
+                                currentIndex:panel.shapes.indexOf(panel.config.pillShape)
+                                onActivated:i=>panel.save({pillShape:panel.shapes[i]})
+                            }
+                            Follow { fields:["pillShape"] }
                         }
-                        SwitchSetting { key:"meter"; label:"Audio activity" }
-                        SwitchSetting { key:"hoverControls"; label:"Show controls on hover" }
-                        SwitchSetting { key:"preview"; label:"Show dictated words"; help:"Scroll over the text to review live words when available." }
+                        Adjustment {
+                            key:"scale"; label:panel.config.overlayHeight?"Width":"Overlay size"; low:75; high:200
+                            help:Math.round(242*panel.config.scale/100)+" × "+Math.round(62*(panel.config.overlayHeight || panel.config.scale)/100)+" px"
+                                +(panel.config.overlayHeight?"":" · linked")
+                        }
+                        Adjustment { key:"overlayHeight"; visible:!!panel.config.overlayHeight; label:"Height"; low:75; high:200 }
+                        ColorSetting { id:recordingColor; visible:panel.showRecording; host:panel; key:"recordingColor"; label:"Recording color" }
+                        ColorSetting { id:loadingColor; visible:!panel.showRecording; host:panel; key:"loadingColor"; label:"Loading color" }
                         Setting {
-                            label:"Motion"
-                            help:"Reduced motion keeps audio levels active and stops decorative movement."
-                            Choice { implicitWidth:156; model:["Always animate","Follow system","Reduced"]
-                                currentIndex:panel.config.followSystemMotion?1:panel.config.reduceMotion?2:0
-                                onActivated:i=>panel.save({followSystemMotion:i===1,reduceMotion:i===2}) }
+                            label:panel.showRecording?"Recording motion":"Loading motion"
+                            help:panel.showRecording ? (panel.config.recordingLoop?"A continuous loop ignores the microphone.":"Responds to your voice.") :
+                                 (panel.config.loadingReactive?"A simulated wave drives the meter.":"Repeats while Kol processes audio.")
+                            Choice {
+                                implicitWidth:168
+                                model:panel.showRecording ? ["Microphone","Loading loop"] : ["Loading loop","Audio pattern"]
+                                currentIndex:(panel.showRecording?panel.config.recordingLoop:panel.config.loadingReactive)?1:0
+                                onActivated:i=>panel.save({[panel.showRecording?"recordingLoop":"loadingReactive"]:i===1})
+                            }
                         }
+                        Adjustment {
+                            key:"visualSmoothness"; label:"Smoothness"; visible:panel.showRecording
+                            active:!panel.config.recordingLoop && !!panel.config.meter
+                        }
+                        Adjustment {
+                            key:"overlaySpeed"; label:"Animation speed"; low:25; high:250
+                            help:panel.showRecording && !panel.config.recordingLoop ? "Voice levels stay in real time." : ""
+                        }
+                        SwitchSetting { key:panel.showRecording?"timer":"loadingTimer"; label:panel.showRecording?"Recording time":"Show recorded length" }
+                        SwitchSetting { key:panel.showRecording?"recordingDot":"loadingSpinner"; label:panel.showRecording?"Recording dot":"Loading spinner" }
+                        AdvancedButton { id:more; visible:panel.advanced }
+                        RowLayout {
+                            visible:!panel.advanced && extra.visible
+                            Layout.fillWidth:true
+                            Type { text:"Customized"; size:12; strong:true; color:Theme.muted }
+                            Rectangle { Layout.fillWidth:true; implicitHeight:1; color:Theme.line }
+                        }
+                        ColumnLayout {
+                            id:extra; spacing:12; Layout.fillWidth:true
+                            visible:panel.advanced || implicitHeight>0
+                            Setting {
+                                visible:panel.advanced || panel.changed("statusWords") || panel.changed("statusStages")
+                                label:"Show status words"
+                                help:!panel.config.statusWords ? "Choose which stages to show." :
+                                    panel.config.statusStages.length===1 ? "1 stage selected" : panel.config.statusStages.length+" stages selected"
+                                Tap {
+                                    id:chooseStages
+                                    glyph:"settings"; compact:true; kind:"quiet"; tip:"Choose status words"
+                                    onClicked:{ panel.choosingStages=true; stageBack.forceActiveFocus() }
+                                }
+                                Toggle { checked:!!panel.config.statusWords; onClicked:panel.toggleStatus(checked) }
+                                Follow { fields:["statusWords","statusStages"] }
+                            }
+                            ColorSetting {
+                                id:backgroundColor; host:panel; key:"overlayBackground"; label:"Background"
+                                visible:panel.advanced || panel.changed(key)
+                                Follow { fields:["overlayBackground"] }
+                            }
+                            Adjustment { key:"overlayOpacity"; label:"Background opacity"; visible:panel.advanced || panel.changed(key) }
+                            ColorSetting {
+                                id:foregroundColor; host:panel; key:"overlayForeground"; label:"Status text"
+                                visible:panel.advanced || panel.changed(key)
+                                Follow { fields:["overlayForeground"] }
+                            }
+                            ColorSetting {
+                                id:borderColor; host:panel; key:"overlayBorder"; label:"Border color"
+                                visible:panel.advanced || panel.changed(key)
+                                Follow { fields:["overlayBorder"] }
+                            }
+                            Adjustment { key:"borderWidth"; label:"Border width"; high:4; step:1; unit:" px"; visible:panel.advanced || panel.changed(key) }
+                            Adjustment { key:"borderOpacity"; label:"Border opacity"; visible:panel.advanced || panel.changed(key) }
+                            SwitchSetting { key:"overlayShadow"; label:"Shadow"; visible:panel.advanced || panel.changed(key) }
+                            Adjustment { key:"visualSensitivity"; label:"Visual sensitivity"; low:50; high:250; visible:panel.advanced || panel.changed(key) }
+                            SwitchSetting {
+                                key:panel.showRecording?"meter":"loadingMeter"; label:panel.showRecording?"Audio activity":"Loading animation"
+                                visible:panel.advanced || panel.changed(key)
+                            }
+                            SwitchSetting { key:"hoverControls"; label:"Show controls on hover"; visible:panel.advanced || panel.changed(key) }
+                            SwitchSetting {
+                                key:"preview"; label:"Show dictated words"; visible:panel.advanced || panel.changed(key)
+                                help:"Scroll over the text to review live words when available."
+                            }
+                            Setting {
+                                visible:panel.advanced || panel.changed("reduceMotion") || panel.changed("followSystemMotion")
+                                label:"Motion"
+                                help:"Reduced motion keeps audio levels active and stops decorative movement."
+                                Choice { implicitWidth:156; model:["Always animate","Follow system","Reduced"]
+                                    currentIndex:panel.config.followSystemMotion?1:panel.config.reduceMotion?2:0
+                                    onActivated:i=>panel.save({followSystemMotion:i===1,reduceMotion:i===2}) }
+                                Follow { fields:["followSystemMotion","reduceMotion"] }
+                            }
+                        }
+                        AdvancedButton { visible:!panel.advanced }
                     }
                 }
             }
@@ -522,11 +746,19 @@ Popup {
                     Tap {
                         id:stageBack
                         glyph:"back"; compact:true; kind:"quiet"; tip:"Back to overlay settings"
-                        onClicked:{ panel.choosingStages=false; chooseStages.forceActiveFocus() }
+                        onClicked:{
+                            panel.choosingStages=false
+                            panel.play(panel.showRecording?"Recording":panel.enabledStages[0] || "Transcribing")
+                            chooseStages.forceActiveFocus()
+                        }
                     }
                     Type { text:"Status words"; size:18; strong:true; Layout.fillWidth:true }
                 }
-                Info { Layout.fillWidth:true; text:"A spinner appears while the microphone starts. Detailed stages replace the main status while active." }
+                Info {
+                    Layout.fillWidth:true
+                    text:panel.showRecording ? "These stages apply to both phases unless you customize loading. The microphone always starts with a spinner." :
+                        "Choose the labels that appear after recording stops. Detailed stages replace Transcribing while active."
+                }
                 FocusScroll {
                     id:stageScroll
                     Layout.fillWidth:true; Layout.fillHeight:true; clip:true
@@ -540,13 +772,14 @@ Popup {
                                 required property string modelData
                                 required property int index
                                 label:panel.statusNames[index]
+                                visible:panel.showRecording || modelData!=="Recording"
                                 Toggle {
                                     checked:panel.config.statusStages.includes(stageRow.modelData)
                                     onClicked:{
                                         const next=panel.config.statusStages.filter(id=>id!==stageRow.modelData)
                                         if(checked) next.push(stageRow.modelData)
-                                        panel.save({statusWords:!!next.length,statusStages:next})
-                                        panel.play(stageRow.modelData)
+                                        panel.save({statusWords:next.some(id=>panel.showRecording || id!=="Recording"),statusStages:next})
+                                        panel.stage=stageRow.modelData
                                     }
                                 }
                             }
@@ -557,7 +790,7 @@ Popup {
         }
         RowLayout {
             Tap { glyph:"retry"; text:"Reset"; compact:true
-                onClicked:panel.host.ask("Reset overlay","Restore the original settings for the current overlay?",()=>panel.save(panel.host.overlayInitial)) }
+                onClicked:panel.host.ask("Reset overlay","Restore recording and loading settings for the current preset?",()=>panel.restore()) }
             Tap { visible:panel.retry; text:"Retry save"; compact:true; onClicked:panel.commit() }
             Info { Layout.fillWidth:true; text:panel.notice || (panel.saving ? "Saving…" : panel.external ? "Desktop preview active" : "Changes save automatically"); color:panel.retry?Theme.warn:Theme.muted }
             Tap { text:"Done"; kind:"primary"; onClicked:panel.close() }

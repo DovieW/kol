@@ -96,12 +96,15 @@ export function results(text,cfg,mods,platform,portal) {
     add(4,"Overlay presets","style match loading recording pop out preview","", "overlay")
     for(const [name,hints,anchor] of [["Position","move hide off location"],["Shape","rounded square capsule pill"],
         ["Overlay size","width height scale split","Overlay size|Width"],["Recording color","gradient"],["Loading color","gradient"],
-        ["Smoothness","jitter smoothing response"],["Animation speed","motion"],["Recording time","timer clock"]])
+        ["Smoothness","jitter smoothing response"],["Animation speed","recording motion"],["Recording time","timer clock"],
+        ["Recording dot","indicator"],["Recording motion","microphone loop"],["Loading motion","reactive loop"],
+        ["Loading spinner","indicator"],["Loading time","timer clock","Show recorded length"],
+        ["Loading speed","animation processing","Animation speed"]])
         add(4,name,hints,anchor,"overlay")
-    for(const [name,hints] of [["Recording dot","indicator"],["Show status words","stages transcribing pasting loading"],
+    for(const [name,hints] of [["Loading animation","processing meter"],["Show status words","stages transcribing pasting loading"],
         ["Background","gradient color"],["Background opacity","transparency"],["Status text","foreground color"],
         ["Border color","gradient"],["Border width","outline"],["Border opacity","transparent"],["Shadow",""],
-        ["Visual sensitivity","gain"],["Recording motion","reactive loop"],["Loading motion","reactive loop"],
+        ["Visual sensitivity","gain"],
         ["Audio activity","meter"],["Show controls on hover","buttons"],["Show dictated words","preview transcript"],
         ["Motion","reduce animations system settings"]])
         add(4,name,"advanced "+hints,undefined,"overlayAdvanced")

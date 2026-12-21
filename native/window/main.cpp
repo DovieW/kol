@@ -192,6 +192,9 @@ class Bridge final : public QObject {
     ScrollFilter scroll;
     LibraryMonitor library;
     IndicatorPreview* preview = nullptr; // Owned by the QML engine.
+    Q_INVOKABLE QVariantList sampleLevels(int environment) const {
+        return previewLevels(environment).toVariantList();
+    }
     Q_INVOKABLE QVariantMap configurePreview(const QVariantMap& options, const QVariantList& levels,
                                             bool loading) {
         return preview->configure(options, levels, loading);

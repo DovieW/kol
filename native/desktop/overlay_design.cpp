@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QGuiApplication>
 #include <QPainterPath>
+#include <QRandomGenerator>
 #include <QScreen>
 #include <QSettings>
 #include <QStandardPaths>
@@ -88,6 +89,41 @@ void positionOverlay(QWindow* window, const QString& position, int margin, const
         screen = window->screen();
     if (screen)
         window->setPosition(overlayOrigin(screen->availableGeometry(), window->size(), position, margin));
+}
+QJsonArray previewLevels(int environment) {
+    // Build the four envelopes once, lazily. Reuse the offline speech sample
+    // bundled for provider tests. No playback, audio device or history lookup.
+    static const auto examples = [] {
+        std::array<QJsonArray, 4> out;
+        QFile sample(":/hello.wav");
+        if (!sample.open(QIODevice::ReadOnly) || !sample.seek(WaveHeaderSize))
+            return out;
+        const auto speech = waveform(sample.readAll(), 100);
+        if (speech.size() != 100)
+            return out;
+        // The sample's spoken part is between the two short silences. Vary
+        // the syllable lengths, pauses and emphasis over an eight-second loop.
+        QRandomGenerator rng(42);
+        const std::array<int, 12> durations{29, 23, 46, 30, 32, 21, 43, 26, 26, 40, 30, 44};
+        const std::array<int, 12> pauses{5, 4, 31, 8, 4, 8, 60, 4, 8, 28, 7, 66};
+        for (size_t i = 0; i < durations.size(); ++i) {
+            const auto emphasis = .63 + .33 * rng.generateDouble();
+            for (int j = 0; j < durations[i] + pauses[i]; ++j) {
+                const double voice = j < durations[i] ? speech[14 + 56 * j / durations[i]] * emphasis : 0.;
+                const double t = out[0].size() / 84.;
+                const double noise = rng.generateDouble();
+                const double tap = rng.bounded(24) == 0 ? .42 : 0.;
+                const double engine = .36 + .05 * std::sin(5 * t) + .12 * noise;
+                const std::array<double, 4> levels{
+                    voice * .55, qMax(voice, .02 + .05 * noise),
+                    qMax(voice, .09 + .16 * noise + tap), qMax(voice, engine)};
+                for (size_t k = 0; k < out.size(); ++k)
+                    out[k].append(qRound(levels[k] * 255));
+            }
+        }
+        return out;
+    }();
+    return examples[qBound(0, environment, 3)];
 }
 Levels simulatedLevels(qint64 ms, const QJsonArray& peaks) {
     Levels result;
