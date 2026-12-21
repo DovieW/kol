@@ -14,6 +14,9 @@ Live::Live(QObject* parent) : QObject(parent) {
     timer_.setSingleShot(true);
     connect(&timer_, &QTimer::timeout, this, [this] { finish(); });
     socket_.setMaxAllowedIncomingMessageSize(4 * 1024 * 1024);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    connect(&socket_, &QWebSocket::authenticationRequired, this, [this] { accessDenied_ = true; });
+#endif
     connect(&socket_, &QWebSocket::disconnected, this, [this] { finish(); });
     connect(&socket_, &QWebSocket::errorOccurred, this, [this] { finish(); });
     connect(&socket_, &QWebSocket::textMessageReceived, this, &Live::eventData);
@@ -45,7 +48,7 @@ void Live::start(QJsonObject request, QString file) {
                      {"data", QJsonObject{}}},
                     [this](ModsResult r) {
                         if (!r.error.isEmpty())
-                            finish({}, r.error);
+                            finish({}, r.error, r.uncertain);
                         else
                             open(r.data["session"].toString().toUtf8());
                     });
@@ -67,7 +70,7 @@ void Live::range(const QString& path, qint64 start, qint64 end, bool commit) {
         end % 2 || end - start > 12 * BytesPerSecond ||
         (!audio_.fileName().isEmpty() &&
          (path != audio_.fileName() || start != offset_ || end < available_)))
-        return finish({}, "Unable to read this meeting segment.");
+        return finish({}, "Unable to read this meeting segment.", false);
     if (audio_.fileName().isEmpty()) {
         audio_.setFileName(path);
         offset_ = start;
@@ -79,7 +82,7 @@ void Live::open(QByteArray key) {
     if (closed_)
         return;
     if (key.isEmpty() || key.contains('\r') || key.contains('\n'))
-        return finish({}, "Check your OpenAI key or Desktop Mods grant.");
+        return finish({}, "Check your OpenAI key or Desktop Mods grant.", false);
     QNetworkRequest req(QUrl("wss://api.openai.com/v1/realtime?intent=transcription"));
     req.setRawHeader("Authorization", "Bearer " + key);
     socket_.open(req);
@@ -93,11 +96,14 @@ void Live::cancel() {
     socket_.abort();
     deleteLater();
 }
-void Live::finish(QString text, QString error) {
+void Live::finish(QString text, QString error, bool retryable) {
     if (closed_)
         return;
     cancel();
-    emit finished(text, error);
+    if (accessDenied_)
+        emit finished({}, "Check your OpenAI key or Desktop Mods grant.", false);
+    else
+        emit finished(text, error, retryable && !error.isEmpty());
 }
 void Live::send(QJsonObject event) {
     if (!closed_ && socket_.sendTextMessage(
@@ -135,7 +141,7 @@ void Live::pump(qint64 finalSize) {
             return;
         if (!audio_.open(QIODevice::ReadOnly | QIODevice::Unbuffered) ||
             !audio_.seek(WaveHeaderSize + offset_))
-            return finish();
+            return finish({}, "Cannot open the recording for live transcription.", false);
     }
     const auto limit = stream_ ? available_ : audio_.size() - WaveHeaderSize;
     auto remaining = (total_ < 0 ? limit : total_) - (audio_.pos() - WaveHeaderSize);
@@ -147,7 +153,7 @@ void Live::pump(qint64 finalSize) {
         const auto count = qMin<qint64>(remaining, 6400);
         auto data = audio_.read(count);
         if (data.size() != count)
-            return finish();
+            return finish({}, "Cannot read the recording for live transcription.", false);
         send({{"type", "input_audio_buffer.append"},
               {"audio", QString::fromLatin1(pcm24(data).toBase64())}});
         remaining -= count;
@@ -171,8 +177,20 @@ void Live::eventData(const QString& message) {
         return;
     auto obj = QJsonDocument::fromJson(message.toUtf8()).object();
     auto type = obj["type"].toString();
-    if (type == "error" || type.isEmpty() || type.endsWith(".failed"))
+    if (type == "error" || type.isEmpty() || type.endsWith(".failed")) {
+        // A network interruption or an expired session can be retried. A bad
+        // request needs user action. Never forward a provider's raw message.
+        const auto error = obj["error"].toObject();
+        const auto code = error["code"].toString();
+        if (code == "invalid_api_key" || error["type"] == "authentication_error")
+            return finish({}, "Check your OpenAI key or Desktop Mods grant.", false);
+        if (code == "insufficient_quota")
+            return finish({}, "Live transcription quota exhausted. Check the provider account.", false);
+        if (code == "model_not_found" || code == "permission_denied" ||
+            (error["type"] == "invalid_request_error" && code != "session_expired"))
+            return finish({}, "Live transcription rejected. Check the model and its settings.", false);
         return finish();
+    }
     if (type == "session.updated" || type == "transcription_session.updated") {
         if (ready_)
             return;

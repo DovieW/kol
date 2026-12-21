@@ -1,4 +1,6 @@
 #include "providers/live.h"
+#include "meetings/transcription.h"
+#include <utility>
 #include <QWebSocketServer>
 #include "providers/wallet.h"
 #include "providers/provider.h"
@@ -256,6 +258,114 @@ class ProviderTest final : public QObject {
         QCOMPARE(preview.size(), 1);
         QCOMPARE(done.size(), 1);
         QCOMPARE(done[0][1].value<Outcome>().text, "Hi!");
+    }
+    void meetingReconnectsAcrossMidTurnLoss() {
+        QWebSocketServer server("meeting", QWebSocketServer::NonSecureMode);
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QTemporaryDir dir;
+        MeetingStore store(dir.path());
+        QVERIFY(store.open());
+        const auto id = newId();
+        QJsonObject request{{"provider", "openai"},
+                            {"model", "gpt-live-transcribe"},
+                            {"captions", true},
+                            {"language", "auto"}};
+        MeetingTake take;
+        QVERIFY(store.create(id, "Connection loss", 1));
+        QVERIFY(store.begin(id, request, take));
+        WaveWriter audio;
+        QVERIFY(audio.open(store.wave(id, take.part)));
+        TestProvider provider;
+        MeetingTranscription tx(store, provider, [&](Live* stream, const QJsonObject& prefs) {
+            QCOMPARE(prefs, request);
+            stream->stream_ = true;
+            stream->request_ = prefs;
+            stream->socket_.open(server.serverUrl());
+        });
+        QSignalSpy lines(&tx, &MeetingTranscription::line);
+        QSignalSpy previews(&tx, &MeetingTranscription::preview);
+        QList<QByteArray> committed;
+        QByteArray received;
+        int connections = 0;
+        QWebSocket* peer = nullptr;
+        connect(&server, &QWebSocketServer::newConnection, &tx, [&] {
+            ++connections;
+            peer = server.nextPendingConnection();
+            peer->setParent(&server);
+            received.clear();
+            connect(peer, &QWebSocket::textMessageReceived, &tx, [&, socket = peer](const QString& text) {
+                const auto packet = QJsonDocument::fromJson(text.toUtf8()).object();
+                if (packet["type"] == "session.update")
+                    socket->sendTextMessage(R"({"type":"session.updated"})");
+                if (packet["type"] == "input_audio_buffer.append")
+                    received += QByteArray::fromBase64(packet["audio"].toString().toLatin1());
+                if (packet["type"] != "input_audio_buffer.commit")
+                    return;
+                committed.push_back(std::exchange(received, {}));
+                const auto n = QString::number(committed.size());
+                socket->sendTextMessage(
+                    QString(R"({"type":"input_audio_buffer.committed","item_id":"%1"})").arg(n));
+                socket->sendTextMessage(
+                    QString(
+                        R"({"type":"conversation.item.input_audio_transcription.completed","item_id":"%1","transcript":"turn %1"})")
+                        .arg(n));
+            });
+        });
+        tx.start(id, request, true);
+        QVERIFY(tx.realtime());
+        const auto append = [&](int size, char sample) {
+            QVERIFY(audio.append(QByteArray(size, sample)));
+            QVERIFY(audio.flush());
+            tx.progress(take, audio.size(), true);
+        };
+        const auto checkpoint = [&] {
+            QVERIFY(store.checkpoint(take, audio.size(), true));
+            tx.committed();
+        };
+        append(6400, 'a');
+        checkpoint();
+        QTRY_COMPARE(lines.size(), 1);
+        append(3200, 'b');
+        QTRY_COMPARE(received, QByteArray(4800, 'b'));
+        peer->sendTextMessage(
+            R"({"type":"conversation.item.input_audio_transcription.delta","item_id":"2","delta":"partial"})");
+        QTRY_COMPARE(previews.last()[0].toString(), "partial");
+        peer->abort();
+        QTRY_VERIFY(tx.status()["reconnecting"].toBool());
+        QVERIFY(previews.last()[0].toString().isEmpty());
+
+        // Capture continues while the server is unavailable. Only the two
+        // unacknowledged ranges should be sent over the replacement socket.
+        append(3200, 'b');
+        checkpoint();
+        append(6400, 'c');
+        checkpoint();
+        QCOMPARE(store.pending(id), 2);
+        QTRY_COMPARE(lines.size(), 3);
+        QCOMPARE(connections, 2);
+        QCOMPARE(committed, QList<QByteArray>(
+                                {QByteArray(9600, 'a'), QByteArray(9600, 'b'), QByteArray(9600, 'c')}));
+        QCOMPARE(store.pending(id), 0);
+        QString error;
+        QCOMPARE(store.text(id, false, error), "turn 1\nturn 2\nturn 3");
+        QVERIFY(tx.active());
+
+        // Retrying a rejected model can't help. Preserve its gap and never
+        // include server-provided text in the meeting status.
+        append(6400, 'd');
+        QTRY_COMPARE(received, QByteArray(9600, 'd'));
+        peer->sendTextMessage(
+            R"({"type":"error","error":{"code":"model_not_found","message":"private"}})");
+        QTRY_VERIFY(!tx.active());
+        QVERIFY(!tx.status()["reconnecting"].toBool());
+        QVERIFY(!tx.status()["issue"].toString().contains("private"));
+        checkpoint();
+        QVERIFY(audio.finish());
+        QVERIFY(store.close(take, audio.size(), true));
+        tx.captureEnded();
+        QCOMPARE(store.pending(id), 1);
+        QCOMPARE(store.read(store.next(id)), QByteArray(6400, 'd'));
+        QCOMPARE(provider.http.count, 0);
     }
     void contiguousLiveTurns() {
         QWebSocketServer server("meeting",QWebSocketServer::NonSecureMode);

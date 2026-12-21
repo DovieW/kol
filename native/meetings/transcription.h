@@ -2,6 +2,7 @@
 #include "providers/provider.h"
 #include "store.h"
 #include <QTimer>
+#include <functional>
 
 namespace kol {
 class Live;
@@ -9,7 +10,8 @@ class Live;
 class MeetingTranscription final : public QObject {
     Q_OBJECT
   public:
-    MeetingTranscription(MeetingStore& store, Provider& provider);
+    using OpenStream = std::function<void(Live*, const QJsonObject&)>;
+    MeetingTranscription(MeetingStore& store, Provider& provider, OpenStream openStream = {});
     ~MeetingTranscription() override;
     void start(const QString& id, const QJsonObject& request, bool recording);
     void cancel();
@@ -36,6 +38,7 @@ class MeetingTranscription final : public QObject {
     void stop();
     MeetingStore& store_;
     Provider& provider_;
+    const OpenStream openStream_;
     Live* live_ = nullptr;
     QTimer retry_;
     MeetingSpan current_;

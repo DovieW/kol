@@ -22,21 +22,22 @@ class Live final : public QObject {
   signals:
     void preview(QString text);
     void chunkReady(QString text);
-    void finished(QString text, QString error);
+    void finished(QString text, QString error, bool retryable);
 
   private:
     void open(QByteArray key);
     void eventData(const QString& message);
     void send(QJsonObject event);
     void finish(QString text = {},
-                QString error = "Live transcription interrupted. Check the connection and model access.");
+                QString error = "Live transcription interrupted. Check the connection and model access.",
+                bool retryable = true);
     QWebSocket socket_;
     QTimer timer_;
     QFile audio_;
     QJsonObject request_;
     QString partial_, item_, final_, commit_;
     bool ready_ = false, closed_ = false, sent_ = false, completed_ = false;
-    bool stream_ = false;
+    bool stream_ = false, accessDenied_ = false;
     qint64 total_ = -1, offset_ = 0, available_ = 0;
 };
 } // namespace kol

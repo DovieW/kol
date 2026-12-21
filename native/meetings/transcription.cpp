@@ -2,10 +2,12 @@
 #include "audio/wave.h"
 #include "core/settings.h"
 #include "providers/live.h"
+#include <utility>
 
 namespace kol {
-MeetingTranscription::MeetingTranscription(MeetingStore& store, Provider& provider)
-    : store_(store), provider_(provider) {
+MeetingTranscription::MeetingTranscription(MeetingStore& store, Provider& provider, OpenStream openStream)
+    : store_(store), provider_(provider),
+      openStream_(openStream ? std::move(openStream) : OpenStream{&Live::startStream}) {
     retry_.setSingleShot(true);
     connect(&retry_, &QTimer::timeout, this, &MeetingTranscription::upload);
     connect(&provider_, &Provider::completed, this, [this](quint64 token, const Outcome& result) {
@@ -65,15 +67,15 @@ void MeetingTranscription::connectLive() {
         return;
     live_ = new Live(this);
     connect(live_, &Live::preview, this, &MeetingTranscription::preview);
-    connect(live_, &Live::finished, this, [this](const QString&, const QString& error) {
+    connect(live_, &Live::finished, this, [this](const QString&, const QString& error, bool retryable) {
         live_ = nullptr;
         // An idle socket can expire without leaving a gap.
         if (current_ || streaming_)
-            failure(error, !error.startsWith("Check your OpenAI key"));
+            failure(error, retryable);
     });
     connect(live_, &Live::chunkReady, this,
             [this](const QString& text) { complete({text, {}, false, text.isEmpty()}); });
-    live_->startStream(request_);
+    openStream_(live_, request_);
 }
 void MeetingTranscription::progress(const MeetingTake& take, qint64 bytes, bool speech) {
     // Advance only as far as this notification. Reading to EOF here could
