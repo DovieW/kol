@@ -1,4 +1,5 @@
 #include "capture.h"
+#include "meetings/mix.h"
 #include <QAudioSource>
 #include <QElapsedTimer>
 #include <QJsonObject>
@@ -21,16 +22,17 @@ class CaptureWorker final : public QObject {
   public:
     explicit CaptureWorker(Capture& owner) : owner_(owner) {}
     void start(quint64 generation, const QJsonObject& preferences, const QString& path,
-               QElapsedTimer trigger) {
+               QElapsedTimer trigger, std::shared_ptr<MeetingMix> mix) {
         if (source_ && !warm_) {
             emit owner_.finished(generation, 0, "Another recording is in progress.");
             return;
         }
         trigger_ = trigger;
         timings_ = {{"dispatch", trigger_.elapsed()}};
-        if (warm_ &&
-            (!preferences["warmSeconds"].toInt() || prefs_["nativeInput"] != preferences["nativeInput"] ||
-             prefs_["preRoll"] != preferences["preRoll"]))
+        mix_ = std::move(mix);
+        if (warm_ && (mix_ || !preferences["warmSeconds"].toInt() ||
+                      prefs_["nativeInput"] != preferences["nativeInput"] ||
+                      prefs_["preRoll"] != preferences["preRoll"]))
             releaseInput();
         generation_ = generation;
         prefs_ = preferences;
@@ -186,10 +188,12 @@ class CaptureWorker final : public QObject {
         if (reason.isEmpty() &&
             (!drain() || normalizer_->hasPartialFrame() || source_->error() != QAudio::NoError))
             reason = "The recording ended with incomplete audio.";
+        if (mix_ && writer_.size() > 0 && writer_.flush())
+            emit owner_.checkpoint(generation_, writer_.size(), mix_->hasSpeech());
         if (!writer_.finish() && reason.isEmpty())
             reason = writer_.size() ? "Could not finish saving audio." : "No audio received.";
         const int seconds = prefs_["warmSeconds"].toInt();
-        if (allowWarm && seconds > 0 && reason.isEmpty() && !first_) {
+        if (!mix_ && allowWarm && seconds > 0 && reason.isEmpty() && !first_) {
             preview_.clear();
             normalizer_ = std::make_unique<Normalizer>(source_->format());
             setWarm(true);
@@ -213,7 +217,7 @@ class CaptureWorker final : public QObject {
             return true;
         if (warm_ && !prefs_["preRoll"].toBool())
             return true;
-        const auto pcm = normalizer_->convert(raw);
+        auto pcm = normalizer_->convert(raw);
         if (pcm.isEmpty())
             return true;
         if (warm_) {
@@ -228,6 +232,7 @@ class CaptureWorker final : public QObject {
                 preRoll_.clear();
             }
         }
+        const bool boundary = mix_ && mix_->mix(pcm);
         if (!writer_.append(pcm))
             return false;
         if (first_) {
@@ -235,6 +240,20 @@ class CaptureWorker final : public QObject {
             emit owner_.ready(generation_, current_, timings_);
         }
         deadline_->start(3000);
+        if (mix_) {
+            if (boundary) {
+                if (!writer_.flush())
+                    return false;
+                emit owner_.checkpoint(generation_, writer_.size(), mix_->hasSpeech());
+                mix_->resetSpan();
+            }
+            if (first_ || clock_.elapsed() >= 120 || boundary) {
+                emit owner_.meetingProgress(generation_, writer_.flushed(), mix_->hasSpeech());
+                first_ = false;
+                clock_.restart();
+            }
+            return true;
+        }
         preview_.append(pcm);
         if (preview_.size() > WaveWindowBytes)
             preview_.remove(0, preview_.size() - WaveWindowBytes);
@@ -260,6 +279,7 @@ class CaptureWorker final : public QObject {
     QByteArray preview_;
     bool first_ = true;
     WaveWriter writer_;
+    std::shared_ptr<MeetingMix> mix_;
     std::unique_ptr<Normalizer> normalizer_;
 };
 
@@ -348,15 +368,15 @@ void Capture::devicesChanged() {
     QMetaObject::invokeMethod(worker_, &CaptureWorker::devicesChanged);
 }
 void Capture::start(quint64 generation, const QJsonObject& preferences, const QString& path,
-                    QElapsedTimer trigger) {
+                    QElapsedTimer trigger, std::shared_ptr<MeetingMix> mix) {
     if (!trigger.isValid())
         trigger.start();
     QJsonObject prefs;
     for (const auto* key :
          {"device", "micFallback", "microphones", "warmSeconds", "preRoll", "nativeInput"})
         prefs[key] = preferences[key];
-    QMetaObject::invokeMethod(worker_,
-                              [=, worker = worker_] { worker->start(generation, prefs, path, trigger); });
+    QMetaObject::invokeMethod(
+        worker_, [=, worker = worker_] { worker->start(generation, prefs, path, trigger, mix); });
 }
 void Capture::cool() {
     QMetaObject::invokeMethod(worker_, &CaptureWorker::cool);

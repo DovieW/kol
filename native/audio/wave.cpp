@@ -119,11 +119,13 @@ bool WaveWriter::append(QByteArrayView pcm) {
     if (file_.write(pcm.data(), pcm.size()) != pcm.size())
         return false;
     size_ += pcm.size();
-    if (size_ - flushed_ >= BytesPerSecond / 5) {
-        if (!file_.flush())
-            return false;
-        flushed_ = size_;
-    }
+    return size_ - flushed_ < BytesPerSecond / 5 || flush();
+}
+
+bool WaveWriter::flush() {
+    if (!file_.isOpen() || !file_.flush())
+        return false;
+    flushed_ = size_;
     return true;
 }
 

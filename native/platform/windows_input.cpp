@@ -8,7 +8,7 @@
 #include <windows.h>
 #include <objbase.h>
 #include <oleacc.h>
-#include <UIAutomation.h>
+#include <uiautomation.h>
 #include <wrl/client.h>
 
 namespace kol {

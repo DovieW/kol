@@ -5,6 +5,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QThread>
+#include <memory>
 
 namespace kol {
 // The backend and file are owned by one worker. No PCM queue on the UI thread.
@@ -28,6 +29,7 @@ class PreRoll {
     QByteArray bytes_;
 };
 
+class MeetingMix;
 class CaptureWorker;
 class Capture final : public QObject {
     Q_OBJECT
@@ -37,13 +39,15 @@ class Capture final : public QObject {
     static QJsonArray devices();
     static QStringList candidates(const QJsonArray& devices, const QJsonObject& prefs);
     void start(quint64 generation, const QJsonObject& preferences, const QString& path,
-               QElapsedTimer trigger = {});
+               QElapsedTimer trigger = {}, std::shared_ptr<MeetingMix> mix = {});
     void devicesChanged();
     void stop(quint64 generation, bool allowWarm = false);
     void cool();
   signals:
     void received(quint64 generation, const kol::Levels& levels);
     void finished(quint64 generation, qint64 bytes, const QString& error);
+    void meetingProgress(quint64 generation, qint64 flushed, bool speech);
+    void checkpoint(quint64 generation, qint64 bytes, bool speech);
     void warmChanged(bool active);
     void ready(quint64 generation, QString id, QJsonObject timings);
     void opened(quint64 generation, QString id, bool fallback);

@@ -1,8 +1,8 @@
 #pragma once
-#include <QWebSocket>
-#include <QJsonObject>
 #include <QFile>
+#include <QJsonObject>
 #include <QTimer>
+#include <QWebSocket>
 class ProviderTest;
 namespace kol {
 class Live final : public QObject {
@@ -13,10 +13,15 @@ class Live final : public QObject {
     explicit Live(QObject* parent = nullptr);
     void start(QJsonObject request, QString file);
     void pump(qint64 finalSize = -1);
+    // A meeting reuses one connection, explicitly committing disjoint
+    // ranges of a growing WAV. At most one turn awaits acknowledgement.
+    void startStream(QJsonObject request);
+    void range(const QString& path, qint64 start, qint64 end, bool commit);
     void cancel();
     static QByteArray pcm24(QByteArrayView pcm);
   signals:
     void preview(QString text);
+    void chunkReady(QString text);
     void finished(QString text, QString error);
 
   private:
@@ -31,6 +36,7 @@ class Live final : public QObject {
     QJsonObject request_;
     QString partial_, item_, final_, commit_;
     bool ready_ = false, closed_ = false, sent_ = false, completed_ = false;
-    qint64 total_ = -1;
+    bool stream_ = false;
+    qint64 total_ = -1, offset_ = 0, available_ = 0;
 };
 } // namespace kol

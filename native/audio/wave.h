@@ -44,8 +44,10 @@ class WaveWriter {
   public:
     bool open(const QString& path);
     bool append(QByteArrayView pcm);
+    bool flush();
     bool finish();
     qint64 size() const { return size_; }
+    qint64 flushed() const { return flushed_; }
 
   private:
     QFile file_;

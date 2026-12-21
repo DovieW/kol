@@ -257,6 +257,49 @@ class ProviderTest final : public QObject {
         QCOMPARE(done.size(), 1);
         QCOMPARE(done[0][1].value<Outcome>().text, "Hi!");
     }
+    void contiguousLiveTurns() {
+        QWebSocketServer server("meeting",QWebSocketServer::NonSecureMode);
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QTemporaryDir dir;
+        WaveWriter wav;
+        const auto path=dir.filePath("draft.wav");
+        QVERIFY(wav.open(path));
+        QVERIFY(wav.append(QByteArray(6400,'a')+QByteArray(6400,'b')+QByteArray(6400,'c')));
+        auto* session=new Live(this);
+        session->stream_=true;
+        session->request_={{"model","gpt-live-transcribe"},{"language","auto"}};
+        QSignalSpy chunks(session,&Live::chunkReady),failed(session,&Live::finished);
+        session->socket_.open(server.serverUrl());
+        session->range(path,0,3200,false);
+        QTRY_VERIFY(server.hasPendingConnections());
+        QScopedPointer<QWebSocket> peer(server.nextPendingConnection());
+        QList<QByteArray> received;
+        QByteArray bytes;
+        connect(peer.data(),&QWebSocket::textMessageReceived,this,[&](const QString& text) {
+            const auto obj=QJsonDocument::fromJson(text.toUtf8()).object();
+            if (obj["type"]=="input_audio_buffer.append")
+                bytes+=QByteArray::fromBase64(obj["audio"].toString().toLatin1());
+            if (obj["type"]=="input_audio_buffer.commit") {
+                received.append(bytes);
+                bytes.clear();
+                const auto n=QString::number(received.size());
+                peer->sendTextMessage(QString(R"({"type":"input_audio_buffer.committed","item_id":"%1"})").arg(n));
+                peer->sendTextMessage(QString(R"({"type":"conversation.item.input_audio_transcription.completed","item_id":"%1","transcript":"turn %1"})").arg(n));
+            }
+        });
+        peer->sendTextMessage(R"({"type":"session.updated"})");
+        QTRY_COMPARE(bytes.size(),4800);
+        session->range(path,0,6400,true);
+        QTRY_COMPARE(chunks.size(),1);
+        QCOMPARE(received[0],QByteArray(9600,'a'));
+        session->range(path,6400,12800,true);
+        QTRY_COMPARE(chunks.size(),2);
+        QCOMPARE(received[1],QByteArray(9600,'b'));
+        QCOMPARE(chunks[1][0].toString(),"turn 2");
+        QVERIFY(failed.isEmpty());
+        session->cancel();
+        QVERIFY(wav.finish());
+    }
     void liveTurn() {
         QWebSocketServer server("fixture", QWebSocketServer::NonSecureMode);
         QVERIFY(server.listen(QHostAddress::LocalHost));

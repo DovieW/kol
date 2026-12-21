@@ -37,6 +37,9 @@ add_library(kol_core STATIC
   native/core/kolboo_providers.cpp
   native/core/history.cpp
   native/meetings/store.cpp
+  native/meetings/mix.cpp
+  native/meetings/transcription.cpp
+  native/platform/computer_audio.h
   native/core/catalog.cpp
   native/core/dictation.cpp
   native/core/dictation_queue.cpp
@@ -57,8 +60,13 @@ target_compile_definitions(kol_core PUBLIC KOL_VERSION="${PROJECT_VERSION}")
 target_link_libraries(kol_core PUBLIC Qt6::Concurrent)
 if(WIN32)
   target_link_libraries(kol_core PRIVATE advapi32 ole32 oleaut32 user32 uuid uiautomationcore)
-  target_sources(kol_core PRIVATE native/platform/windows_keys.cpp native/platform/windows_input.cpp)
+  target_sources(kol_core PRIVATE native/platform/windows_keys.cpp native/platform/windows_input.cpp native/platform/windows_audio.cpp)
 elseif(APPLE)
+  enable_language(OBJCXX)
+  set_target_properties(kol_core PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
+  target_sources(kol_core PRIVATE native/platform/mac_audio.mm)
+  set_source_files_properties(native/platform/mac_audio.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_link_libraries(kol_core PRIVATE "-framework ScreenCaptureKit" "-framework CoreMedia" "-framework Foundation")
   target_link_libraries(kol_core PRIVATE "-framework Security" "-framework CoreFoundation" "-framework Carbon")
   target_link_libraries(kol_core PRIVATE "-framework ApplicationServices")
   target_sources(kol_core PRIVATE native/platform/mac_keys.cpp native/platform/mac_input.cpp)
@@ -72,7 +80,7 @@ else()
     target_link_libraries(kol_core PRIVATE Plasma::KWaylandClient)
     target_compile_definitions(kol_core PRIVATE KOL_KWAYLAND)
   endif()
-  target_sources(kol_core PRIVATE native/platform/focus.cpp native/platform/wayland_paste.cpp native/platform/linux_input.cpp)
+  target_sources(kol_core PRIVATE native/platform/focus.cpp native/platform/wayland_paste.cpp native/platform/linux_input.cpp native/platform/linux_audio.cpp)
   target_link_libraries(kol_core PRIVATE PkgConfig::ATSPI)
   target_sources(kol_core PRIVATE native/platform/portal.cpp native/platform/wayland_keys.cpp native/platform/x11_keys.cpp)
   target_link_libraries(kol_core PRIVATE X11::X11 X11::Xtst)
@@ -99,7 +107,6 @@ if(WIN32)
   target_sources(kol_desktop PRIVATE native/platform/session.cpp)
   target_link_libraries(kol_desktop PRIVATE gdi32 wtsapi32)
 elseif(APPLE)
-  enable_language(OBJCXX)
   set_target_properties(kol_desktop PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
   target_sources(kol_desktop PRIVATE native/platform/mac_grab.mm native/platform/mac_session.mm)
   set_source_files_properties(native/platform/mac_grab.mm native/platform/mac_session.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")

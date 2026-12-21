@@ -3,8 +3,9 @@
 #include "core/settings.h"
 #include "wallet.h"
 #ifdef Q_OS_WIN
-#include <wincred.h>
 #include <windows.h>
+
+#include <wincred.h>
 #elif defined(Q_OS_MACOS)
 #include <Security/Security.h>
 #elif defined(Q_OS_LINUX)

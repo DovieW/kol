@@ -213,9 +213,8 @@ Outcome parseResult(const Submission& job, int status, const QByteArray& data) {
         text = first["message"].toObject()["content"].toString();
     }
     if (text.trimmed().isEmpty())
-        return failure(job.cleanup
-                           ? "The cleanup returned no text."
-                           : "No speech was recognized. Play the recording to check the microphone.");
+        return {{},job.cleanup ? "The cleanup returned no text."
+                           : "No speech was recognized. Play the recording to check the microphone.",false,!job.cleanup};
     return {text.trimmed(), {}, false};
 }
 Provider::Provider(QObject* parent) : QObject(parent) {
@@ -291,10 +290,11 @@ void Provider::start(quint64 token, Submission job) {
                       {"data", data}},
                      [this, token, cleanup = job.cleanup](ModsResult result) {
                          auto text = result.data["text"].toString().trimmed();
+                         const bool noSpeech=!cleanup && result.error.isEmpty() && text.isEmpty();
                          if (result.error.isEmpty() && text.isEmpty())
                              result.error =
                                  cleanup ? "The cleanup returned no text." : "No speech was recognized.";
-                         finish(token, {text, result.error, result.uncertain});
+                         finish(token, {text, result.error, result.uncertain,noSpeech});
                      });
         return;
     }

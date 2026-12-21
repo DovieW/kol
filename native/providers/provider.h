@@ -24,6 +24,7 @@ struct Outcome {
     QString text;
     QString error;
     bool uncertain = false;
+    bool noSpeech = false;
 };
 Outcome parseResult(const Submission& job, int status, const QByteArray& data);
 class Provider : public QObject {

@@ -38,7 +38,7 @@ function deb() {
     const deps = [depends,"libqt6sql6-sqlite","qt6-svg-plugins","qt6-qpa-plugins","qt6-wayland","qml6-module-qtnetwork","ca-certificates",...modules.map(q=>"qml6-module-"+q)]
     const info = join(app,"DEBIAN")
     mkdirSync(info)
-    writeFileSync(join(info,"control"),control+"Depends: "+deps.join(", ")+"\nRecommends: libsecret-tools, ffmpeg, yt-dlp, layer-shell-qt\nDescription: Native dictation and transcription workbench\n Includes the kol desktop app and the compatible transcribe command.\n")
+    writeFileSync(join(info,"control"),control+"Depends: "+deps.join(", ")+"\nRecommends: libsecret-tools, ffmpeg, yt-dlp, layer-shell-qt, pulseaudio-utils\nDescription: Native dictation and transcription workbench\n Includes the kol desktop app and the compatible transcribe command.\n")
     run("dpkg-deb",["--root-owner-group","-Zzstd","-z9","--build",app,file])
     rmSync(info,{recursive:true})
     console.log(file,hash(file))

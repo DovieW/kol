@@ -12,6 +12,7 @@
   <key>CFBundleVersion</key><string>${PROJECT_VERSION}</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>Record when you start dictation or test your microphone. Tests stay on this Mac.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Record dictations and meetings or test your microphone. Tests stay on this Mac.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>Include computer audio in a meeting when you turn it on.</string>
 </dict>
 </plist>
