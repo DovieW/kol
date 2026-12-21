@@ -1,4 +1,5 @@
 #include "overlay.h"
+#include "icons.h"
 #include <QCursor>
 #include <QGuiApplication>
 #include <QIcon>
@@ -39,24 +40,10 @@ void drawControls(QPainter& p, bool recording, int hover, int pressed) {
         tint.setAlpha(pressed == id ? 95 : hover == id ? 65 : 34);
         p.setBrush(tint);
         p.drawEllipse(QPointF(), 19, 19);
-        p.setPen(QPen(color, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.setBrush(Qt::NoBrush);
-        if (id == 2) {
-            p.drawLine(QPointF(-8,-5), QPointF(8,-5));
-            p.drawLine(QPointF(-3,-8), QPointF(3,-8));
-            QPainterPath bin;
-            bin.moveTo(-6,-5);
-            bin.lineTo(-5,6);
-            bin.quadTo(-5,8,-3,8);
-            bin.lineTo(3,8);
-            bin.quadTo(5,8,5,6);
-            bin.lineTo(6,-5);
-            p.drawPath(bin);
-            for (int x : {-2,2}) p.drawLine(QPointF(x,-1.5), QPointF(x,4));
-        } else {
-            p.setBrush(color);
-            p.drawRoundedRect(QRectF(-6,-6,12,12),2,2);
-        }
+        static const auto bin = iconImage("trash-2", QColor("#ff737b"), 64);
+        static const auto stop = iconImage("square", QColor("#55df98"), 64);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.drawImage(QRectF(-11, -11, 22, 22), id == 2 ? bin : stop);
         p.restore();
     };
     button(2, cancelCenter(recording), QColor("#ff737b"));
@@ -881,8 +868,8 @@ void Overlay::paint(QPainter& p) const {
             p.drawEllipse(QPointF(), 13, 13);
         }
         p.setPen(QPen(ink, 1.5, Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(-4, -4, 4, 4);
-        p.drawLine(-4, 4, 4, -4);
+        static const auto close = iconImage("x", ink, 48);
+        p.drawImage(QRectF(-8, -8, 16, 16), close);
         return;
     }
     paintQueue(p);
@@ -946,15 +933,10 @@ void Overlay::paint(QPainter& p) const {
         } else {
             p.scale(.62, .62);
         }
-        p.setPen(QPen(QColor(inside_ && imageAction_ ? "#ff8386"
-                             : attached_             ? "#55df98"
-                                                     : "#b1bac4"),
-                      1.8, Qt::SolidLine, Qt::RoundCap));
-        p.setBrush(Qt::NoBrush);
-        p.drawRoundedRect(QRectF(-8, -6, 16, 12), 2, 2);
-        p.drawEllipse(QPointF(3, -2), 1.2, 1.2);
-        if (imageAction_ && inside_)
-            p.drawLine(-9, 8, 9, -8);
+        static const auto remove = iconImage("image-off", QColor("#ff8386"), 54);
+        static const auto saved = iconImage("image", QColor("#55df98"), 54);
+        static const auto pending = iconImage("image", QColor("#b1bac4"), 54);
+        p.drawImage(QRectF(-11, -11, 22, 22), inside_ && imageAction_ ? remove : attached_ ? saved : pending);
         p.restore();
     }
     if (inside_ && (hoverControls_ || imageAction_) && status_ != Dictation::State::Cancelling) {

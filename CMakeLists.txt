@@ -27,7 +27,7 @@ else()
   endif()
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Network WebSockets Sql Multimedia Qml Quick QuickControls2 Concurrent)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Network WebSockets Sql Multimedia Qml Quick QuickControls2 Concurrent Svg)
 add_library(kol_core STATIC
   native/catalog.qrc
   native/core/settings.cpp
@@ -84,7 +84,11 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${extension_zip}" --format
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/extension" COMMAND_ERROR_IS_FATAL ANY)
 qt_add_resources(kol_desktop "extension_archive" PREFIX "/" BASE "${CMAKE_CURRENT_BINARY_DIR}"
   FILES "${extension_zip}")
-target_link_libraries(kol_desktop PUBLIC kol_core Qt6::Widgets)
+file(GLOB kol_glyphs CONFIGURE_DEPENDS "native/window/icons/*.svg" "native/window/icons/LICENSE-*" "native/window/icons/README.md")
+qt_add_resources(kol_desktop "kol_glyphs" PREFIX "/glyphs"
+  BASE "${CMAKE_CURRENT_SOURCE_DIR}/native/window/icons" FILES ${kol_glyphs})
+target_sources(kol_desktop PRIVATE native/desktop/icons.cpp)
+target_link_libraries(kol_desktop PUBLIC kol_core Qt6::Widgets PRIVATE Qt6::Svg)
 if(WIN32)
   target_sources(kol_desktop PRIVATE native/platform/session.cpp)
   target_link_libraries(kol_desktop PRIVATE gdi32 wtsapi32)
@@ -124,7 +128,6 @@ target_link_libraries(kol-window PRIVATE kol_desktop Qt6::Quick Qt6::QuickContro
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS native/window/window.qrc)
 option(KOL_RENDER_ICONS "Build icon assets outside the native installer targets" OFF)
 if(WIN32 OR APPLE OR KOL_RENDER_ICONS)
-  find_package(Qt6 6.5 REQUIRED COMPONENTS Svg)
   add_executable(kol-icons packaging/render-icons.cpp)
   target_link_libraries(kol-icons PRIVATE Qt6::Svg)
   set(icons_dir "${CMAKE_CURRENT_BINARY_DIR}/icons")

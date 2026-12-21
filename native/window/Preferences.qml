@@ -26,6 +26,7 @@ Item {
             owner.providerAccess=data
             Theme.discover(data)
         }
+        if (!Theme.modsInstalled) { receive({}); return }
         host.call("mods.status",{},receive,()=>receive({}),true)
     }
     readonly property var cfg: host.config
@@ -198,6 +199,7 @@ Item {
                                 required property var modelData
                                 readonly property bool working:root.host.fileJobs.some(j=>
                                     modelData[0]===(j.kind==="file"?"featureFiles":"featureYouTube"))
+                                glyph:({featureFiles:"file",featureYouTube:"brand-youtube",featureShared:"shared",featureCleanup:"cleanup",featureRules:"rules",featureMeetings:"meeting"})[modelData[0]] || "features"
                                 label:modelData[1]
                                 active:!working
                                 help:working ? "Pause or finish your active transcriptions first." : modelData[2]

@@ -4,6 +4,7 @@ import QtQuick.Layouts
 GridLayout {
     id: item
     required property string label
+    property string glyph: ""
     property string help: ""
     property bool active: true
     default property alias options: controls.data
@@ -16,7 +17,7 @@ GridLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: 130
             spacing: 4
-            Type { Layout.fillWidth: true; text: item.label; strong: true; wrapMode: Text.Wrap }
+            Type { Layout.fillWidth: true; text: item.label; leadingIcon: item.glyph; strong: true; wrapMode: Text.Wrap }
             Info { Layout.fillWidth: true; text: item.help; visible: !!text }
         },
         RowLayout {

@@ -100,7 +100,7 @@ QString Desktop::start(bool trayOnly) {
     overlay_.configure(prefs);
     if (prefs["onboarded"].toBool())
         keys_.update(prefs);
-    if (!prefs["onboarded"].toBool() && !prefs["sourceChosen"].toBool()) {
+    if (modsInstalled() && !prefs["onboarded"].toBool() && !prefs["sourceChosen"].toBool()) {
         auto *check = new ModsRequest(this);
         check->start({{"op","status"}},[this,check](ModsResult result){
             check->deleteLater();
@@ -654,6 +654,7 @@ QJsonObject Desktop::snapshot() const {
                             "loadingColor", "visualSmoothness"})
         appearance[key] = initial[key];
     return {
+        {"modsInstalled", modsInstalled()},
         {"writing", writingModels()},
         {"imageCapable", cleanup.supportsImage()},
         {"appearanceDefaults", appearance},
@@ -946,6 +947,15 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
                        cmd.startsWith("import.") || cmd == "quit")) {
         reply(problem("Wait for the local import to finish."));
         return;
+    }
+    if (window && (cmd == "history.reveal" || cmd == "history.play")) {
+        const auto path = history_.audioPath(key);
+        if (!validId(key) || dictation_.find(key) || !history_.get(key)["hasAudio"].toBool() ||
+            path.isEmpty() || QFileInfo(path).isSymLink())
+            return reply(problem("This recording is unavailable."));
+        const bool opened = cmd == "history.reveal" ? revealFile(path) :
+                            QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+        return reply(opened ? ok() : problem("Cannot open the recording. Check your default apps."));
     }
     if (window && cmd == "history.cleanup") {
         if (!settings_.values()["featureCleanup"].toBool())

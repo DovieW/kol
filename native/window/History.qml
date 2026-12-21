@@ -22,7 +22,7 @@ Item {
     readonly property bool needsProvider: Theme.managed(host.config.provider)
         ? !Theme.options(host.config.provider,"transcribe").includes(host.config.model)
         : host.checkedKeys[host.config.provider]===false
-    readonly property string hint: host.keys.assigned?.toggle || ""
+    readonly property string hint: host.keys.assigned?.toggle || host.config.shortcutBindings?.start?.[0] || ""
     function choose(id, optional=false) {
         const token = ++detailId
         host.call("history.get", {id,optional}, data => {
@@ -92,7 +92,7 @@ Item {
         background: Rectangle { color:Theme.paper; radius:12; border.color:Theme.line }
         contentItem: ColumnLayout {
             Type { text:"Transcribe a new copy"; strong:true }
-            Choice { id: pick; Layout.fillWidth:true; model:root.compatible.map(m=>Theme.provider(m.provider)+" · "+m.label) }
+            Choice { id: pick; Layout.fillWidth:true; icons:root.compatible.map(m=>Theme.providerIcon(m.provider)); model:root.compatible.map(m=>Theme.provider(m.provider)+" · "+m.label) }
             Info {
                 Layout.fillWidth:true
                 text:root.host.config.featureCleanup && root.host.config.cleanup
@@ -124,7 +124,7 @@ Item {
             Rectangle {
                 Layout.alignment: Qt.AlignHCenter
                 implicitWidth: 70; implicitHeight: 70; radius: 24; color: Theme.shade
-                Glyph { anchors.centerIn: parent; width: 38; thickness: 2; name: root.searchText ? "search" : "wave"; color: Theme.accent }
+                Glyph { anchors.centerIn: parent; width: 38; name: root.searchText ? "search" : "wave"; color: Theme.accent }
             }
             Type {
                 Layout.alignment: Qt.AlignHCenter; size: 22; strong: true
@@ -158,7 +158,33 @@ Item {
                     Layout.fillWidth: true
                     spacing: 5
                     Type { Layout.fillWidth: true; size: 20; strong: true; text: root.entry.created ? Theme.date(root.entry.created) : "" }
-                    Type { Layout.fillWidth: true; color: Theme.muted; size: 13; text: root.entry.model ? Theme.provider(root.entry.provider) + "  ·  " + root.entry.model : "" }
+                    Type { Layout.fillWidth: true; color: Theme.muted; size: 13; leadingIcon:Theme.providerIcon(root.entry.provider); text: root.entry.model ? Theme.provider(root.entry.provider) + "  ·  " + root.entry.model : "" }
+                }
+                Tap {
+                    id: audioMenu
+                    visible: !!root.entry.audio && !root.processing
+                    glyph: "folder-open"; tip: "Open recording"
+                    onClicked: openRecording.open()
+                    Popup {
+                        id: openRecording
+                        y:audioMenu.height+4; x:audioMenu.width-width
+                        padding:6; margins:8; focus:true
+                        background:Rectangle { color:Theme.paper; border.color:Theme.line; radius:10 }
+                        contentItem: ColumnLayout {
+                            spacing:2
+                            Tap {
+                                Layout.fillWidth:true; kind:"quiet"; glyph:"folder-open"; alignLeft:true
+                                text: Qt.platform.os==="windows" ? "Show in Explorer" :
+                                      Qt.platform.os==="osx" ? "Show in Finder" : "Show in folder"
+                                onClicked:{ openRecording.close(); root.host.call("history.reveal",{id:root.entry.id}) }
+                            }
+                            Tap {
+                                Layout.fillWidth:true; kind:"quiet"; glyph:"external-link"; alignLeft:true
+                                text:"Open in default player"
+                                onClicked:{ openRecording.close(); root.host.call("history.play",{id:root.entry.id}) }
+                            }
+                        }
+                    }
                 }
                 Tap {
                     glyph: "save"; tip: "Export text"; enabled: !root.editing && !!root.shown
@@ -271,9 +297,10 @@ Item {
                 enabled: !root.editing && !root.host.status.busy && !root.requesting
                 Tap {
                     visible: root.needsRetry && !!root.entry.audio && root.canRetry
+                    glyph: Theme.providerIcon(root.host.config.provider)
                     text: "Retry with " + Theme.provider(root.host.config.provider)
                     tip: "Use " + root.host.config.model + " with current settings. Provider charges may apply."
-                    glyph: "retry"; kind: "primary"; onClicked: {
+                    kind: "primary"; onClicked: {
                         if(root.entry.retryUploads || root.entry.provider!==root.host.config.provider || root.entry.model!==root.host.config.model)
                             root.host.ask("Retry with current settings","Upload unfinished audio to "+Theme.provider(root.host.config.provider)+" · "+root.host.config.model+"? The original request may have been billed.",()=>root.retry(false,null,true))
                         else root.retry(false)
@@ -281,13 +308,13 @@ Item {
                 }
                 Tap {
                     visible: !!root.entry.audio && !root.needsRetry && root.canRetry && root.width>650
-                    text: "Transcribe again with " + Theme.provider(root.host.config.provider)
+                    text: "Transcribe again"; glyph:"retry"
                     tip: "Use " + Theme.provider(root.host.config.provider) + " · " + root.host.config.model + " and keep the original."
                     kind: "normal"; onClicked: root.retry(true)
                 }
-                Tap { visible:!!root.entry.audio && root.host.config.keepText; compact:true; text:root.canRetry?"Model…":"Choose model…"; onClicked:picker.open() }
+                Tap { visible:!!root.entry.audio && root.host.config.keepText; glyph:Theme.providerIcon(root.host.config.provider); text:root.canRetry?"Model…":"Choose model…"; tip: Theme.provider(root.host.config.provider)+" · "+root.host.config.model; onClicked:picker.open() }
                 Tap { visible:!!root.entry.audio && !root.host.config.keepText; text:"Enable text history"; onClicked:root.host.configurePage(5) }
-                Tap { visible:!!root.host.config.featureCleanup && root.entry.status==="completed" && !!root.shown; compact:true; text:"Clean up again"; onClicked:root.clean() }
+                Tap { visible:!!root.host.config.featureCleanup && root.entry.status==="completed" && !!root.shown; glyph:"cleanup"; text:"Clean up again"; onClicked:root.clean() }
                 Item { Layout.fillWidth: true }
                 Tap {
                     glyph: "trash"; tip: "Delete dictation"; kind: "delete"

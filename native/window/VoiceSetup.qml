@@ -14,6 +14,8 @@ Panel {
     Setting {
         label: "Provider"
         Choice {
+            icons: form.ids.map(id=>Theme.providerIcon(id))
+            fallbackIcon: Theme.providerIcon(form.cfg.provider)
             model: form.ids.map(id=>Theme.provider(id))
             savedLabel: Theme.provider(form.cfg.provider) || "Choose provider"
             enabled: form.ids.length > 0
@@ -35,7 +37,7 @@ Panel {
         }
     }
     Setting {
-        visible: form.setup && ["openai","groq"].includes(form.cfg.provider)
+        visible: Theme.modsInstalled && form.setup && ["openai","groq"].includes(form.cfg.provider)
         label: "Access"
         Choice {
             model: ["My API key","Desktop Mods"]
@@ -43,8 +45,13 @@ Panel {
             onActivated: index => form.host.save({sourceChosen:true,[form.sourceName]: index ? "mods" : "local"})
         }
     }
+    Tap {
+        visible: form.setup && !Theme.modsInstalled && form.cfg[form.sourceName]==="mods"
+        glyph: "key-round"; text:"Switch to my API key"
+        onClicked: form.host.save({sourceChosen:true,[form.sourceName]:"local"})
+    }
     Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.line }
-    Tap { visible: !form.setup; text:"Manage AI providers"; onClicked: form.manage() }
+    Tap { visible: !form.setup; text:"Manage AI providers"; glyph:"provider"; onClicked: form.manage() }
     AccessHint {
         host: form.host
         provider: form.cfg.provider

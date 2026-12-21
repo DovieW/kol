@@ -86,10 +86,11 @@ Item {
                 Toggle { checked:root.online; onClicked:{root.online=checked;root.work.compareResult=""} }
             }
             Setting {
-                visible:root.online
+                visible:root.online && (Theme.modsInstalled || root.access==="mods")
+                glyph:"brand-openai"
                 label: "OpenAI access"
                 Choice {
-                    model: ["My API key","Desktop Mods"]
+                    model: ["My API key",Theme.modsInstalled?"Desktop Mods":"Shared account unavailable"]
                     currentIndex: root.access === "mods" ? 1 : 0
                     onActivated: i => root.access = i ? "mods" : "local"
                 }

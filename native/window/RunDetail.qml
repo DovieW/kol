@@ -77,6 +77,7 @@ Item {
         }
         Type {
             Layout.fillWidth:true; color: Theme.muted; size:13
+            leadingIcon: Theme.providerIcon(root.run.provider)
             text: Theme.provider(root.run.provider) + "  ·  " + root.run.model + "  ·  " + root.run.status + "  ·  " + root.info.source.title
         }
         ColumnLayout {

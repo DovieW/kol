@@ -37,6 +37,8 @@ Panel {
     Setting {
         label: "Provider"
         Choice {
+            icons: Theme.rewrites.map(id=>Theme.providerIcon(id))
+            fallbackIcon: Theme.providerIcon(panel.cfg.cleanupProvider)
             model: Theme.rewrites.map(id=>Theme.provider(id))
             savedLabel: Theme.provider(panel.cfg.cleanupProvider) || "Choose provider"
             enabled: Theme.rewrites.length > 0
@@ -104,5 +106,5 @@ Panel {
         text:managed ? "Desktop Mods hasn’t reported image support for this account and model. Choose a compatible model or continue without a screenshot." :
                        "This model hasn’t been configured for images. Kol will pause before cleanup if a screenshot is requested."
     }
-    Tap { text:"Manage AI providers"; onClicked:panel.manage() }
+    Tap { text:"Manage AI providers"; glyph:"provider"; onClicked:panel.manage() }
 }

@@ -4,6 +4,7 @@ Rectangle {
     id: panel
     default property alias contents: column.data
     property int inset: 22
+    property string glyph: ""
     property string title: ""
     Layout.fillWidth: true
     color: Theme.paper
@@ -18,7 +19,7 @@ Rectangle {
             x: panel.inset
             y: panel.inset
             spacing: 16
-            Type { text: panel.title; visible: !!text; strong: true; size: 17 }
+            Type { leadingIcon: panel.glyph; text: panel.title; visible: !!text; strong: true; size: 17 }
         }
     ]
 }

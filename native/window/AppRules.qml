@@ -145,6 +145,7 @@ Panel {
                 panel.speechProvider=m?.provider || ""
                 panel.speechModel=m?.id || ""
             }
+            icons:[""].concat(panel.models.map(m=>Theme.providerIcon(m.provider)))
             model:["Default"].concat(panel.models.map(m=>Theme.provider(m.provider)+" · "+m.label))
         }
     }
@@ -165,6 +166,7 @@ Panel {
     Setting { label:"Cleanup provider"; visible:!!panel.host.config.featureCleanup && cleanup.currentIndex===2
         Choice {
             id:rewrite
+            icons:[""].concat(Theme.rewrites.map(id=>Theme.providerIcon(id)))
             model:["Default"].concat(Theme.rewrites.map(id=>Theme.provider(id)))
             currentIndex:panel.writer ? Theme.rewrites.indexOf(panel.writer)+1 : 0
             displayText:panel.missingWriter?"Unavailable · "+panel.original.cleanupModel:currentText

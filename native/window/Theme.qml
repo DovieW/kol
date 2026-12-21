@@ -2,6 +2,8 @@ pragma Singleton
 import QtQuick
 
 QtObject {
+    readonly property bool nativeIcons: Qt.resolvedUrl("Theme.qml").toString().startsWith("qrc:")
+    property bool modsInstalled: false
     property var writing: []
     property bool dark: false
     readonly property color canvas: dark ? "#0d1117" : "#f6f6fa"
@@ -61,10 +63,16 @@ QtObject {
         return Object.keys(rows).some(other=>other!==id && rows[other].name===name)
             ? id.slice(-6)+" · "+name : name
     }
+    function providerIcon(id) {
+        if (!id) return ""
+        const key = id.startsWith("mods:") ? id.split(":")[1] : id==="youtube-transcript" ? "youtube" : id
+        return ["openai","groq","microsoft","fireworks","youtube","assemblyai","elevenlabs","deepgram",
+                "azure","anthropic","mistral","gemini"].includes(key) ? "brand-"+key : "server"
+    }
     function provider(id) {
-        if(id && id.startsWith("mods:")) return accountName(accounts,id) || "Unavailable · reselect in Mods"
+        if(id && id.startsWith("mods:")) return accountName(accounts,id) || "Shared account unavailable"
         if (id && id.startsWith("custom-")) return custom.find(c=>c.id===id)?.name || "Compatible service"
-        return ({openai:"OpenAI",groq:"Groq",fireworks:"Fireworks",microsoft:"Microsoft","youtube-transcript":"YouTube"})[id] || id
+        return ({openai:"OpenAI",groq:"Groq",fireworks:"Fireworks",microsoft:"Microsoft",assemblyai:"AssemblyAI",deepgram:"Deepgram",elevenlabs:"ElevenLabs","youtube-transcript":"YouTube"})[id] || id
     }
     function duration(seconds) {
         const s = Math.max(0, Math.round(seconds || 0))

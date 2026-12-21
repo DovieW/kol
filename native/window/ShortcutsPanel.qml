@@ -73,6 +73,7 @@ Panel {
                 ColumnLayout {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 166
+                    Layout.preferredWidth: row.width * 0.5
                     spacing: 4
                     Type { Layout.fillWidth:true; text: row.modelData[1]; strong:true; wrapMode:Text.Wrap }
                     Info {
@@ -86,7 +87,7 @@ Panel {
                 Flow {
                     id: chips
                     Layout.fillWidth: true
-                    Layout.preferredWidth: Math.max(180,Math.min(330,row.width-190))
+                    Layout.preferredWidth: row.width * 0.5
                     Layout.minimumWidth: 170
                     spacing: 4
                     enabled: !row.unavailable && !panel.host.status.busy

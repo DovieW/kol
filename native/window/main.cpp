@@ -1,5 +1,6 @@
 #include "audio/wave.h"
 #include "desktop/overlay.h"
+#include "desktop/icons.h"
 #include "desktop/workbench.h"
 #include "ipc/channel.h"
 #include <QClipboard>
@@ -49,6 +50,17 @@ QVariantList peaks(const QString& path) {
     }
     return out;
 }
+class GlyphProvider final : public QQuickImageProvider {
+  public:
+    GlyphProvider() : QQuickImageProvider(Image) {}
+    QImage requestImage(const QString& id, QSize* size, const QSize& requested) override {
+        const auto image = iconImage(id.section('/',0,0), QColor("#" + id.section('/',1,1)),
+                                     qBound(1, requested.width(), 512));
+        if (size)
+            *size = image.size();
+        return image;
+    }
+};
 class IndicatorPreview final : public QQuickImageProvider {
   public:
     IndicatorPreview() : QQuickImageProvider(Image) {}
@@ -256,6 +268,7 @@ int main(int argc, char** argv) {
     if (!bridge.attach())
         return 1;
     QQmlApplicationEngine engine;
+    engine.addImageProvider("glyph", new GlyphProvider);
     engine.addImageProvider("indicator", new IndicatorPreview);
     engine.setInitialProperties({{"bridge", QVariant::fromValue(&bridge)}});
     engine.load(QUrl("qrc:/ui/Main.qml"));

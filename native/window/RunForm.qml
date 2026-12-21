@@ -16,7 +16,7 @@ ColumnLayout {
     function refreshAccounts() {
         work.action("providers",{},data=>accounts=data.providers || {},()=>accounts={})
     }
-    Component.onCompleted: if(external) refreshAccounts()
+    Component.onCompleted: if(external && Theme.modsInstalled) refreshAccounts()
     function ids(task) {
         return Object.keys(accounts).filter(id=>accounts[id].granted && accounts[id].configured && accounts[id].models[task]?.length)
     }
@@ -142,6 +142,7 @@ ColumnLayout {
             Setting {
                 label: form.youtube ? "Captions or audio" : "Provider"
                 Choice {
+                    icons: form.providers.map(id=>Theme.providerIcon(form.accounts[id]?.kind || id))
                     model: form.providers.map(id => id==="youtube-transcript"?"Use existing captions":form.nameFor(id))
                     currentIndex: form.providers.indexOf(form.config.provider)
                     onActivated: i => {
@@ -184,6 +185,7 @@ ColumnLayout {
                 visible:form.external && form.subs && !!form.config.cleanup
                 label:"Cleanup account"
                 Choice {
+                    icons:form.textIds.map(id=>Theme.providerIcon(form.accounts[id]?.kind || id))
                     model:form.textIds.map(id=>form.nameFor(id))
                     currentIndex:form.textIds.indexOf(form.rewriteId)
                     onActivated:i=>{
@@ -209,11 +211,11 @@ ColumnLayout {
                 onTextChanged: if (activeFocus && text !== form.config.prompt) form.change({prompt:text})
             }
             Setting {
-                visible: !form.subs || !!form.config.cleanup
+                visible: (Theme.modsInstalled || form.external) && (!form.subs || !!form.config.cleanup)
                 label: "Access"
                 help: form.unsupported && form.external ? "Refresh access and select a permitted account and model." : ""
                 Choice {
-                    model: ["My API key","Desktop Mods"]
+                    model: ["My API key",Theme.modsInstalled?"Desktop Mods":"Shared account unavailable"]
                     currentIndex: form.external ? 1 : 0
                     onActivated: i => {
                         if(i) {form.change({access:"mods"});form.refreshAccounts()}
@@ -223,7 +225,7 @@ ColumnLayout {
                     }
                 }
             }
-            Tap { visible:form.external; text:"Refresh Desktop Mods accounts"; onClicked:form.refreshAccounts() }
+            Tap { visible:Theme.modsInstalled && form.external; text:"Refresh Desktop Mods accounts"; onClicked:form.refreshAccounts() }
             Flow {
                 Layout.fillWidth: true; spacing: 6
                 Tap {

@@ -139,6 +139,7 @@ ApplicationWindow {
         if (cb.write && afterSave) whenSaved(afterSave)
     }
     function setSnapshot(data) {
+        Theme.modsInstalled = !!data.modsInstalled
         status = data.state
         liveMic = data.activeMic || ""
         fileJobs = data.fileJobs || []
@@ -280,7 +281,7 @@ ApplicationWindow {
     }
     Component.onCompleted: call("init", {}, data => {
         setSnapshot(data)
-        if (config.onboarded && (Theme.managed(config.provider) || Theme.managed(config.cleanupProvider)))
+        if (Theme.modsInstalled && config.onboarded && (Theme.managed(config.provider) || Theme.managed(config.cleanupProvider)))
             call("mods.status",{},result=>Theme.discover(result),null,true)
         present(config.onboarded ? (data.page || "history") : "setup")
     }, () => Qt.exit(1))

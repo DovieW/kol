@@ -5,6 +5,7 @@
 
 namespace kol {
 // One invocation per operation. No local key lookup and no retry/fallback.
+bool modsInstalled();
 struct ModsResult {
     QJsonObject data;
     QString error;

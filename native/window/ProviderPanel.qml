@@ -21,44 +21,54 @@ ColumnLayout {
         })
     }
     Panel {
-        title:"AI providers"
+        visible: Theme.modsInstalled
         Tap {
-            text:"Check file permissions"
-            visible:!!root.cfg.featureFiles || !!root.cfg.featureYouTube
-            onClicked:{root.checkedFiles=true;root.host.call("workbench.providers",{},data=>root.fileAccess=data.providers || {})}
+            id: integration
+            text:"Desktop Mods"
+            kind:"quiet"; checkable:true; glyph:checked?"down":"next"; alignLeft:true
+            Layout.fillWidth:true
         }
-        Info { Layout.fillWidth:true; text:"Desktop Mods keeps its own keys. Grant Kol for dictation and cleanup, and transcribe for files. Browser Mods shares site rules, not keys." }
-        Tap {
-            text:"Check Desktop Mods"
-            onClicked:root.host.call("mods.status",{},data=>{
-                root.access=data
-                Theme.discover(data)
-                const rows=data.providers
-                root.imports=Object.values(rows).filter(r=>r.base && r.configured && r.granted)
-                const ready=["openai","groq"].filter(id=>rows[id]?.configured && rows[id]?.granted)
-                if(ready.some(id=>root.cfg[id+"Source"]!=="mods")) {
-                    const patch={sourceChosen:true}
-                    for(const id of ready) patch[id+"Source"]="mods"
-                    root.host.ask("Use shared keys","Use Desktop Mods for "+ready.map(id=>Theme.provider(id)).join(" and ")+" in Dictation and Cleanup?",()=>root.host.save(patch))
-                } else if(ready.length) root.host.flash("Desktop Mods access refreshed.")
-                else root.host.flash("Connected. Only granted providers with saved keys can be used.")
-            })
-        }
-        Repeater {
-            model:Object.keys(Theme.accounts).filter(key=>key.startsWith("mods:"))
-            delegate: Info {
-                required property string modelData
-                Layout.fillWidth:true
-                text: Theme.provider(modelData)+" · "+[Theme.options(modelData,"transcribe").length?"Dictation":"",Theme.options(modelData,"text").length?"Cleanup":""].filter(Boolean).join(", ")
+        ColumnLayout {
+            visible:integration.checked; spacing:12; Layout.fillWidth:true
+            Tap {
+                text:"Check file permissions"
+                visible:!!root.cfg.featureFiles || !!root.cfg.featureYouTube
+                onClicked:{root.checkedFiles=true;root.host.call("workbench.providers",{},data=>root.fileAccess=data.providers || {})}
             }
-        }
-        Repeater {
-            model:root.imports
-            delegate: Tap {
-                required property var modelData
-                text:"Import " + modelData.models.text[0]
-                tip:modelData.base
-                onClicked:root.add({source:"mods",base:modelData.base,name:modelData.models.text[0],speech:"",text:modelData.models.text[0]})
+            Info { Layout.fillWidth:true; text:"Desktop Mods keeps its own keys. Grant Kol for dictation and cleanup, and transcribe for files. Browser Mods shares site rules, not keys." }
+            Tap {
+                text:"Check Desktop Mods"
+                onClicked:root.host.call("mods.status",{},data=>{
+                    root.access=data
+                    Theme.discover(data)
+                    const rows=data.providers
+                    root.imports=Object.values(rows).filter(r=>r.base && r.configured && r.granted)
+                    const ready=["openai","groq"].filter(id=>rows[id]?.configured && rows[id]?.granted)
+                    if(ready.some(id=>root.cfg[id+"Source"]!=="mods")) {
+                        const patch={sourceChosen:true}
+                        for(const id of ready) patch[id+"Source"]="mods"
+                        root.host.ask("Use shared keys","Use Desktop Mods for "+ready.map(id=>Theme.provider(id)).join(" and ")+" in Dictation and Cleanup?",()=>root.host.save(patch))
+                    } else if(ready.length) root.host.flash("Desktop Mods access refreshed.")
+                    else root.host.flash("Connected. Only granted providers with saved keys can be used.")
+                })
+            }
+            Repeater {
+                model:Object.keys(Theme.accounts).filter(key=>key.startsWith("mods:"))
+                delegate: Info {
+                    required property string modelData
+                    Layout.fillWidth:true
+                    leadingIcon:Theme.providerIcon(modelData)
+                    text: Theme.provider(modelData)+" · "+[Theme.options(modelData,"transcribe").length?"Dictation":"",Theme.options(modelData,"text").length?"Cleanup":""].filter(Boolean).join(", ")
+                }
+            }
+            Repeater {
+                model:root.imports
+                delegate: Tap {
+                    required property var modelData
+                    text:"Import " + modelData.models.text[0]
+                    tip:modelData.base
+                    onClicked:root.add({source:"mods",base:modelData.base,name:modelData.models.text[0],speech:"",text:modelData.models.text[0]})
+                }
             }
         }
     }
@@ -70,20 +80,31 @@ ColumnLayout {
             readonly property string key:modelData.id
             readonly property string sourceKey:key+"Source"
             title:Theme.provider(key)
+            glyph:Theme.providerIcon(key)
             Info {
                 Layout.fillWidth:true
-                visible:setup.external && !row.modelData.base
+                visible:Theme.modsInstalled && setup.external && !row.modelData.base
                 text:"Desktop Mods · Dictation: "+(Theme.options(row.key,"transcribe").length?"available":"unavailable")
                     +" · Cleanup: "+(Theme.options(row.key,"text").length?"available":"unavailable")
                     +" · Files: "+(!root.fileAccess?"not checked":root.fileAccess[row.key]?.configured && root.fileAccess[row.key]?.granted && root.fileAccess[row.key]?.models?.transcribe?.length?"available":"unavailable")
             }
             Setting {
-                visible:!row.modelData.base
+                visible:Theme.modsInstalled && !row.modelData.base
                 label:"Access"
                 Choice {
                     model:["My API key","Desktop Mods"]
                     currentIndex: root.cfg[row.sourceKey]==="mods"?1:0
                     onActivated:i=>root.host.save({sourceChosen:true,[row.sourceKey]:i?"mods":"local"})
+                }
+            }
+            Setting {
+                visible: !Theme.modsInstalled && setup.external
+                label:"Shared provider unavailable"
+                help:"Your saved provider connection could not be found."
+                Tap {
+                    visible:!row.modelData.base
+                    text:"Use my API key"; glyph:"key-round"
+                    onClicked:root.host.save({sourceChosen:true,[row.sourceKey]:"local"})
                 }
             }
             Info { visible:!!row.modelData.base; Layout.fillWidth:true; text:row.modelData.base || "" }
@@ -104,7 +125,7 @@ ColumnLayout {
                     || choices.find(m=>m.id===setup.suggestion?.model)?.id || choices[0]?.id || ""
                 property string result: ""
                 property bool running: false
-                visible: !row.modelData.base || !!row.modelData.speech
+                visible: (!setup.external || Theme.modsInstalled) && (!row.modelData.base || !!row.modelData.speech)
                 label: "Test transcription"
                 help: !modelId ? "Check access to a transcription model first."
                     : modelId + " · Sends a short “Hello” sample. Charges may apply."
@@ -123,6 +144,7 @@ ColumnLayout {
                 }
                 onModelIdChanged: result = ""
                 Tap {
+                    glyph:"play"
                     text: sample.running ? "Testing…" : "Test sample"
                     enabled: !root.testing && !!sample.modelId
                     onClicked: sample.test()
@@ -148,7 +170,7 @@ ColumnLayout {
     }
     Panel {
         title:"Add OpenAI-compatible provider"
-        Info { Layout.fillWidth:true; text:"Use a trusted base URL, including /v1 if needed. Add at least one model. Only send audio or text to a service you trust. For shared keys, configure the endpoint in Desktop Mods and import it above." }
+        Info { Layout.fillWidth:true; text:"Use a trusted base URL, including /v1 if needed. Add at least one model. Only send audio or text to a service you trust." + (Theme.modsInstalled ? " For shared keys, configure the endpoint in Desktop Mods and import it above." : "") }
         Field { id:name; Layout.fillWidth:true; placeholderText:"Display name" }
         Field { id:base; Layout.fillWidth:true; placeholderText:"https://example.org/v1" }
         Field { id:speech; Layout.fillWidth:true; placeholderText:"Dictation model ID · audio/transcriptions" }

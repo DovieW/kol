@@ -15,12 +15,12 @@ ColumnLayout {
         Layout.fillWidth: true
         color: Theme.warn
         text: hint.hasOptions ? "Your saved model is unavailable. Choose another model."
-            : Theme.managed(hint.provider)
+            : Theme.modsInstalled && Theme.managed(hint.provider)
             ? "Your selection is saved. In Desktop Mods → AI Providers, check the key and allow Kol for this task."
             : "Your saved provider is unavailable. Check AI providers or choose another provider."
     }
     Tap {
-        visible: Theme.managed(hint.provider)
+        visible: Theme.modsInstalled && Theme.managed(hint.provider)
         enabled: !hint.checking
         text: hint.checking ? "Checking…" : "Check Desktop Mods again"
         onClicked: {

@@ -124,6 +124,7 @@ ModsResult decode(QByteArray bytes, bool status, int version) {
     return {QJsonObject{{"version", version}, {"providers", providers}, {"defaults", defaults}}, {}};
 }
 } // namespace
+bool modsInstalled() { return !program().isEmpty(); }
 ModsRequest::ModsRequest(QObject* parent) : QObject(parent) {
 }
 ModsRequest::~ModsRequest() {

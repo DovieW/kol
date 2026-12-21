@@ -1,4 +1,5 @@
 #include "desktop/overlay.h"
+#include "desktop/icons.h"
 #include "core/settings.h"
 #include <QPainter>
 #include <QtTest>
@@ -7,6 +8,19 @@ using namespace kol;
 class OverlayTest final : public QObject {
     Q_OBJECT
   private slots:
+    void bundledIcons() {
+        const auto assets = QDir(":/glyphs").entryList({"*.svg"}, QDir::Files);
+        QVERIFY(assets.contains("settings.svg") && assets.contains("brand-openai.svg"));
+        for (const auto& asset : assets) {
+            const auto pix = iconImage(QFileInfo(asset).baseName(), QColor("#58a6ff"), 40);
+            QCOMPARE(pix.size(), QSize(40,40));
+            int coverage = 0;
+            for (int x = 0; x < pix.width(); ++x)
+                for (int y = 0; y < pix.height(); ++y)
+                    coverage += qAlpha(pix.pixel(x,y)) > 20;
+            QVERIFY2(coverage > 15 && coverage < 1600, qPrintable(asset));
+        }
+    }
     void queueControls() {
         Overlay pill;
         auto prefs = defaults();

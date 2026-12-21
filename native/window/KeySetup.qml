@@ -73,7 +73,8 @@ ColumnLayout {
     onProviderChanged: { state = {}; feedback = ""; if (secret) secret.clear(); if (endpoint) endpoint.clear() }
     Setting {
         visible: !root.external
-        label: Theme.provider(root.provider) + " API key"
+        glyph: root.overview ? "" : Theme.providerIcon(root.provider)
+        label: root.overview ? "API key" : Theme.provider(root.provider) + " API key"
         help: root.waiting ? "Checking system wallet…" : root.feedback || "Reuse an existing key or save a new one."
         active: !root.waiting
         Tap {
@@ -121,13 +122,13 @@ ColumnLayout {
         }
     }
     Setting {
-        visible: root.external
+        visible: Theme.modsInstalled && root.external
         label: "Desktop Mods"
         help: root.waiting ? "Checking access…" : root.modsHelp
         Tap { text: "Check access"; compact: true; enabled: !root.waiting; onClicked: root.checkGrant() }
     }
     Setting {
-        visible: !!root.suggestion && root.canAdopt && (root.suggestion.provider !== root.provider || root.suggestion.model !== root.selectedModel)
+        visible: Theme.modsInstalled && !!root.suggestion && root.canAdopt && (root.suggestion.provider !== root.provider || root.suggestion.model !== root.selectedModel)
         label: "Mods default"
         help: root.suggestion ? Theme.provider(root.suggestion.provider) + " · " + root.suggestion.model : ""
         Tap {
