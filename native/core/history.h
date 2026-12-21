@@ -31,7 +31,8 @@ class History final {
     QJsonObject usage(int days, qint64 now) const;
     bool prune(const QJsonObject& preferences, qint64 now);
     qint64 nextExpiry(const QJsonObject& preferences) const;
-    QJsonArray page(const QString& search = {}, int offset = 0, int limit = 50) const;
+    QJsonArray page(const QString& search = {}, int offset = 0, int limit = 50,
+                    const QJsonObject& options = {}) const;
     QJsonObject get(const QString& id) const;
     QJsonArray lastLevels() const;
     QString lastText() const;

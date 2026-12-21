@@ -128,8 +128,10 @@ QString applyApp(const QJsonObject& base, Resolution& out, QJsonObject rule) {
     if (rule.contains("profile")) {
         if (!rule["profile"].isString() || rule["profile"].toString().isEmpty())
             return "Choose a settings profile for the app.";
-        if (auto error = applyProfile(base, out, rule.take("profile").toString()); !error.isEmpty())
+        const auto id=rule.take("profile").toString();
+        if (auto error = applyProfile(base, out, id); !error.isEmpty())
             return error;
+        out.values["activeProfile"]=id;
     }
     if (rule.contains("autoEnter")) {
         if (!rule["autoEnter"].isBool())

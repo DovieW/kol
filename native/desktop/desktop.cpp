@@ -797,7 +797,7 @@ QString Desktop::action(const QString& command) {
                     input_.pasteMode!="simple" && input_.pasteMode!="copy"}};
     const auto error =
         dictation_.start(prefs, command == "hold" ? Dictation::Mode::Hold : Dictation::Mode::Toggle,
-                         enter && input_.pasteMode != "simple" && input_.pasteMode != "copy");
+                         enter && input_.pasteMode != "simple" && input_.pasteMode != "copy",resolved.app);
     if (error.isEmpty() &&
         (prefs["protectPasteFocus"].toBool() || dictation_.current()->automaticEnter()))
         rememberTarget(dictation_.id());
@@ -938,6 +938,22 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         return;
     }
     if (cmd == "history.page") {
+        if (window && args["feed"].toBool()) {
+            // Counting words and checking audio can touch thousands of old rows.
+            // Keep the resident event loop available for audio and shortcuts.
+            auto* watcher = new QFutureWatcher<QJsonObject>(this);
+            connect(watcher,&QFutureWatcher<QJsonObject>::finished,this,[watcher,reply] {
+                watcher->deleteLater();
+                reply(watcher->result());
+            });
+            watcher->setFuture(QtConcurrent::run([root=root_, args, prefs=settings_.values()] {
+                History reader(root);
+                if (!reader.openReadOnly(prefs,QDateTime::currentMSecsSinceEpoch()))
+                    return problem("Cannot open dictation history.");
+                return ok(reader.page(args["search"].toString(),0,50,args));
+            }));
+            return;
+        }
         reply(ok(
             history_.page(args["search"].toString(), args["offset"].toInt(), args["limit"].toInt(50))));
         return;

@@ -98,7 +98,11 @@ const server = createServer(client=>{
     if(action === "settings.save") { Object.assign(settings,params); init.microphoneOrder=[settings.device || "usb1"]; data = init }
     if(action === "overlay.levels") data = [0,42,110,182,64,12,86,124,12,0]
     if(action === "history.usage") data={bytes:512000,audioDays:1,textDays:1}
-    if(action === "history.page") data = items.filter(x=>x.text.includes(params.search))
+    if(action === "history.page") {
+      const before=params.before
+      data=items.filter(x=>x.text.includes(params.search) && (!before || x.created<before.started ||
+          x.created===before.started && x.id<before.id)).slice(0,50).map(x=>({...x,words:x.text.split(/\s+/).length,seconds:x.bytes/32000}))
+    }
     if(action === "history.get") data = items.find(x=>x.id === params.id)
     if(action === "history.retryCurrent") {
       data = params.id

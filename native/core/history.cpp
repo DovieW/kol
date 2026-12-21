@@ -1,4 +1,5 @@
 #include "history.h"
+#include "library_filter.h"
 #include <QCryptographicHash>
 #include "audio/wave.h"
 #include "settings.h"
@@ -340,24 +341,41 @@ bool History::prune(const QJsonObject& prefs, qint64 now) {
     }
     return true;
 }
-QJsonArray History::page(const QString& search, int offset, int limit) const {
+QJsonArray History::page(const QString& search, int offset, int limit, const QJsonObject& options) const {
     QSqlQuery query(db_);
     QJsonArray result;
     const auto term = search.left(256).trimmed().normalized(QString::NormalizationForm_C);
     // SQLite lower() only folds ASCII. Stream candidates, stop at a full page
     // and never put the full searchable text into the result packet.
     query.setForwardOnly(true);
-    const auto columns = term.isEmpty()
-                             ? QString{}
-                             : QStringLiteral(",coalesce(raw,'')||' '||coalesce(cleaned,'')||' "
-                                              "'||coalesce(edited,'')||' '||model AS content");
+    const auto before = options["before"].toObject();
+    const auto filters = options["filters"].toObject();
+    const bool feed = options["feed"].toBool() || !filters.isEmpty();
+    QString columns;
+    if (!term.isEmpty())
+        columns = QStringLiteral(",coalesce(raw,'')||' '||coalesce(cleaned,'')||' '||"
+                                 "coalesce(edited,'')||' '||model||' '||provider AS content");
+    if (feed)
+        columns += ",coalesce(edited,cleaned,raw,'') AS transcript,request";
+    QString where;
+    QVariantList args;
+    if (!before.isEmpty()) {
+        where += " AND (created,id)<(?,?)";
+        args << before["started"].toInteger() << before["id"].toString();
+    }
+    if (filters.contains("from")) {
+        where += " AND created>=?";
+        args << filters["from"].toInteger();
+    }
+    if (filters.contains("until")) {
+        where += " AND created<?";
+        args << filters["until"].toInteger();
+    }
     if (!bind(query,
               R"(SELECT id,created,status,model,provider,bytes,error,keepAudio,keepText,
         substr(coalesce(edited,cleaned,raw,''),1,260) AS preview)" +
-                  columns +
-                  " FROM dictations WHERE status NOT IN ('deleting','importing') ORDER BY created "
-                  "DESC,id DESC",
-              {}))
+                  columns + " FROM dictations WHERE status NOT IN ('deleting','importing')" +
+                  where + " ORDER BY created DESC,id DESC", args))
         return {};
     while (result.size() < qBound(1, limit, 100) && query.next()) {
         if (!term.isEmpty() && !query.value("content")
@@ -371,6 +389,20 @@ QJsonArray History::page(const QString& search, int offset, int limit) const {
         }
         auto row = unpack(query);
         row.remove("content");
+        if (feed) {
+            row["started"] = row.value("created");
+            const auto bytes = row["bytes"].toInteger();
+            const auto request = row.take("request").toObject();
+            const auto text = row.take("transcript").toString();
+            if (row["keepText"].toInt()) {
+                row["words"] = wordCount(text);
+                row["app"] = request["matchedApp"];
+                row["profile"] = request["activeProfile"].toString("global");
+            }
+            if (bytes>0) row["seconds"] = double(bytes) / BytesPerSecond;
+            row["hasAudio"] = row["keepAudio"].toInt() && bytes>0 && audioBytes(audioPath(row["id"].toString()))>0;
+            if (!matchesLibrary(row, filters)) continue;
+        }
         result.append(row);
     }
     return result;

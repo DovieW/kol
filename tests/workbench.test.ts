@@ -113,6 +113,12 @@ test("Library separates drafts and finished files from YouTube before paging, wi
   const clip=db.createRun(youtube,"Example video",DEFAULT_SETTINGS)
   const files = (search="",offset=0) => ui.dispatch("libraryFiles",{kind:"file",search,offset})
   expect(await files()).toHaveLength(2)
+  const feedArgs={kind:"file",feed:true,filters:{secondsMin:2,wordsMin:3,model:run.model.toUpperCase()}}
+  const page=await ui.dispatch("libraryFiles",feedArgs)
+  expect(page).toMatchObject([{id:run.id,seconds:2,words:3,provider:run.provider}])
+  expect(JSON.stringify(page)).not.toContain(work)
+  expect(await ui.dispatch("libraryFiles",{...feedArgs,before:{id:run.id,started:Date.parse(run.createdAt)}})).toEqual([])
+  expect(await ui.dispatch("libraryFiles",{...feedArgs,filters:{wordsMin:4}})).toEqual([])
   expect(await ui.dispatch("libraryFiles",{kind:"youtube"})).toEqual([expect.objectContaining({id:clip.id,status:"draft"})])
   await expect(ui.dispatch("libraryFiles",{})).rejects.toThrow("Files or YouTube")
   db.updateRun(run.id,{status:"completed"})

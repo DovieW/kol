@@ -55,7 +55,7 @@ void Dictation::reset(QString message) {
     set(State::Idle);
     emit ended(finished, message, cancelled);
 }
-QString Dictation::start(const QJsonObject& prefs, Mode mode, bool autoEnter) {
+QString Dictation::start(const QJsonObject& prefs, Mode mode, bool autoEnter, const QString& matchedApp) {
     if (busy())
         return active;
     if (const auto problem = validateValues(prefs); !problem.isEmpty())
@@ -64,6 +64,8 @@ QString Dictation::start(const QJsonObject& prefs, Mode mode, bool autoEnter) {
         return "History-only dictation requires Save text. Enable it or choose paste or copy in "
                "Shortcuts.";
     auto snapshot = requestSnapshot(prefs);
+    if (mode!=Mode::Test && prefs["keepText"].toBool() && !matchedApp.isEmpty())
+        snapshot["matchedApp"]=matchedApp;
     if (mode == Mode::Test)
         snapshot["keepAudio"] = snapshot["keepText"] = false;
     const auto key = newId();

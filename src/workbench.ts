@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline"
 import { searchKey } from "./search"
+import { libraryCursor, matchesLibrary, WordCounter } from "./library-filters"
 import { createReadStream, existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { createHash, randomUUID } from "node:crypto"
@@ -44,19 +45,23 @@ function savedFile(run: Pick<RunRecord,"artifactDir">) {
   const file = join(run.artifactDir,"transcript.txt")
   return existsSync(file) ? file : file + ".completed"
 }
-async function matchesFile(file: string, needle: string) {
+async function matchesFile(file: string, needle: string, words?: WordCounter) {
   // Large TXT exports are still searchable. Keep enough context to match
   // across UTF-8 stream boundaries without reading the entire file into RAM.
-  let tail = ""
+  let tail = "", found = !needle
   try {
     if (!statSync(file).isFile()) return false
     for await (const block of createReadStream(file, {encoding:"utf8"})) {
-      const value = tail + block
-      if (searchKey(value).includes(needle)) return true
-      tail = value.slice(-2 * needle.length - 16)
+      words?.add(block)
+      if (!found) {
+        const value = tail + block
+        found = searchKey(value).includes(needle)
+        if (found && !words) return true
+        tail = value.slice(-2 * needle.length - 16)
+      }
     }
-  } catch { /* A file can be removed by another client during a search. */ }
-  return false
+    return found
+  } catch { return false } // A file can disappear while the library is open.
 }
 
 const youtubeLink = /^https?:\/\/(?:[a-z0-9-]+\.)*(?:youtube\.com|youtu\.be|youtube-nocookie\.com)\//i
@@ -152,26 +157,54 @@ export class Workbench {
         const needle = searchKey(text(args.search).trim())
         let skip = Math.max(0, Math.floor(Number(args.offset) || 0))
         const local = args.kind === "file" ? 1 : 0
+        const feed = args.feed === true
+        const cursor = libraryCursor(args)
+        const since = cursor ? new Date(cursor.started).toISOString() : ""
         const rows = this.library.db.query(`
           SELECT r.id, r.status, substr(s.title,1,200) || ' · ' || substr(r.name,1,100) AS title,
-                 cast(round((julianday(r.created_at)-2440587.5)*86400000) AS integer) AS started
-                 ${needle ? ", r.artifact_dir AS artifactDir, s.title || ' ' || r.name || ' ' || r.model AS metadata" : ""}
+                 cast(round((julianday(r.created_at)-2440587.5)*86400000) AS integer) AS started,
+                 r.artifact_dir AS artifactDir, s.title || ' ' || r.name || ' ' || r.model || ' ' || r.provider AS metadata,
+                 s.locator, r.provider, r.model,
+                 (SELECT max(start_seconds+duration_seconds) FROM chunks c WHERE c.run_id=r.id) AS seconds
           FROM runs r JOIN sources s ON s.id=r.source_id
           WHERE (s.kind = 'local') = ?
-          ORDER BY r.created_at DESC,r.id LIMIT ? OFFSET ?`)
-        if (!needle) return rows.all(local,50,skip)
+            AND (?='' OR r.created_at < ? OR (r.created_at = ? AND r.id > ?))
+          ORDER BY r.created_at DESC,r.id LIMIT 100 OFFSET ?`)
         const out = []
         const chunks = this.library.db.query<{text:string},[string]>(
-          "SELECT text FROM chunks WHERE run_id=? AND text IS NOT NULL")
-        type Candidate = {id:string, status:string, artifactDir:string, metadata:string, title:string, started:number}
+          "SELECT text FROM chunks WHERE run_id=? AND text IS NOT NULL ORDER BY position")
+        type Candidate = {id:string, status:string, artifactDir:string, metadata:string, title:string, started:number,
+          locator:string, model:string, provider:string, seconds:number|null}
         for (let start=0; ; start+=100) {
-          const batch = rows.all(local,100,start) as Candidate[]
-          for (const {metadata,artifactDir,...row} of batch) {
-            if (!searchKey(metadata).includes(needle)) {
+          const batch = rows.all(local,since,since,since,cursor?.id ?? "",start) as Candidate[]
+          for (const {metadata,artifactDir,locator,model,provider,seconds,...row} of batch) {
+            const counter = new WordCounter()
+            const find = needle && !searchKey(metadata).includes(needle) ? needle : ""
+            if (feed || find) {
               const file = savedFile({artifactDir})
               if (row.status === "completed" && existsSync(file)) {
-                if (!await matchesFile(file,needle)) continue
-              } else if (!chunks.all(row.id).some(c=>searchKey(c.text).includes(needle))) continue
+                const match = await matchesFile(file,find,feed ? counter : undefined)
+                if (find && !match) continue
+              } else {
+                let found = !find
+                for (const part of chunks.iterate(row.id)) {
+                  if (feed) counter.add(part.text + " ")
+                  if (!found) found = searchKey(part.text).includes(find)
+                }
+                if (!found) continue
+              }
+            }
+            if (feed) {
+              let bytes: number | undefined
+              for (const path of [local ? locator : "",join(artifactDir,"prepared","source.mp3")]) {
+                if (!path) continue
+                try {
+                  const stat = statSync(path)
+                  if (stat.isFile()) { bytes = stat.size; break }
+                } catch { /* External media may have moved. */ }
+              }
+              Object.assign(row, {provider,model,seconds,bytes,hasAudio:!!bytes,words:counter.count})
+              if (!matchesLibrary(row,args.filters)) continue
             }
             if (skip > 0) { skip--; continue }
             out.push(row)

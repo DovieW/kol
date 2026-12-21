@@ -283,6 +283,45 @@ class LibraryTest final : public QObject {
         QVERIFY(h.page().isEmpty());
         QVERIFY(h.lastText().isEmpty());
     }
+    void feedCursorAndFilters() {
+        QTemporaryDir dir;
+        History h(dir.path());
+        QVERIFY(h.open());
+        auto prefs=defaults();
+        prefs["activeProfile"]="profile";
+        auto stored=requestSnapshot(prefs);
+        stored["matchedApp"]="Paint";
+        const auto add=[&](qint64 time) {
+            const auto id=newId();
+            QVERIFY(h.start(id,stored,time));
+            QVERIFY(h.transition(id,"transcribing",32000));
+            QVERIFY(h.setRaw(id,"one two three"));
+            QVERIFY(h.finish(id,"أهلا there ... 123"));
+        };
+        for(int i=0;i<60;++i) add(200);
+        QJsonObject filters{{"app","paIN"},{"profile","profile"},{"status","completed"},
+                            {"from",200},{"until",201},{"wordsMin",3},{"wordsMax",3},
+                            {"bytesMin",32000},{"secondsMax",1},{"hasAudio",false}};
+        QJsonObject options{{"feed",true},{"filters",filters}};
+        auto rows=h.page("",0,50,options);
+        QCOMPARE(rows.size(),50);
+        for(const auto& item:rows) {
+            const auto row=item.toObject();
+            QCOMPARE(row["words"].toInt(),3);
+            QCOMPARE(row["seconds"].toDouble(),1.);
+            QVERIFY(!row.contains("transcript") && !row.contains("request"));
+        }
+        add(201);
+        options["before"]=rows.last();
+        filters.remove("until");
+        options["filters"]=filters;
+        const auto rest=h.page("three",0,50,options);
+        QCOMPARE(rest.size(),10);
+        for(const auto& item:rest) QVERIFY(!rows.contains(item));
+        filters["hasAudio"]=true;
+        options["filters"]=filters;
+        QVERIFY(h.page("",0,50,options).isEmpty());
+    }
     void interrupted() {
         QTemporaryDir dir;
         const auto id = newId(), failed = newId();

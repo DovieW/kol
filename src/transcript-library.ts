@@ -4,6 +4,7 @@ import { constants, copyFileSync, lstatSync, mkdirSync, renameSync, rmSync, writ
 import { dirname, isAbsolute, join } from "node:path"
 import { stateRoot } from "./config"
 import { searchKey } from "./search"
+import { libraryCursor, matchesLibrary, WordCounter } from "./library-filters"
 
 type Row = { id: string; scope: string; revision: number; body: string; digest: string }
 type Request = Record<string, unknown>
@@ -86,6 +87,7 @@ export class TranscriptLibrary {
     this.db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS transcripts(scope TEXT,id TEXT,revision INTEGER,started INTEGER,body TEXT,digest TEXT,PRIMARY KEY(scope,id));
       CREATE INDEX IF NOT EXISTS chronological ON transcripts(scope,started DESC,id);
+      CREATE INDEX IF NOT EXISTS library_order ON transcripts(started DESC,id,scope);
       CREATE TABLE IF NOT EXISTS media(scope TEXT,id TEXT,file TEXT,mime TEXT,bytes BLOB,PRIMARY KEY(scope,id,file),
         FOREIGN KEY(scope,id) REFERENCES transcripts(scope,id) ON DELETE CASCADE);`)
   }
@@ -346,6 +348,29 @@ export function libraryAction(args: Request, desktop = false) {
     const { id, scope, search, revision } = args
     if (args.action === "list") {
       const query = typeof search === "string" ? searchKey(search.trim()) : ""
+      if (desktop && args.feed === true) {
+        const cursor = libraryCursor(args)
+        const rows = db.db.query<Row,[number,number,number,string,string]>(`
+          SELECT scope,id,revision,body FROM transcripts
+          WHERE (? OR started < ? OR (started = ? AND (id,scope) > (?,?)))
+          ORDER BY started DESC,id,scope`)
+        const out = []
+        for (const {scope,id,revision,body} of rows.iterate(cursor ? 0 : 1,cursor?.started ?? 0,
+              cursor?.started ?? 0,cursor?.id ?? "",cursor?.scope ?? "")) {
+          const {record,parts} = parse(body,id)
+          if (query && !searchKey(record.title).includes(query) && !matchesNotes(record.notes,query) &&
+              !parts.some(part=>searchKey(part.text).includes(query))) continue
+          const counter = new WordCounter()
+          for (const part of parts) if (part.kind === "speech") counter.add(part.text + " ")
+          const media = parts.filter(part=>part.file && (part.kind === "audio" || part.kind === "clip"))
+          const item = {scope,id,revision,started:record.started,title:record.title,workflow:record.workflow || "meeting",
+            status:"completed",seconds:record.ended>record.started ? (record.ended-record.started)/1000 : undefined,
+            words:counter.count,bytes:media.reduce((sum,part)=>sum+(part.size ?? 0),0),hasAudio:!!media.length}
+          if (matchesLibrary(item,args.filters)) out.push(item)
+          if (out.length === 50) break
+        }
+        return out
+      }
       const start = Math.max(0, Number(args.offset) || 0)
       return db.db
         .query(

@@ -87,6 +87,10 @@ test("desktop search finds notes without granting another browser access", async
     db.save("a".repeat(64), id, 0, JSON.stringify({ record, parts: [] }), new Map())
     expect(libraryAction({ action: "list", search: "THURSDAY" })).toMatchObject([{ id }])
     expect(libraryAction({ action: "list", search: "Monday" })).toEqual([])
+    const feed={action:"list",feed:true,search:"Thursday",filters:{from:1,until:2,status:"completed",hasAudio:false}}
+    expect(libraryAction(feed,true)).toMatchObject([{id,scope:"a".repeat(64),seconds:.001,words:0}])
+    expect(libraryAction({...feed,before:{started:1,id,scope:"a".repeat(64)}},true)).toEqual([])
+    expect(libraryAction({...feed,filters:{from:2}},true)).toEqual([])
     const own = db.session("a".repeat(64), () => {})
     for (const [query, n] of [
       ["Review", 1],

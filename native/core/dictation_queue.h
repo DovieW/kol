@@ -26,7 +26,8 @@ class DictationQueue final : public QObject {
     QString id() const { return busy() ? current()->id() : QString(); }
     QJsonArray status() const;
     QString quitReason() const;
-    QString start(const QJsonObject& prefs, Mode mode = Mode::Toggle, bool send = false);
+    QString start(const QJsonObject& prefs, Mode mode = Mode::Toggle, bool send = false,
+                  const QString& matchedApp = {});
     QString stop(bool send = false);
     QString cancel(const QString& id = {});
     QString resolve(const QString& id, const QString& action);

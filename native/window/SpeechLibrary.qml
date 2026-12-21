@@ -10,17 +10,18 @@ Item {
     property bool partial: false
     property var rows: []
     property var selected: null
-    property var pages: [Pages.offsets()]
+    property bool appending: false
+    property bool reloadPending: false
     property var nextPage: null
     property bool loading: false
     property bool detached: false
     property int version: 0
     property int fileRevision: 0
     property bool deferred: false
-    property string filter: ""
-    property var present: ({})
+    property var criteria: ({})
     readonly property var sources: Pages.sources(host.config)
-    readonly property var filters: sources.filter(s => present[s.id] || s.id === filter)
+    readonly property var filters: Pages.criteria(criteria).values || {}
+    readonly property int filterCount: Object.keys(filters).length
     readonly property string query: search.text.trim()
     readonly property bool dirty: !!detail.item?.dirty
     readonly property bool locked: !!detail.item?.saving || !!detail.item?.loading
@@ -40,8 +41,8 @@ Item {
         return sources.some(s=>s.id===source)
     }
     function remember() {
-        host.libraryState = {query:search.text, filter, pages, pos:resultList.contentY, selected,
-                             present, sources:sources.map(s=>s.id).join(":")}
+        host.libraryState = {query:search.text, criteria, count:rows.length, pos:resultList.contentY-resultList.originY, selected,
+                             sources:sources.map(s=>s.id).join(":")}
     }
     function open(item) {
         if (selected && selected.source!=="history" && (!item || item.source==="history"))
@@ -63,89 +64,93 @@ Item {
         if (allowed(source)) navigate(()=>open({source,id:""}))
     }
     function dismissForm() { navigate(()=>panel.open(panel.rows[0] || null)) }
-    function refresh(keep=true, restore=false) {
-        const start=pages[pages.length-1]
+    function refresh(keep=true, restore=false, more=false) {
+        // Finish an in-flight fetch before reloading on a file watcher or job event.
+        if (keep && (loading || appending)) { if (!more) reloadPending=true; return }
+        if (more && !nextPage) return
         const token=++version
-        const keys=sources.filter(s=>!filter || s.id===filter)
-        const results={}
-        const found=Object.assign({},present)
+        const keys=sources.filter(s=>!filters.sources?.length || filters.sources.includes(s.id))
+        let fresh=more ? rows.slice() : []
+        const need=more ? rows.length+Pages.batch :
+            restore ? host.libraryState.count || 0 : keep ? rows.length : 0
         let incomplete=false
-        loading=true
-        function receive(source,items) {
-            if (panel.detached || token!==panel.version) return
-            results[source]=items
-            if (!query && !start[source] && !incomplete) found[source]=items.length>0
-            if (Object.keys(results).length!==keys.length) return
-            const result=Pages.mergePage(start,results)
-            if (!incomplete) panel.present=found
-            if (!incomplete && !result.rows.length && panel.pages.length>1) {
-                panel.pages=panel.pages.slice(0,-1)
-                panel.refresh(keep)
-                return
-            }
-            if (!incomplete && !query && filter && !found[filter]) {
-                panel.filter=""
-                panel.pages=[Pages.offsets()]
-                panel.refresh(keep)
-                return
-            }
-            const oldPos=restore ? panel.host.libraryState.pos || 0 : keep ? resultList.contentY : 0
+        loading=!more
+        appending=more
+        function finish(next) {
+            const pos=restore ? panel.host.libraryState.pos || 0 : keep ? resultList.contentY-resultList.originY : 0
+            const oldIndex=Math.max(0,Math.floor(pos/72))
+            const anchor=panel.rows[oldIndex]
+            const index=fresh.findIndex(r=>panel.same(r,panel.selected))
+            const retain=keep && panel.selected && (!panel.selected.id || index>=0 || restore || incomplete || more)
             panel.partial=incomplete
-            if (JSON.stringify(panel.rows)!==JSON.stringify(result.rows)) panel.rows=result.rows
-            panel.nextPage=result.next
-            panel.loading=false
-            const index=result.rows.findIndex(r=>panel.same(r,panel.selected))
-            const retain=keep && panel.selected && (!panel.selected.id || index>=0 ||
-                         restore || incomplete || panel.pages.length>1)
-            panel.deferred=panel.dirty || panel.locked
-            if (!panel.dirty && !panel.locked && !retain) {
-                const first=result.rows[0] || null
-                if (!panel.same(first,panel.selected) || !detail.active) panel.open(first)
-            } else if (retain && index>=0 && !panel.dirty && !panel.locked &&
-                       detail.item) {
-                detail.item.refreshRow(result.rows[index])
+            if (more || JSON.stringify(fresh)!==JSON.stringify(panel.rows)) panel.rows=fresh
+            panel.nextPage=incomplete ? null : next
+            if (!more) {
+                panel.deferred=panel.dirty || panel.locked
+                if (!panel.dirty && !panel.locked && !retain) {
+                    const first=fresh[0] || null
+                    if (!panel.same(first,panel.selected) || !detail.active) panel.open(first)
+                } else if (retain && index>=0 && !panel.dirty && !panel.locked && detail.item) {
+                    detail.item.refreshRow(fresh[index])
+                }
             }
             resultList.currentIndex=panel.rows.findIndex(row=>panel.same(row,panel.selected))
             resultList.forceLayout()
-            resultList.contentY=keep ? oldPos : resultList.originY
+            const moved=keep && !restore && pos>0 && anchor ? fresh.findIndex(r=>panel.same(r,anchor)) : -1
+            resultList.contentY=resultList.originY+pos+(moved>=0?(moved-oldIndex)*72:0)
             resultList.returnToBounds()
+            panel.loading=panel.appending=false
+            if (panel.reloadPending) { panel.reloadPending=false; updateList.restart() }
+            else prefetch.restart()
         }
-        for (const {id} of keys) {
-            const args={offset:start[id],search:query}
-            const action=id==="shared" ? "workbench.library" : id==="history" ? "history.page" : "workbench.libraryFiles"
-            if (id==="shared") args.action="list"
-            else if (id==="history") args.limit=50
-            else args.kind=id
-            host.call(action,args,items=>receive(id,items),()=>{incomplete=true;receive(id,[])},true)
+        function load(state) {
+            if (panel.detached || token!==panel.version) return
+            const results={}
+            const needed=Pages.requests(keys,state)
+            function merge() {
+                const result=Pages.mergePage(state,results)
+                fresh=fresh.concat(result.rows)
+                if (!incomplete && result.next && fresh.length<need) {
+                    Qt.callLater(()=>load(result.next))
+                    return
+                }
+                finish(result.next)
+            }
+            if (!needed.length) { merge(); return }
+            function receive(id,items) {
+                if (panel.detached || token!==panel.version) return
+                // Native replies are QVariantLists, which are array-like in Qt.
+                if (typeof items?.length!=="number") { incomplete=true; items=[] }
+                results[id]=Array.from(items)
+                if (Object.keys(results).length===needed.length) merge()
+            }
+            for (const {id} of needed) {
+                const args={feed:true,before:state[id]?.before,search:panel.query,filters:panel.filters}
+                const action=id==="shared" ? "workbench.library" : id==="history" ? "history.page" :
+                             id==="meeting" ? "meeting.list" : "workbench.libraryFiles"
+                if (id==="shared") args.action="list"
+                else if (id!=="history") args.kind=id
+                panel.host.call(action,args,items=>receive(id,items),()=>receive(id,null),true)
+            }
         }
+        load(more ? nextPage : {})
     }
     function reset() {
         delay.stop()
-        pages=[Pages.offsets()]
+        prefetch.stop()
+        nextPage=null
+        reloadPending=false
         refresh(false)
-    }
-    function page(back) {
-        if (loading || locked) return
-        navigate(()=>{
-            // An accepted discard must unload the editor before refresh checks dirty.
-            if (panel.dirty) panel.open(null)
-            panel.pages=back ? panel.pages.slice(0,-1) : panel.pages.concat([panel.nextPage])
-            panel.refresh(false)
-        })
     }
     Component.onCompleted: {
         host.bridge.watchLibrary(!!host.config.featureFiles || !!host.config.featureYouTube, !!host.config.featureShared)
         const saved=host.libraryState
         const match=saved.sources===sources.map(s=>s.id).join(":")
-        if (match) {
-            pages=saved.pages
-            filter=saved.filter
-            present=saved.present
-        }
+        if (match) criteria=saved.criteria || {}
         search.text=saved.query || ""
         const initial=host.opening || saved.selected
         if (initial && allowed(initial.source)) open(initial)
-        refresh(true,!!initial)
+        refresh(true,match && !host.opening && !!initial)
     }
     Component.onDestruction: {
         detached=true
@@ -166,6 +171,17 @@ Item {
         function onRefreshHistory() { updateList.restart() }
         function onJobUpdate(data) { if (!updateList.running) updateList.start() }
         function onActiveChanged() { if (panel.host.active) updateList.restart() }
+    }
+    LibraryFilter {
+        id:filterDialog; sources:panel.sources; profiles:panel.host.config.profiles || []
+        saved:panel.criteria
+        onApply:data=>{ panel.criteria=data; panel.reset() }
+    }
+    Timer {
+        id:prefetch; interval:45
+        onTriggered:if(panel.nextPage && !panel.loading && !panel.appending && !delay.running &&
+                       resultList.contentY+resultList.height+290>=resultList.originY+resultList.contentHeight)
+                        panel.refresh(true,false,true)
     }
     Timer { id: delay; interval: 155; onTriggered: panel.reset() }
     Timer { id: updateList; interval: 180; onTriggered: if (!delay.running) panel.refresh() }
@@ -194,7 +210,7 @@ Item {
                         Accessible.name: "Search transcripts"
                         maximumLength: 256
                         enabled: !panel.locked && !panel.dirty
-                        onTextEdited: { panel.version++; panel.loading=true; delay.restart() }
+                        onTextEdited: { panel.version++; panel.appending=false; panel.loading=true; delay.restart() }
                         Keys.onReturnPressed: if (!panel.loading && panel.rows.length) panel.activate(panel.rows[Math.max(0,resultList.currentIndex)])
                         Keys.onDownPressed:resultList.forceActiveFocus()
                         Glyph { name:"search"; width:16; x:9; anchors.verticalCenter:parent.verticalCenter }
@@ -204,16 +220,21 @@ Item {
                             kind:"quiet"; onClicked:{search.clear();panel.reset()}
                         }
                     }
-                    Tap { compact:true; kind:"quiet"; glyph:"back"; tip:"Previous page"; enabled:!panel.loading && !panel.locked && panel.pages.length>1; onClicked:panel.page(true) }
-                    Tap { compact:true; kind:"quiet"; glyph:"next"; tip:"Next page"; enabled:!panel.loading && !panel.locked && !!panel.nextPage; onClicked:panel.page(false) }
+                    Tap {
+                        kind:panel.filterCount?"active":"quiet"; glyph:"filter"; tip:"Filter transcripts"
+                        enabled:!panel.dirty && !panel.locked
+                        onClicked:filterDialog.open()
+                    }
                 }
-                Choice {
+                RowLayout {
+                    visible:!!panel.filterCount
                     Layout.fillWidth:true
-                    visible:panel.filters.length>1 || !!panel.filter
-                    model:["All transcripts"].concat(panel.filters.map(s=>s.label))
-                    currentIndex:panel.filters.findIndex(s=>s.id===panel.filter)+1
-                    enabled:!panel.dirty && !panel.locked
-                    onActivated:i=>{ panel.filter=i?panel.filters[i-1].id:""; panel.reset() }
+                    Type {
+                        text:panel.filterCount===1 ? "1 filter active" : panel.filterCount+" filters active"
+                        color:Theme.accent; size:13; strong:true; Layout.fillWidth:true
+                    }
+                    Tap { glyph:"close"; compact:true; kind:"quiet"; tip:"Clear filters"; enabled:!panel.dirty && !panel.locked
+                        onClicked:{ panel.criteria={}; panel.reset() } }
                 }
                 Info { visible:panel.partial; Layout.fillWidth:true; color:Theme.warn; text:"Some sources are unavailable." }
                 ListView {
@@ -225,6 +246,12 @@ Item {
                     Layout.fillWidth:true
                     clip:true
                     model:panel.rows
+                    onContentYChanged:if (panel.nextPage && !panel.loading && !panel.appending) prefetch.restart()
+                    onHeightChanged:if (panel.nextPage) prefetch.restart()
+                    footer: Item {
+                        width:resultList.width; height:panel.appending?34:0
+                        Info { anchors.centerIn:parent; visible:panel.appending; text:"Loading more…" }
+                    }
                     spacing:3
                     Keys.onReturnPressed:if (currentItem && !panel.loading) panel.activate(panel.rows[currentIndex])
                     ScrollBar.vertical: ScrollBar {}
@@ -239,7 +266,18 @@ Item {
                         readonly property string category: ({meeting:"Meeting",voice:"Voice message",file:"File",dictation:"Dictation"})[modelData.workflow] || modelData.workflow || "Shared"
                         readonly property string title:(modelData.title || "Untitled").replace(/\s+/g," ")
                         readonly property string stateText: modelData.status && modelData.status!=="completed" ? modelData.status : ""
-                        Accessible.name:title + ", " + category
+                        readonly property string stats: {
+                            const bits=[]
+                            if (modelData.seconds>0) bits.push(Theme.duration(modelData.seconds))
+                            if (modelData.words>0) bits.push(modelData.words+" "+(modelData.words===1?"word":"words"))
+                            bits.push(Theme.date(modelData.started))
+                            return bits.join(" · ")
+                        }
+                        readonly property string badge:panel.sources.find(s=>s.id===modelData.source)?.icon || "shared"
+                        Accessible.name:title + ", " + category + ", " + stats + " " + stateText
+                        ToolTip.visible:hovered
+                        ToolTip.delay:650
+                        ToolTip.text:category+" · "+stats+(stateText ? " · "+stateText : "")
                         background:Rectangle {
                             radius:9
                             color:cell.highlighted ? Theme.shade : cell.hovered ? Theme.hover : "transparent"
@@ -248,19 +286,20 @@ Item {
                         }
                         contentItem:ColumnLayout {
                             spacing:4
-                            Type { Layout.fillWidth:true; text:cell.title; strong:true; color:cell.highlighted ? Theme.accent : Theme.ink }
                             RowLayout {
-                                Type { Layout.fillWidth:true; size:12; color:Theme.muted
-                                    text:(panel.filters.length>1 ? cell.category+" · " : "") + Theme.date(cell.modelData.started) }
-                                Type { text:cell.stateText; color:cell.stateText==="failed" ? Theme.red : Theme.warn; size:12 }
+                                spacing:6
+                                Glyph { name:cell.badge; implicitWidth:16; color:cell.highlighted ? Theme.accent : Theme.muted }
+                                Type { Layout.fillWidth:true; text:cell.title; strong:true; color:cell.highlighted ? Theme.accent : Theme.ink }
+                                Type { text:cell.stateText; visible:!!text; color:cell.stateText==="failed" ? Theme.red : Theme.warn; size:12 }
                             }
+                            Type { Layout.fillWidth:true; size:12; color:Theme.muted; text:cell.stats }
                         }
                         enabled:!panel.locked && !panel.loading
                         onClicked:panel.activate(modelData)
                     }
                     Info {
                         anchors.centerIn:parent; visible:!resultList.count
-                        text:panel.loading ? "Loading…" : panel.query ? "No matches" : "No transcripts yet"
+                        text:panel.loading ? "Loading…" : panel.query || panel.filterCount ? "No matches" : "No transcripts yet"
                     }
                 }
             }
