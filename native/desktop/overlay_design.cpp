@@ -19,6 +19,16 @@
 
 namespace kol {
 #ifndef Q_OS_MACOS
+void showFloatingWindow(QWindow* window) {
+#ifdef Q_OS_WIN
+    if (QGuiApplication::platformName() == "windows") {
+        const auto hwnd = reinterpret_cast<HWND>(window->winId());
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE,
+                          GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
+    }
+#endif
+    window->show();
+}
 bool systemReducedMotion() {
 #ifdef Q_OS_WIN
     BOOL enabled = TRUE;

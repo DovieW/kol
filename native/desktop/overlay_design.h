@@ -6,6 +6,7 @@
 
 namespace kol {
 bool systemReducedMotion();
+void showFloatingWindow(QWindow* window);
 QPoint overlayOrigin(const QRect& area, const QSize& window, const QString& position, int margin);
 void positionOverlay(QWindow* window, const QString& position, int margin, const QString& scope);
 Levels simulatedLevels(qint64 ms, const QJsonArray& peaks = {});

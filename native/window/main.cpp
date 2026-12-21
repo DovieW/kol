@@ -179,6 +179,10 @@ class Bridge final : public QObject {
         return preview->configure(options, levels);
     }
     Q_INVOKABLE void releasePreview() { preview->release(); }
+    Q_INVOKABLE void showMeetingControls(QWindow* window) {
+        if (window)
+            showFloatingWindow(window);
+    }
     Q_INVOKABLE QRect availableArea(QWindow* window) const {
         auto* screen = window ? window->screen() : qApp->primaryScreen();
         return screen ? screen->availableGeometry() : QRect{};

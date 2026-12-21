@@ -15,9 +15,6 @@
 #ifdef KOL_LAYERS
 #include <LayerShellQt/Window>
 #endif
-#ifdef Q_OS_WIN
-#include <windows.h>
-#endif
 
 namespace kol {
 namespace {
@@ -344,7 +341,7 @@ bool Overlay::problem(const QString& message, const QString& id) {
     const int width = problem_.size() <= 16 ? 172 : 288;
     resize(qRound(width * design_.scale), qRound(44 * design_.scale));
     position();
-    show();
+    showFloatingWindow(this);
     update();
     problemTimeout_.start(3200);
     return true;
@@ -379,7 +376,7 @@ void Overlay::suppress(bool hidden, QScreen* display) {
         state(status_);
         // Mapping an existing X11 surface restores its previous stacking
         // order underneath the new area picker. Wayland uses LayerOverlay.
-        if (isVisible() && !QGuiApplication::platformName().startsWith("wayland"))
+        if (isVisible() && QGuiApplication::platformName() == "xcb")
             raise();
     }
 }
@@ -438,13 +435,7 @@ void Overlay::state(Dictation::State next) {
     }
     if (!isVisible() && !suppressed_) {
         position();
-#ifdef Q_OS_WIN
-        create();
-        const HWND hwnd = reinterpret_cast<HWND>(winId());
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE,
-                          GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
-#endif
-        show();
+        showFloatingWindow(this);
     }
     animation();
     update();

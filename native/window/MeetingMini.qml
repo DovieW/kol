@@ -27,7 +27,7 @@ Window {
         y=moved ? Math.max(top,Math.min(y,bottom)) : pos.startsWith("top") ? top :
                 pos.startsWith("bottom") ? bottom : (top+bottom)/2
     }
-    function present() { position(); show() }
+    function present() { position(); host.bridge.showMeetingControls(mini) }
     onWidthChanged: if (visible) Qt.callLater(mini.position)
     onClosing: event=>{ event.accepted=false; hidden=true; hide() }
     Rectangle {
