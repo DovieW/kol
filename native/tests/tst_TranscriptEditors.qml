@@ -161,6 +161,20 @@ Item {
             verify(!row.words)
             verify(panel.same(row,{id:"b",source:"history"}))
         }
+        function test_prefetchBeforeEnd() {
+            const panel=view.item
+            const list=find(panel,item=>item instanceof ListView && item.count===40)
+            verify(list!==null)
+            list.forceLayout()
+            const y=list.originY+list.contentHeight-list.height-360
+            verify(y>0)
+            list.contentY=y
+            // Leave room for the user to keep scrolling while older rows arrive.
+            tryCompare(panel,"rowCount",45,1000)
+            compare(list.contentY,y)
+            compare(panel.selected.id,"entry-0")
+            compare(panel.rowAt(44).id,"entry-44")
+        }
         function test_deepScrollKeepsRowsOnWatcherChange() {
             const panel=view.item
             fixture.rows=Array.from({length:10000},(_,i)=>({

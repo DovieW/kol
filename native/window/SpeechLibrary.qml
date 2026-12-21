@@ -127,7 +127,6 @@ Item {
             }
             panel.loading=panel.appending=false
             if (panel.reloadPending) { panel.reloadPending=false; updateList.restart() }
-            else prefetch.restart()
         }
         function load(state) {
             if (panel.detached || token!==panel.version) return
@@ -163,7 +162,6 @@ Item {
     }
     function reset() {
         delay.stop()
-        prefetch.stop()
         nextPage=null
         reloadPending=false
         refresh(false)
@@ -215,10 +213,14 @@ Item {
         onApply:data=>{ panel.criteria=data; panel.reset() }
     }
     Timer {
-        id:prefetch; interval:45
-        onTriggered:if(panel.nextPage && !panel.loading && !panel.appending && !delay.running &&
-                       resultList.contentY+resultList.height+290>=resultList.originY+resultList.contentHeight)
-                        panel.refresh(true,false,true)
+        id:prefetch
+        interval:32
+        // Arm once on entering the last screenful. Restarting on every
+        // frame would delay fetching until the gesture comes to a stop.
+        readonly property bool ready: !!panel.nextPage && !panel.loading && !panel.appending &&
+            !panel.minimized && !panel.detached && !delay.running && resultList.nearEnd
+        onReadyChanged: if (ready) start(); else stop()
+        onTriggered: if (ready) panel.refresh(true,false,true)
     }
     Timer { id: delay; interval: 155; onTriggered: panel.reset() }
     Timer {
@@ -302,11 +304,8 @@ Item {
                     clip:true
                     model:entries
                     reuseItems:true
-                    onContentYChanged:{
-                        if (panel.nextPage && !panel.loading && !panel.appending) prefetch.restart()
-                        if (panel.updatesAvailable && atYBeginning) updateList.restart()
-                    }
-                    onHeightChanged:if (panel.nextPage) prefetch.restart()
+                    readonly property bool nearEnd: contentY+height+Math.max(432,height)>=originY+contentHeight
+                    onAtYBeginningChanged: if (panel.updatesAvailable && atYBeginning) updateList.restart()
                     footer: Item {
                         width:resultList.width; height:panel.appending?34:0
                         Info { anchors.centerIn:parent; visible:panel.appending; text:"Loading more…" }
