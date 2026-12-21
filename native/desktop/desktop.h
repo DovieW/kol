@@ -110,6 +110,8 @@ class Desktop final : public QObject {
     bool walletBusy_ = false;
     bool testingProvider_ = false;
     bool importing_ = false;
+    QJsonObject importProgress_;
+    void setImportProgress(QJsonObject progress);
     std::shared_ptr<std::atomic_bool> importStop_;
     void importData(const QString& command, const QJsonObject& args, const std::function<void(QJsonObject)>& reply);
 };

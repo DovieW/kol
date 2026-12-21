@@ -7,11 +7,24 @@
 #include <QtConcurrentRun>
 
 namespace kol {
+// Keep the latest transfer visible across page changes and window restarts.
+// The watcher often emits both text and value changes for the same update.
+void Desktop::setImportProgress(QJsonObject progress) {
+    if (importStop_)
+        progress["stopping"] = importStop_->load();
+    if (importProgress_ == progress)
+        return;
+    importProgress_ = std::move(progress);
+    server_.notify("import.progress", importProgress_);
+}
+
 void Desktop::importData(const QString& command, const QJsonObject& args,
                          const std::function<void(QJsonObject)>& reply) {
     if (command == "import.cancel") {
-        if (importStop_)
+        if (importStop_) {
             importStop_->store(true);
+            setImportProgress(importProgress_);
+        }
         return reply(ok());
     }
     if (command == "import.inspect") {
@@ -55,24 +68,32 @@ void Desktop::importData(const QString& command, const QJsonObject& args,
     // Metadata inspection and previews are independent read-only tasks. Leave
     // recording shortcuts usable while previews scan a large folder.
     importing_ = apply || restore;
+    setImportProgress({{"operation", command}});
     if (importing_)
         publish();
     auto* watcher = new QFutureWatcher<ImportReport>(this);
-    auto progress = [this, watcher] {
-        server_.notify("import.progress", QJsonObject{{"done", watcher->progressValue()},
-                                                      {"total", watcher->progressMaximum()},
-                                                      {"stage", watcher->progressText()}});
+    auto progress = [this, watcher, command] {
+        setImportProgress({{"operation", command},
+                           {"done", watcher->progressValue()},
+                           {"total", watcher->progressMaximum()},
+                           {"stage", watcher->progressText()}});
     };
     connect(watcher, &QFutureWatcher<ImportReport>::progressValueChanged, this, progress);
     connect(watcher, &QFutureWatcher<ImportReport>::progressTextChanged, this, progress);
     auto finish = [this, reply](const QJsonObject& response) {
         importStop_.reset();
-        server_.notify("import.progress", QJsonObject{});
+        setImportProgress({});
         if (importing_) {
             importing_ = false;
             pruneHistory();
             publish();
             server_.notify("history");
+            if (!server_.hasWindow())
+                notify(response["ok"].toBool()
+                           ? response["data"].toObject()["cancelled"].toBool()
+                                 ? "Kolboo transfer stopped. Completed items were kept."
+                                 : "Kolboo transfer finished."
+                           : response["error"].toString());
         }
         reply(response);
     };
@@ -96,7 +117,7 @@ void Desktop::importData(const QString& command, const QJsonObject& args,
         if (walletBusy_)
             return finish(problem("Settings imported. The wallet is busy. Retry the selected keys."));
         walletBusy_ = true;
-        server_.notify("import.progress", QJsonObject{{"stage", "Saving keys in the system wallet"}});
+        setImportProgress({{"operation", "import.apply"}, {"stage", "Saving keys in the system wallet"}});
         auto* wallet = new QFutureWatcher<QJsonArray>(this);
         connect(wallet, &QFutureWatcher<QJsonArray>::finished, this,
                 [this, wallet, finish, summary, stop]() mutable {

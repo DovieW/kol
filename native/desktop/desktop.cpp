@@ -722,6 +722,7 @@ QJsonObject Desktop::snapshot() {
     return {
         {"meeting", meeting_ ? meeting_->status() : QJsonObject{}},
         {"modsInstalled", modsInstalled()},
+        {"importProgress", importProgress_},
         {"writing", writingModels()},
         {"imageCapable", cleanup.supportsImage()},
         {"appearanceDefaults", appearance},

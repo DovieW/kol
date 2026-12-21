@@ -205,6 +205,7 @@ ApplicationWindow {
     }
     function setSnapshot(data) {
         Theme.modsInstalled = !!data.modsInstalled
+        importProgress = data.importProgress || {}
         status = data.state
         setMeeting(data.meeting || {})
         liveMic = data.activeMic || ""
@@ -489,12 +490,14 @@ ApplicationWindow {
                 Item { Layout.fillWidth: true }
                 ProfilePicker {
                     id:topProfile
+                    enabled:!app.status.importing
                     host:app; group:"profiles"
                     visible:app.config.onboarded === true
                     narrow:app.width < (app.status.busy || app.fileJobs.length ? 1200 : 910)
                 }
                 Choice {
                     id: micPicker
+                    enabled: !app.status.importing
                     visible: app.config.onboarded === true && !(app.status.busy && app.fileJobs.length && app.width < 850)
                     Layout.preferredWidth: Math.max(96, Math.min(248, app.width - (app.status.busy ? 810 : 655)))
                     Layout.minimumWidth: 62
@@ -529,17 +532,23 @@ ApplicationWindow {
                     radius: 12
                     RowLayout {
                         id: transport
+                        readonly property bool importing: !!app.status.importing
+                        readonly property bool returning: app.importProgress.operation === "import.restore"
+                        readonly property string progress: app.importProgress.stopping ? "Stopping…" :
+                            (returning ? "Returning" : "Importing") + (app.importProgress.total > 1 ?
+                                " " + Math.floor(app.importProgress.done * 100 / app.importProgress.total) + "%" : "")
                         anchors.centerIn: parent
                         spacing: 4
                         Type {
                             visible: !!app.status.busy
-                            Layout.preferredWidth: app.status.recording ? 76 : 105
+                            Layout.preferredWidth: transport.importing ? 118 : app.status.recording ? 76 : 105
                             Layout.minimumWidth: Layout.preferredWidth
                             Layout.maximumWidth: Layout.preferredWidth
                             horizontalAlignment: Text.AlignHCenter
                             color: Theme.accent
                             size: 13
-                            text: app.status.comparing ? "Testing…" :
+                            text: transport.importing ? transport.progress :
+                                  app.status.comparing ? "Testing…" :
                                   app.status.state === "Starting" ? "Starting…" :
                                   app.status.recording ? Theme.duration((app.levels.ms || 0) / 1000) :
                                   app.status.jobs?.length>1 ? app.status.jobs.length+" queued" :
@@ -547,7 +556,14 @@ ApplicationWindow {
                             strong: true
                         }
                         Tap {
-                            visible: !!app.status.busy && (!app.status.test || !app.config.onboarded) && (!app.blocked || !!app.status.recording)
+                            visible: transport.importing
+                            text: "Stop"; glyph: "stop"; kind: "quiet"; compact: app.width<860
+                            tip: (transport.returning ? "Stop returning recordings" : "Stop import") + ". Completed items will be kept."
+                            enabled: !app.importProgress.stopping
+                            onClicked: app.call("import.cancel")
+                        }
+                        Tap {
+                            visible: !transport.importing && !!app.status.busy && (!app.status.test || !app.config.onboarded) && (!app.blocked || !!app.status.recording)
                             text: app.width<900 ? "" : "Cancel"
                             glyph:"close"; tip:app.status.test ? "Cancel microphone test" : "Cancel dictation"; kind: "quiet"; compact:app.width<860
                             onClicked: app.call("record", {command:"cancel"})

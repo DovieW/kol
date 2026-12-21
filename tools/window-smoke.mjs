@@ -347,6 +347,17 @@ async function exerciseWindow() {
   await until(()=>events.filter(a=>a==="settings.save").length>saves,"autosave existing rule")
   assert.deepEqual(settings.appRules,[{...rule,autoEnter:false}])
   x("windowsize",wid,760,540)
+  // Attaching during an import must show the transfer, not an idle
+  // dictation. A transfer stop must leave the record command untouched.
+  send({event:"settings",data:{...init,
+    state:{...init.state,busy:true,canStart:false,importing:true},
+    importProgress:{operation:"import.restore",done:770,total:1000,stage:"Returning recordings"}}})
+  await delay(160)
+  await shot("compact-import")
+  await click(646,32)
+  await until(()=>events.includes("import.cancel"),"stop the current transfer")
+  assert.ok(!events.includes("record"))
+  send({event:"import.progress",data:{}})
   send({event:"status",data:{busy:true,recording:true,state:"Recording"}})
   await delay(160)
   await shot("compact-recording")

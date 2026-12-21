@@ -18,7 +18,7 @@ Window {
     width: controls.implicitWidth+20
     height: 54
     function position() {
-        const area=host.bridge.availableArea(host)
+        const area=host.bridge.availableArea(moved ? mini : host)
         const pos=(host.config.meetingPosition || "bottomRight").toLowerCase()
         const left=area.x+16, top=area.y+16
         const right=area.x+area.width-width-16, bottom=area.y+area.height-height-16

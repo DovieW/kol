@@ -9,7 +9,7 @@ Panel {
     property bool expanded: false
     property bool checking: false
     property bool working: false
-    property bool stopping: false
+    readonly property bool stopping: !!progress.stopping
     property int revision: 0
     property var discovery: ({})
     property var result: null
@@ -23,7 +23,7 @@ Panel {
     property var moved: ({})
     property bool showProviders: false
     readonly property var progress: host.importProgress || ({})
-    readonly property bool busy: working || !!host.status.importing
+    readonly property bool busy: working || !!host.status.importing || !!progress.operation
     readonly property bool found: !!discovery.settings || !!discovery.history
     readonly property bool hasResults: !!result?.token && (!!result.entries || !!result.words ||
         !!result.addedProviders || !!result.updatedProviders || !!Object.keys(result.changes || {}).length ||
@@ -42,6 +42,8 @@ Panel {
     readonly property var keyLabels: ({missing:"Import if missing",replace:"Replace saved key",new:"Enter a new key",keep:"Keep current key"})
     onOptionsChanged: if (!working) { result=null; error="" }
     onExpandedChanged: if (expanded && !busy) inspect()
+    onBusyChanged: if (!busy && expanded && !checking && !result && !error)
+        Qt.callLater(function() { if (panel && panel.expanded && !panel.busy && !panel.result && !panel.error) panel.inspect() })
     Connections {
         target: panel.host
         function onProfileSaved() { panel.result = null }
@@ -96,13 +98,11 @@ Panel {
     function request(action,args) {
         const owner=panel, app=host
         working=true
-        stopping=false
         error=""
         host.call(action,args,value=>{
             if (action!=="import.preview") app.flash(value.cancelled?"Import stopped":action==="import.restore"?"Return finished":"Import finished")
             if (!owner) return
             owner.working=false
-            owner.stopping=false
             if (action!=="import.preview" || args.options===owner.options) owner.result=value
             if (action!=="import.preview") {
                 app.call("import.inspect",{folder:folder.text.trim()},info=>{
@@ -110,9 +110,9 @@ Panel {
                 },null,true)
             }
         },message=>{
-            if(!owner) return
+            if (!owner || !owner.visible) app.notice=message
+            if (!owner) return
             owner.working=false
-            owner.stopping=false
             owner.error=message
             owner.result=null
         },true)
@@ -325,7 +325,7 @@ Panel {
             }
             Tap {
                 text:"Stop"; glyph:"stop"; enabled:!panel.stopping
-                onClicked:{panel.stopping=true;panel.host.call("import.cancel")}
+                onClicked:panel.host.call("import.cancel")
             }
         }
         RowLayout {
