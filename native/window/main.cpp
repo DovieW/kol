@@ -1,3 +1,4 @@
+#include "core/settings.h"
 #include "audio/wave.h"
 #include "desktop/overlay.h"
 #include "desktop/icons.h"
@@ -139,6 +140,7 @@ class Bridge final : public QObject {
 #endif
     ScrollFilter scroll;
     LibraryMonitor library;
+    Q_INVOKABLE QString newId() const { return kol::newId(); }
     Q_INVOKABLE void watchLibrary(bool files, bool shared) { library.observe(files, shared); }
     Bridge() {
         connect(&library, &LibraryMonitor::changed, this, &Bridge::libraryChanged);

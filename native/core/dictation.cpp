@@ -1,4 +1,5 @@
 #include "dictation.h"
+#include "profiles.h"
 #include "history.h"
 #include "providers/live.h"
 #include "settings.h"
@@ -49,7 +50,7 @@ void Dictation::reset(QString message) {
 QString Dictation::start(const QJsonObject& prefs, Mode mode, bool autoEnter) {
     if (busy())
         return active;
-    if (const auto problem = validate(prefs); !problem.isEmpty())
+    if (const auto problem = validateValues(prefs); !problem.isEmpty())
         return problem;
     if (mode != Mode::Test && !prefs["paste"].toBool() && !prefs["keepText"].toBool())
         return "History-only dictation requires Save text. Enable it or choose paste or copy in "
@@ -215,7 +216,7 @@ QString Dictation::retryCurrent(const QString& id, const QJsonObject& preference
         return "Only interrupted or failed recordings can be retried.";
     // Never mix checkpoints from different accounts, models or languages.
     const auto previous = row["request"].toObject();
-    if (const auto error = validate(preferences); !error.isEmpty())
+    if (const auto error = validateValues(preferences); !error.isEmpty())
         return error;
     auto next = requestSnapshot(preferences);
     if (reuseSpeech(previous, next)) {
@@ -252,7 +253,7 @@ QString Dictation::resume(const QString& id, const QJsonObject& snapshot) {
 QString Dictation::retranscribe(const QString& id, const QJsonObject& preferences) {
     if (busy())
         return active;
-    if (const auto problem = validate(preferences); !problem.isEmpty())
+    if (const auto problem = validateValues(preferences); !problem.isEmpty())
         return problem;
     if (!preferences["keepText"].toBool())
         return "Enable saving text before creating another history version.";

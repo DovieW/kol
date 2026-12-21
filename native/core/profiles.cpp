@@ -1,0 +1,316 @@
+#include "profiles.h"
+#include "settings.h"
+#include <QSet>
+#include <algorithm>
+
+namespace kol {
+QStringList cleanupKeys() {
+    return {"cleanupProvider", "cleanupModel", "cleanupPrompt", "serviceTier", "effort", "screenMode"};
+}
+QStringList overlayKeys() {
+    return {"overlay",          "style",          "loadingStyle", "scale",
+            "pillShape",        "timer",          "preview",      "meter",
+            "hoverControls",    "recordingColor", "loadingColor", "visualSensitivity",
+            "visualSmoothness", "statusWords",    "reduceMotion"};
+}
+QStringList profileKeys() {
+    return QStringList{"provider",      "model",      "language",     "device",  "microphones",
+                       "micFallback",   "vocabulary", "replacements", "cleanup", "cleanupProfile",
+                       "overlayPreset", "allowQueue", "delivery"} +
+           cleanupKeys() + overlayKeys();
+}
+QJsonObject subset(const QJsonObject& values, const QStringList& keys) {
+    QJsonObject result;
+    for (const auto& key : keys)
+        if (values.contains(key))
+            result[key] = values.value(key);
+    return result;
+}
+QJsonArray builtInOverlays() {
+    static const auto studio = subset(defaults(), overlayKeys());
+    auto orbit = studio, minimal = studio;
+    orbit["style"] = orbit["loadingStyle"] = QStringLiteral("fireflies");
+    orbit["recordingColor"] = "#23aa93,#56d778,#c0ec68";
+    orbit["loadingColor"] = "#ef5468,#ff984d,#ffe064";
+    orbit["pillShape"] = "rounded";
+    minimal["style"] = minimal["loadingStyle"] = QStringLiteral("line");
+    minimal["scale"] = 85;
+    minimal["recordingColor"] = minimal["loadingColor"] = QStringLiteral("");
+    minimal["visualSmoothness"] = 70;
+    return {QJsonObject{{"id", "studio"}, {"name", "Studio"}, {"values", studio}},
+            QJsonObject{{"id", "orbit"}, {"name", "Orbit"}, {"values", orbit}},
+            QJsonObject{{"id", "minimal"}, {"name", "Minimal"}, {"values", minimal}}};
+}
+
+namespace {
+QJsonObject lookup(const QJsonArray& rows, const QString& id) {
+    for (const auto& item : rows)
+        if (item.toObject()["id"] == id)
+            return item.toObject();
+    return {};
+}
+QJsonObject named(const QJsonObject& base, const QString& group, const QString& id) {
+    if (group == "overlayPresets" && !validId(id))
+        return lookup(builtInOverlays(), id);
+    return lookup(base[group].toArray(), id);
+}
+void merge(Resolution& out, const QJsonObject& values, const QString& source) {
+    for (auto it = values.begin(); it != values.end(); ++it) {
+        out.values.insert(it.key(), it.value());
+        out.sources.insert(it.key(), source);
+    }
+}
+QString applyValues(const QJsonObject& base, Resolution& out, QJsonObject patch, const QString& source) {
+    if (patch.contains("provider") != patch.contains("model") ||
+        patch.contains("cleanupProvider") != patch.contains("cleanupModel"))
+        return "Choose a provider and model together.";
+    const auto allowed = profileKeys();
+    for (auto it = patch.begin(); it != patch.end(); ++it)
+        if (!allowed.contains(it.key()) || it.value().type() != base.value(it.key()).type())
+            return "This setting cannot be overridden here.";
+    for (const bool overlay : {false, true}) {
+        const auto field = overlay ? "overlayPreset" : "cleanupProfile";
+        if (!patch.contains(field))
+            continue;
+        const auto id = patch[field].toString();
+        if (id.isEmpty()) {
+            merge(out, subset(base, overlay ? overlayKeys() : cleanupKeys()), source);
+        } else {
+            const auto row = named(base, overlay ? "overlayPresets" : "cleanupProfiles", id);
+            if (row.isEmpty())
+                return overlay ? "Select an existing overlay preset."
+                               : "Select an existing cleanup profile.";
+            const auto keys = overlay ? overlayKeys() : cleanupKeys();
+            merge(out, subset(base, keys), source);
+            merge(out, subset(row["values"].toObject(), keys), row["name"].toString());
+        }
+    }
+    if (patch.contains("cleanupModel")) {
+        if (!patch.contains("effort"))
+            patch["effort"] = "auto";
+        if (!patch.contains("serviceTier"))
+            patch["serviceTier"] = "default";
+    }
+    merge(out, patch, source);
+    return {};
+}
+QString applyProfile(const QJsonObject& base, Resolution& out, QString id) {
+    QList<QJsonObject> chain;
+    QSet<QString> seen;
+    const auto profiles = base["profiles"].toArray();
+    while (!id.isEmpty()) {
+        if (seen.contains(id))
+            return "A profile cannot inherit from itself.";
+        const auto row = lookup(profiles, id);
+        if (row.isEmpty())
+            return "Choose an existing settings profile.";
+        chain.prepend(row);
+        seen.insert(id);
+        id = row["parent"].toString();
+    }
+    for (const auto& item : chain) {
+        if (auto error = applyValues(base, out, item["values"].toObject(), item["name"].toString());
+            !error.isEmpty())
+            return error;
+    }
+    return {};
+}
+QString applyApp(const QJsonObject& base, Resolution& out, QJsonObject rule) {
+    if (rule.contains("profile")) {
+        if (!rule["profile"].isString() || rule["profile"].toString().isEmpty())
+            return "Choose a settings profile for the app.";
+        if (auto error = applyProfile(base, out, rule.take("profile").toString()); !error.isEmpty())
+            return error;
+    }
+    if (rule.contains("autoEnter")) {
+        if (!rule["autoEnter"].isBool())
+            return "Choose a valid automatic Enter action.";
+        out.enter = rule.take("autoEnter").toBool();
+    }
+    if (auto error = applyValues(base, out, rule, "App rule"); !error.isEmpty())
+        return error;
+    return validateValues(out.values);
+}
+} // namespace
+
+Resolution resolveSettings(const QJsonObject& base, const QStringList& apps) {
+    Resolution out;
+    out.values = base;
+    out.error = applyValues(base, out, subset(base, {"cleanupProfile", "overlayPreset"}), "Global");
+    if (!out.error.isEmpty())
+        return out;
+    out.error = applyProfile(base, out, base["activeProfile"].toString());
+    if (!out.error.isEmpty() || !base["featureRules"].toBool())
+        return out;
+    // The platform identity precedes legacy process-name matches, regardless of list order.
+    for (const auto& app : apps) {
+        if (app.trimmed().isEmpty())
+            continue;
+        for (const auto& entry : base["appRules"].toArray()) {
+            auto rule = entry.toObject();
+            const auto key = rule.take("app").toString().trimmed();
+            if (key.compare(app, Qt::CaseInsensitive))
+                continue;
+            out.app = key;
+            out.error = applyApp(base, out, rule);
+            return out;
+        }
+    }
+    return out;
+}
+QString applyOverride(QJsonObject& prefs, bool& enter, const QJsonObject& rule) {
+    Resolution out;
+    out.values = prefs;
+    out.enter = enter;
+    if (auto error = applyApp(prefs, out, rule); !error.isEmpty())
+        return error;
+    prefs = out.values;
+    enter = out.enter;
+    return {};
+}
+QString validateProfiles(const QJsonObject& p) {
+    for (const auto* group : {"cleanupProfiles", "overlayPresets", "profiles"}) {
+        const bool profile = QString::fromLatin1(group) == "profiles";
+        const bool overlay = QString::fromLatin1(group) == "overlayPresets";
+        const auto keys = profile ? profileKeys() : overlay ? overlayKeys() : cleanupKeys();
+        const auto list = p[group].toArray();
+        if (list.size() > 100)
+            return "Keep at most 100 entries in each list of profiles.";
+        QSet<QString> names, ids;
+        if (overlay)
+            for (const auto& row : builtInOverlays())
+                names.insert(row.toObject()["name"].toString().toCaseFolded());
+        for (const auto& item : list) {
+            const auto row = item.toObject();
+            const auto id = row["id"].toString(), name = row["name"].toString().trimmed().toCaseFolded();
+            const auto values = row["values"].toObject();
+            for (auto it = values.constBegin(); it != values.constEnd(); ++it)
+                if (it.value().type() != p.value(it.key()).type())
+                    return "This profile contains an invalid value.";
+            if (!validId(id) || ids.contains(id) || name.isEmpty() || names.contains(name) ||
+                name.size() > 64 || !row["values"].isObject() || subset(values, keys) != values ||
+                row.size() != 3 + int(profile && row.contains("parent")) ||
+                (row.contains("parent") && !row["parent"].isString()))
+                return "Use unique profile names up to 64 characters and valid profile settings.";
+            names.insert(name);
+            ids.insert(id);
+            auto base = p;
+            base["activeProfile"] = profile ? id : QStringLiteral("");
+            if (!profile)
+                base[overlay ? "overlayPreset" : "cleanupProfile"] = id;
+            const auto resolved = resolveSettings(base);
+            if (!resolved.error.isEmpty())
+                return resolved.error;
+            if (auto error = validateValues(resolved.values); !error.isEmpty())
+                return row["name"].toString() + " · " + error;
+        }
+    }
+    const auto current = resolveSettings(p);
+    if (!current.error.isEmpty())
+        return current.error;
+    if (auto error = validateValues(current.values); !error.isEmpty())
+        return error;
+    const auto rules = p["appRules"].toArray();
+    if (rules.size() > 100)
+        return "Keep at most 100 app rules.";
+    QSet<QString> apps;
+    for (const auto& item : rules) {
+        auto rule = item.toObject();
+        const auto app = rule.take("app").toString().trimmed().toCaseFolded();
+        if (app.isEmpty() || app.size() > 1024 || apps.contains(app) || rule.isEmpty())
+            return "Each app needs one unique name and at least one override.";
+        apps.insert(app);
+        auto copy = current;
+        if (auto error = applyApp(p, copy, rule); !error.isEmpty())
+            return item.toObject()["app"].toString() + " · " + error;
+    }
+    return {};
+}
+
+QString editSettings(const QJsonObject& raw, QJsonObject& patch) {
+    const auto active = raw["activeProfile"].toString();
+    if (patch.contains("profileScope") && patch.take("profileScope").toString() != active)
+        return "The active profile changed. Check the selected profile and try again.";
+    auto profiles = raw["profiles"].toArray();
+    auto profile = lookup(profiles, active);
+    auto values = profile["values"].toObject();
+    const auto before = values;
+    const auto reset = patch.take("inherit").toArray();
+    for (const auto& value : reset)
+        values.remove(value.toString());
+    const auto current = resolveSettings(raw).values;
+    // A selected preset is shared. Editing one of the bundled examples makes
+    // a private copy on the first change, leaving the examples restorable.
+    for (const bool overlay : {false, true}) {
+        const auto group = overlay ? "overlayPresets" : "cleanupProfiles";
+        const auto field = overlay ? "overlayPreset" : "cleanupProfile";
+        const auto keys = overlay ? overlayKeys() : cleanupKeys();
+        auto edits = subset(patch, keys);
+        if (patch.contains(field)) {
+            for (const auto& key : keys)
+                values.remove(key);
+            continue;
+        }
+        auto id = current[field].toString();
+        if (id.isEmpty() || edits.isEmpty())
+            continue;
+        auto rows = raw[group].toArray();
+        auto row = named(raw, group, id);
+        if (row.isEmpty())
+            return "The selected preset has changed.";
+        if (!validId(id)) {
+            id = newId();
+            row["id"] = id;
+            const auto label = row["name"].toString() + " copy";
+            auto name = label;
+            for (int i = 2; std::any_of(rows.cbegin(), rows.cend(),
+                                        [&](const auto& v) {
+                                            return v.toObject()["name"].toString().compare(
+                                                       name, Qt::CaseInsensitive) == 0;
+                                        });
+                 ++i)
+                name = label + " " + QString::number(i);
+            row["name"] = name;
+            patch[field] = id;
+            rows.append(row);
+        }
+        auto fields = row["values"].toObject();
+        for (auto it = edits.begin(); it != edits.end(); ++it) {
+            fields.insert(it.key(), it.value());
+            patch.remove(it.key());
+            values.remove(it.key());
+        }
+        row["values"] = fields;
+        for (qsizetype i = 0; i < rows.size(); ++i)
+            if (rows.at(i).toObject()["id"] == id)
+                rows.replace(i, row);
+        patch[group] = rows;
+    }
+    if (active.isEmpty())
+        return {};
+    const auto keys = profileKeys();
+    if (patch.contains("model") || patch.contains("provider")) {
+        if (!patch.contains("provider"))
+            patch["provider"] = current["provider"];
+        if (!patch.contains("model"))
+            patch["model"] = current["model"];
+    }
+    if (patch.contains("cleanupModel") || patch.contains("cleanupProvider")) {
+        if (!patch.contains("cleanupProvider"))
+            patch["cleanupProvider"] = current["cleanupProvider"];
+        if (!patch.contains("cleanupModel"))
+            patch["cleanupModel"] = current["cleanupModel"];
+    }
+    for (const auto& key : keys)
+        if (patch.contains(key))
+            values.insert(key, patch.take(key));
+    if (before != values) {
+        profile["values"] = values;
+        for (qsizetype i = 0; i < profiles.size(); ++i)
+            if (profiles.at(i).toObject()["id"] == active)
+                profiles.replace(i, profile);
+        patch["profiles"] = profiles;
+    }
+    return {};
+}
+} // namespace kol

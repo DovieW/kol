@@ -55,15 +55,35 @@ class MacInput final : public DesktopInput {
         return {{"backend", "macOS"}, {"ready", bool(AXIsProcessTrusted())}};
     }
     QString application() const override {
+        const auto ids = applicationIds();
+        return ids.isEmpty() ? QString{} : ids.last();
+    }
+    QStringList applicationIds() const override {
         char path[PROC_PIDPATHINFO_MAXSIZE];
         pid_t pid = 0;
         auto field = focused(system_);
         if (field)
             AXUIElementGetPid(field, &pid);
         release(field);
-        return pid > 0 && proc_pidpath(pid, path, sizeof(path)) > 0
-                   ? QFileInfo(QString::fromUtf8(path)).fileName()
-                   : QString{};
+        if (pid <= 0 || proc_pidpath(pid, path, sizeof(path)) <= 0)
+            return {};
+        const auto file = QString::fromUtf8(path);
+        QStringList ids{QFileInfo(file).fileName()};
+        const auto index = file.lastIndexOf(".app/Contents/");
+        if (index >= 0) {
+            const auto app = file.left(index + 4).toUtf8();
+            auto url = CFURLCreateFromFileSystemRepresentation(
+                nullptr, reinterpret_cast<const UInt8*>(app.constData()), app.size(), true);
+            if (url) {
+                if (auto bundle = CFBundleCreate(nullptr, url)) {
+                    if (auto id = CFBundleGetIdentifier(bundle))
+                        ids.prepend(QString::fromCFString(id));
+                    CFRelease(bundle);
+                }
+                CFRelease(url);
+            }
+        }
+        return ids;
     }
     QByteArray windowId() const override {
         // Retain the frontmost normal window number, not its title or any contents.

@@ -23,6 +23,7 @@
     <file>ProviderPanel.qml</file>
     <file>Main.qml</file>
     <file>Panel.qml</file>
+    <file>ProfilePicker.qml</file>
     <file>Player.qml</file>
     <file>Preferences.qml</file>
     <file>RewriteChoices.qml</file>

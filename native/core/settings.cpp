@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "profiles.h"
 #include "platform/shortcuts.h"
 #include <QCryptographicHash>
 #include <QUrl>
@@ -110,6 +111,13 @@ QJsonObject defaults() {
     return {{"version", 1},
             {"onboarded", false},
             {"appRules", QJsonArray{}},
+            {"activeProfile", ""},
+            {"profiles", QJsonArray{}},
+            {"cleanupProfile", ""},
+            {"cleanupProfiles", QJsonArray{}},
+            {"overlayPreset", ""},
+            {"overlayPresets", QJsonArray{}},
+            {"delivery", "inherit"},
             {"provider", "openai"},
             {"model", "gpt-transcribe"},
             {"sourceChosen", false},
@@ -204,6 +212,10 @@ QString applySiteOverride(QJsonObject& prefs, bool& enter, QJsonObject rule) {
     // Site rules may customize text cleanup, but cannot opt into images
     // or redirect them away from the locally chosen account and model.
     rule.remove("screenMode");
+    static const QStringList allowed{"provider", "model", "cleanup", "cleanupModel", "cleanupProvider",
+                                     "cleanupPrompt", "serviceTier", "effort", "autoEnter"};
+    if (subset(rule, allowed) != rule)
+        return "Unsupported site rule.";
     const auto local = prefs;
     const auto error = applyOverride(prefs, enter, rule);
     if (error.isEmpty() &&
@@ -211,34 +223,6 @@ QString applySiteOverride(QJsonObject& prefs, bool& enter, QJsonObject rule) {
          prefs["cleanupModel"] != local["cleanupModel"]))
         prefs["screenMode"] = "off";
     return error;
-}
-QString applyOverride(QJsonObject& prefs, bool& enter, const QJsonObject& rule) {
-    static const QSet<QString> keys{"provider",        "model",         "cleanup",     "cleanupModel",
-                                    "cleanupProvider", "cleanupPrompt", "serviceTier", "effort",
-                                    "autoEnter",       "screenMode"};
-    if (rule.contains("provider") != rule.contains("model") ||
-        rule.contains("cleanupProvider") != rule.contains("cleanupModel"))
-        return "Choose a provider and model together.";
-    auto next = prefs;
-    if (rule.contains("cleanupModel")) {
-        next["serviceTier"] = "default";
-        next["effort"] = "auto";
-    }
-    for (auto it = rule.begin(); it != rule.end(); ++it) {
-        if (!keys.contains(it.key()) ||
-            (it.key() == "autoEnter" ? !it.value().isBool()
-                                     : it.value().type() != prefs.value(it.key()).type()))
-            return "Invalid rule field.";
-        if (it.key() != "autoEnter")
-            next.insert(it.key(), it.value());
-    }
-    next["appRules"] = QJsonArray{};
-    if (auto error = validate(next); !error.isEmpty())
-        return error;
-    next["appRules"] = prefs.value("appRules");
-    prefs = next;
-    enter = rule["autoEnter"].toBool(enter);
-    return {};
 }
 QString customId(const QString& base) {
     const QUrl url(base, QUrl::StrictMode);
@@ -250,6 +234,11 @@ QString customId(const QString& base) {
     return "custom-"+QString::fromLatin1(QCryptographicHash::hash(base.toUtf8(),QCryptographicHash::Sha256).toHex().left(32));
 }
 QString validate(const QJsonObject& p) {
+    if (auto error = validateValues(p); !error.isEmpty())
+        return error;
+    return validateProfiles(p);
+}
+QString validateValues(const QJsonObject& p) {
     const auto spec = defaults();
     for (auto it = p.begin(); it != p.end(); ++it) {
         if (spec.value(it.key()).type() != it.value().type())
@@ -281,24 +270,10 @@ QString validate(const QJsonObject& p) {
         speech[id]=voice;
         text[id]=rewrite;
     }
-    const auto rules = p["appRules"].toArray();
-    if (rules.size() > 100)
-        return "Keep at most 100 app rules.";
-    QSet<QString> apps;
-    for (const auto& item : rules) {
-        auto rule = item.toObject();
-        const auto app = rule.take("app").toString().trimmed().toCaseFolded();
-        if (app.isEmpty() || app.size() > 200 || apps.contains(app) || rule.isEmpty())
-            return "Each app needs one unique name and at least one override.";
-        apps.insert(app);
-        auto copy = spec;
-        copy["customProviders"]=custom;
-        copy["openaiSource"] = p["openaiSource"];
-        copy["groqSource"] = p["groqSource"];
-        bool enter = false;
-        if (auto error = applyOverride(copy, enter, rule); !error.isEmpty())
-            return error;
-    }
+    if (!QStringList{"inherit", "copy", "history"}.contains(p["delivery"].toString()))
+        return "Choose a valid delivery option.";
+    if (p["delivery"] == "history" && !p["keepText"].toBool())
+        return "A history-only profile requires Save text. Change its delivery option first.";
     const auto provider = p["provider"].toString();
     const auto managedBuiltin =
         (provider == "openai" || provider == "groq") && p[provider + "Source"] == "mods";
@@ -445,6 +420,11 @@ QJsonObject requestSnapshot(const QJsonObject& p) {
          {"provider", "model", "language", "cleanup", "openaiSource", "groqSource", "cleanupProvider",
           "cleanupModel", "serviceTier", "effort", "keepText", "keepAudio"})
         request.insert(key, p[key]);
+    if (p["keepText"].toBool()) {
+        for (const auto* key : {"activeProfile", "cleanupProfile", "overlayPreset"})
+            if (!p[key].toString().isEmpty())
+                request.insert(key, p[key]);
+    }
     if (!p["featureCleanup"].toBool(true))
         request["cleanup"] = false;
     for (auto key : {"provider", "cleanupProvider"}) {
@@ -478,7 +458,7 @@ QJsonObject requestSnapshot(const QJsonObject& p) {
     }
     return request;
 }
-Settings::Settings(const QString& root) : path_(root + "/settings.json"), values_(defaults()) {
+Settings::Settings(const QString& root) : path_(root + "/settings.json"), values_(defaults()), effective_(values_) {
 }
 QString Settings::load() {
     QFile file(path_);
@@ -534,6 +514,7 @@ QString Settings::load() {
     if (auto error = validate(next); !error.isEmpty())
         return error;
     values_ = next;
+    effective_ = resolveSettings(values_).values;
     return {};
 }
 QString Settings::update(const QJsonObject& patch) {
@@ -553,6 +534,7 @@ QString Settings::update(const QJsonObject& patch) {
         || file.write(bytes) != bytes.size() || !file.commit())
         return "Cannot save settings. Check disk space and permissions.";
     values_ = next;
+    effective_ = resolveSettings(values_).values;
     return {};
 }
 } // namespace kol

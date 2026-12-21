@@ -23,6 +23,17 @@ ApplicationWindow {
     palette.highlight: Theme.solid
     palette.highlightedText: "white"
     property var config: ({})
+    property var profileData: ({})
+    function beforeProfileChange(action) {
+        if (view === "settings") {
+            if (currentPage.dirty) {
+                flash("Finish or discard your edits before switching profiles.")
+                return
+            }
+            currentPage.flush()
+        }
+        whenSaved(action)
+    }
     property var status: ({})
     property var devices: []
     property string liveMic: ""
@@ -154,11 +165,14 @@ ApplicationWindow {
         imageCapable=!!data.imageCapable
         appearanceDefaults=data.appearanceDefaults || {}
         defaultPasteMode=data.defaultPasteMode || "standard"
+        profileData = {sources:data.profileSources, profileKeys:data.profileKeys, cleanupKeys:data.cleanupKeys,
+                       overlayKeys:data.overlayKeys, overlayDefaults:data.overlayDefaults}
         config = data.settings
         notice = data.notice
     }
     function save(params, done=null, failed=null) {
-        call("settings.save", params, data => {
+        const patch = Object.assign({profileScope:config.activeProfile || ""}, params)
+        call("settings.save", patch, data => {
             setSnapshot(data)
             profileSaved()
             if (done) done()
@@ -385,10 +399,15 @@ ApplicationWindow {
                     }
                 }
                 Item { Layout.fillWidth: true }
+                ProfilePicker {
+                    host:app; group:"profiles"
+                    visible:app.config.onboarded === true
+                    narrow:app.width < (app.status.busy || app.fileJobs.length ? 1200 : 910)
+                }
                 Choice {
                     id: micPicker
                     visible: app.config.onboarded === true && !(app.status.busy && app.fileJobs.length && app.width < 850)
-                    Layout.preferredWidth: Math.max(96, Math.min(248, app.width - (app.status.busy ? 670 : 470)))
+                    Layout.preferredWidth: Math.max(96, Math.min(248, app.width - (app.status.busy ? 810 : 655)))
                     Layout.minimumWidth: 62
                     Accessible.name: "Microphone · " + app.micLabel
                     model: app.micOptions

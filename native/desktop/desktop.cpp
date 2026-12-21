@@ -4,6 +4,7 @@
 #include <QScopedValueRollback>
 #include "ipc/browser.h"
 #include "core/import.h"
+#include "core/profiles.h"
 #include "providers/wallet.h"
 #include "providers/mods.h"
 #include <QApplication>
@@ -52,7 +53,7 @@ Desktop::~Desktop() {
 }
 bool Desktop::pruneHistory() {
     const auto now = QDateTime::currentMSecsSinceEpoch();
-    const auto& prefs = settings_.values();
+    const auto& prefs = settings_.effective();
     const bool success = history_.prune(prefs, now);
     nextExpiry_ = history_.nextExpiry(prefs);
     retention_.stop();
@@ -87,16 +88,16 @@ QString Desktop::start(bool trayOnly) {
     events_.append(Code::Launch);
     wire();
     setupTray();
-    if (settings_.values()["featureRules"].toBool() && extensionMismatch()) {
+    if (settings_.effective()["featureRules"].toBool() && extensionMismatch()) {
         notice_="Update the Kol extension in Settings → App rules. The last connected version does not match this build.";
         notify(notice_);
     }
-    if (settings_.values()["autoCatalog"].toBool())
+    if (settings_.effective()["autoCatalog"].toBool())
         refreshCatalog(this, {}, true, [this](QString e) {
             if (e.isEmpty())
                 server_.notify("settings", snapshot());
         });
-    const auto& prefs = settings_.values();
+    const auto& prefs = settings_.effective();
     overlay_.configure(prefs);
     if (prefs["onboarded"].toBool())
         keys_.update(prefs);
@@ -104,8 +105,8 @@ QString Desktop::start(bool trayOnly) {
         auto *check = new ModsRequest(this);
         check->start({{"op","status"}},[this,check](ModsResult result){
             check->deleteLater();
-            if (!result.error.isEmpty() || settings_.values()["sourceChosen"].toBool() ||
-                settings_.values()["onboarded"].toBool()) return;
+            if (!result.error.isEmpty() || settings_.effective()["sourceChosen"].toBool() ||
+                settings_.effective()["onboarded"].toBool()) return;
             QJsonObject patch;
             for(QString key:{"openai","groq"}){
                 const auto row=result.data["providers"].toObject()[key].toObject();
@@ -134,7 +135,7 @@ bool Desktop::inKol() const {
 }
 void Desktop::rememberTarget(const QString& id) {
     const auto check = input_.focusCheck();
-    const bool browser = settings_.values()["featureRules"].toBool() && chromiumApp(input_.application());
+    const bool browser = settings_.effective()["featureRules"].toBool() && chromiumApp(input_.application());
     const auto site = browser ? siteContext(root_) : QJsonObject{};
     const auto app = input_.application();
     targets_[id] = [this, check, site, app] {
@@ -146,7 +147,7 @@ void Desktop::checkAccess() {
     const auto status = input_.status();
     if (status["pending"].toBool())
         return;
-    const auto& p = settings_.values();
+    const auto& p = settings_.effective();
     const bool restoreFailed = std::exchange(restoringAccess_, false) && !status["ready"].toBool();
     if (requestedAccess_ || status["ready"].toBool() || !p["paste"].toBool() ||
         p["plasmaPaste"] == "copy" || p["pasteRevoked"].toBool() ||
@@ -218,7 +219,7 @@ void Desktop::updatePill() {
         return;
     if (overlayJob_ != job->id()) {
         overlayJob_ = job->id();
-        overlay_.configure(job->preferences().isEmpty() ? settings_.values() : job->preferences());
+        overlay_.configure(job->preferences().isEmpty() ? settings_.effective() : job->preferences());
     }
     QJsonArray visible;
     for (const auto& row : dictation_.status())
@@ -292,10 +293,10 @@ void Desktop::wire() {
     connect(&dictation_, &DictationQueue::endCapture, this, [this] {
         if (dictation_.state() == State::Stopping && dictation_.mode() != Dictation::Mode::Test) {
             if (!screen_.selecting()) {
-                lastApp_ = input_.application();
+                lastApp_ = input_.applicationIds().value(0);
                 // Automatic Enter belongs only to the destination that opted
                 // in at the start, even when ordinary paste follows the cursor.
-                if (settings_.values()["protectPasteFocus"].toBool() &&
+                if (settings_.effective()["protectPasteFocus"].toBool() &&
                     !dictation_.current()->automaticEnter())
                     rememberTarget(dictation_.id());
             }
@@ -327,7 +328,7 @@ void Desktop::wire() {
         if (dictation_.mode() != Dictation::Mode::Test) {
             if (history_.countMicrophone(id))
                 refreshDevices();
-            if (dictation_.capturing() && settings_.values()["readySound"].toBool())
+            if (dictation_.capturing() && settings_.effective()["readySound"].toBool())
                 QApplication::beep();
         }
     });
@@ -360,7 +361,7 @@ void Desktop::wire() {
                 input_.mark();
                 input_.contextValid = targets_.value(job->id());
                 bool automatic = job->automaticEnter();
-                if (automatic && !settings_.values()["protectPasteFocus"].toBool() &&
+                if (automatic && !settings_.effective()["protectPasteFocus"].toBool() &&
                     (!input_.contextValid || !input_.contextValid())) {
                     automatic = send = false;
                     notify("Auto-enter skipped because the destination changed.");
@@ -518,7 +519,7 @@ void Desktop::wire() {
             if (status["ready"].toBool()) {
                 if (auto error = settings_.update({{"pasteRevoked", false}}); !error.isEmpty())
                     return notify(error);
-                input_.enable(settings_.values()["paste"].toBool());
+                input_.enable(settings_.effective()["paste"].toBool());
                 server_.notify("settings", snapshot());
             }
         }
@@ -545,7 +546,7 @@ void Desktop::refreshDevices() {
         return;
     const auto devices = history_.withUsage(Capture::devices());
     server_.notify("devices", QJsonObject{{"devices", devices},
-        {"order", QJsonArray::fromStringList(Capture::candidates(devices, settings_.values()))}});
+        {"order", QJsonArray::fromStringList(Capture::candidates(devices, settings_.effective()))}});
 }
 void Desktop::show(const QString& page, const QString& activation) {
     page_ = page;
@@ -599,7 +600,7 @@ void Desktop::notify(const QString& message) {
         tray_.showMessage("Kol", message);
 }
 void Desktop::publish() {
-    const auto& prefs = settings_.values();
+    const auto& prefs = settings_.effective();
     file_->setVisible(prefs["featureFiles"].toBool());
     youtube_->setVisible(prefs["featureYouTube"].toBool());
     rules_->setVisible(prefs["featureRules"].toBool());
@@ -608,7 +609,7 @@ void Desktop::publish() {
     toggle_->setText(recording ? "Stop dictation" : "Start dictation");
     toggle_->setEnabled(recording || (!importing_ && dictation_.canStart(prefs["allowQueue"].toBool())));
     send_->setEnabled(input_.pasteMode != "copy" && recording && dictation_.mode() == Dictation::Mode::Toggle &&
-                      settings_.values()["paste"].toBool());
+                      settings_.effective()["paste"].toBool());
     cancel_->setEnabled(busy);
     const QString tip = dictation_.state() == State::Starting ? "Kol · Starting microphone" :
                         recording ? "Kol · Recording" : warm_ ? "Kol · Microphone warm" :
@@ -625,16 +626,16 @@ void Desktop::publish() {
 }
 QJsonObject Desktop::status() const {
     return {{"state", QMetaEnum::fromType<State>().valueToKey(int(dictation_.state()))},
-            {"canStart", !importing_ && dictation_.canStart(settings_.values()["allowQueue"].toBool())},
+            {"canStart", !importing_ && dictation_.canStart(settings_.effective()["allowQueue"].toBool())},
             {"jobs", dictation_.status()},
-            {"capacity", settings_.values()["allowQueue"].toBool() ? 5 : 1},
+            {"capacity", settings_.effective()["allowQueue"].toBool() ? 5 : 1},
             {"busy", dictation_.busy() || importing_},
             {"recording", dictation_.capturing()},
             {"warm", warm_},
             {"startup", startup_},
             {"test", dictation_.mode() == Dictation::Mode::Test},
             {"lastApp", lastApp_},
-            {"pasteMode", settings_.values()["plasmaPaste"]},
+            {"pasteMode", settings_.effective()["plasmaPaste"]},
             {"pasteStatus", input_.status()},
             {"lastPasteFailure", lastPasteFailure_},
             {"canSend", send_ && send_->isEnabled()},
@@ -645,7 +646,7 @@ QJsonObject Desktop::snapshot() const {
     const auto devices = history_.withUsage(Capture::devices());
     auto state=status();
     state["route"]=lastRoute_;
-    auto cleanupPrefs = settings_.values();
+    auto cleanupPrefs = settings_.effective();
     cleanupPrefs["cleanup"] = true;
     const Submission cleanup{true, requestSnapshot(cleanupPrefs), {}, {}};
     const auto initial = defaults();
@@ -658,13 +659,18 @@ QJsonObject Desktop::snapshot() const {
         {"writing", writingModels()},
         {"imageCapable", cleanup.supportsImage()},
         {"appearanceDefaults", appearance},
-        {"settings", settings_.values()},
+        {"settings", settings_.effective()},
+        {"profileSources", resolveSettings(settings_.values()).sources},
+        {"profileKeys", QJsonArray::fromStringList(profileKeys())},
+        {"cleanupKeys", QJsonArray::fromStringList(cleanupKeys())},
+        {"overlayKeys", QJsonArray::fromStringList(overlayKeys())},
+        {"overlayDefaults", builtInOverlays()},
         {"defaultPasteMode", initial["plasmaPaste"]},
         {"state", state},
         {"activeMic", activeMic_},
         {"fileJobs", workbench_.jobs()},
         {"devices", devices},
-        {"microphoneOrder", QJsonArray::fromStringList(Capture::candidates(devices, settings_.values()))},
+        {"microphoneOrder", QJsonArray::fromStringList(Capture::candidates(devices, settings_.effective()))},
         {"shortcuts", keys_.status()},
         {"input", input_.status()},
         {"models", dictationModels()},
@@ -710,7 +716,7 @@ QString Desktop::action(const QString& command) {
         return dictation_.stop();
     }
     if (command == "pasteLast") {
-        if (!settings_.values()["paste"].toBool())
+        if (!settings_.effective()["paste"].toBool())
             return "Paste last text is unavailable in history-only mode. Copy the text from the Library.";
         if (dictation_.busy() || input_.busy())
             return "Finish the current recording first.";
@@ -724,7 +730,7 @@ QString Desktop::action(const QString& command) {
     }
     if (command != "toggle" && command != "hold" && command != "start" && command != "quick" && command != "test")
         return "Unknown recording command.";
-    if (command != "test" && !settings_.values()["onboarded"].toBool()) {
+    if (command != "test" && !settings_.effective()["onboarded"].toBool()) {
         show();
         return "Finish the short setup before dictating.";
     }
@@ -741,29 +747,23 @@ QString Desktop::action(const QString& command) {
     if (qApp->checkPermission(permission) != Qt::PermissionStatus::Granted)
         return "Allow microphone access in System Settings.";
 #endif
-    auto prefs = settings_.values();
+    clock_.start();
+    const auto apps = command == "test" ? QStringList{} : input_.applicationIds();
+    auto resolved = resolveSettings(settings_.values(), apps);
+    if (!resolved.error.isEmpty())
+        return resolved.error;
+    auto prefs = resolved.values;
     if (!dictation_.canStart(command != "test" && prefs["allowQueue"].toBool()))
         return dictation_.status().size() >= 5 ? "Five dictations pending"
                                                : "Another operation is still in progress.";
-    clock_.start();
     if (command == "test")
         return dictation_.start(prefs, Dictation::Mode::Test);
-    const auto app = input_.application();
-    lastApp_ = app;
-    QString origin = "Defaults";
-    bool enter = false;
+    const auto app = apps.isEmpty() ? QString{} : apps.last();
+    lastApp_ = apps.value(0);
+    QString origin = !resolved.app.isEmpty() ? "App rule"
+                     : !prefs["activeProfile"].toString().isEmpty() ? "Profile" : "Defaults";
+    bool enter = resolved.enter;
     const bool rulesEnabled = prefs["featureRules"].toBool();
-    const auto rules = rulesEnabled ? prefs["appRules"].toArray() : QJsonArray{};
-    prefs["appRules"] = QJsonArray{};
-    for (const auto& item : rules) {
-        auto rule = item.toObject();
-        if (rule.take("app").toString().trimmed().compare(app, Qt::CaseInsensitive) == 0) {
-            origin="App rule";
-            if (auto error = applyOverride(prefs, enter, rule); !error.isEmpty())
-                return error;
-            break;
-        }
-    }
     if (rulesEnabled && chromiumApp(app)) {
         const auto context = siteContext(root_);
         if (!context["token"].toString().isEmpty() && context["rule"].isObject()) {
@@ -779,10 +779,16 @@ QString Desktop::action(const QString& command) {
     }
     if (!prefs["featureCleanup"].toBool())
         prefs["cleanup"] = false;
+    if (prefs["delivery"] == "copy")
+        prefs["plasmaPaste"] = "copy";
+    if (prefs["delivery"] == "history")
+        prefs["paste"] = false;
+    if (!prefs["paste"].toBool() || prefs["plasmaPaste"] == "copy")
+        enter = false;
     QScopedValueRollback quick(quickStart_, command == "quick");
     if (quickStart_)
         prefs["overlay"] = "off";
-    lastRoute_={{"origin",origin},{"provider",prefs["provider"]},{"model",prefs["model"]},
+    lastRoute_={{"origin",origin},{"sources",resolved.sources},{"app",resolved.app},{"provider",prefs["provider"]},{"model",prefs["model"]},
                 {"cleanup",prefs["cleanup"]},{"enter", enter && command!="hold" && prefs["paste"].toBool() &&
                     input_.pasteMode!="simple" && input_.pasteMode!="copy"}};
     const auto error =
@@ -809,11 +815,12 @@ QString Desktop::configure(const QJsonObject& patch) {
     if (dictation_.busy()) {
         for (const auto* key : {"paste", "plasmaPaste", "protectPasteFocus", "keepAudio", "keepText",
                                 "audioDays", "textDays", "shortcutBindings", "toggle", "send", "hold", "open", "pasteLast"}) {
-            if (patch.contains(key) && patch[key] != settings_.values()[key])
+            if (patch.contains(key) && patch[key] != settings_.effective()[key])
                 return "Finish pending dictations before changing this setting.";
         }
     }
-    const auto before = settings_.values();
+    const auto raw = settings_.values();
+    const auto before = settings_.effective();
     if ((patch.contains("paste") || patch.contains("keepText")) &&
         !patch["paste"].toBool(before["paste"].toBool()) &&
         !patch["keepText"].toBool(before["keepText"].toBool()))
@@ -822,18 +829,18 @@ QString Desktop::configure(const QJsonObject& patch) {
         return "Allow Screen Recording for Kol in System Settings, then enable screenshot context again.";
     if (auto error = settings_.update(patch); !error.isEmpty())
         return error;
-    const auto& prefs = settings_.values();
+    const auto& prefs = settings_.effective();
     if (shortcutsFor(before) != shortcutsFor(prefs)) {
         const auto problem = prefs["onboarded"].toBool() ? keys_.update(prefs) : keys_.check(prefs);
         if (!problem.isEmpty()) {
-            if (const auto error = settings_.update(before); !error.isEmpty())
+            if (const auto error = settings_.update(raw); !error.isEmpty())
                 return problem + " " + error;
             return problem + " The previous shortcut settings were kept.";
         }
     }
     if (before["startAtLogin"] != prefs["startAtLogin"]) {
         if (auto error = loginItem(prefs["startAtLogin"].toBool()); !error.isEmpty()) {
-            settings_.update(before);
+            settings_.update(raw);
             if (before["onboarded"].toBool())
                 keys_.update(before);
             return error;
@@ -857,8 +864,16 @@ QString Desktop::configure(const QJsonObject& patch) {
             audio_.cool();
             break;
         }
-    if (!quietJobs_.contains(dictation_.id()))
+    // Live adjustments follow the recording only when editing its preset.
+    // A settings profile switch must not replace an app-specific overlay.
+    const auto* current = dictation_.current();
+    if (!dictation_.busy() || (current && !quietJobs_.contains(current->id()) &&
+        current->preferences()["activeProfile"] == prefs["activeProfile"] &&
+        current->preferences()["overlayPreset"] == before["overlayPreset"] &&
+        (subset(before, overlayKeys()) != subset(prefs, overlayKeys()) ||
+         before["accentColor"] != prefs["accentColor"]))) {
         overlay_.configure(prefs);
+    }
     if (before["overlay"] != prefs["overlay"])
         updatePill();
     if (prefs["onboarded"].toBool()) {
@@ -934,7 +949,7 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         }
         const auto previous = row.take("request").toObject();
         if (window && (row["status"] == "interrupted" || row["status"] == "failed")) {
-            const auto prefs = requestSnapshot(settings_.values());
+            const auto prefs = requestSnapshot(settings_.effective());
             row["retryUploads"] = !Dictation::reuseSpeech(previous, prefs) ||
                                   history_.parts(key).size() * ChunkBytes < row["bytes"].toInteger();
         }
@@ -958,9 +973,9 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         return reply(opened ? ok() : problem("Cannot open the recording. Check your default apps."));
     }
     if (window && cmd == "history.cleanup") {
-        if (!settings_.values()["featureCleanup"].toBool())
+        if (!settings_.effective()["featureCleanup"].toBool())
             return reply(problem("Enable AI cleanup in Features first."));
-        auto prefs = settings_.values();
+        auto prefs = settings_.effective();
         const auto row = history_.get(key);
         const auto field = args["field"].toString();
         if (testingProvider_ || row["status"] != "completed" ||
@@ -982,7 +997,7 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         return;
     }
     if (window && cmd == "history.retryOnce") {
-        auto prefs=settings_.values();
+        auto prefs=settings_.effective();
         prefs["provider"]=args["provider"];
         prefs["model"]=args["model"];
         const auto error=dictation_.retranscribe(key,prefs);
@@ -990,7 +1005,7 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         return;
     }
     if (cmd == "history.retryCurrent") {
-        const auto prefs = settings_.values();
+        const auto prefs = settings_.effective();
         if (window && (args["provider"] != prefs["provider"] || args["model"] != prefs["model"])) {
             reply(problem("Dictation settings changed. Check the selected provider and try again."));
             return;
@@ -1007,7 +1022,7 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         return;
     }
     if (cmd == "history.retry") {
-        if (!settings_.values()["featureCleanup"].toBool() &&
+        if (!settings_.effective()["featureCleanup"].toBool() &&
             history_.get(key)["request"].toObject()["cleanup"].toBool())
             return reply(
                 problem("This saved request includes cleanup. Retry with current settings instead."));
@@ -1056,7 +1071,7 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         return;
     }
     if (cmd == "provider.add") {
-        auto rows = settings_.values()["customProviders"].toArray();
+        auto rows = settings_.effective()["customProviders"].toArray();
         auto item = args;
         item["id"]=customId(item["base"].toString());
         for (int i=0;i<rows.size();++i) {
@@ -1079,7 +1094,7 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
             reply(problem("A provider test is already running."));
             return;
         }
-        auto job = sampleSubmission(settings_.values(), args["provider"].toString(), args["model"].toString());
+        auto job = sampleSubmission(settings_.effective(), args["provider"].toString(), args["model"].toString());
         if (job.source() != args["source"].toString()) {
             reply(problem("Provider access changed. Check settings and try again."));
             return;
@@ -1113,7 +1128,7 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         return;
     }
     if (cmd.startsWith("workbench.")) {
-        const auto& prefs = settings_.values();
+        const auto& prefs = settings_.effective();
         auto params = args;
         const auto action = cmd.mid(10);
         if (action == "library" && !prefs["featureShared"].toBool())
@@ -1172,7 +1187,10 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         return;
     }
     if (cmd == "settings.save") {
-        const auto error = configure(args);
+        auto patch = args;
+        auto error = editSettings(settings_.values(), patch);
+        if (error.isEmpty())
+            error = configure(patch);
         // Native switches and combo boxes update before the write. Restore
         // their bindings from the durable snapshot before displaying a failure.
         if (!error.isEmpty())
@@ -1202,7 +1220,7 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         requestedAccess_ = true;
         if (const auto e = settings_.update({{"pasteAsked", true}}); !e.isEmpty())
             return reply(problem(e));
-        renewingAccess_ = settings_.values()["pasteRevoked"].toBool();
+        renewingAccess_ = settings_.effective()["pasteRevoked"].toBool();
         input_.grant();
         reply(ok());
         return;
@@ -1234,7 +1252,7 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         return;
     }
     if (cmd == "history.retranscribe") {
-        const auto prefs = settings_.values();
+        const auto prefs = settings_.effective();
         if (args["provider"] != prefs["provider"] || args["model"] != prefs["model"]) {
             reply(problem("Dictation settings changed. Check the selected provider and try again."));
             return;

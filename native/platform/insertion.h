@@ -2,6 +2,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <memory>
 #include <functional>
 
@@ -11,6 +12,7 @@ class DesktopInput : public QObject {
   public:
     virtual void mark() = 0;
     virtual QString application() const { return {}; }
+    virtual QStringList applicationIds() const { return {application()}; }
     virtual QByteArray windowId() const { return {}; }
     virtual std::function<bool()> focusCheck() const {
         return [this] { return sameTarget(); };
@@ -36,6 +38,7 @@ class Insertion final : public QObject {
     explicit Insertion(std::unique_ptr<DesktopInput> input = platformInput());
     void mark();
     QString application() const { return input_->application(); }
+    QStringList applicationIds() const { return input_->applicationIds(); }
     QByteArray windowId() const { return input_->windowId(); }
     std::function<bool()> focusCheck() const { return input_->focusCheck(); }
     bool busy() const { return token_ != 0; }

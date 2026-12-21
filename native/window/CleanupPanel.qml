@@ -24,8 +24,16 @@ Panel {
     }
     Timer { id:delay; interval:450; onTriggered:panel.flush() }
     Component.onCompleted: prompt.text = cfg.cleanupPrompt
+    onCfgChanged: if (prompt && !edited && !inFlight && cfg.cleanupPrompt !== prompt.text)
+        prompt.text = cfg.cleanupPrompt
     signal manage()
     title: "Cleanup"
+    Setting {
+        label: "Cleanup profile"
+        help: panel.cfg.cleanupProfile ? "Edits apply wherever this profile is used." :
+              "The selected profile is the default for new dictations. Override it in App rules."
+        ProfilePicker { host:panel.host; group:"cleanupProfiles" }
+    }
     Setting {
         label: "Clean up after dictation"
         help: "Send the transcript to a text model before pasting. This is an additional request. The original is kept when text history is on."
@@ -80,15 +88,14 @@ Panel {
         text:"Enter 1–8,192 characters. The last valid instructions are still in use."
     }
     Setting {
-        label:"Screenshot context"
+        label:"Allow screenshot context"
         help:"Send one image with the transcript to " + Theme.provider(panel.cfg.cleanupProvider) +
              " unless an app rule selects another cleanup provider. Off overrides every rule. Kol doesn’t save images."
         Toggle { checked:!!panel.cfg.screenEnabled; onClicked:panel.host.save({screenEnabled:checked}) }
     }
     Setting {
-        visible:!!panel.cfg.screenEnabled
-        label:"Default capture"
-        help:panel.cfg.screenMode==="off" ? "Only apps you opt in under App rules." :
+        label:"Profile screenshot"
+        help:!panel.cfg.screenEnabled ? "Off for all profiles until screenshot context is allowed." : panel.cfg.screenMode==="off" ? "Only apps you opt in under App rules." :
              panel.cfg.screenMode==="display" ? "Includes everything visible on this display, including Kol." :
              panel.cfg.screenMode==="window" ? "The app window active at recording start." :
              "Drag to select. Esc skips the screenshot. Kol’s overlay is excluded."

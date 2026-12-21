@@ -35,8 +35,10 @@ class Settings {
     QString update(const QJsonObject& patch);
     const QJsonObject& values() const { return values_; }
 
+    const QJsonObject& effective() const { return effective_; }
+
   private:
     QString path_;
-    QJsonObject values_;
+    QJsonObject values_, effective_;
 };
 } // namespace kol

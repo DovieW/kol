@@ -31,6 +31,7 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Network WebSockets Sql
 add_library(kol_core STATIC
   native/catalog.qrc
   native/core/settings.cpp
+  native/core/profiles.cpp
   native/core/import.cpp
   native/core/history.cpp
   native/core/catalog.cpp
@@ -191,6 +192,7 @@ if(BUILD_TESTING)
   endfunction()
   kol_test(audio_test)
   kol_test(library_test)
+  kol_test(profile_test)
   kol_test(import_test)
   kol_test(provider_test)
   kol_test(dictation_test)

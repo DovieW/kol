@@ -177,6 +177,16 @@ Item {
                         visible:root.section===0 && !root.setup
                         title:"Recording queue"
                         Setting {
+                            label:"Delivery override"
+                            visible:!!root.cfg.activeProfile
+                            help:"Choose a more limited destination for this profile. Global privacy settings still apply."
+                            Choice {
+                                model:["Use global setting","Copy only","Save to history only"]
+                                currentIndex:["inherit","copy","history"].indexOf(root.cfg.delivery)
+                                onActivated:i => root.host.save({delivery:["inherit","copy","history"][i]})
+                            }
+                        }
+                        Setting {
                             label:"Record while processing"
                             help:"Record while earlier messages finish. Up to five can be in flight. Paste follows recording order, and pauses if a message needs your help."
                             Toggle { checked:!!root.cfg.allowQueue; onClicked: root.host.save({allowQueue:checked}) }

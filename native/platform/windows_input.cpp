@@ -75,6 +75,10 @@ class WindowsInput final : public DesktopInput {
             CoUninitialize();
     }
     QString application() const override {
+        const auto ids = applicationIds();
+        return ids.isEmpty() ? QString{} : ids.last();
+    }
+    QStringList applicationIds() const override {
         auto process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, foreground().pid);
         if (!process)
             return {};
@@ -82,7 +86,10 @@ class WindowsInput final : public DesktopInput {
         DWORD size = 32768;
         bool ok = QueryFullProcessImageNameW(process, 0, name, &size);
         CloseHandle(process);
-        return ok ? QFileInfo(QString::fromWCharArray(name, int(size))).fileName() : QString{};
+        if (!ok)
+            return {};
+        const auto path = QString::fromWCharArray(name, int(size));
+        return {path, QFileInfo(path).fileName()};
     }
     QByteArray windowId() const override {
         const auto target = foreground();

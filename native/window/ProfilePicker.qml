@@ -1,0 +1,211 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+RowLayout {
+    id: picker
+    required property var host
+    required property string group
+    property bool narrow: false
+    readonly property bool general: group === "profiles"
+    readonly property bool overlay: group === "overlayPresets"
+    readonly property string key: general ? "activeProfile" : overlay ? "overlayPreset" : "cleanupProfile"
+    readonly property string noun: general ? "settings profile" : overlay ? "overlay preset" : "cleanup profile"
+    readonly property string base: general ? "Global settings" : overlay ? "Personal" : "Default settings"
+    readonly property var rows: host.config[group] || []
+    readonly property var allRows: (overlay ? host.profileData?.overlayDefaults || [] : []).concat(rows)
+    readonly property string selected: host.config[key] || ""
+    readonly property var current: allRows.find(item => item.id === selected)
+    readonly property bool editable: rows.some(item => item.id === selected)
+    readonly property var scope: general ? current?.values || {} : ({})
+    readonly property var overrides: Object.keys(scope)
+    readonly property string icon: general ? "layers" : overlay ? "wave" : "cleanup"
+    property bool creating: false
+    property string error: ""
+    property bool busy: false
+    property string parentId: ""
+    property string originalId: ""
+    readonly property var parents: rows.filter(item => creating || !dependsOn(item, selected))
+    function dependsOn(item, ancestor) {
+        let next = item, i = 0
+        while (next && i++ <= rows.length) {
+            if (next.id === ancestor) return true
+            next = rows.find(row => row.id === next.parent)
+        }
+        return false
+    }
+    function uniqueName(name) {
+        let candidate = name, i = 1
+        while (allRows.some(item => item.name.toLowerCase() === candidate.toLowerCase()))
+            candidate = name.slice(0,58) + " " + (++i)
+        return candidate
+    }
+    function choose(id) {
+        // Keep the label bound to the confirmed selection while text fields flush.
+        options.currentIndex = Qt.binding(() => picker.allRows.findIndex(item => item.id === picker.selected) + 1)
+        if (id !== selected) host.beforeProfileChange(() => host.save({[key]:id}))
+    }
+    function manage(makeNew) {
+        host.beforeProfileChange(() => {
+            error = ""
+            creating = makeNew || !editable
+            originalId = selected
+            parentId = creating ? selected : current?.parent || ""
+            nameField.text = creating ? uniqueName(general ? "New profile" : overlay ? "New preset" : "New cleanup") : current.name
+            manager.open()
+            nameField.forceActiveFocus()
+            nameField.selectAll()
+        })
+    }
+    function commit(remove) {
+        if (busy) return
+        if (originalId !== selected) { error = "The selection changed. Reopen this editor."; return }
+        const next = rows.slice()
+        const id = creating ? host.bridge.newId() : selected
+        const index = next.findIndex(item => item.id === id)
+        const patch = {}
+        if (remove) {
+            if (index < 0) return
+            next.splice(index, 1)
+            patch[key] = ""
+        } else {
+            const name = nameField.text.trim()
+            if (!name || allRows.some(row => row.id !== id && row.name.toLowerCase() === name.toLowerCase())) {
+                error = "Choose a unique name."
+                return
+            }
+            const row = {name, id, values:creating ? {} : current.values}
+            if (general) row.parent = parentId
+            else if (creating) {
+                const keys = overlay ? host.profileData.overlayKeys : host.profileData.cleanupKeys
+                for (const field of keys) row.values[field] = host.config[field]
+            }
+            if (creating) { next.push(row); patch[key] = id }
+            else next[index] = row
+        }
+        patch[group] = next
+        busy = true
+        host.save(patch, () => { busy = false; manager.close() }, message => {
+            busy = false
+            error = remove ? "Check for references in other profiles and app rules. " + message : message
+        })
+    }
+    function reset(field) {
+        const pairs = [["provider","model"],["cleanupProvider","cleanupModel","serviceTier","effort"]]
+        const keys = pairs.find(pair => pair.slice(0,2).includes(field)) || [field]
+        host.save({inherit:keys},null,reason => error = reason)
+    }
+    function fieldName(field) {
+        const words = field.replace(/([A-Z])/g, " $1").toLowerCase()
+        return words.charAt(0).toUpperCase() + words.slice(1)
+    }
+    spacing: 4
+    Choice {
+        id: options
+        objectName: picker.key
+        implicitWidth: picker.narrow ? 62 : picker.general ? 174 : 192
+        Layout.minimumWidth: picker.general ? 62 : 110
+        model: [picker.base].concat(picker.allRows.map(item => item.name))
+        icons: model.map(() => picker.icon)
+        currentIndex: picker.allRows.findIndex(item => item.id === picker.selected) + 1
+        displayText: width < 96 ? "" : currentText
+        Accessible.name: picker.noun + " · " + currentText
+        popup.width: Math.max(width, 240)
+        popup.x: width - popup.width
+        hoverEnabled: true
+        ToolTip.visible: hovered && !down
+        ToolTip.text: currentText
+        onActivated: i => picker.choose(picker.allRows[i-1]?.id || "")
+    }
+    Tap {
+        visible: !picker.narrow || !picker.editable
+        glyph:"plus"; compact:true; kind:"quiet"; tip:"Create " + picker.noun
+        onClicked:picker.manage(true)
+    }
+    Tap {
+        visible:picker.editable
+        glyph:"edit"; compact:true; kind:"quiet"; tip:"Manage " + picker.noun
+        onClicked:picker.manage(false)
+    }
+    property alias editor: manager
+    Item {
+        visible: false
+        Popup {
+            id: manager
+            parent: Overlay.overlay
+            anchors.centerIn: parent
+            modal:true; focus:true; padding:22
+            width: Math.min(458, parent ? parent.width - 32 : 458)
+            height: Math.min(contents.implicitHeight + padding * 2, parent ? parent.height - 36 : 500)
+            closePolicy: Popup.CloseOnEscape
+            background:Rectangle { color:Theme.paper; border.color:Theme.line; radius:15 }
+            contentItem: FocusScroll {
+                contentWidth:availableWidth
+                contentHeight:contents.implicitHeight
+                clip:true
+                ColumnLayout {
+                    id: contents
+                    width:manager.availableWidth; spacing:14
+                    RowLayout {
+                        Type { Layout.fillWidth:true; size:19; strong:true; text:(picker.creating ? "New " : "Edit ") + picker.noun }
+                        Tap { glyph:"close"; tip:"Close"; kind:"quiet"; compact:true; onClicked:manager.close() }
+                    }
+                    Info {
+                        Layout.fillWidth:true
+                        text:picker.general ?
+                            "Profiles inherit dictation, cleanup and overlay settings. Changes here apply to new recordings. Keys, permissions, shortcuts and privacy stay global." :
+                            picker.creating ? "Start with the current settings. You can select this " + picker.noun + " in App rules." :
+                            "Editing this " + picker.noun + " updates every profile and app that uses it."
+                    }
+                    Field {
+                        id:nameField; objectName:"profileName"; placeholderText:"Name"; Accessible.name:"Name"; maximumLength:64; Layout.fillWidth:true
+                        onAccepted:picker.commit(false)
+                    }
+                    Setting {
+                        visible:picker.general; label:"Inherit from"
+                        Choice {
+                            model:["Global settings"].concat(picker.parents.map(item => item.name))
+                            currentIndex:picker.parents.findIndex(item => item.id === picker.parentId) + 1
+                            onActivated:i => picker.parentId = picker.parents[i-1]?.id || ""
+                        }
+                    }
+                    Type {
+                        visible:picker.general && !picker.creating
+                        text:picker.overrides.length ? "Overrides" : "All settings inherited"
+                        strong:true
+                    }
+                    Repeater {
+                        model:manager.visible && !picker.creating ? picker.overrides : []
+                        delegate: RowLayout {
+                            required property string modelData
+                            Layout.fillWidth:true
+                            Type { Layout.fillWidth:true; text:picker.fieldName(parent.modelData) }
+                            Tap {
+                                glyph:"retry"; text:"Inherit"; compact:true; kind:"quiet"
+                                onClicked:picker.reset(parent.modelData)
+                            }
+                        }
+                    }
+                    Info { visible:!!text; color:Theme.warn; text:picker.error; Layout.fillWidth:true }
+                    RowLayout {
+                        enabled:!picker.busy
+                        Tap {
+                            visible:!picker.creating; glyph:"trash"; text:"Delete"; kind:"delete"
+                            onClicked:picker.host.ask("Delete " + picker.noun, "Remove “" + picker.current.name + "”? Dependent profiles and rules must be changed first.", () => picker.commit(true),true)
+                        }
+                        Tap {
+                            visible:picker.narrow && !picker.creating
+                            glyph:"plus"; text:"New"; onClicked:picker.manage(true)
+                        }
+                        Item { Layout.fillWidth:true }
+                        Tap {
+                            text:picker.creating ? "Create and use" : "Save"
+                            kind:"primary"; enabled:!!nameField.text.trim(); onClicked:picker.commit(false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
