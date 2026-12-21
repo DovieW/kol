@@ -128,9 +128,28 @@ class MeetingTest final : public QObject {
                     levels.last().first().toJsonObject()["computer"].toDouble() > .4);
         QVERIFY(session.mute(true, true).isEmpty());
         QVERIFY(session.mute(false, true).isEmpty());
+        // Move the default output to a different sink mid-recording.
+        // Playing on the new sink must stay silent until unmuted.
+        QCOMPARE(QProcess::execute("pactl", {"load-module", "module-null-sink",
+                                             "sink_name=kol_headset", "rate=16000", "channels=1"}), 0);
+        QCOMPARE(QProcess::execute("pactl", {"set-default-sink", "kol_headset"}), 0);
+        QProcess headset;
+        headset.start("pacat", {"--playback", "--raw", "--channels=1", "--rate=16000", "--format=s16le",
+                                "--device=kol_headset"});
+        QVERIFY(headset.waitForStarted());
+        QCOMPARE(headset.write(tone), tone.size());
+        headset.closeWriteChannel();
+        play.kill();
+        play.waitForFinished(2000);
         const auto unmuted = session.position();
         QTRY_VERIFY(session.position() >= unmuted + second);
         QCOMPARE(levels.last().first().toJsonObject()["computer"].toDouble(), 0.);
+        QVERIFY(session.status()["computerMuted"].toBool());
+        QVERIFY(session.mute(true, false).isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(levels.last().first().toJsonObject()["computer"].toDouble() > .4, 6000);
+        QVERIFY(session.mute(true, true).isEmpty());
+        const auto muted = session.position();
+        QTRY_VERIFY(session.position() >= muted + second);
         QVERIFY(session.pause().isEmpty());
         QTRY_VERIFY(!session.recording());
         QCOMPARE(store.summary(id)["status"], "draft");
@@ -138,8 +157,8 @@ class MeetingTest final : public QObject {
         QVERIFY(!saved.isEmpty());
         QVERIFY(saved.mid(WaveHeaderSize).count(char(0)) < saved.size() - WaveHeaderSize);
         QCOMPARE(saved.last(second / 2), QByteArray(second / 2, 0));
-        play.kill();
-        play.waitForFinished(2000);
+        headset.kill();
+        headset.waitForFinished(2000);
         QVERIFY(session.start(id, opts, false, false).isEmpty());
         QTRY_VERIFY(session.position() > saved.size());
         QVERIFY(session.pause(true).isEmpty());

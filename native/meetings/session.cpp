@@ -1,5 +1,8 @@
 #include "session.h"
 #include "core/settings.h"
+#include <QAudioDevice>
+#include <QMediaDevices>
+#include <QPointer>
 #include <cmath>
 
 namespace kol {
@@ -111,19 +114,42 @@ QString MeetingSession::start(const QString& id, const QJsonObject& prefs, bool 
     audio["warmSeconds"] = 0;
     audio["preRoll"] = false;
     input_->start(generation_, audio, store_.wave(id_, take_.part), {}, mix_);
-    if (computer)
+    if (computer) {
+        mutedByUser_ = false;
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+        // WASAPI loopback and Pulse monitors follow a specific endpoint.
+        // Watch only while capturing computer sound. A headset switch
+        // must leave the microphone clock, draft and captions running.
+        auto* outputs = new QMediaDevices(input_.get());
+        connect(outputs, &QMediaDevices::audioOutputsChanged, outputs,
+                [this, previous = QMediaDevices::defaultAudioOutput().id()]() mutable {
+                    if (phase_ != "starting" && phase_ != "recording")
+                        return;
+                    const auto current = QMediaDevices::defaultAudioOutput().id();
+                    if (current == previous)
+                        return;
+                    previous = current;
+                    startComputer();
+                    emit changed();
+                });
+#endif
         startComputer();
+    }
     emit changed();
     return {};
 }
 void MeetingSession::startComputer() {
     system_ = "starting";
     systemIssue_.clear();
+    computer_.reset();
+    mix_->muteComputer(mutedByUser_);
     computer_ = ComputerAudio::create(mix_);
+    // A failed device can still have a signal queued after being replaced.
+    const QPointer<ComputerAudio> monitor(computer_.get());
     connect(
         computer_.get(), &ComputerAudio::ready, this,
-        [this, token = generation_] {
-            if (token != generation_ || !computer_)
+        [this, monitor] {
+            if (!monitor || monitor != computer_.get())
                 return;
             system_ = "on";
             emit changed();
@@ -131,8 +157,8 @@ void MeetingSession::startComputer() {
         Qt::QueuedConnection);
     connect(
         computer_.get(), &ComputerAudio::failed, this,
-        [this, token = generation_](const QString& message) {
-            if (token != generation_ || !computer_)
+        [this, monitor](const QString& message) {
+            if (!monitor || monitor != computer_.get())
                 return;
             system_ = "failed";
             systemIssue_ = message;
@@ -191,6 +217,7 @@ QString MeetingSession::mute(bool computer, bool muted) {
     if (computer) {
         if (system_ == "off")
             return "Enable computer audio when resuming.";
+        mutedByUser_ = muted;
         mix_->muteComputer(muted);
         if (!muted && system_ == "failed")
             startComputer();

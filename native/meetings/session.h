@@ -47,6 +47,7 @@ class MeetingSession final : public QObject {
     std::shared_ptr<MeetingMix> mix_;
     std::unique_ptr<ComputerAudio> computer_;
     std::unique_ptr<Capture> input_;
+    bool mutedByUser_ = false;
     quint64 generation_ = 0;
     qint64 flushed_ = 0;
     QString id_, mic_, phase_, system_, issue_, systemIssue_;
