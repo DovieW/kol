@@ -129,14 +129,15 @@ bool KolbooStore::load(QHash<QString, Seen>& seen, QSet<QString>& moved) const {
     QSqlQuery q(history_.db_);
     q.setForwardOnly(true);
     const bool hasIndex = history_.db_.tables().contains("kolboo_entries");
-    const QString sql = hasIndex ? "SELECT d.id,d.keepText,d.keepAudio,e.source FROM dictations d LEFT "
-                                   "JOIN kolboo_entries e ON e.id=d.id"
-                                 : "SELECT id,keepText,keepAudio,NULL FROM dictations";
+    const QString sql =
+        hasIndex ? "SELECT d.id,d.keepText,d.keepAudio,e.source,e.id IS NULL AND d.status='completed' "
+                   "FROM dictations d LEFT JOIN kolboo_entries e ON e.id=d.id"
+                 : "SELECT id,keepText,keepAudio,NULL,status='completed' FROM dictations";
     if (!q.exec(sql))
         return false;
     while (q.next())
-        seen.insert(q.value(0).toString(),
-                    Seen{q.value(1).toBool(), q.value(2).toBool(), q.value(3).toString()});
+        seen.insert(q.value(0).toString(), Seen{q.value(1).toBool(), q.value(2).toBool(),
+                                                q.value(3).toString(), q.value(4).toBool()});
     if (!hasIndex)
         return true;
     if (!q.exec("SELECT source FROM kolboo_moves WHERE pending"))
@@ -148,7 +149,8 @@ bool KolbooStore::load(QHash<QString, Seen>& seen, QSet<QString>& moved) const {
 bool KolbooStore::put(const QJsonObject& row, QSqlQuery& upsert, QSqlQuery& origin) {
     const auto id = row["id"].toString();
     const auto bytes = row["bytes"].toInteger();
-    if (!validId(id) || (!row.contains("raw") && bytes <= 0))
+    const bool originOnly = !row.contains("raw") && bytes <= 0;
+    if (!validId(id) || (originOnly && !row["existing"].toBool()))
         return false;
     // Fill only a missing side. A later import must never overwrite an edit in Kol.
     if (upsert.lastQuery().isEmpty() &&
@@ -171,18 +173,22 @@ bool KolbooStore::put(const QJsonObject& row, QSqlQuery& upsert, QSqlQuery& orig
               source=CASE WHEN ? THEN excluded.source ELSE source END,
               seconds=coalesce(excluded.seconds,seconds))"))
         return false;
-    const QVariantList fields{id,
-                              row["created"].toInteger(),
-                              row["provider"].toString(),
-                              row["model"].toString(),
-                              row["raw"].isString(),
-                              bytes > 0,
-                              bytes,
-                              row["raw"].toVariant(),
-                              row["cleaned"].toVariant(),
-                              row["edited"].toVariant()};
-    for (const auto& value : fields)
-        upsert.addBindValue(value);
+    if (!originOnly) {
+        const QVariantList fields{id,
+                                  row["created"].toInteger(),
+                                  row["provider"].toString(),
+                                  row["model"].toString(),
+                                  row["raw"].isString(),
+                                  bytes > 0,
+                                  bytes,
+                                  row["raw"].toVariant(),
+                                  row["cleaned"].toVariant(),
+                                  row["edited"].toVariant()};
+        for (const auto& value : fields)
+            upsert.addBindValue(value);
+        if (!upsert.exec() || upsert.numRowsAffected() != 1)
+            return false;
+    }
     origin.addBindValue(id);
     origin.addBindValue(row["source"].toVariant());
     origin.addBindValue(row["seconds"].toVariant());
@@ -190,7 +196,7 @@ bool KolbooStore::put(const QJsonObject& row, QSqlQuery& upsert, QSqlQuery& orig
     // Keep the existing association when adding just the transcript, but clear
     // a previous Move association when adding an independent playback copy.
     origin.addBindValue(bytes > 0);
-    return upsert.exec() && upsert.numRowsAffected() == 1 && origin.exec();
+    return origin.exec();
 }
 bool KolbooStore::reserve(const QList<QJsonObject>& audio) {
     if (audio.isEmpty())

@@ -410,7 +410,9 @@ or in **Settings → Data & privacy**. Select your Kolboo folder if needed.
    exclusions. Text can still come across if Kolboo already removed a WAV.
    The preview explains skipped or conflicting shortcuts. Stop leaves
    completed batches in place. Repeat from the same folder to pick up
-   missing items without duplicating existing ones.
+   missing items without duplicating existing ones. Repeating an import from
+   Kol 3 also labels matching entries **From Kolboo** for filtering. Files
+   you already copied stay independent, even if you move new recordings.
 
 Use **Moved recordings → Return to Kolboo** to put the original recordings
 back. Text stays in both histories. Kol leaves conflicting files untouched.

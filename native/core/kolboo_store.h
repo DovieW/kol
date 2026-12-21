@@ -13,6 +13,7 @@ class KolbooStore {
     struct Seen {
         bool text = false, audio = false;
         QString source;
+        bool needsOrigin = false;
     };
     bool load(QHash<QString, Seen>& seen, QSet<QString>& moved) const;
     bool reserve(const QList<QJsonObject>& audio);

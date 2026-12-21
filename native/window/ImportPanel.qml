@@ -147,6 +147,7 @@ Panel {
                     result.originals+" recordings · "+(result.audioBytes/1048576).toFixed(1)+" MiB")
                 if(result.converted) lines.push(result.converted+" converted for playback · source rates "+result.rates.map(rate=>rate/1000+" kHz").join(", "))
             }
+            if(result.identified) lines.push(result.identified+" matched to earlier Kolboo imports. Previous copies stay in place.")
             if(result.duplicates) lines.push(result.duplicates+" already present or repeated")
             if(result.missingAudio) lines.push(result.missingAudio+" missing recording files. Kolboo may have cleared older audio. Available text can still be imported.")
             if(result.unsupportedAudio) lines.push(result.unsupportedAudio+" damaged or unsupported audio files")

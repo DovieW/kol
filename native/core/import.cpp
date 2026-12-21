@@ -396,7 +396,7 @@ ImportReport importKolboo(const QString& root, const QJsonObject& current, const
         aliases.insert(row["legacy"].toString(), row["id"].toString());
     }
     QList<Entry> entries;
-    int skipped = 0, duplicates = 0, waves = 0, missing = 0, edits = 0;
+    int skipped = 0, duplicates = 0, waves = 0, missing = 0, edits = 0, identified = 0;
     qint64 total = 0;
     int unsupportedAudio = 0, invalidNames = 0, converted = 0, expired = 0, backfills = 0, outOfScope = 0;
     QHash<QString, int> remaining;
@@ -453,7 +453,11 @@ ImportReport importKolboo(const QString& root, const QJsonObject& current, const
             const auto held = imported.value(id);
             const bool prior = imported.contains(id);
             const bool resume = move && held.audio && moved.contains(held.source);
-            if (prior && (!text || held.text) && (!audio || held.audio) && !resume) {
+            // Kol 3 used the same deterministic IDs but had no origin table.
+            // Match old copies only against the selected source history. Keep
+            // their files independent, even when moving new recordings.
+            const bool identify = held.needsOrigin && ((text && held.text) || (audio && held.audio));
+            if (prior && !identify && (!text || held.text) && (!audio || held.audio) && !resume) {
                 ++duplicates;
                 continue;
             }
@@ -529,7 +533,7 @@ ImportReport importKolboo(const QString& root, const QJsonObject& current, const
                     hash.addData(QByteArray::number(info.size()));
                 }
             }
-            if (file.isEmpty() && !row.contains("raw")) {
+            if (!identify && file.isEmpty() && !row.contains("raw")) {
                 if (prior)
                     ++duplicates;
                 else if ((audio && !retained(created, now, current["audioDays"].toInt())) ||
@@ -539,6 +543,8 @@ ImportReport importKolboo(const QString& root, const QJsonObject& current, const
                     ++skipped;
                 continue;
             }
+            if (identify)
+                ++identified;
             if (prior)
                 ++backfills;
             hash.addData(id.toLatin1());
@@ -553,6 +559,7 @@ ImportReport importKolboo(const QString& root, const QJsonObject& current, const
         audioRates.append(rate);
     summary["rates"] = audioRates;
     summary["backfills"] = backfills;
+    summary["identified"] = identified;
     summary["expired"] = expired;
     summary["filtered"] = outOfScope;
     summary["converted"] = converted;

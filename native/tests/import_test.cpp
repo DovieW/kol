@@ -5,6 +5,7 @@
 #include "core/settings.h"
 #include "platform/shortcuts.h"
 #include "providers/provider.h"
+#include <QCryptographicHash>
 #include <QtEndian>
 #include <QtTest>
 #include <filesystem>
@@ -154,6 +155,45 @@ class ImportTest final : public QObject {
         option["providers"] =
             QJsonObject{{"custom_test", QJsonObject{{"id", "openai"}, {"key", "replace"}}}};
         QVERIFY(!metadata.apply(option, true, next, summary, actions).isEmpty());
+    }
+    void legacyOrigin() {
+        QTemporaryDir src, dest;
+        QVERIFY(QDir(src.path()).mkdir("recordings"));
+        const auto original = src.filePath("recordings/clip.wav");
+        writeFile(original, waveHeader(4) + "abcd");
+        writeFile(
+            src.filePath("history.json"),
+            R"({"entries":[{"id":"old","timestamp":"2024-01-01T11:00:00Z","text":"original","recording_request_id":"clip"}]})");
+
+        // A 3.x copy has a deterministic ID and independent audio, but no import marker.
+        const auto id = QString::fromLatin1(
+            QCryptographicHash::hash("kolboo:old", QCryptographicHash::Sha256).toHex().left(32));
+        History h(dest.path());
+        QVERIFY(h.open());
+        QVERIFY(h.start(id, requestSnapshot(defaults()), 1));
+        writeFile(h.audioPath(id), waveHeader(4) + "wxyz");
+        QVERIFY(h.transition(id, "transcribing", 4));
+        QVERIFY(h.setRaw(id, "original"));
+        QVERIFY(h.finish(id, {}));
+        QVERIFY(h.edit(id, "corrected locally"));
+        QJsonObject options{
+            {"folder", src.path()}, {"history", true}, {"audio", true}, {"transfer", "move"}};
+        const auto preview = importKolboo(dest.path(), defaults(), options);
+        QVERIFY2(preview.error.isEmpty(), qPrintable(preview.error));
+        QCOMPARE(preview.summary["identified"], 1);
+        QCOMPARE(preview.summary["originals"], 0);
+        QVERIFY(!h.get(id).contains("importedMode"));
+        const auto result =
+            importKolboo(dest.path(), defaults(), options, true, preview.summary["token"].toString());
+        QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+        QCOMPARE(result.summary["moved"], 0);
+        QCOMPARE(h.get(id)["importedMode"], "dictation");
+        QCOMPARE(h.get(id)["text"], "corrected locally");
+        QVERIFY(QFileInfo::exists(original));
+        QFile copy(h.audioPath(id));
+        QVERIFY(copy.open(QIODevice::ReadOnly));
+        QCOMPARE(copy.readAll(), waveHeader(4) + "wxyz");
+        QCOMPARE(importKolboo(dest.path(), defaults(), options).summary["entries"], 0);
     }
     void incrementalMove() {
         QTemporaryDir source, dest;
