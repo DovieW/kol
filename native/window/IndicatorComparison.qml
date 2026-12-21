@@ -22,6 +22,7 @@ Popup {
     readonly property bool reduced: config.followSystemMotion ? !!host.systemReducedMotion : !!config.reduceMotion
     property bool gallery:false
     property bool advanced:false
+    property bool choosingStages:false
     property bool external:false
     property bool showRecording:true
     property string stage:"Recording"
@@ -55,6 +56,14 @@ Popup {
     function play(mode) {
         stage=mode
         showRecording=mode==="Recording"
+    }
+    function toggleStatus(enabled) {
+        const patch={statusWords:enabled}
+        if (enabled && !config.statusStages.length)
+            patch.statusStages=host.overlayInitial.statusStages
+        save(patch)
+        const selected=config.statusStages
+        play(selected.includes("Transcribing") ? "Transcribing" : selected[0] || "Transcribing")
     }
     function editStyle(recording) {
         play(recording?"Recording":"Transcribing")
@@ -94,7 +103,7 @@ Popup {
         if (!liveAdjustment || !autosave.running) autosave.restart()
         if (patch.timer!==undefined || patch.meter!==undefined || patch.recordingColor!==undefined ||
             patch.recordingDot!==undefined || patch.visualSmoothness!==undefined || patch.visualSensitivity!==undefined) play("Recording")
-        if (patch.statusWords!==undefined || patch.loadingColor!==undefined) play("Transcribing")
+        if (patch.loadingColor!==undefined) play("Transcribing")
     }
     function useRecording() {
         const id=++request
@@ -114,8 +123,10 @@ Popup {
     parent:Overlay.overlay
     anchors.centerIn:parent
     width: Math.min(936,parent.width-24)
-    height: Math.min(660,parent.height-24)
-    padding:20; modal:true; focus:true
+    implicitHeight:660
+    height:Math.min(implicitHeight,parent.height-24)
+    readonly property bool compactView:height<620
+    padding:compactView?14:20; modal:true; focus:true
     closePolicy:Popup.CloseOnEscape | Popup.CloseOnPressOutside
     SettingHighlight { id:marker; viewport:options.contentItem as Flickable }
     function reveal(result) {
@@ -136,7 +147,7 @@ Popup {
     onAboutToShow: {
         if (!retry) { changes={}; notice="" }
         play("Recording")
-        ms=0; gallery=false; advanced=false
+        ms=0; gallery=false; advanced=false; choosingStages=false
         options.contentItem.contentY=0
     }
     onAboutToHide: { flush(); if(external) example(false) }
@@ -244,19 +255,19 @@ Popup {
     }
 
     contentItem:ColumnLayout {
-        spacing:14
+        spacing:panel.compactView?10:14
         RowLayout {
             Type { text:"Recording overlay"; size:20; strong:true; Layout.fillWidth:true }
             ProfilePicker { host:panel.host; group:"overlayPresets" }
             Tap { glyph:"close"; tip:"Close overlay settings"; kind:"quiet"; onClicked:panel.close() }
         }
         RowLayout {
-            spacing:20; Layout.fillWidth:true; Layout.fillHeight:true
+            spacing:20; Layout.fillWidth:true; Layout.fillHeight:true; Layout.minimumHeight:0
             ColumnLayout {
                 Layout.fillHeight:true
                 Layout.fillWidth:true
                 Layout.preferredWidth:378; Layout.minimumWidth:292
-                spacing:12
+                spacing:panel.compactView?8:12
                 RowLayout {
                     Type { Layout.fillWidth:true; text:"Preview"; strong:true }
                     Choice {
@@ -275,7 +286,7 @@ Popup {
                 }
                 Rectangle {
                     Layout.fillWidth:true; radius:12; color:Theme.canvas; border.color:Theme.line
-                    Layout.preferredHeight:panel.config.preview ? 143 : 104
+                    Layout.preferredHeight:panel.compactView ? (panel.config.preview?104:84) : (panel.config.preview?143:104)
                     Layout.minimumHeight:80
                     Type { anchors.centerIn:parent; visible:panel.config.overlay==="off"; text:"Overlay off"; color:Theme.muted }
                     Image {
@@ -313,7 +324,7 @@ Popup {
                 }
                 Info {
                     visible:!panel.gallery; Layout.fillWidth:true
-                    text:"Select a style to browse all "+panel.styles.length+". Matching also copies the movement pattern."
+                    text:"Select a style to browse all "+panel.styles.length+"."+(panel.compactView?"":" Matching also copies the movement pattern.")
                 }
                 Item { visible:!panel.gallery; Layout.fillHeight:true }
                 RowLayout {
@@ -366,6 +377,7 @@ Popup {
             Rectangle { Layout.fillHeight:true; implicitWidth:1; color:Theme.line }
             FocusScroll {
                 id:options
+                visible:!panel.choosingStages
                 Layout.fillHeight:true; Layout.fillWidth:true; Layout.preferredWidth:436; Layout.minimumWidth:310
                 clip:true; contentWidth:availableWidth; contentHeight:controls.implicitHeight+8
                 ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
@@ -410,9 +422,14 @@ Popup {
                         SwitchSetting { key:"recordingDot"; label:"Recording dot" }
                         Setting {
                             label:"Show status words"
-                            help:panel.config.statusWords ? panel.config.statusStages.length+" stages selected" : "Choose which stages to show."
-                            Tap { glyph:"settings"; compact:true; kind:"quiet"; tip:"Choose status words"; onClicked:stages.open() }
-                            Toggle { checked:!!panel.config.statusWords; onClicked:panel.save({statusWords:checked}) }
+                            help:!panel.config.statusWords ? "Choose which stages to show." :
+                                panel.config.statusStages.length===1 ? "1 stage selected" : panel.config.statusStages.length+" stages selected"
+                            Tap {
+                                id:chooseStages
+                                glyph:"settings"; compact:true; kind:"quiet"; tip:"Choose status words"
+                                onClicked:{ panel.choosingStages=true; stageBack.forceActiveFocus() }
+                            }
+                            Toggle { checked:!!panel.config.statusWords; onClicked:panel.toggleStatus(checked) }
                         }
                         ColorSetting { id:backgroundColor; host:panel; key:"overlayBackground"; label:"Background" }
                         Adjustment { key:"overlayOpacity"; label:"Background opacity" }
@@ -445,6 +462,47 @@ Popup {
                     }
                 }
             }
+            ColumnLayout {
+                visible:panel.choosingStages
+                Layout.fillHeight:true; Layout.fillWidth:true; Layout.preferredWidth:436; Layout.minimumWidth:310
+                spacing:10
+                Keys.onEscapePressed:stageBack.clicked()
+                RowLayout {
+                    Tap {
+                        id:stageBack
+                        glyph:"back"; compact:true; kind:"quiet"; tip:"Back to overlay settings"
+                        onClicked:{ panel.choosingStages=false; chooseStages.forceActiveFocus() }
+                    }
+                    Type { text:"Status words"; size:18; strong:true; Layout.fillWidth:true }
+                }
+                Info { Layout.fillWidth:true; text:"Starting mic and required actions always show. Detailed stages replace the main status while active." }
+                FocusScroll {
+                    id:stageScroll
+                    Layout.fillWidth:true; Layout.fillHeight:true; clip:true
+                    contentWidth:availableWidth
+                    ColumnLayout {
+                        width:stageScroll.availableWidth-12; spacing:3
+                        Repeater {
+                            model:panel.statusIds
+                            delegate:Setting {
+                                id:stageRow
+                                required property string modelData
+                                required property int index
+                                label:panel.statusNames[index]
+                                Toggle {
+                                    checked:panel.config.statusStages.includes(stageRow.modelData)
+                                    onClicked:{
+                                        const next=panel.config.statusStages.filter(id=>id!==stageRow.modelData)
+                                        if(checked) next.push(stageRow.modelData)
+                                        panel.save({statusWords:!!next.length,statusStages:next})
+                                        panel.play(stageRow.modelData)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         RowLayout {
             Tap { glyph:"retry"; text:"Reset"; compact:true
@@ -452,47 +510,6 @@ Popup {
             Tap { visible:panel.retry; text:"Retry save"; compact:true; onClicked:panel.commit() }
             Info { Layout.fillWidth:true; text:panel.notice || (panel.saving ? "Saving…" : panel.external ? "Desktop preview active" : "Changes save automatically"); color:panel.retry?Theme.warn:Theme.muted }
             Tap { text:"Done"; kind:"primary"; onClicked:panel.close() }
-        }
-    }
-    Popup {
-        id:stages
-        parent:Overlay.overlay; anchors.centerIn:parent
-        width:380; height:Math.min(580,parent.height-42); padding:20
-        focus:true; modal:true
-        background:Rectangle { radius:14; border.color:Theme.line; color:Theme.paper }
-        contentItem:ColumnLayout {
-            spacing:10
-            RowLayout {
-                Type { text:"Status words"; size:18; strong:true; Layout.fillWidth:true }
-                Tap { glyph:"close"; compact:true; kind:"quiet"; tip:"Close"; onClicked:stages.close() }
-            }
-            Info { Layout.fillWidth:true; text:"Starting mic and required actions always show. A detailed phase replaces the main status while it’s active." }
-            FocusScroll {
-                id:stageScroll
-                Layout.fillWidth:true; Layout.fillHeight:true; clip:true
-                contentWidth:availableWidth
-                ColumnLayout {
-                    width:stageScroll.availableWidth-12; spacing:4
-                    Repeater {
-                        model:panel.statusIds
-                        delegate:Setting {
-                            id:stageRow
-                            required property string modelData
-                            required property int index
-                            label:panel.statusNames[index]
-                            Toggle {
-                                checked:panel.config.statusStages.includes(stageRow.modelData)
-                                onClicked:{
-                                    const next=panel.config.statusStages.filter(id=>id!==stageRow.modelData)
-                                    if(checked) next.push(stageRow.modelData)
-                                    panel.save({statusWords:!!next.length,statusStages:next})
-                                    panel.play(stageRow.modelData)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }
