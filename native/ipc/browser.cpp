@@ -50,15 +50,18 @@ QString exportExtension(QString downloads) {
     QTemporaryFile zip(downloads + "/.kol-extension-XXXXXX");
     if (bytes.isEmpty() || !zip.open() || zip.write(bytes) != bytes.size() || !zip.flush())
         return {};
-    const auto temporary = zip.fileName(); // Materialize an unnamed Linux temporary before rename.
-    if (temporary.isEmpty())
+    // Let QTemporaryFile finalize its own handle during rename. On Windows
+    // close() alone leaves the native file open, blocking an external rename.
+    if (zip.fileName().isEmpty()) // Materialize an unnamed Linux temporary before the first rename.
         return {};
     zip.close();
     for (int i = 0; i < 1000; ++i) {
         const QString suffix = i ? QString(" (%1)").arg(i) : QString{};
         const auto path = downloads + "/Kol-" + extensionVersion() + suffix + ".zip";
+        if (QFileInfo::exists(path) || QFileInfo(path).isSymLink())
+            continue;
         // Renaming a finished temporary file never overwrites an existing download.
-        if (QFile::rename(temporary, path)) {
+        if (zip.rename(path)) {
             zip.setAutoRemove(false);
             return path;
         }
