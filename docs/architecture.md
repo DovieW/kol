@@ -1,36 +1,72 @@
 # Kol
 
-Kol keeps two execution paths. The native Qt 6 application owns interactive
-dictation. The existing Bun workbench owns files, playlists, subtitles and
-comparison. The workbench is a sibling executable, not a service. Opening
-a second window must not open a second microphone or duplicate a paid job.
+The resident Qt application owns interactive dictation and meeting capture.
+The Bun workbench is a sibling executable for files, playlists, subtitles and
+comparisons. Opening a second window must never duplicate a paid request or
+open a second microphone.
 
-* `kol` runs the terminal workbench; `transcribe` remains its original entry
-  point and uses the same config, state, credentials and library. `kol desktop`
-  starts or reveals the tray app. Its recording path must work without Bun,
-  a webview, an account or a running settings window.
-* The resident process owns a per-user session, keyboard bindings, overlay,
-  and an exclusive recording state machine. Microphone capture is event-driven
-  on its own thread. Data goes directly to a private WAV, not to a growing
-  in-memory queue. A generation number rejects stale completions. The system
-  default is resolved on each press. A missing explicit input is an error.
-* The UI is created on demand. History defaults to local text and audio with
-  no expiry; age limits and collection are separate. Normal dictation and
-  file jobs deliberately have independent defaults. The catalog is shared.
-* Only OpenAI and Groq are ordinary dictation providers. Spelling hints go
-  to the selected model, not a separate AI service. A separate cleanup request
-  runs only when enabled. A stopped recording is split into bounded uploads;
-  only successful chunks are checkpointed. A restart never sends audio.
-  Retry is explicit and can incur a second charge if a previous response was lost.
-* Insertion is tied to the original destination. Stop and Send is distinct from
-  Stop. Do not guess a new target or press Enter on unverified insertion.
-* Secrets are separate from ordinary settings. Provider keys are resolved
-  by the caller's environment or OS wallet. An optional local broker grants
-  an explicit operation, not a credential. There is no telemetry or implicit
-  upload of logs, dictionaries, past transcripts or previous audio.
-* Keep compatibility with the independent CLI and its SQLite job manifests.
-  The native dictation library is a separate, versioned, private SQLite
-  database. Interrupted state is repairable without consulting a server.
+## Processes and capture
+
+- `kol` launches the terminal workbench. `transcribe` is its original entry
+  point and uses the same config, state, credentials and library.
+  `kol desktop` starts or reveals the tray app. Recording works with the
+  settings window closed and the file engine asleep.
+- The resident owns a per-user session, shortcuts, overlay and capture
+  state. Only the capture thread owns the input device and WAV writer.
+  Generation numbers reject stale events. The first saved buffer signals
+  readiness. Fallback advances through enabled devices in the same file.
+  Warm capture is opt-in and drains idle samples. A separate opt-in retains
+  at most half a second of pre-roll in memory.
+- `resolveSettings` layers global preferences, inherited profiles, app
+  profiles and app overrides. Restricted browser fields apply last.
+  Dictation takes a snapshot at start. Permissions, wallet access, shortcuts
+  and retention stay global. Each unique shortcut is registered once and
+  dispatched by capture state.
+- The recorder and preview share the raster renderer and time-based
+  `IndicatorMotion`. The window only needs occasional status updates
+  during ordinary dictation. It never has to draw the real recording.
+  A quick recording takes the same path with its overlay disabled.
+- Dictations can be in flight concurrently. Delivery stays in original
+  order. Speech uploads use bounded chunks and store successful progress.
+  Cleanup, screenshot context and automatic Enter each have separate
+  controls. Paste, copy and history-only delivery have distinct behavior.
+  Optional focus checks verify the target. Automatic Enter from a rule
+  requires the matching destination.
+
+## Storage and recovery
+
+- The window opens on demand. The history list merges pages from native
+  dictations, meetings and workbench sources. List queries fetch metadata
+  and previews. Details, playback and waveform data load independently.
+  The native libraries use SQLite and private local audio. Dictations keep
+  text and audio by default with independent expiry limits.
+- Kolboo migration checks a selection before applying it. The origin index
+  lets later imports add missing data to the same row. For moves, a journal
+  tracks the original recording apart from playback audio. The transfer
+  verifies the saved file before removing the source. Return checks the
+  target before dropping Kol's copy. Existing conflicting files are kept.
+- A meeting uses one append-only WAV per take. The microphone is the clock.
+  Optional loopback audio enters a bounded buffer and is mixed at 16 kHz
+  mono. Silence advances time. Each checkpoint records the byte position
+  and any pending speech spans. Live transcription commits one range at a
+  time. Segment-based models read the same ranges from disk. The longest
+  recovery range is 12 seconds. The client never queues a whole meeting
+  in memory to retry missing captions.
+- During an active meeting, transient errors back off and retry the
+  earliest pending range. A provider may charge for a lost response.
+  Authorization and configuration failures leave gaps for manual retry.
+  Startup repairs interrupted takes and leaves a draft. It never starts
+  an upload. Meeting screenshots are local attachments. Dictation cleanup
+  images are transient and require the global permission switch.
+
+## Credentials
+
+Provider keys are resolved through the environment or OS wallet. The
+settings file and workbench manifests hold no keys. Optional Desktop Mods
+access grants operations through a local broker. A user-confirmed Kolboo
+wallet transfer resolves selected accounts from the original local
+installation, checks the destination and reports per-provider status to
+the window. Neither previews nor diagnostics include key material.
 
 ## Provider assumptions
 
@@ -39,7 +75,8 @@ accepts a multipart audio file; `gpt-transcribe` uses a list of possible
 languages and the other non-diarized models take a single language.
 [Groq transcription](https://console.groq.com/docs/speech-to-text) accepts a
 single language and has a short prompt budget. Auto omits the hint. Spelling
-hints are suggestions, not guaranteed replacements. Cleanup uses the
+hints are suggestions, not guaranteed replacements. Built-in cleanup uses the
 [OpenAI Responses API](https://developers.openai.com/api/docs/guides/text/)
 or [Groq chat completions](https://console.groq.com/docs/text-chat).
+Compatible custom endpoints can use transcription or chat protocols.
 A catalog entry does not guarantee availability on an individual account.

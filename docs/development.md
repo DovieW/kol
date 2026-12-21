@@ -8,7 +8,7 @@ clipboard tests in a disposable graphical session, never on a live desktop.
 
 Use Node 24 with npm, CMake ≥3.22, Ninja, C++20 and Qt ≥6.5 (Core, Gui,
 Widgets, Network, WebSockets, Sql/SQLite, Multimedia, Concurrent, Quick, QML, Quick
-Controls, Test; include Svg and the SVG image plugin for Kol's app icon). The terminal build
+Controls, Test and Svg, including the SVG image plugin). The terminal build
 uses its pinned Bun and TypeScript dependencies. There is no Cargo, webview
 or Node runtime dependency for the tray.
 
@@ -63,10 +63,13 @@ shortcuts. The smoke tests create private data and virtual audio. Node 24
 is needed for the SQLite assertion in the integration run.
 
 ```sh
-node tools/import-smoke.mjs build/kol
+KOL_IMPORT_SAMPLES=1000 node tools/import-smoke.mjs build/kol
+KOL_TEST_MEETING_AUDIO=1 dbus-run-session -- build/meeting_test virtualAudio
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -style Basic -input native/tests -import native/window
 KOL_TEST_WINDOW=xvfb xvfb-run -a -s "-screen 0 1280x880x24" dbus-run-session -- node tools/window-smoke.mjs build/kol-window
 KOL_INTEGRATION=1 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/kol
 KOL_TEST_QUEUE_EDITOR=build/x11_test KOL_INTEGRATION=1 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/kol
+KOL_SAMPLES=2 KOL_TEST_CAPTURE=1 KOL_TONE=1 KOL_PERF_SECONDS=6 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/kol
 KOL_SAMPLES=30 KOL_IDLE_SECONDS=300 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/kol
 ```
 
@@ -99,24 +102,36 @@ loading, window attach/reopen, a real library draft, F3 and hold-to-cancel.
 The test-only `KOL_WINDOW_SHOTS` directory requires ImageMagick's `import`.
 Never capture personal data as test fixtures.
 
-Reference measurement (Linux x86-64, Qt 6.10, extracted release DEB):
-18.65 MiB PSS and one CPU tick (about 0.0033% of one core) over five
-minutes after 30 capture cycles. First audio p95 was 18 ms. In a shorter
-AppImage check the tray used about 32 MiB after capture. Its private Qt
-libraries share fewer pages with the system desktop. Prefer the DEB for
-the smallest footprint. These are sample results, not platform guarantees.
+### Performance checks
 
-With Qt and the terminal binary already built, a clean release build of
-the native binaries and staged terminal took 22 seconds with six build jobs
-and no compiler cache (138 MiB total including a 128 MiB terminal binary).
-Recompiling a QML resource took 1.2 seconds and an overlay C++ edit 3 seconds.
+Use `KOL_TEST_CAPTURE=1` to compare Studio, Quick transcribe and the warm
+and released mic in one run. `KOL_TONE=1` supplies a continuous tone.
+Run another pass with `KOL_PREROLL=1` and no tone to exercise the warm
+buffer. In the integration run, add `KOL_MEETING_SECONDS=2520` to sample a
+minimized session every five seconds, including the resident, UI and
+loopback helper. Check that the file keeps growing and the memory footprint
+stays bounded. The test pauses, resumes and finishes the same meeting.
+
+`KOL_IMPORT_SAMPLES=1000` generates 1,000 synthetic three-second recordings.
+The test measures preview, move, repeated preview and return, then verifies
+the recordings and the original index. For a cross-volume test, set
+`KOL_IMPORT_SOURCE_PARENT` to a writable directory on another filesystem
+with sufficient free space. Keep all of these tests isolated from real
+profiles.
+
+The native tests cover fractional audio blocks, a live WebSocket dropped
+mid-utterance, multi-hour meeting metadata, 10,000 history rows, overlay
+rendering at multiple scales and profiles sharing a large vocabulary.
+Timings vary with the filesystem, Qt build, CPU, compositor and workload.
+Collect both CPU time and elapsed time before comparing a change.
 
 ## Package and review
 
 Package from the root after both builds. Packaging downloads fixed,
 hash-checked licensing texts (and, for AppImage, a pinned type-2 runtime).
 The files below are unsigned development artifacts unless separately signed.
-The release workflow assembles a draft and checksums, not automatic publication.
+Pushing a matching version tag runs the native matrix, computes checksums
+and assembles a draft release for review.
 
 - Ubuntu 26.04 x86-64: `node tools/package-linux.mjs build`. Requires
   dpkg-dev, squashfs-tools, patchelf, curl, qtpaths6 and the system runtime
@@ -131,19 +146,26 @@ The release workflow assembles a draft and checksums, not automatic publication.
 - Windows x64: use an MSVC developer prompt with Ninja, Qt (including
   windeployqt), PowerShell 7 and Inno Setup on PATH, then
   `pwsh -File tools/package-windows.ps1`. The installer is per user. The
-  console binary is `kol.exe`, the Start menu launches `kol-desktop.exe`.
+  console binary is `kol.exe`. The Start menu launches `kol-desktop.exe`.
+  On a fresh hosted runner `tools/test-installer-windows.ps1` installs,
+  exercises the packaged binaries, upgrades and uninstalls. Keep this
+  installer test off everyday Windows accounts.
 - macOS arm64: use Xcode command-line tools, Ninja, Qt and macdeployqt,
   then `bash tools/package-macos.sh`. The disk image contains Kol.app.
   The console executable inside the bundle is `Contents/MacOS/kol-cli`;
   `transcribe` is alongside it. The ad hoc development signature is not
-  Developer ID signing or notarization.
+  Developer ID signing or notarization. Packaging checks the microphone
+  permission handler and linked libraries, then mounts the DMG read-only
+  and smoke-tests the packaged tray and CLI.
 
 ## Acceptance before release
 
 Linux offline checks use a virtual input, isolated X11 session, synthetic
 Wayland portal, synthetic library and mock providers. Don't infer real
 microphone, KDE session, network or other platform acceptance from them.
-The Windows and macOS builds and installer tests need their own hosts.
+The Windows and macOS jobs exercise their native packages with temporary
+profiles. Manually verify device, permission and desktop integration on
+the target systems before general distribution.
 
 1. Verify installation, launch from the OS, tray-only restart, conflicting
    binding, grant denial/revocation and reassignment without restarting.
@@ -161,3 +183,7 @@ The Windows and macOS builds and installer tests need their own hosts.
    edit and delete. Verify old originals, user credentials and unrelated
    shortcuts are untouched. Test reverting to the previous installation
    with its original data backup.
+6. Test a meeting with headphones. Change the default output, mute each
+   source, minimize, restore, take a screenshot, pause and resume. Check
+   draft recovery on a disposable profile and verify that restarting
+   never sends audio on its own.

@@ -7,26 +7,38 @@
 [![CI](https://github.com/DovieW/kol/actions/workflows/ci.yml/badge.svg)](https://github.com/DovieW/kol/actions/workflows/ci.yml)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Press F3, speak, press F3 again.** Kol records on demand, transcribes with
-your chosen speech model, then pastes at the current cursor by default. No
-Kol account, cloud library, telemetry or always-on microphone. You will need
-a provider key and network access to transcribe. Your provider may charge you.
+**Press F3, speak when the microphone is ready, then press F3 again.**
+Kol transcribes speech and pastes at your cursor by default. Use **New → Quick
+transcribe** for the same workflow without a floating overlay. **New → Meeting**
+opens a full-window recorder with notes and optional live captions.
 
-This is the next version of Transcribe CLI. Use the native app or keep your
-terminal workflow. Both file interfaces use the same resumable job engine,
-and local SQLite library. The desktop File and YouTube forms each start
-with your terminal defaults, then save their choices independently.
-Dictation has its own preferences and history.
+Kol needs no account of its own. History stays on this computer. Transcription
+sends audio to your chosen provider, which may charge for requests. You can
+record a meeting with transcription off and keep it entirely local.
 
-For optional live transcription in Browser Mods or from an audio pipe, see
-[Kol Meetings setup and protocol](docs/meetings-v1.md).
+[Microphone startup](#microphone-startup) · [Meetings](#meetings) ·
+[Recording overlay](#recording-overlay) · [Profiles](#profiles) ·
+[Moving from Kolboo](#moving-from-kolboo) · [File transcription](#file-transcription)
 
 ## Quick start
 
-The Linux build targets x86-64 Ubuntu/Kubuntu 26.04. Choose **one** package
-from a trusted build and verify its checksum. The DEB installs the desktop
+Choose your platform from the [release downloads](https://github.com/DovieW/kol/releases).
+Verify the file against `SHA256SUMS` before installing.
+
+- **Windows x64** — Quit Kol from the tray before upgrading. Run the per-user
+  installer and open Kol from Start. Allow microphone access for desktop apps.
+- **Mac with Apple silicon** — Open the DMG, drag Kol to Applications and start
+  it there. Allow Microphone and Accessibility access for dictation and paste.
+  Use the Globe/Fn key if your keyboard assigns media controls to F3 and F4.
+- **Linux x86-64** — Use the DEB or AppImage below.
+
+The Windows installer is unsigned. The macOS bundle has an ad hoc signature
+and is not notarized. Review the [build and verification instructions](docs/development.md)
+if your device requires trusted distribution.
+
+The Linux build targets x86-64 Ubuntu/Kubuntu 26.04. The DEB installs the desktop
 entry and all three executables. The AppImage bundles Qt but relies on modern
-system media and desktop libraries; it isn't a build for older distributions.
+system media and desktop libraries.
 
 ```sh
 sudo apt install ./kol-4.0.0-linux-x86_64.deb
@@ -44,16 +56,16 @@ manual. The old standalone installer only installs the terminal workbench.
    language detection. Save a key in your system wallet, reuse an existing
    Transcribe key, or explicitly choose [Desktop Mods](#desktop-mods).
 2. Check your microphone. **Test** records up to ten seconds locally, without
-   submitting or adding a history item. No microphone stays open when idle.
+   submitting or adding a history item. Kol releases the microphone when idle
+   unless you choose to [keep it warm](#microphone-startup).
 3. Put your cursor in a text field. **F3** starts and stops a dictation.
    To submit as well, use **F4 instead of the second F3**. Kol sends Enter
    only in paste mode for a toggled recording. Focus checks are optional.
    Some apps cannot accept automatic paste. Copy from your saved transcript
-   if needed. F4 never starts a recording.
-4. Hover over the pill and click the red trash can, or run `kol recording cancel`. Outside
-   Wayland, holding Esc for 0.6 seconds during a recording works too. Settings
-   also offers hold-to-talk, show window, paste last, pill placement, reduced
-   motion and optional startup at login.
+   if needed. You can reassign these keys in Settings.
+4. To discard a dictation, hover over the overlay and click the red trash
+   can, click **Cancel** in Kol or run `kol recording cancel`. Outside Wayland
+   you can also hold Esc for 0.6 seconds.
 5. Close the window to leave only the tray app running. Left-click the tray
    icon to open or bring Kol forward. Right-click for the menu, including
    **Quit Kol** to exit. The file engine is started only when needed.
@@ -71,6 +83,8 @@ automatic paste is unavailable or disabled, use History.
 kol                           # terminal workbench (same as transcribe)
 kol desktop --tray            # stay in the tray
 kol dictate                   # toggle
+kol recording quick           # start without the overlay
+kol recording cool            # release a warm microphone
 kol recording status --json   # also: start, stop, send, cancel, test
 kol recording retry ID        # retry the paused stage (may incur charges)
 kol recording copy ID         # copy a paused paste instead of retrying it
@@ -92,27 +106,55 @@ preserve the original terminal output. `kol settings` shows **file** settings.
 
 ### Your workspace
 
-The main window lists transcripts next to the selected item. Search in place
-with Ctrl/Cmd+F. The arrows next to search change pages. The list updates
-automatically, including when another app adds or edits a shared transcript.
-Kol keeps unsaved edits in place. The source filter appears only when
-multiple sources have items.
-**Settings → Features** hides Files, YouTube, Meetings & shared, Cleanup and
-App rules independently without deleting saved data. These are desktop settings;
-they don't restrict the terminal. Use **New** to transcribe a file or a YouTube
-link. The mic menu is always available. Enable the optional Dictate button in
-**Appearance**. Settings save automatically. Creating a rule or provider and
-editing a transcript still require a deliberate action. Close the window to
-leave shortcuts running. To quit the tray app too, use **Quit Kol** in its
-menu, or Ctrl+Q on Linux while the window is open.
+Use **New** to start a dictation without the overlay, record a meeting,
+transcribe a file or enter a YouTube link. Files and YouTube share the
+Transcribe CLI job engine and library. Each form starts with your terminal
+defaults and remembers its own choices. Dictation and meeting recordings
+have their own libraries.
 
-In **Dictation → Microphone**, choose **Automatic** or pin a device. Expand
-**Names & priority** to give mics local nicknames, reorder backups or exclude
-devices. With fallback enabled, Kol tries a pinned input first, then saved
-priorities, then the system default and remaining enabled inputs. On loss of
-input the same recording continues if a backup opens; speech during the
-switch may be lost. With fallback disabled, Kol only tries the pinned input
-or system default. Changing a preference affects the next recording.
+Search with Ctrl/Cmd+F. Scroll down for older items. Use the filter beside
+search to combine sources, dates, times, recording length, size, word count,
+provider, model, status, audio availability, app and profile. Results update
+when other apps change shared transcripts. Unsaved edits stay in place.
+Use the folder icon on a saved recording to show it in Explorer, Finder or
+your file manager, or open it in the default player.
+
+**Settings → Features** lets you hide Files, YouTube, Meetings, Shared
+transcripts, Cleanup and App rules independently. Saved items and terminal
+features stay available. To locate an option, type into **Find a setting**
+and select a result to jump to the highlighted control. Settings save
+automatically. You can enable the Dictate button in **Appearance**.
+
+### Microphone startup
+
+The **Starting mic…** indicator stays visible until audio reaches the
+recording. This measures the first saved samples, which may include silence.
+The microphone menu shows usage by physical input, including automatic
+selections. In **Settings → Dictation → Microphone → Names & priority**,
+rename inputs, order backups or exclude a device. With fallback enabled,
+Kol tries the pinned mic, saved priorities, the system default, then other
+enabled inputs. If a mic drops out, recording continues in the same file
+when a backup opens. Speech during the switch can be lost.
+
+Expand **Microphone startup** for slow devices.
+
+- Check the last start times or run **Compare** for three trials each at
+  16 kHz and the device's preferred format. Compare saves no audio and
+  leaves your preferences alone. Enable the native format if it works better.
+- **Keep microphone warm** keeps the device open for 15, 30, 60 or 120 seconds
+  after a dictation. Click **Mic warm** to release it early. By default Kol
+  discards incoming audio while warm. **Include the last half second** keeps
+  up to 500 ms in memory for the start of your next dictation.
+- The optional ready sound, warm microphone and pre-roll all start off.
+
+### Recording shortcuts
+
+In **Settings → Shortcuts**, add up to eight combinations per action.
+A single key can have separate jobs while idle and while recording.
+For example, add F3 to **Stop and send**, then confirm moving it from
+**Stop dictation**. F3 will still start dictation. Assign a separate key
+to **Stop dictation** to finish without requesting Enter. **Quick transcribe**
+uses the same stop actions, provider, rules, cleanup and delivery preferences.
 
 **Record while processing** is on by default. Once you stop, press F3
 again even while earlier messages are processing. Up to five dictations can be
@@ -166,28 +208,33 @@ entry. Granted Desktop Mods v2 accounts appear directly in Dictation and
 Cleanup for the tasks they support. Files & YouTube discovers its own grants
 and stores its own selections. Legacy v1 imported endpoints are cleanup-only.
 
-**Appearance** lets you preview and choose recording and loading styles separately.
-Fresh profiles use GitHub Dark with a green accent (`#48BC78`) and Studio Bars
-for both states, with Sunset for recording and Aurora for loading. Updates
-preserve your appearance, including old defaults. To switch to the new look,
-choose **Restore theme and overlay styles**. Kol uses native wheel and touchpad scrolling and adjusts small Wayland touchpad steps automatically.
-If the pill appears underneath the cursor, move away and back to reveal
-the controls. They fade in quickly, and the entire pill fades out together
-when dictation ends. Reduce Motion skips both fades. You can
-finish with the green Stop square or discard with the red trash can.
-In **Appearance → Style overlay**, choose shape, position, size, timer and
-hover controls. For each state, choose **App accent**, one of eight
-colors or six gradients, or **Mix colors…** to combine two or three colors
-with a picker or hex values. Compare all eleven styles
-for recording and loading independently. **Visual sensitivity** changes how
-strongly the display responds to sound. **Smoothness** sets how quickly all
-recording styles follow changes in volume. At 0% the display responds directly.
-The 50% default follows speech with a soft falloff. Increase it toward 100%
-for gentler movement. Both settings affect only the visual.
-**Use last recording** previews up to 12 seconds of local volume levels from
-a saved dictation without playing or sending audio. Changes save automatically. **Show status words**
-adds labels like “Pasting…” while **Show dictated words** displays up to two lines
-of your speech. Both start off. Reduce motion keeps the indicators still.
+### Recording overlay
+Open **Settings → Appearance → Style overlay**. Choose **Studio**, **Orbit**
+or **Minimal**, or save a named preset with **+**. Changing a built-in preset
+creates an editable copy. Existing installations keep their previous choices.
+
+![Recording and loading styles, preview and motion controls](assets/recording-overlay.png)
+
+- Select the Recording or Loading card to browse 21 styles. Match the two
+  cards to copy the movement pattern too. For spinning Fireflies while
+  speaking, try Orbit or switch **Recording motion** to the loading loop.
+- **Smoothness** defaults to 50% for distinct syllables and a soft falloff.
+  At 0% the motion tracks the input directly. **Animation speed** controls
+  moving patterns. Neither affects the recorded sound.
+- Choose one of eight positions or Off and one of eight shapes. Unlink
+  **Overlay size** to set width and height separately. **Use last recording**
+  previews up to 12 seconds of local levels without playback or upload.
+  **Pop out** previews the overlay on the desktop when idle.
+- Expand **Advanced** to set a recording dot, background, border, opacity,
+  shadow, text, sensitivity and controls. Use the gear beside **Show status
+  words** to select stages such as uploading and pasting. The microphone
+  startup indicator and required actions always appear when the overlay is on.
+  **Motion** defaults to **Always animate**. **Reduced** retains audio feedback
+  and stops decorative motion. **Follow system** uses the desktop preference.
+- In Appearance, linked colors tint text, surfaces and the personal overlay
+  from the accent. Unlink colors for separate foreground and background
+  choices, including gradients. Scrolling uses your wheel or trackpad input
+  automatically.
 
 **AI providers → Test provider** sends a synthetic “Hello” through the displayed
 model and account. Provider charges may apply. The test uses no microphone,
@@ -196,8 +243,8 @@ generated with FFmpeg's Flite filter and the SLT voice.
 
 ### Screenshot context
 
-**Settings → Cleanup → Screenshot context** is **off** by default. Off overrides
-all app rules. With it on, keep **Default capture → Off** to opt in individual
+**Settings → Cleanup → Allow screenshot context** is **off** by default. Off overrides
+all app rules. With it on, keep **Profile screenshot → Off** to opt in individual
 apps under **App rules**, or pick a default and override it per app. Only
 dictations using cleanup can include a screenshot. Browser rules cannot enable
 capture. A site rule that switches on cleanup or changes the locally selected
@@ -272,12 +319,35 @@ elsewhere); otherwise Kol uses desktop permissions. Old saved delivery modes
 are respected. A sent keystroke does not prove a particular app accepted it.
 Use F3 instead of F4 when you want to review before submitting.
 
+### Profiles
+
+Use the **+** next to **Global settings** to create a settings profile.
+Choose its parent, then edit the settings you want to override. Use the
+pencil to change the parent or return individual settings to inheritance.
+A profile can choose the microphone and fallbacks, language, speech model,
+spelling, replacements, recording queue, delivery, cleanup and overlay.
+Shortcuts, wallet access, permission switches, retention, warm microphone
+and app appearance stay global.
+
+In **Settings → Cleanup**, choose or create a reusable cleanup profile.
+It holds the provider, model, instructions, reasoning, service tier and
+screenshot choice. Editing a named cleanup profile or overlay preset changes
+it everywhere it is used. Create a copy first to experiment. The global
+screenshot switch always takes precedence.
+
 ### App and site rules
 
 Dictate once in the destination app. In **Settings → App rules**, choose
 **Use last app** or enter its application ID (KDE), window class (X11), or
-executable name (Windows/macOS). Matching is exact, ignoring case. On macOS,
-enable Accessibility first. Kol needs a desktop that exposes the active app.
+executable path (Windows) or bundle ID (macOS). Process names are supported
+as a fallback. Matching ignores case. On macOS, enable Accessibility first.
+Kol needs a desktop that exposes the active app.
+
+Kol starts with global settings, applies the toolbar profile and its parents,
+then layers on the app’s profile and individual app overrides. Each chain
+runs from parent to child. For example, use one Work profile for two apps,
+then assign a different overlay to your editor and turn cleanup off in chat.
+The last matched setup is shown in App rules.
 
 To use site rules, install Kol and connect one Chrome or Chromium profile:
 
@@ -294,10 +364,9 @@ To use site rules, install Kol and connect one Chrome or Chromium profile:
    selects a separate local rule list; it does not copy or delete existing rules.
    Edit both lists through Kol. Remove unwanted rules before uninstalling.
 
-Rules override auto-enter, the transcription provider/model, and rewrite
-on/off, provider/model and instructions. Rewriting sends a second request.
-At dictation start Kol applies defaults, then the app rule, then matching site
-rules from broadest to most specific. Inherited fields keep the previous value.
+Site rules apply last, from broadest to most specific. They can override
+auto-enter, the transcription provider and model, and cleanup on/off,
+provider, model and instructions. Inherited fields keep the previous value.
 For example, `https://example.com/chat` includes `/chat/room`, not `/chatty`,
 other subdomains, schemes or ports. Queries and fragments don't affect matches.
 Only regular web tabs are supported. The tabs permission lets Kol match locally;
@@ -317,21 +386,81 @@ or change storage before dictating. File jobs and retries do not use live rules.
 
 ### Moving from Kolboo
 
-Use the import panel in setup or Settings. Select only what you want, review
-the preview, then confirm. Alternatively preview from the terminal:
+Close Kolboo. Open **Import from Kolboo → Choose items** during first setup
+or in **Settings → Data & privacy**. Select your Kolboo folder if needed.
+
+1. Choose transcripts and corrections, recordings, settings, shortcuts and
+   spelling hints separately. Set **History type → Dictations only** to skip
+   meetings. To import just text, deselect recordings. Kol keeps text and
+   audio without a count or age limit by default. Existing retention settings
+   still apply.
+2. Review **Providers and keys**. Kol can add compatible custom providers
+   and missing models. For each provider, skip it, keep the current key,
+   import a missing key, explicitly replace one or enter a new key.
+   The default for eligible providers is to fill missing keys. Wallet
+   transfers require confirmation and the original local Kolboo folder.
+   A settings backup alone cannot supply wallet keys.
+3. **Move to Kol** is the desktop default for recordings. Kol copies the
+   transcripts, verifies the recording files and removes the transferred
+   audio from Kolboo. Its history index stays intact. Choose **Copy to Kol**
+   to leave the audio there too. Common PCM and floating-point WAVs,
+   including 48 and 64 kHz sources, are converted for playback as needed.
+4. Click **Preview**, review the counts and approve **Import**. The preview
+   distinguishes missing audio, damaged or unsupported files and retention
+   exclusions. Text can still come across if Kolboo already removed a WAV.
+   The preview explains skipped or conflicting shortcuts. Stop leaves
+   completed batches in place. Repeat from the same folder to pick up
+   missing items without duplicating existing ones.
+
+Use **Moved recordings → Return to Kolboo** to put the original recordings
+back. Text stays in both histories. Kol leaves conflicting files untouched.
+**Return recordings before deleting them or enabling an expiry that would
+remove them from Kol.** Moved originals follow Kol’s audio retention.
+
+The terminal previews by default and copies unless you explicitly request
+a move. Quit the tray app before applying a terminal import. Use the desktop
+for per-provider and wallet choices.
 
 ```sh
 kol import --settings --shortcuts --words --history --audio
+kol import --history --audio --dictations --move --json
+kol import --history --audio --dictations --move --apply --confirm PREVIEW_TOKEN
+kol import --restore
+kol import --restore --apply
 ```
 
-Pass a Kolboo data directory after `import` if it is not in its standard
-location. Quit Kol's tray app before repeating with `--apply`. Only compatible
-preferences, shortcuts, spelling hints, completed transcripts, and supported
-WAVs can be copied. Select **both** history and audio on the first import if
-you want both: already imported entries are skipped. Retention settings apply.
-The original stays untouched. No credentials, accounts, managed routing or
-organization settings are imported. Existing Transcribe users do not need this
-step.
+## Meetings
+
+With everyone’s permission, select **New → Meeting**. Name the meeting and
+pick a microphone. **Include computer audio** is optional and starts off.
+Headphones help prevent echoes. **Live transcription** streams speech on
+live models. Other models receive short audio segments while you record.
+Turn transcription off for local audio and notes only.
+
+![Meeting view with example captions, editable notes and microphone controls](assets/meeting.png)
+
+The recorder fills the Kol window and keeps the controls in view. Pause
+to leave a draft. Resume adds another take. Finish keeps the meeting in the
+library. Notes and title changes save automatically. The camera saves a
+screenshot locally with the meeting. Meeting audio, notes, captions and
+pictures stay until you delete the meeting, independently of dictation
+retention.
+
+- Closing the window during capture minimizes it. Use the floating controls
+  to mute either source, take a screenshot, return to Kol, collapse the bar
+  or hide it. Drag the handle to move it. Change the default position or
+  disable the bar in **Settings → Features → Meeting controls**.
+- For computer audio, Windows uses the default playback endpoint, macOS 13+
+  uses ScreenCaptureKit with system recording permission, and Linux needs
+  `parec` from `pulseaudio-utils`. Check both meters after switching devices.
+- If a connection drops, Kol continues recording locally, reconnects, and
+  sends unfinished segments to the chosen provider. Lost responses may
+  incur another charge. After a persistent failure, check the account
+  or connection and retry missing audio from the meeting. Reopening Kol
+  recovers interrupted drafts without starting another upload.
+
+For live transcription in Browser Mods or an audio pipe, see the separate
+[meeting integration protocol](docs/meetings-v1.md).
 
 ## File transcription
 
