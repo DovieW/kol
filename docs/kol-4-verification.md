@@ -37,7 +37,7 @@ reproducible examples of what to measure, with no device-specific guarantees.
 | Five minutes idle after 30 virtual mic tests | Resident used one CPU tick (0.003% of a core) and ended at 19.2 MiB proportional set size. Shared libraries are apportioned across running processes |
 | 440 Hz tone, 60 seconds in each mode | Resident CPU averaged 0.78% with Studio and 0.12% in Quick transcribe |
 | First saved samples on the virtual monitor | 1,988 ms cold and 8–70 ms across eight warm starts |
-| 21 overlay styles, two phases, two pixel ratios | Studio recording at 1× took 29 µs median and 30 µs at the 95th percentile. All 84 cases stayed under 1 ms at the 95th percentile in this run |
+| 21 overlay styles, two phases, two pixel ratios | Studio recording at 1× took 29 µs median. The slowest of the 84 cases took 306 µs at the 95th percentile. At 2×, Braid recording dropped from 864 to 259 µs median and Level meter from 460 to 38 µs |
 | 10,000 text rows | Recovery 8 ms, first 50 results under 1 ms, filtered page 2 ms, expiry of 1,000 rows and verification 61 ms |
 | 100 app rules and 1,000 spelling hints | Validation 7.1 ms, route and snapshot 3.1 ms |
 | 1,000 three-second WAVs on the same filesystem | Preview 108 ms, move 2.34 s, repeat preview 35 ms, return 1.59 s. The source index and all restored files matched |

@@ -23,12 +23,13 @@ class IndicatorMotion {
     qint64 bytes_ = 0;
 };
 // One cache per live surface or thumbnail. No cross-window or thread state.
-struct StudioGrid {
-    bool prepare(QPainter& painter, QRectF bounds, int count);
+struct IndicatorGrid {
+    bool prepare(QPainter& painter, QRectF bounds, int count, bool level);
     void column(QPainter& painter, int index, double value) const;
     QImage cells;
 
   private:
+    QImage unlit;
     QTransform matrix;
     QBrush brush;
     QRectF box;
@@ -37,7 +38,7 @@ struct StudioGrid {
     std::array<int, 7> rows{};
 };
 struct IndicatorCache {
-    StudioGrid studio;
+    IndicatorGrid grid;
     QImage coverage;
 };
 void drawIndicator(QPainter&, const QString&, QRectF, qint64, const IndicatorFrame*,

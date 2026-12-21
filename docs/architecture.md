@@ -23,7 +23,9 @@ open a second microphone.
   and retention stay global. Each unique shortcut is registered once and
   dispatched by capture state.
 - The recorder and preview share the raster renderer and time-based
-  `IndicatorMotion`. The window only needs occasional status updates
+  `IndicatorMotion`. Each surface caches its own backdrop and fixed grid
+  cells. Moving dots and strokes reuse a coverage mask and apply the color
+  gradient once per frame. The window only needs occasional status updates
   during ordinary dictation. It never has to draw the real recording.
   A quick recording takes the same path with its overlay disabled.
 - Dictations can be in flight concurrently. Delivery stays in original

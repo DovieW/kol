@@ -516,13 +516,14 @@ class OverlayTest final : public QObject {
                 measureFrames(prefs);
         }
     }
-    void particleRendering() {
+    void coverageRendering() {
         IndicatorCache cache;
         IndicatorFrame audio{{.45f, .89f, .1f, .98f, .09f, .52f}, .67f, .98f};
-        for (const auto style : {"waterfall", "fountain"}) {
+        for (const auto style : {"waterfall", "fountain", "braid", "ribbon", "wave", "sine", "pulse",
+                                 "radial", "scope", "ripples", "echo", "line", "fireflies", "comets", "stars"}) {
             for (const auto dpr : {1., 1.25, 1.5, 2.}) {
                 for (const auto scale : {.6, .75, 1., 1.6}) {
-                    const auto render = [&](IndicatorCache* layer, int time) {
+                    const auto render = [&](IndicatorCache* layer, int time, const IndicatorFrame* signal) {
                         QImage image(QSize(260, 64) * dpr, QImage::Format_ARGB32_Premultiplied);
                         image.setDevicePixelRatio(dpr);
                         image.fill(Qt::transparent);
@@ -530,20 +531,22 @@ class OverlayTest final : public QObject {
                         painter.setRenderHint(QPainter::Antialiasing);
                         painter.translate(35.25, 29.75);
                         painter.scale(1., scale);
-                        drawIndicator(painter, style, {0, -12.5, 184, 25}, time, &audio,
+                        drawIndicator(painter, style, {0, -12.5, 184, 25}, time, signal,
                                       "#23aa93,#56d778,#c0ec68", 100, false, layer);
                         painter.end();
                         return image;
                     };
-                    const auto first = render(&cache, 205);
+                    const auto first = render(&cache, 205, &audio);
                     QVERIFY(!cache.coverage.isNull());
                     const auto* pixels = cache.coverage.constBits();
-                    const auto next = render(&cache, 578);
+                    // Wave follows only the audio. Move a peak as well as time.
+                    audio.bars[1] = 1.f - audio.bars[1];
+                    const auto next = render(&cache, 578, &audio);
                     QVERIFY(first != next);
                     QVERIFY(cache.coverage.constBits() == pixels);
-                    const auto direct = render(nullptr, 578);
-                    // Integrating a disc can give slightly different edge
-                    // coverage from Qt's path rasterizer. Compare all channels.
+                    const auto direct = render(nullptr, 578, &audio);
+                    // Analytic coverage differs slightly at the edges of
+                    // discs and strokes. Compare every channel to Qt paths.
                     qint64 error = 0, energy = 0;
                     for (int i = 0; i < next.sizeInBytes(); ++i) {
                         error += qAbs(int(next.constBits()[i]) - int(direct.constBits()[i]));
@@ -551,11 +554,20 @@ class OverlayTest final : public QObject {
                     }
                     QVERIFY2(error * 5 < energy, qPrintable(QString("%1 @%2 x %3, difference %4/%5")
                               .arg(style).arg(dpr).arg(scale).arg(error).arg(energy)));
+                    const auto loading = render(&cache, 1500, nullptr);
+                    QVERIFY(loading != next);
+                    QCOMPARE(render(&cache, 4500, nullptr), loading);
                 }
             }
         }
     }
-    void studioRendering() {
+    void gridRendering_data() {
+        QTest::addColumn<QString>("style");
+        QTest::newRow("Studio") << QStringLiteral("studio");
+        QTest::newRow("Level") << QStringLiteral("level");
+    }
+    void gridRendering() {
+        QFETCH(QString, style);
         IndicatorCache cache;
         IndicatorFrame audio;
         QString palette = "#23aa93,#56d778,#c0ec68";
@@ -567,15 +579,16 @@ class OverlayTest final : public QObject {
             painter.setRenderHint(QPainter::Antialiasing);
             painter.translate(35.25, 29.75);
             painter.scale(scale, scale);
-            drawIndicator(painter, "studio", {0, -12.5, 184, 25}, 0, &audio, palette, 100, false, layer);
+            drawIndicator(painter, style, {0, -12.5, 184, 25}, 0, &audio, palette, 100, false, layer);
             painter.end();
             return image;
         };
         for (const auto ratio : {1., 1.25, 1.5, 2.}) {
             for (const auto scale : {.75, 1., 1.125}) {
                 audio.bars = {1.f, .5f, .1f, 0.f, .3f, .89f, .99f};
+                audio.peak = .52f;
                 auto first = render(&cache, ratio, scale);
-                auto key = cache.studio.cells.cacheKey();
+                auto key = cache.grid.cells.cacheKey();
                 QVERIFY(key);
                 const auto direct = render(nullptr, ratio, scale);
                 // Alpha rounding may differ between native vector fills and
@@ -585,13 +598,15 @@ class OverlayTest final : public QObject {
                     for (int x = 0; x < first.width(); ++x)
                         error += qAbs(qAlpha(first.pixel(x, y)) - qAlpha(direct.pixel(x, y)));
                 QVERIFY(error < first.width() * first.height() / 2);
+                audio.peak = 0;
                 audio.bars.fill(0.f);
                 const auto quiet = render(&cache, ratio, scale);
                 QVERIFY(first != quiet);
-                QCOMPARE(cache.studio.cells.cacheKey(), key);
+                QCOMPARE(cache.grid.cells.cacheKey(), key);
                 palette = palette.contains(',') ? "#e75a70" : "#23aa93,#56d778,#c0ec68";
+                audio.peak = .87f;
                 QVERIFY(quiet != render(&cache, ratio, scale));
-                QVERIFY(cache.studio.cells.cacheKey() != key);
+                QVERIFY(cache.grid.cells.cacheKey() != key);
             }
         }
         QCOMPARE(render(&cache, 1., .6), render(nullptr, 1., .6));

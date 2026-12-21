@@ -73,17 +73,17 @@ void IndicatorMotion::advance(const Levels& sample, qint64 elapsedMs, int smooth
 }
 
 namespace {
-// Coverage of small antialiased dots. All dots share a gradient, so
-// accumulate their alpha first and apply the gradient to the entire field
-// once instead of tessellating and shading hundreds of separate paths.
-class DotField {
+// Accumulate antialiased coverage in device pixels and shade once per frame.
+// All segments and dots share the same gradient. Fall back to painter paths
+// when a transform or surface would require a large or rotated scratch image.
+class IndicatorLayer {
     QPainter& p;
     QTransform matrix;
     QRect area;
     QImage* mask = nullptr;
 
   public:
-    DotField(QPainter& painter, QRectF box, IndicatorCache* cache)
+    IndicatorLayer(QPainter& painter, QRectF box, IndicatorCache* cache)
         : p(painter), matrix(p.deviceTransform()) {
         if (!cache || matrix.type() > QTransform::TxScale || matrix.m11() < .5 || matrix.m22() < .5)
             return;
@@ -98,6 +98,7 @@ class DotField {
             }
         }
     }
+    explicit operator bool() const { return mask; }
     void dot(QPointF point, double radius, double opacity) {
         if (!mask) {
             p.setOpacity(opacity);
@@ -132,6 +133,57 @@ class DotField {
             }
         }
     }
+    // Each segment covers a capsule. Project each nearby pixel onto its
+    // centerline in logical units, then fade over one device pixel across
+    // the edge. Use max coverage so adjacent segments do not brighten joins.
+    void segment(QPointF a, QPointF b, double radius, double opacity) {
+        if (!mask) {
+            p.setOpacity(opacity);
+            p.drawLine(a, b);
+            return;
+        }
+        const auto delta = b - a;
+        const double squared = QPointF::dotProduct(delta, delta);
+        if (squared < 1.e-12)
+            return;
+        const double sx = matrix.m11(), sy = matrix.m22();
+        const auto first = matrix.map(a) - area.topLeft();
+        const auto last = matrix.map(b) - area.topLeft();
+        const int l = qMax(0, int(std::floor(qMin(first.x(), last.x()) - radius * sx)));
+        const int r = qMin(mask->width(), int(std::ceil(qMax(first.x(), last.x()) + radius * sx)));
+        const int top = qMax(0, int(std::floor(qMin(first.y(), last.y()) - radius * sy)));
+        const int end = qMin(mask->height(), int(std::ceil(qMax(first.y(), last.y()) + radius * sy)));
+        const double dx = delta.x(), dy = delta.y();
+        const double pixel = std::sqrt(squared / (dy * dy / (sx * sx) + dx * dx / (sy * sy)));
+        const double limit = radius + .5 / pixel;
+        const double inv = 1. / squared;
+        for (int y = top; y < end; ++y) {
+            auto* row = reinterpret_cast<QRgb*>(mask->scanLine(y));
+            const double py = (y + .5 - first.y()) / sy;
+            for (int x = l; x < r; ++x) {
+                const double px = (x + .5 - first.x()) / sx;
+                const double f = qBound(0., (px * dx + py * dy) * inv, 1.);
+                const double ux = px - f * dx, uy = py - f * dy;
+                const double dist = ux * ux + uy * uy;
+                if (dist >= limit * limit)
+                    continue;
+                const double coverage = qMin(1., .5 + (radius - std::sqrt(dist)) * pixel);
+                const auto alpha = qRound(255 * opacity * coverage);
+                if (alpha > qAlpha(row[x]))
+                    row[x] = qRgba(0, 0, 0, alpha);
+            }
+        }
+    }
+    // Open polylines only. Curved paths below sample their own parameters.
+    void trace(const QPainterPath& path, double width, double opacity = 1) {
+        if (!mask) {
+            p.setOpacity(opacity);
+            p.strokePath(path, QPen(p.brush(), width, Qt::SolidLine, Qt::RoundCap, Qt::BevelJoin));
+            return;
+        }
+        for (int i = 1; i < path.elementCount(); ++i)
+            segment(path.elementAt(i - 1), path.elementAt(i), width / 2, opacity);
+    }
     void draw() {
         if (!mask)
             return;
@@ -152,15 +204,16 @@ QRectF studioCell(double x, double center, double pitch, int row) {
     return {x, center + 9 - row * 4, pitch - 1.4, 2.6};
 }
 } // namespace
-// The six rows never move. Paint their rounded corners and gradient once at
+// Studio and Level use fixed grids. Paint rounded corners and gradient once at
 // device resolution. Split halfway through the gaps so adjacent cells cannot
 // share a pixel, even on fractional-DPI displays.
-bool StudioGrid::prepare(QPainter& painter, QRectF bounds, int count) {
+bool IndicatorGrid::prepare(QPainter& painter, QRectF bounds, int count, bool level) {
     const auto transform = painter.deviceTransform();
     if (transform.type() > QTransform::TxScale || transform.m11() < .72 || transform.m22() < .72 ||
         painter.device()->devType() != QInternal::Image)
         return false;
-    if (matrix == transform && brush == painter.brush() && box == bounds && !cells.isNull())
+    if (matrix == transform && brush == painter.brush() && box == bounds && !cells.isNull() &&
+        level == !unlit.isNull())
         return true;
     const auto area =
         transform.mapRect(QRectF(bounds.left(), bounds.center().y() - 12, bounds.width(), 25))
@@ -175,6 +228,7 @@ bool StudioGrid::prepare(QPainter& painter, QRectF bounds, int count) {
     brush = painter.brush();
     box = bounds;
     pixels = area;
+    unlit = {};
     cells.fill(Qt::transparent);
     QPainter layer(&cells);
     layer.translate(-pixels.topLeft());
@@ -188,17 +242,45 @@ bool StudioGrid::prepare(QPainter& painter, QRectF bounds, int count) {
     for (int i = 0; i < count; ++i) {
         const auto x = box.left() + pitch * i;
         cols[i] = i ? qRound(matrix.map(QPointF(x - .7, 0)).x()) : pixels.x();
-        for (int j = 0; j < 6; ++j)
-            layer.drawRoundedRect(studioCell(x, center, pitch, j), 1, 1);
+        if (level)
+            layer.drawRoundedRect(QRectF(x, center - 7, pitch - 1.6, 14), 1.8, 1.8);
+        else
+            for (int j = 0; j < 6; ++j)
+                layer.drawRoundedRect(studioCell(x, center, pitch, j), 1, 1);
     }
     cols[count] = pixels.x() + pixels.width();
+    if (level) {
+        layer.end();
+        unlit = cells.copy();
+        if (unlit.isNull()) {
+            cells = {};
+            return false;
+        }
+        QPainter shade(&unlit);
+        shade.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        shade.fillRect(unlit.rect(), QColor("#333d47"));
+        return true;
+    }
     rows[0] = pixels.y() + pixels.height();
     for (int j = 1; j < 6; ++j)
         rows[j] = qRound(matrix.map(QPointF(0, studioCell(0, center, pitch, j - 1).top() - .7)).y());
     rows[6] = pixels.y();
     return true;
 }
-void StudioGrid::column(QPainter& painter, int index, double value) const {
+void IndicatorGrid::column(QPainter& painter, int index, double value) const {
+    if (!unlit.isNull()) {
+        const QRect column(cols[index], pixels.top(), cols[index + 1] - cols[index], pixels.height());
+        const QRect source = column.translated(-pixels.topLeft());
+        if (value < 1) {
+            painter.setOpacity(1);
+            painter.drawImage(column.topLeft(), unlit, source);
+        }
+        if (value > 0) {
+            painter.setOpacity(value);
+            painter.drawImage(column.topLeft(), cells, source);
+        }
+        return;
+    }
     const auto strip = [&](int lo, int hi, double alpha) {
         if (lo >= hi)
             return;
@@ -259,16 +341,17 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
     }
     p.setBrush(brush);
     if (style == "line" && !reactive) {
+        IndicatorLayer field(p, box, cache);
         const int count = qMax(5, qRound(box.width() / 5));
         for (int i = 0; i <= count; ++i) {
             const auto t = double(i) / count;
             const auto glow = std::pow(.5 + .5 * std::cos(tau * t - phase * 2), 8.);
-            p.setOpacity(.32 + .68 * glow);
-            p.drawEllipse(QPointF(xAt(t), center), 1.25 + 2.5 * glow, 1.25 + 2.5 * glow);
+            field.dot({xAt(t), center}, 1.25 + 2.5 * glow, .32 + .68 * glow);
         }
+        field.draw();
     } else if (style == "ribbon" || style == "scope") {
         const bool scope = style == "scope";
-        p.setBrush(Qt::NoBrush);
+        IndicatorLayer field(p, box, cache);
         // The cycle count is fixed. Sample by phase, independent of the
         // width left after showing the timer, status or screenshot control.
         const int steps = scope ? 176 : 81;
@@ -287,30 +370,40 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
                 else
                     path.lineTo(pt);
             }
-            p.setOpacity(line ? .58 : 1.);
-            p.setPen(QPen(brush, scope ? 1.6 : 2.7, Qt::SolidLine, Qt::RoundCap, Qt::BevelJoin));
-            p.drawPath(path);
+            field.trace(path, scope ? 1.6 : 2.7, line ? .58 : 1.);
         }
+        field.draw();
     } else if (style == "echo") {
         const auto r = qMin(3.5, box.width() / 28.);
         p.drawEllipse(box.center(), r, r);
-        p.setBrush(Qt::NoBrush);
+        IndicatorLayer field(p, box, cache);
         const int count = qMax(3, qRound(box.width() / 16));
         for (int i = 0; i < count; ++i) {
             const double t = double(i + 1) / count;
             const double level = reactive ? peak(1 - t) : .5 + .5 * std::cos(t * tau - phase * 2);
             const auto dy = 2 + 9 * level;
-            p.setOpacity(.17 + .83 * level);
-            p.setPen(QPen(brush, 2.5, Qt::SolidLine, Qt::RoundCap));
+            const auto opacity = .17 + .83 * level;
             for (const auto side : {-1, 1}) {
                 const double x = xAt(.5 + side * t * .46);
-                QPainterPath arc;
-                arc.moveTo(x, center - dy);
-                arc.quadTo(x + side * 5, center, x, center + dy);
-                p.drawPath(arc);
+                QPointF previous(x, center - dy);
+                if (!field) {
+                    QPainterPath arc(previous);
+                    arc.quadTo(x + side * 5, center, x, center + dy);
+                    p.setOpacity(opacity);
+                    p.strokePath(arc, QPen(brush, 2.5, Qt::SolidLine, Qt::RoundCap));
+                    continue;
+                }
+                for (int j = 1; j <= 8; ++j) {
+                    const double s = j / 8.;
+                    const QPointF point(x + side * 10 * s * (1 - s), center + dy * (2 * s - 1));
+                    field.segment(previous, point, 1.25, opacity);
+                    previous = point;
+                }
             }
         }
+        field.draw();
     } else if (style == "fireflies") {
+        IndicatorLayer field(p, box, cache);
         // Deterministic seeds keep the orbits continuous when frames are dropped.
         for (int i = 0; i < 22; ++i) {
             const double seed = i * 2.399963;
@@ -321,9 +414,9 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
             const double y = reactive ? 7 - level * (9 + 8 * std::sin(angle))
                                       : 10 * std::sin(angle) * (i % 2 ? 1. : .56);
             const auto r = 1. + 1.4 * level;
-            p.setOpacity(.38 + .62 * level);
-            p.drawEllipse(QPointF(xAt(x), center + y), r, r);
+            field.dot({xAt(x), center + y}, r, .38 + .62 * level);
         }
+        field.draw();
     } else if (style == "prism") {
         const int count = qMax(5, qRound(box.width() / 10));
         for (int i = 0; i < count; ++i) {
@@ -348,11 +441,11 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
                              .55 * lobe((u - .065) * 24) + .3 * lobe((u - .22) * 13);
             trace.lineTo(xAt(t), center - y * (3 + 9 * peak(t)));
         }
-        p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(brush, 1.85, Qt::SolidLine, Qt::RoundCap, Qt::BevelJoin));
-        p.drawPath(trace);
+        IndicatorLayer field(p, box, cache);
+        field.trace(trace, 1.85);
+        field.draw();
     } else if (style == "waterfall") {
-        DotField field(p, box, cache);
+        IndicatorLayer field(p, box, cache);
         const int count = qMax(6, qRound(box.width() / 5.));
         for (int i = 0; i < count; ++i) {
             const auto t = (i + .5) / count;
@@ -366,7 +459,7 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
         }
         field.draw();
     } else if (style == "radial") {
-        p.setBrush(Qt::NoBrush);
+        IndicatorLayer field(p, box, cache);
         p.setPen(QPen(brush, 1.7, Qt::SolidLine, Qt::RoundCap));
         const int groups = box.width() > 110 ? 5 : box.width() > 74 ? 3 : 1;
         for (int k = 0; k < groups; ++k) {
@@ -377,11 +470,12 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
                 const double a = tau * t + phase;
                 const QPointF unit(std::cos(a), std::sin(a));
                 const QPointF start(x, center);
-                p.setOpacity(.4 + .6 * level);
-                p.drawLine(start + 4.2 * unit, start + (5.6 + 6 * level) * unit);
+                field.segment(start + 4.2 * unit, start + (5.6 + 6 * level) * unit, .85, .4 + .6 * level);
             }
         }
+        field.draw();
     } else if (style == "stars") {
+        IndicatorLayer field(p, box, cache);
         QPointF previous;
         const int count = qMax(4, qRound(box.width() / 13.));
         for (int i = 0; i <= count; ++i) {
@@ -390,14 +484,13 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
             const QPointF pt(xAt(t), center - (3 + 7 * level) * std::sin(phase + i * 2.39));
             if (i) {
                 p.setPen(QPen(brush, 1.15));
-                p.setOpacity(.45);
-                p.drawLine(previous, pt);
+                field.segment(previous, pt, .575, .45);
             }
             p.setPen(Qt::NoPen);
-            p.setOpacity(.65 + .35 * level);
-            p.drawEllipse(pt, 1.4 + 1.5 * level, 1.4 + 1.5 * level);
+            field.dot(pt, 1.4 + 1.5 * level, .65 + .35 * level);
             previous = pt;
         }
+        field.draw();
     } else if (style == "peaks") {
         p.setPen(Qt::NoPen);
         for (const int direction : {1, -1}) {
@@ -415,18 +508,19 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
             p.drawPath(path);
         }
     } else if (style == "comets") {
+        IndicatorLayer field(p, box, cache);
         for (int i = 0; i < 3; ++i) {
             for (int j = 0; j < 12; ++j) {
                 const double angle = phase + i * tau / 3 - .052 * j;
                 const double t = .5 + .46 * std::sin(angle);
                 const auto level = peak(t);
                 const auto r = (1 - j / 13.) * (1.8 + 1.65 * level);
-                p.setOpacity(1 - j / 12.);
-                p.drawEllipse(QPointF(xAt(t), center + (3.5 + 6 * level) * std::sin(angle * 2)), r, r);
+                field.dot({xAt(t), center + (3.5 + 6 * level) * std::sin(angle * 2)}, r, 1 - j / 12.);
             }
         }
+        field.draw();
     } else if (style == "fountain") {
-        DotField field(p, box, cache);
+        IndicatorLayer field(p, box, cache);
         for (int i = 0; i < 42; ++i) {
             const auto t = std::fmod(i * .61803399 + phase / tau * 2, 1.);
             const auto level = peak(i / 42.);
@@ -437,19 +531,34 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
         }
         field.draw();
     } else if (style == "ripples") {
-        p.setBrush(Qt::NoBrush);
+        IndicatorLayer field(p, box, cache);
         for (int i = 0; i < 5; ++i) {
             const auto t = std::fmod((i + phase / tau) / 5., 1.);
             const auto level = peak(1 - t);
-            p.setOpacity(.1 + .9 * std::sin(tau * .5 * t));
-            p.setPen(QPen(brush, 1 + level, Qt::SolidLine, Qt::RoundCap));
-            p.drawEllipse(box.center(), .48 * box.width() * t, 1 + (3 + 8 * level) * t);
+            const double opacity = .1 + .9 * std::sin(tau * .5 * t);
+            const double rx = .48 * box.width() * t, ry = 1 + (3 + 8 * level) * t;
+            if (!field) {
+                p.setOpacity(opacity);
+                p.setPen(QPen(brush, 1 + level, Qt::SolidLine, Qt::RoundCap));
+                p.setBrush(Qt::NoBrush);
+                p.drawEllipse(box.center(), rx, ry);
+                continue;
+            }
+            if (rx <= 0)
+                continue;
+            auto point = box.center() + QPointF(rx, 0);
+            const auto count = qMax(24, qRound(9 * std::sqrt(rx)));
+            for (int j = 1; j <= count; ++j) {
+                const auto a = tau * j / count;
+                const auto next = box.center() + QPointF(rx * std::cos(a), ry * std::sin(a));
+                field.segment(point, next, .5 + .5 * level, opacity);
+                point = next;
+            }
         }
+        field.draw();
     } else if (style == "braid") {
-        p.setBrush(Qt::NoBrush);
+        IndicatorLayer field(p, box, cache);
         for (int k = 0; k < 3; ++k) {
-            p.setOpacity(1 - k * .25);
-            p.setPen(QPen(brush, 2.1, Qt::SolidLine, Qt::RoundCap, Qt::BevelJoin));
             QPainterPath path;
             for (int i = 0; i <= 96; ++i) {
                 const auto t = i / 96.;
@@ -460,8 +569,9 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
                 else
                     path.moveTo(pt);
             }
-            p.drawPath(path);
+            field.trace(path, 2.1, 1 - k * .25);
         }
+        field.draw();
     } else if (style == "needle") {
         const double spread = qMin(34., box.width() * .4);
         const auto gauges = box.width() > 108 ? 2 : 1;
@@ -482,6 +592,7 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
             p.drawEllipse(pos(level, 0), 1.5, 1.5);
         }
     } else if (curved) {
+        IndicatorLayer field(p, box, cache);
         const double amplitude = reactive ? 2 + 9 * peak(.5) : 7;
         QPainterPath curve;
         const int steps = style == "line" ? qMax(2, qRound(box.width() / 5)) : 64;
@@ -489,15 +600,15 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
             const double t = double(i) / steps;
             const auto y = center - amplitude * std::sin(tau * 1.5 * t - phase) * std::sin(tau * .5 * t);
             if (style == "line")
-                p.drawEllipse(QPointF(xAt(t), y), 1.55, 1.55);
+                field.dot({xAt(t), y}, 1.55, 1.);
             else if (i == 0)
                 curve.moveTo(xAt(t), y);
             else
                 curve.lineTo(xAt(t), y);
         }
-        p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(brush, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::BevelJoin));
-        p.drawPath(curve);
+        if (!curve.isEmpty())
+            field.trace(curve, 2.);
+        field.draw();
     } else if (style == "dots") {
         for (int i = 0; i < 5; ++i) {
             const auto t = i / 4.;
@@ -509,31 +620,35 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
     } else {
         const auto count = qMax(1, qRound(box.width() / (style == "wave" ? 4 : 6)));
         const double pitch = box.width() / count;
-        if (studio && cache && cache->studio.prepare(p, box, count)) {
+        const auto brightness = [&](int i) {
+            const auto value = peak(double(i) / count);
+            if (!meter)
+                return value;
+            return reactive ? qBound(0., value * count - i, 1.) : qBound(0., (value - .21) * 6, 1.);
+        };
+        if ((studio || meter) && cache && cache->grid.prepare(p, box, count, meter)) {
             const auto pixel = 1. / p.device()->devicePixelRatioF();
             p.resetTransform();
             p.scale(pixel, pixel);
             p.setRenderHint(QPainter::SmoothPixmapTransform, false);
             for (int i = 0; i < count; ++i)
-                cache->studio.column(p, i, peak(double(i) / count));
+                cache->grid.column(p, i, brightness(i));
             p.restore();
             return;
         }
 
+        IndicatorLayer field(p, box, style == "wave" ? cache : nullptr);
         for (int i = 0; i < count; ++i) {
-            const auto t = double(i) / count;
-            const auto value = peak(t);
-            const auto x = xAt(t);
+            const auto value = brightness(i);
+            const auto x = xAt(double(i) / count);
             if (meter) {
                 const QRectF segment(x, center - 7, pitch - 1.6, 14);
-                const auto lit =
-                    reactive ? qBound(0., value * count - i, 1.) : qBound(0., (value - .21) * 6, 1.);
-                if (lit < 1) {
+                if (value < 1) {
                     p.setBrush(QColor("#333d47"));
                     p.drawRoundedRect(segment, 1.8, 1.8);
                 }
-                if (lit > 0) {
-                    p.setOpacity(lit);
+                if (value > 0) {
+                    p.setOpacity(value);
                     p.setBrush(brush);
                     p.drawRoundedRect(segment, 1.8, 1.8);
                     p.setOpacity(1);
@@ -546,10 +661,18 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
                 }
             } else {
                 const auto h = 3 + value * 22;
-                p.setOpacity(.55 + .45 * value);
-                p.drawRoundedRect(QRectF(x, center - h / 2, pitch * .66, h), 1.3, 1.3);
+                if (field) {
+                    const auto radius = .33 * pitch;
+                    const auto half = qMax(.01, h / 2 - radius);
+                    field.segment({x + radius, center - half}, {x + radius, center + half}, radius,
+                                  .55 + .45 * value);
+                } else {
+                    p.setOpacity(.55 + .45 * value);
+                    p.drawRoundedRect(QRectF(x, center - h / 2, pitch * .66, h), 1.3, 1.3);
+                }
             }
         }
+        field.draw();
     }
     p.restore();
 }
