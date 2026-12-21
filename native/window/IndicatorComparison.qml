@@ -673,14 +673,21 @@ Popup {
                         SwitchSetting { key:panel.showRecording?"recordingDot":"loadingSpinner"; label:panel.showRecording?"Recording dot":"Loading spinner" }
                         AdvancedButton { id:more; visible:panel.advanced }
                         RowLayout {
-                            visible:!panel.advanced && extra.visible
+                            objectName:"customizedOverlay"
+                            visible:!panel.advanced && extra.hasRows
                             Layout.fillWidth:true
                             Type { text:"Customized"; size:12; strong:true; color:Theme.muted }
                             Rectangle { Layout.fillWidth:true; implicitHeight:1; color:Theme.line }
                         }
                         ColumnLayout {
                             id:extra; spacing:12; Layout.fillWidth:true
-                            visible:panel.advanced || implicitHeight>0
+                            // A hidden layout can report zero height until the next
+                            // polish pass. Keep child visibility independent of it.
+                            readonly property bool hasRows: {
+                                for (const row of children)
+                                    if (row.visible) return true
+                                return false
+                            }
                             Setting {
                                 visible:panel.advanced || panel.changed("statusWords") || panel.changed("statusStages")
                                 label:"Show status words"

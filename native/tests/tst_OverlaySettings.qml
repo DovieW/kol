@@ -151,15 +151,21 @@ Item {
             verify(!fixture.config.loadingSpinner)
         }
         function test_customizedRowsOutsideAdvanced() {
+            fixture.config=Object.assign({},fixture.overlayInitial)
             const row=find(panel.contentItem,o=>o.objectName==="Border width")
+            const heading=find(panel.contentItem,o=>o.objectName==="customizedOverlay")
             verify(!row.visible)
+            verify(!heading.visible)
             panel.advanced=true
             verify(row.visible)
+            verify(!heading.visible)
             panel.save({borderWidth:3})
             panel.advanced=false
             verify(row.visible)
+            verify(heading.visible)
             find(row,o=>o.objectName==="reset-borderWidth").clicked()
             verify(!row.visible)
+            verify(!heading.visible)
         }
         function test_realRecordingClosesDesktopPreview() {
             panel.example(true)
