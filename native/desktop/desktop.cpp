@@ -241,6 +241,8 @@ void Desktop::wire() {
     connect(&workbench_, &Workbench::update, this,
             [this](const QJsonObject& event) { server_.notify("workbench", event); });
     connect(&server_, &Server::windowClosed, this, [this] {
+        windowOpen_ = false;
+        windowActive_ = false;
         keys_.setEditing(false);
         if (dictation_.mode() == Dictation::Mode::Test && dictation_.capturing())
             dictation_.stop();
@@ -690,6 +692,7 @@ void Desktop::publish() {
 }
 QJsonObject Desktop::status() const {
     return {{"state", QMetaEnum::fromType<State>().valueToKey(int(dictation_.state()))},
+            {"windowOpen", windowOpen_},
             {"meetingRecording", recordingMeeting()},
             {"canStart", !recordingMeeting() && !importing_ && dictation_.canStart(settings_.effective()["allowQueue"].toBool())},
             {"jobs", dictation_.status()},
@@ -1260,6 +1263,8 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         return;
     }
     if (cmd == "init") {
+        // A started process or an attached socket alone doesn't mean QML loaded.
+        windowOpen_ = true;
         reply(ok(snapshot()));
         page_.clear();
         return;

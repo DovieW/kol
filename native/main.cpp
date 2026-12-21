@@ -156,7 +156,7 @@ QJsonObject dispatch(const QString& root, const QString& command, const QJsonObj
         return result;
     const auto action = params["command"].toString();
     if (command == "status")
-        return ok(QJsonObject{{"state", "Offline"}, {"busy", false}, {"recording", false},
+        return ok(QJsonObject{{"state", "Offline"}, {"windowOpen", false}, {"busy", false}, {"recording", false},
                               {"canStart", false}, {"jobs", QJsonArray{}}, {"capacity", 0}});
     if (command == "diagnostics")
         return ok(Events(root).diagnostics());

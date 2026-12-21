@@ -228,8 +228,13 @@ class Bridge final : public QObject {
         socket_.connectToServer(auth["socket"].toString());
         if (!socket_.waitForConnected(2000))
             return false;
-        socket_.write(frame({{"action", "window.attach"}, {"ticket", auth["ticket"]}, {"id", 0}}));
-        return socket_.flush() || !socket_.bytesToWrite();
+        const auto hello = frame({{"action", "window.attach"}, {"ticket", auth["ticket"]}, {"id", 0}});
+        if (socket_.write(hello) != hello.size())
+            return false;
+        // Windows named pipes can still be completing this write. flush() only
+        // reports immediate progress. The event loop drains the queue in order.
+        socket_.flush();
+        return socket_.state() == QLocalSocket::ConnectedState;
     }
     Q_INVOKABLE QUrl suggestedFile(const QString& name) const {
         QDir folder(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation));

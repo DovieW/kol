@@ -169,6 +169,8 @@ For a paused paste you can also choose **Copy instead** and paste manually.
 processing** to wait for each dictation to finish before starting another.
 Use `kol recording status --json` to see `capacity`, `canStart` and `jobs`
 in delivery order. Each job reports its ID, stage, issue and image status.
+`windowOpen` shows whether the main window has initialized and is still
+connected to the tray, even when minimized.
 The pending paste queue is discarded on exit and never replayed on startup.
 
 ### History and spelling

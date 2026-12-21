@@ -64,6 +64,7 @@ class Desktop final : public QObject {
     DictationQueue dictation_;
     QHash<QString, std::function<bool()>> targets_;
     void rememberTarget(const QString& id, const QString& app, const QJsonObject& site);
+    bool windowOpen_ = false;
     bool windowActive_ = false;
     bool inKol() const;
     void checkAccess();

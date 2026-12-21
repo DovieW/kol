@@ -157,7 +157,7 @@ and assembles a draft release for review.
   `pwsh -File tools/package-windows.ps1`. The installer is per user. The
   console binary is `kol.exe`. The Start menu launches `kol-desktop.exe`.
   On a fresh hosted runner `tools/test-installer-windows.ps1` installs,
-  exercises the packaged binaries, upgrades and uninstalls. Keep this
+  opens the actual window from the tray, checks the CLI, upgrades and uninstalls. Keep this
   installer test off everyday Windows accounts.
 - macOS arm64: use Xcode command-line tools, Ninja, Qt and macdeployqt,
   then `bash tools/package-macos.sh`. The disk image contains Kol.app.
@@ -165,7 +165,7 @@ and assembles a draft release for review.
   `transcribe` is alongside it. The ad hoc development signature is not
   Developer ID signing or notarization. Packaging checks the microphone
   permission handler and linked libraries, then mounts the DMG read-only
-  and smoke-tests the packaged tray and CLI.
+  and smoke-tests the packaged tray, window and CLI.
 
 ## Acceptance before release
 
