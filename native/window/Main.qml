@@ -154,7 +154,6 @@ ApplicationWindow {
         appearanceDefaults=data.appearanceDefaults || {}
         defaultPasteMode=data.defaultPasteMode || "standard"
         config = data.settings
-        bridge.setScrollSpeed(config.scrollSpeed || 100)
         notice = data.notice
     }
     function save(params, done=null, failed=null) {

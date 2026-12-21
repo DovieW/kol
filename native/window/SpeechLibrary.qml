@@ -218,13 +218,16 @@ Item {
                 Info { visible:panel.partial; Layout.fillWidth:true; color:Theme.warn; text:"Some sources are unavailable." }
                 ListView {
                     id:resultList
+                    Component.onCompleted: {
+                        if ("acceptedButtons" in resultList) resultList["acceptedButtons"]=Qt.NoButton
+                    }
                     Layout.fillHeight:true
                     Layout.fillWidth:true
                     clip:true
                     model:panel.rows
                     spacing:3
                     Keys.onReturnPressed:if (currentItem && !panel.loading) panel.activate(panel.rows[currentIndex])
-                    ScrollIndicator.vertical:ScrollIndicator{}
+                    ScrollBar.vertical: ScrollBar {}
                     delegate:ItemDelegate {
                         id:cell
                         required property var modelData

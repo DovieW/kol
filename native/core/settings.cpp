@@ -125,7 +125,6 @@ QJsonObject defaults() {
             {"featureRules", true},
             {"showDictate", false},
             {"allowQueue", true},
-            {"scrollSpeed", 100},
             {"micFallback", true},
             {"warmSeconds", 0},
             {"preRoll", false},
@@ -351,8 +350,6 @@ QString validate(const QJsonObject& p) {
     }
     if (!choice("screenMode", {"off", "window", "display", "areaDuring", "areaAfter"}))
         return "Choose a screen capture mode.";
-    if (!between("scrollSpeed", 25, 500))
-        return "Choose a scrolling speed between 25% and 500%.";
     if (!QList<int>{0, 15, 30, 60, 120}.contains(p["warmSeconds"].toInt(-1)) ||
         (p["preRoll"].toBool() && p["warmSeconds"] == 0))
         return "Choose a warm-up interval before enabling microphone pre-roll.";
@@ -505,6 +502,7 @@ QString Settings::load() {
     next["recordingColor"] = next["loadingColor"] = QStringLiteral("");
     for (auto it = saved.begin(); it != saved.end(); ++it)
         next.insert(it.key(), it.value());
+    next.remove("scrollSpeed"); // Superseded by native wheel and touchpad handling.
     if (next.take("colorfulIndicators").toBool()) {
         for (const auto* key : {"recordingColor", "loadingColor"})
             if (!saved.contains(key)) next[key] = "#77d9eb,#58a6ff,#aa9aff";

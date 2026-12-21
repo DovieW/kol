@@ -170,8 +170,7 @@ and stores its own selections. Legacy v1 imported endpoints are cleanup-only.
 Fresh profiles use GitHub Dark with a green accent (`#48BC78`) and Studio Bars
 for both states, with Sunset for recording and Aurora for loading. Updates
 preserve your appearance, including old defaults. To switch to the new look,
-choose **Restore theme and overlay styles**. **Scrolling speed** adjusts
-touchpad and wheel motion inside Kol. At 100% it follows the system.
+choose **Restore theme and overlay styles**. Kol uses native wheel and touchpad scrolling and adjusts small Wayland touchpad steps automatically.
 If the pill appears underneath the cursor, move away and back to reveal
 the controls. They fade in quickly, and the entire pill fades out together
 when dictation ends. Reduce Motion skips both fades. You can

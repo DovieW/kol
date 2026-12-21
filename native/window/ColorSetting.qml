@@ -131,7 +131,9 @@ Setting {
                         delegate:Button {
                             id:solid
                             required property var modelData
-                            Layout.fillWidth:true; implicitWidth:29; implicitHeight:29
+                            implicitWidth:29; implicitHeight:29
+                            Layout.minimumWidth:29; Layout.maximumWidth:29
+                            Layout.minimumHeight:29; Layout.maximumHeight:29
                             padding:3
                             Accessible.name:modelData[0]
                             ToolTip.visible:hovered

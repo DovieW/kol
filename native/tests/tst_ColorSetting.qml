@@ -28,6 +28,10 @@ Item {
             mouseClick(trigger)
             const overlay=fixture.Overlay.overlay
             tryVerify(()=>!!find(overlay,item=>item.text==="Mix colors…"))
+            const swatch=find(overlay,item=>item instanceof Button && item.Accessible.name==="Blue")
+            verify(swatch)
+            compare(swatch.width,swatch.height)
+            compare(swatch.contentItem.width,swatch.contentItem.height)
             mouseClick(find(overlay,item=>item.text==="Mix colors…"))
             const field=find(overlay,item=>item.selectAll !== undefined)
             verify(field)

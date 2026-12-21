@@ -128,7 +128,6 @@ class Bridge final : public QObject {
     ScrollFilter scroll;
     LibraryMonitor library;
     Q_INVOKABLE void watchLibrary(bool files, bool shared) { library.observe(files, shared); }
-    Q_INVOKABLE void setScrollSpeed(int value) { scroll.setSpeed(value); }
     Bridge() {
         connect(&library, &LibraryMonitor::changed, this, &Bridge::libraryChanged);
         connect(qApp->styleHints(), &QStyleHints::colorSchemeChanged, this, &Bridge::schemeChanged);

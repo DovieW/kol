@@ -222,19 +222,6 @@ Item {
                             help:"Stop and Cancel always appear while recording."
                             Toggle { checked:!!root.cfg.showDictate; onClicked:root.host.save({showDictate:checked}) }
                         }
-                        Setting {
-                            label:"Scrolling speed"
-                            help:"Touchpad and wheel in Kol. 100% follows your system settings."
-                            Slider {
-                                id:speed; implicitWidth:145; from:25; to:500; stepSize:5
-                                value:root.cfg.scrollSpeed || 100
-                                onMoved:root.host.bridge.setScrollSpeed(value)
-                                onPressedChanged:if (!pressed && root.cfg.scrollSpeed!==value) root.host.save({scrollSpeed:value})
-                                Keys.onReleased:if (!pressed && root.cfg.scrollSpeed!==value) root.host.save({scrollSpeed:value})
-                            }
-                            Type { text:speed.value+"%"; Layout.preferredWidth:46 }
-                            Tap { glyph:"retry"; tip:"Use system scrolling"; compact:true; kind:"quiet"; onClicked:root.host.save({scrollSpeed:100}) }
-                        }
                         ColorSetting { id:accent; host:root.host; key: "accentColor"; label: "App accent" }
                         Setting {
                             label: "Recording overlay"
