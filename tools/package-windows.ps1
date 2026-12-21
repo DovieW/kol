@@ -15,6 +15,9 @@ try {
   node tools/notices.mjs "$stage\notices"
   $qt = (Get-Command windeployqt).Source
   & $qt --release --no-compiler-runtime --no-translations --qmldir native/window --dir $stage.FullName "$stage\kol-window.exe" "$stage\kol-desktop.exe" "$stage\kol.exe"
+  # Do not deploy optional database clients. Kol only opens SQLite.
+  Get-ChildItem "$stage\sqldrivers" -File -Filter "qsql*.dll" |
+    Where-Object Name -ne "qsqlite.dll" | Remove-Item -Force
   # An unexecuted vc_redist installer does not satisfy the runtime imports.
   # Keep this per-user package self-contained, including on a clean machine.
   if (!$env:VCToolsRedistDir) { throw "Use the x64 Visual Studio developer shell to package Kol." }

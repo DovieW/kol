@@ -20,9 +20,14 @@ CloseApplications=yes
 RestartApplications=no
 
 [InstallDelete]
-; Remove two dependencies shipped by the legacy deployment tool on upgrades.
+; Retire only named components from previous Kol installations.
 Type: files; Name: "{app}\icuuc.dll"; Check: IsKolUpgrade
 Type: files; Name: "{app}\vc_redist.x64.exe"; Check: IsKolUpgrade
+Type: files; Name: "{app}\sqldrivers\qsqlibase.dll"; Check: IsKolUpgrade
+Type: files; Name: "{app}\sqldrivers\qsqlmimer.dll"; Check: IsKolUpgrade
+Type: files; Name: "{app}\sqldrivers\qsqloci.dll"; Check: IsKolUpgrade
+Type: files; Name: "{app}\sqldrivers\qsqlodbc.dll"; Check: IsKolUpgrade
+Type: files; Name: "{app}\sqldrivers\qsqlpsql.dll"; Check: IsKolUpgrade
 
 [Files]
 Source: "{#KolStage}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
