@@ -45,20 +45,36 @@ function savedFile(run: Pick<RunRecord,"artifactDir">) {
   const file = join(run.artifactDir,"transcript.txt")
   return existsSync(file) ? file : file + ".completed"
 }
-async function matchesFile(file: string, needle: string, words?: WordCounter) {
+// Cache counts only. Never cache transcript content, and let atomic replacements
+// and external edits invalidate a record even when the length stays the same.
+type WordCache = Map<string,{stamp:string,count:number}>
+async function matchesFile(file: string, needle: string, words?: WordCounter, cache?: WordCache) {
   // Large TXT exports are still searchable. Keep enough context to match
   // across UTF-8 stream boundaries without reading the entire file into RAM.
   let tail = "", found = !needle
   try {
-    if (!statSync(file).isFile()) return false
+    const info = statSync(file)
+    if (!info.isFile()) return false
+    const stamp = [info.dev,info.ino,info.size,info.mtimeMs,info.ctimeMs].join("/")
+    const prior = cache?.get(file)
+    let counting = words
+    if (words && prior?.stamp === stamp) {
+      words.count = prior.count
+      if (found) return true
+      counting = undefined
+    }
     for await (const block of createReadStream(file, {encoding:"utf8"})) {
-      words?.add(block)
+      counting?.add(block)
       if (!found) {
         const value = tail + block
         found = searchKey(value).includes(needle)
-        if (found && !words) return true
+        if (found && !counting) return true
         tail = value.slice(-2 * needle.length - 16)
       }
+    }
+    if (cache && counting) {
+      if (cache.size >= 1024) cache.delete(cache.keys().next().value!)
+      cache.set(file,{stamp,count:counting.count})
     }
     return found
   } catch { return false } // A file can disappear while the library is open.
@@ -80,6 +96,7 @@ export class Workbench {
   private baseline = new Map<string, number>()
   private jobKinds = new Map<string, "file" | "youtube">()
   private closing = false
+  private readonly wordCache: WordCache = new Map()
 
   constructor(private library: Library, private emit: (event: Event) => void,
     factory: (notify: ConstructorParameters<typeof JobRunner>[1]) => Runner =
@@ -158,6 +175,8 @@ export class Workbench {
         let skip = Math.max(0, Math.floor(Number(args.offset) || 0))
         const local = args.kind === "file" ? 1 : 0
         const feed = args.feed === true
+        const filters = args.filters && typeof args.filters === "object" ? args.filters as Args : {}
+        const {wordsMin,wordsMax,bytesMin,bytesMax,hasAudio,...metadataFilters} = filters
         const cursor = libraryCursor(args)
         const since = cursor ? new Date(cursor.started).toISOString() : ""
         const rows = this.library.db.query(`
@@ -178,12 +197,13 @@ export class Workbench {
         for (let start=0; ; start+=100) {
           const batch = rows.all(local,since,since,since,cursor?.id ?? "",start) as Candidate[]
           for (const {metadata,artifactDir,locator,model,provider,seconds,...row} of batch) {
+            if (feed && !matchesLibrary({...row,model,provider,seconds},metadataFilters)) continue
             const counter = new WordCounter()
             const find = needle && !searchKey(metadata).includes(needle) ? needle : ""
             if (feed || find) {
               const file = savedFile({artifactDir})
               if (row.status === "completed" && existsSync(file)) {
-                const match = await matchesFile(file,find,feed ? counter : undefined)
+                const match = await matchesFile(file,find,feed ? counter : undefined,this.wordCache)
                 if (find && !match) continue
               } else {
                 let found = !find
@@ -204,7 +224,7 @@ export class Workbench {
                 } catch { /* External media may have moved. */ }
               }
               Object.assign(row, {provider,model,seconds,bytes,hasAudio:!!bytes,words:counter.count})
-              if (!matchesLibrary(row,args.filters)) continue
+              if (!matchesLibrary(row,{wordsMin,wordsMax,bytesMin,bytesMax,hasAudio})) continue
             }
             if (skip > 0) { skip--; continue }
             out.push(row)

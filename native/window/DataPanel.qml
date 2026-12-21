@@ -33,7 +33,9 @@ ColumnLayout {
                     const save=()=>dataPanel.host.save({[days]:n},()=>dataPanel.refresh())
                     if (n>0 && (!age || n<age)) {
                         dataPanel.host.call("history.usage",{days:n},counts=>{
-                            dataPanel.host.ask("Shorten retention","Permanently remove saved "+modelData[0].toLowerCase()+" for "+(counts?.[days] ?? "all matching")+" completed dictations older than "+n+" days?",save,true)
+                            const extra=days==="audioDays" && counts?.expiringOriginals ?
+                                " This also deletes "+counts.expiringOriginals+" original recording(s) moved from Kolboo. Return them to Kolboo first if you want to keep them." : ""
+                            dataPanel.host.ask("Shorten retention","Permanently remove saved "+modelData[0].toLowerCase()+" for "+(counts?.[days] ?? "all matching")+" completed dictations older than "+n+" days?"+extra,save,true)
                         })
                     } else save()
                 }

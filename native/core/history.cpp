@@ -1,9 +1,9 @@
 #include "history.h"
-#include "library_filter.h"
-#include "kolboo_store.h"
-#include <QCryptographicHash>
 #include "audio/wave.h"
+#include "kolboo_store.h"
+#include "library_filter.h"
 #include "settings.h"
+#include <QCryptographicHash>
 #include <QDir>
 #include <QJsonDocument>
 #include <QSqlQuery>
@@ -103,28 +103,38 @@ bool History::open() {
         id TEXT NOT NULL REFERENCES dictations(id) ON DELETE CASCADE,
         part INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY(id,part)
     ))") && exec("CREATE INDEX IF NOT EXISTS recent ON dictations(created DESC,id DESC)") &&
-           exec("CREATE TABLE IF NOT EXISTS microphones(device BLOB PRIMARY KEY, uses INTEGER NOT NULL)") &&
+           exec("CREATE INDEX IF NOT EXISTS pending_recovery ON dictations(id,status,keepText) "
+                "WHERE status NOT IN ('failed','interrupted','completed') OR NOT keepAudio "
+                "OR (NOT keepText AND bytes=0)") &&
+           exec("CREATE INDEX IF NOT EXISTS text_expiry ON dictations(created) "
+                "WHERE status='completed' AND keepText") &&
+           exec("CREATE INDEX IF NOT EXISTS audio_expiry ON dictations(created) "
+                "WHERE status='completed' AND keepAudio") &&
+           exec("CREATE TABLE IF NOT EXISTS microphones(device BLOB PRIMARY KEY, uses INTEGER NOT "
+                "NULL)") &&
            exec("CREATE TABLE IF NOT EXISTS kolboo_entries(id TEXT PRIMARY KEY REFERENCES "
                 "dictations(id) ON DELETE CASCADE, source TEXT, seconds REAL, mode TEXT)") &&
            exec("CREATE INDEX IF NOT EXISTS kolboo_audio ON kolboo_entries(source)") &&
            exec("CREATE TABLE IF NOT EXISTS kolboo_moves(source TEXT PRIMARY KEY, folder TEXT NOT NULL,"
-                "name TEXT NOT NULL, pending INTEGER NOT NULL DEFAULT 1, signature BLOB NOT NULL, size INTEGER NOT NULL)") &&
+                "name TEXT NOT NULL, pending INTEGER NOT NULL DEFAULT 1, signature BLOB NOT NULL, size "
+                "INTEGER NOT NULL)") &&
            exec("PRAGMA user_version=1") && db_.commit();
 }
 // Keep counts independent of history retention and avoid storing hardware IDs.
 bool History::countMicrophone(const QString& id) {
     return !id.isEmpty() && exec("INSERT INTO microphones(device,uses) VALUES(?,1) "
-                                "ON CONFLICT(device) DO UPDATE SET uses=uses+1",
-                                {QCryptographicHash::hash(id.toUtf8(), QCryptographicHash::Sha256)});
+                                 "ON CONFLICT(device) DO UPDATE SET uses=uses+1",
+                                 {QCryptographicHash::hash(id.toUtf8(), QCryptographicHash::Sha256)});
 }
 QJsonArray History::withUsage(QJsonArray devices) const {
     QSqlQuery query(db_);
     for (qsizetype i = 0; i < devices.size(); ++i) {
         auto row = devices.at(i).toObject();
-        const auto digest = QCryptographicHash::hash(row["id"].toString().toUtf8(),
-                                                      QCryptographicHash::Sha256);
-        row["uses"] = bind(query, "SELECT uses FROM microphones WHERE device=?", {digest})
-                      && query.next() ? query.value(0).toLongLong() : 0LL;
+        const auto digest =
+            QCryptographicHash::hash(row["id"].toString().toUtf8(), QCryptographicHash::Sha256);
+        row["uses"] = bind(query, "SELECT uses FROM microphones WHERE device=?", {digest}) && query.next()
+                          ? query.value(0).toLongLong()
+                          : 0LL;
         devices[i] = row;
     }
     return devices;
@@ -230,12 +240,39 @@ bool History::applyPrivacy(const QString& id) {
 }
 bool History::recover() {
     QSqlQuery query(db_);
-    if (!query.exec("SELECT id,status FROM dictations WHERE status NOT IN "
-                    "('failed','interrupted','completed') OR NOT keepAudio"))
+    if (!query.exec(
+            "SELECT id,status,keepText FROM dictations WHERE status NOT IN "
+            "('failed','interrupted','completed') OR NOT keepAudio OR (NOT keepText AND bytes=0)"))
         return false;
+    // A crash can leave audio behind after keepAudio was cleared. Check actual
+    // files and moved originals once, instead of stat + SQL for every old text.
     QList<QPair<QString, QString>> rows;
-    while (query.next())
-        rows.append({query.value(0).toString(), query.value(1).toString()});
+    bool scanned = false;
+    QSet<QString> audio;
+    while (query.next()) {
+        const auto id = query.value(0).toString(), status = query.value(1).toString();
+        if (query.value(2).toBool() &&
+            (status == "completed" || status == "interrupted" || status == "failed")) {
+            if (!scanned) {
+                const QDir directory(root_ + "/audio");
+                if (!directory.isReadable())
+                    return false;
+                for (const auto& file : directory.entryList(
+                         {"*.wav"}, QDir::Files | QDir::System | QDir::Hidden, QDir::NoSort))
+                    audio.insert(file.chopped(4));
+                QSqlQuery originals(db_);
+                if (!originals.exec(
+                        "SELECT e.id FROM kolboo_moves m JOIN kolboo_entries e ON e.source=m.source"))
+                    return false;
+                while (originals.next())
+                    audio.insert(originals.value(0).toString());
+                scanned = true;
+            }
+            if (!audio.contains(id))
+                continue;
+        }
+        rows.append({id, status});
+    }
     query.finish();
     for (const auto& [id, status] : rows) {
         if (!validId(id))
@@ -264,22 +301,32 @@ bool History::recover() {
 }
 QJsonObject History::usage(int days, qint64 now) const {
     QSqlQuery query(db_);
-    const auto cutoff = days>0 ? now - 86400000LL*days : 0;
-    if (!bind(query,R"(SELECT sum(CASE WHEN keepAudio THEN bytes ELSE 0 END),
+    const auto cutoff = days > 0 ? now - 86400000LL * days : 0;
+    if (!bind(query, R"(SELECT sum(CASE WHEN keepAudio THEN bytes ELSE 0 END),
         sum(status='completed' AND keepAudio AND created<?),
         sum(status='completed' AND keepText AND created<?) FROM dictations)",
-              {cutoff,cutoff}) || !query.next()) return {};
-    return {{"bytes",query.value(0).toLongLong()}, {"audioDays",query.value(1).toInt()},
-            {"textDays",query.value(2).toInt()}};
+              {cutoff, cutoff}) ||
+        !query.next())
+        return {};
+    QJsonObject result{{"bytes", query.value(0).toLongLong()},
+                       {"audioDays", query.value(1).toInt()},
+                       {"textDays", query.value(2).toInt()}};
+    if (days > 0 &&
+        bind(query, R"(SELECT count(*) FROM kolboo_moves m WHERE NOT EXISTS(
+            SELECT 1 FROM kolboo_entries e JOIN dictations d ON e.id=d.id WHERE e.source=m.source
+            AND d.keepAudio AND (d.status!='completed' OR d.created>=?)))",
+             {cutoff}) &&
+        query.next())
+        result["expiringOriginals"] = query.value(0).toInt();
+    return result;
 }
 qint64 History::nextExpiry(const QJsonObject& prefs) const {
     const auto text = prefs["textDays"].toInt(), audio = prefs["audioDays"].toInt();
     if (text <= 0 && audio <= 0)
         return 0;
     QSqlQuery query(db_);
-    if (!query.exec(
-            "SELECT min(CASE WHEN keepText THEN created END),"
-            "min(CASE WHEN keepAudio THEN created END) FROM dictations WHERE status='completed'") ||
+    if (!query.exec("SELECT (SELECT min(created) FROM dictations WHERE status='completed' AND keepText),"
+                    "(SELECT min(created) FROM dictations WHERE status='completed' AND keepAudio)") ||
         !query.next())
         return 0;
     qint64 next = 0;
@@ -298,32 +345,53 @@ bool History::prune(const QJsonObject& prefs, qint64 now) {
     const auto audio = prefs["audioDays"].toInt();
     if (text <= 0 && audio <= 0)
         return true;
-    const qint64 day = 86400000;
-    QSqlQuery query(db_);
-    if (!bind(query, R"(SELECT id,keepText AND created<? AS dropText,keepAudio AND created<? AS dropAudio
-        FROM dictations WHERE status='completed' AND (dropText OR dropAudio))",
-              {text > 0 ? now - text * day : qint64(0), audio > 0 ? now - audio * day : qint64(0)}))
+    constexpr qint64 day = 86400000;
+    const qint64 textBefore = text > 0 ? now - text * day : 0;
+    const qint64 audioBefore = audio > 0 ? now - audio * day : 0;
+    if (!db_.transaction())
         return false;
-    struct Row {
-        QString id;
-        bool text;
-        bool audio;
+    QSqlQuery query(db_);
+    // Commit the loss of visibility before unlinking audio. Recovery can finish
+    // interrupted deletions using the flags. Keep fsync cost per batch.
+    const auto fail = [&] {
+        db_.rollback();
+        return false;
     };
-    QList<Row> rows;
+    if (!bind(query, R"(SELECT id FROM dictations WHERE status='completed' AND keepAudio AND created<?
+            UNION SELECT id FROM dictations WHERE status='completed' AND keepText AND created<?
+                AND (NOT keepAudio OR bytes=0))",
+              {audioBefore, textBefore}))
+        return fail();
+    QStringList cleanup;
     while (query.next())
-        rows.append({query.value(0).toString(), query.value(1).toBool(), query.value(2).toBool()});
+        cleanup.append(query.value(0).toString());
     query.finish();
-    for (const auto& row : rows) {
-        if (row.text && !exec("UPDATE dictations SET "
-                              "keepText=0,raw=NULL,cleaned=NULL,edited=NULL,request='{}' WHERE id=?",
-                              {row.id}))
-            return false;
-        if (row.audio && !exec("UPDATE dictations SET keepAudio=0 WHERE id=?", {row.id}))
-            return false;
-        if (!applyPrivacy(row.id))
-            return false;
-    }
-    return true;
+    if ((text > 0 && !bind(query,
+                           "UPDATE dictations SET keepText=0,raw=NULL,cleaned=NULL,edited=NULL,"
+                           "request='{}' WHERE status='completed' AND keepText AND created<?",
+                           {textBefore})) ||
+        (audio > 0 &&
+         !bind(query,
+               "UPDATE dictations SET keepAudio=0 WHERE status='completed' AND keepAudio AND created<?",
+               {audioBefore})) ||
+        !db_.commit())
+        return fail();
+    if (cleanup.isEmpty())
+        return true;
+    if (!db_.transaction())
+        return false;
+    if (!query.exec("SELECT EXISTS(SELECT 1 FROM kolboo_moves)") || !query.next())
+        return fail();
+    const auto moved = query.value(0).toBool();
+    query.finish();
+    KolbooStore store(*this);
+    for (const auto& id : cleanup)
+        if ((moved && !store.forgetLast(id)) || !removeAudio(id))
+            return fail();
+    return (query.exec("DELETE FROM dictations WHERE status='completed' AND NOT keepText "
+                       "AND (NOT keepAudio OR bytes=0)") &&
+            db_.commit()) ||
+           fail();
 }
 QJsonArray History::page(const QString& search, int offset, int limit, const QJsonObject& options) const {
     QSqlQuery query(db_);
@@ -359,11 +427,25 @@ QJsonArray History::page(const QString& search, int offset, int limit, const QJs
         where += " AND created<?";
         args << filters["until"].toInteger();
     }
+    if (!filters["status"].toString().isEmpty()) {
+        where += " AND status=?";
+        args << filters["status"].toString();
+    }
+    for (const auto& [name, comparison] :
+         std::initializer_list<std::pair<QString, QString>>{{"bytesMin", ">="}, {"bytesMax", "<="}}) {
+        if (filters[name].isDouble()) {
+            where += " AND bytes" + comparison + "?";
+            args << filters[name].toDouble();
+        }
+    }
+    auto metadataFilters = filters;
+    const auto hasAudio = metadataFilters.take("hasAudio");
     if (!bind(query,
               R"(SELECT id,created,status,model,provider,bytes,error,keepAudio,keepText,
         substr(coalesce(edited,cleaned,raw,''),1,260) AS preview)" +
-                  columns + " FROM dictations WHERE status NOT IN ('deleting','importing')" +
-                  where + " ORDER BY created DESC,id DESC", args))
+                  columns + " FROM dictations WHERE status NOT IN ('deleting','importing')" + where +
+                  " ORDER BY created DESC,id DESC",
+              args))
         return {};
     while (result.size() < qBound(1, limit, 100) && query.next()) {
         if (!term.isEmpty() && !query.value("content")
@@ -371,7 +453,7 @@ QJsonArray History::page(const QString& search, int offset, int limit, const QJs
                                     .normalized(QString::NormalizationForm_C)
                                     .contains(term, Qt::CaseInsensitive))
             continue;
-        if (offset > 0) {
+        if (filters.isEmpty() && offset > 0) {
             --offset;
             continue;
         }
@@ -387,13 +469,22 @@ QJsonArray History::page(const QString& search, int offset, int limit, const QJs
                 row["app"] = request["matchedApp"];
                 row["profile"] = request["activeProfile"].toString("global");
             }
-            const auto duration=row.take("sourceSeconds").toDouble();
-            if (bytes>0) row["seconds"] = double(bytes) / BytesPerSecond;
-            else if (duration>0) row["seconds"]=duration;
-            row["imported"]=row["importedMode"].isString();
-            if (filters.value("imported").isBool() && filters.value("imported")!=row["imported"]) continue;
-            row["hasAudio"] = row["keepAudio"].toInt() && bytes>0 && audioBytes(audioPath(row["id"].toString()))>0;
-            if (!matchesLibrary(row, filters)) continue;
+            const auto duration = row.take("sourceSeconds").toDouble();
+            if (bytes > 0)
+                row["seconds"] = double(bytes) / BytesPerSecond;
+            else if (duration > 0)
+                row["seconds"] = duration;
+            row["imported"] = row["importedMode"].isString();
+            if (!matchesLibrary(row, metadataFilters))
+                continue;
+            row["hasAudio"] =
+                row["keepAudio"].toInt() && bytes > 0 && audioBytes(audioPath(row["id"].toString())) > 0;
+            if (hasAudio.isBool() && row["hasAudio"] != hasAudio)
+                continue;
+            if (offset > 0) {
+                --offset;
+                continue;
+            }
         }
         result.append(row);
     }
@@ -411,11 +502,14 @@ QJsonObject History::get(const QString& id) const {
     auto row = unpack(query);
     row["hasAudio"] = row["keepAudio"].toInt() && audioBytes(audioPath(id)) > 0;
     query.finish();
-    if (bind(query, "SELECT mode,seconds,EXISTS(SELECT 1 FROM kolboo_moves m WHERE m.source=e.source) "
-                    "FROM kolboo_entries e WHERE id=?", {id}) && query.next()) {
-        row["importedMode"]=query.value(0).toString();
-        row["importedSeconds"]=query.value(1).toDouble();
-        row["moved"]=query.value(2).toBool();
+    if (bind(query,
+             "SELECT mode,seconds,EXISTS(SELECT 1 FROM kolboo_moves m WHERE m.source=e.source) "
+             "FROM kolboo_entries e WHERE id=?",
+             {id}) &&
+        query.next()) {
+        row["importedMode"] = query.value(0).toString();
+        row["importedSeconds"] = query.value(1).toDouble();
+        row["moved"] = query.value(2).toBool();
     }
     return row;
 }
@@ -426,13 +520,16 @@ QJsonArray History::lastLevels() const {
         return {};
     while (query.next()) {
         const auto id = query.value(0).toString();
-        if (!validId(id)) continue;
+        if (!validId(id))
+            continue;
         const auto wav = wavePart(audioPath(id), 0, BytesPerSecond * 12);
-        if (wav.size() <= WaveHeaderSize) continue;
+        if (wav.size() <= WaveHeaderSize)
+            continue;
         const auto pcm = QByteArrayView(wav).sliced(WaveHeaderSize);
         const auto peaks = waveform(pcm, qMax(1, int(pcm.size() * 84 / BytesPerSecond)));
         QJsonArray result;
-        for (const auto value : peaks) result.append(qRound(255 * value));
+        for (const auto value : peaks)
+            result.append(qRound(255 * value));
         return result;
     }
     return {};

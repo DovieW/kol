@@ -8,7 +8,29 @@ Item {
     id: panel
     required property var host
     property bool partial: false
-    property var rows: []
+    ListModel { id: entries }
+    readonly property int rowCount: entries.count
+    property bool updatesAvailable: false
+    function rowAt(index) { return index>=0 && index<entries.count ? entries.get(index).record : null }
+    function indexOf(item) {
+        if (item) for (let i=0; i<entries.count; ++i)
+            if (same(rowAt(i),item)) return i
+        return -1
+    }
+    function replaceRows(fresh) {
+        // Only replace changed rows. Keep the same delegates, keyboard focus
+        // and scroll momentum when a job or watcher sends another update.
+        for (let i=0; i<fresh.length; ++i) {
+            const record=fresh[i]
+            if (i>=entries.count) entries.append({record})
+            else {
+                const old=rowAt(i)
+                if (Object.keys(old).length!==Object.keys(record).length ||
+                    Object.keys(record).some(k=>record[k]!==old[k])) entries.set(i,{record})
+            }
+        }
+        if (entries.count>fresh.length) entries.remove(fresh.length,entries.count-fresh.length)
+    }
     property var selected: null
     property bool appending: false
     property bool reloadPending: false
@@ -41,16 +63,16 @@ Item {
         return sources.some(s=>s.id===source)
     }
     function remember() {
-        host.libraryState = {query:search.text, criteria, count:rows.length, pos:resultList.contentY-resultList.originY, selected,
+        host.libraryState = {query:search.text, criteria, count:rowCount, pos:resultList.contentY-resultList.originY, selected,
                              sources:sources.map(s=>s.id).join(":")}
     }
     function open(item) {
         if (selected && selected.source!=="history" && (!item || item.source==="history"))
             host.call("workbench.detach")
         detail.active=false
-        selected=item
+        selected=item ? {id:item.id,source:item.source,scope:item.scope} : null
         detail.active=true
-        resultList.currentIndex=rows.findIndex(row=>same(row,item))
+        resultList.currentIndex=indexOf(item)
     }
     function navigate(action) {
         if (locked) return
@@ -63,29 +85,34 @@ Item {
     function create(source) {
         if (allowed(source)) navigate(()=>open({source,id:""}))
     }
-    function dismissForm() { navigate(()=>panel.open(panel.rows[0] || null)) }
+    function dismissForm() { navigate(()=>panel.open(panel.rowAt(0))) }
     function refresh(keep=true, restore=false, more=false) {
         // Finish an in-flight fetch before reloading on a file watcher or job event.
         if (keep && (loading || appending)) { if (!more) reloadPending=true; return }
         if (more && !nextPage) return
         const token=++version
         const keys=sources.filter(s=>!filters.sources?.length || filters.sources.includes(s.id))
-        let fresh=more ? rows.slice() : []
-        const need=more ? rows.length+Pages.batch :
-            restore ? host.libraryState.count || 0 : keep ? rows.length : 0
+        const fresh=[]
+        const need=more ? Pages.batch :
+            restore ? host.libraryState.count || 0 : keep ? Math.min(rowCount,3*Pages.batch) : 0
         let incomplete=false
         loading=!more
         appending=more
         function finish(next) {
             const pos=restore ? panel.host.libraryState.pos || 0 : keep ? resultList.contentY-resultList.originY : 0
             const oldIndex=Math.max(0,Math.floor(pos/72))
-            const anchor=panel.rows[oldIndex]
-            const index=fresh.findIndex(r=>panel.same(r,panel.selected))
-            const retain=keep && panel.selected && (!panel.selected.id || index>=0 || restore || incomplete || more)
             panel.partial=incomplete
-            if (more || JSON.stringify(fresh)!==JSON.stringify(panel.rows)) panel.rows=fresh
             panel.nextPage=incomplete ? null : next
-            if (!more) {
+            if (more) {
+                for (const record of fresh) entries.append({record})
+            } else {
+                panel.updatesAvailable=false
+                const anchor=panel.rowAt(oldIndex)
+                const moved=keep && !restore && pos>0 && anchor ? fresh.findIndex(r=>panel.same(r,anchor)) : -1
+                const index=fresh.findIndex(r=>panel.same(r,panel.selected))
+                const retain=keep && panel.selected && (!panel.selected.id || index>=0 || restore || incomplete ||
+                    (next && panel.indexOf(panel.selected)>=fresh.length))
+                panel.replaceRows(fresh)
                 panel.deferred=panel.dirty || panel.locked
                 if (!panel.dirty && !panel.locked && !retain) {
                     const first=fresh[0] || null
@@ -93,12 +120,11 @@ Item {
                 } else if (retain && index>=0 && !panel.dirty && !panel.locked && detail.item) {
                     detail.item.refreshRow(fresh[index])
                 }
+                resultList.currentIndex=panel.indexOf(panel.selected)
+                resultList.forceLayout()
+                resultList.contentY=resultList.originY+pos+(moved>=0?(moved-oldIndex)*72:0)
+                resultList.returnToBounds()
             }
-            resultList.currentIndex=panel.rows.findIndex(row=>panel.same(row,panel.selected))
-            resultList.forceLayout()
-            const moved=keep && !restore && pos>0 && anchor ? fresh.findIndex(r=>panel.same(r,anchor)) : -1
-            resultList.contentY=resultList.originY+pos+(moved>=0?(moved-oldIndex)*72:0)
-            resultList.returnToBounds()
             panel.loading=panel.appending=false
             if (panel.reloadPending) { panel.reloadPending=false; updateList.restart() }
             else prefetch.restart()
@@ -109,7 +135,7 @@ Item {
             const needed=Pages.requests(keys,state)
             function merge() {
                 const result=Pages.mergePage(state,results)
-                fresh=fresh.concat(result.rows)
+                fresh.push(...result.rows)
                 if (!incomplete && result.next && fresh.length<need) {
                     Qt.callLater(()=>load(result.next))
                     return
@@ -184,7 +210,19 @@ Item {
                         panel.refresh(true,false,true)
     }
     Timer { id: delay; interval: 155; onTriggered: panel.reset() }
-    Timer { id: updateList; interval: 180; onTriggered: if (!delay.running) panel.refresh() }
+    Timer {
+        id: updateList; interval: 180
+        onTriggered: {
+            if (delay.running) return
+            if (panel.rowCount>3*Pages.batch && resultList.contentY-resultList.originY>72*Pages.batch) {
+                // The cursor still points to the right older page. Avoid
+                // fetching all earlier pages again behind an active reader.
+                panel.updatesAvailable=true
+                if (panel.selected?.id && !panel.dirty && !panel.locked)
+                    detail.item?.refreshRow({id:panel.selected.id,scope:panel.selected.scope,revision:"refresh"})
+            } else panel.refresh()
+        }
+    }
     Shortcut { sequences:[StandardKey.Find]; onActivated:{search.forceActiveFocus();search.selectAll()} }
     RowLayout {
         anchors.fill: parent
@@ -211,7 +249,7 @@ Item {
                         maximumLength: 256
                         enabled: !panel.locked && !panel.dirty
                         onTextEdited: { panel.version++; panel.appending=false; panel.loading=true; delay.restart() }
-                        Keys.onReturnPressed: if (!panel.loading && panel.rows.length) panel.activate(panel.rows[Math.max(0,resultList.currentIndex)])
+                        Keys.onReturnPressed: if (!panel.loading && panel.rowCount) panel.activate(panel.rowAt(Math.max(0,resultList.currentIndex)))
                         Keys.onDownPressed:resultList.forceActiveFocus()
                         Glyph { name:"search"; width:16; x:9; anchors.verticalCenter:parent.verticalCenter }
                         Tap {
@@ -237,6 +275,12 @@ Item {
                         onClicked:{ panel.criteria={}; panel.reset() } }
                 }
                 Info { visible:panel.partial; Layout.fillWidth:true; color:Theme.warn; text:"Some sources are unavailable." }
+                Tap {
+                    visible:panel.updatesAvailable; Layout.fillWidth:true; compact:true
+                    kind:"active"; glyph:"refresh-cw"; text:"Refresh from top"
+                    enabled:!panel.dirty && !panel.locked
+                    onClicked:panel.reset()
+                }
                 ListView {
                     id:resultList
                     Component.onCompleted: {
@@ -245,39 +289,43 @@ Item {
                     Layout.fillHeight:true
                     Layout.fillWidth:true
                     clip:true
-                    model:panel.rows
-                    onContentYChanged:if (panel.nextPage && !panel.loading && !panel.appending) prefetch.restart()
+                    model:entries
+                    reuseItems:true
+                    onContentYChanged:{
+                        if (panel.nextPage && !panel.loading && !panel.appending) prefetch.restart()
+                        if (panel.updatesAvailable && atYBeginning) updateList.restart()
+                    }
                     onHeightChanged:if (panel.nextPage) prefetch.restart()
                     footer: Item {
                         width:resultList.width; height:panel.appending?34:0
                         Info { anchors.centerIn:parent; visible:panel.appending; text:"Loading more…" }
                     }
                     spacing:3
-                    Keys.onReturnPressed:if (currentItem && !panel.loading) panel.activate(panel.rows[currentIndex])
+                    Keys.onReturnPressed:if (currentItem && !panel.loading) panel.activate(panel.rowAt(currentIndex))
                     ScrollBar.vertical: ScrollBar {}
                     delegate:ItemDelegate {
                         id:cell
-                        required property var modelData
+                        required property var record
                         width:resultList.width
                         height:69
                         padding:10
                         hoverEnabled:true
-                        highlighted:panel.same(panel.selected,modelData)
-                        readonly property string category: modelData.importedMode==="meeting" ? "Meeting" : ({meeting:"Meeting",voice:"Voice message",file:"File",dictation:"Dictation"})[modelData.workflow] || modelData.workflow || "Shared"
-                        readonly property string title:(modelData.title || "Untitled").replace(/\s+/g," ")
-                        readonly property string stateText: modelData.status && modelData.status!=="completed" ? modelData.status : ""
+                        highlighted:panel.same(panel.selected,record)
+                        readonly property string category: record.importedMode==="meeting" ? "Meeting" : ({meeting:"Meeting",voice:"Voice message",file:"File",dictation:"Dictation"})[record.workflow] || record.workflow || "Shared"
+                        readonly property string title:(record.title || "Untitled").replace(/\s+/g," ")
+                        readonly property string stateText: record.status && record.status!=="completed" ? record.status : ""
                         readonly property string stats: {
                             const bits=[]
-                            if (modelData.seconds>0) bits.push(Theme.duration(modelData.seconds))
-                            if (modelData.words>0) bits.push(modelData.words+" "+(modelData.words===1?"word":"words"))
-                            bits.push(Theme.date(modelData.started))
+                            if (record.seconds>0) bits.push(Theme.duration(record.seconds))
+                            if (record.words>0) bits.push(record.words+" "+(record.words===1?"word":"words"))
+                            bits.push(Theme.date(record.started))
                             return bits.join(" · ")
                         }
-                        readonly property string badge:modelData.importedMode==="meeting"?"meeting":panel.sources.find(s=>s.id===modelData.source)?.icon || "shared"
+                        readonly property string badge:record.importedMode==="meeting"?"meeting":panel.sources.find(s=>s.id===record.source)?.icon || "shared"
                         Accessible.name:title + ", " + category + ", " + stats + " " + stateText
                         ToolTip.visible:hovered
                         ToolTip.delay:650
-                        ToolTip.text:category+(modelData.imported?" · From Kolboo":"")+" · "+stats+(stateText ? " · "+stateText : "")
+                        ToolTip.text:category+(record.imported?" · From Kolboo":"")+" · "+stats+(stateText ? " · "+stateText : "")
                         background:Rectangle {
                             radius:9
                             color:cell.highlighted ? Theme.shade : cell.hovered ? Theme.hover : "transparent"
@@ -295,7 +343,7 @@ Item {
                             Type { Layout.fillWidth:true; size:12; color:Theme.muted; text:cell.stats }
                         }
                         enabled:!panel.locked && !panel.loading
-                        onClicked:panel.activate(modelData)
+                        onClicked:panel.activate(record)
                     }
                     Info {
                         anchors.centerIn:parent; visible:!resultList.count

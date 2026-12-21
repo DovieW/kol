@@ -148,7 +148,11 @@ test("search reads current file and caption TXT with Unicode case and paging", a
     for (const term of ["été","мир","αθηνα","bridgework"]) expect(await find(term)).toHaveLength(1)
     expect(await find("Surname")).toHaveLength(0)
     expect(await find("Bridgework",1)).toHaveLength(0)
+    const byWords = (wordsMin:number)=>ui.dispatch("libraryFiles",{kind,feed:true,filters:{wordsMin}})
+    expect(await byWords(4)).toHaveLength(1)
+    expect(await byWords(4)).toHaveLength(1)
     writeFileSync(file,"x".repeat(65534)+"Replacement")
+    expect(await byWords(2)).toHaveLength(0)
     expect(await find("Replacement")).toHaveLength(1)
     expect(await find("Bridgework")).toHaveLength(0)
   }

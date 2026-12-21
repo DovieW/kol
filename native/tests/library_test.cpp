@@ -2,6 +2,7 @@
 #include "core/settings.h"
 #include "core/history.h"
 #include <QTemporaryDir>
+#include <QSqlQuery>
 #include <QtTest>
 using namespace kol;
 
@@ -359,6 +360,43 @@ class LibraryTest final : public QObject {
         QVERIFY(h.get(failed).isEmpty());
         QVERIFY(!QFile::exists(h.audioPath(failed)));
         QVERIFY(h.get(id)["hasAudio"].toBool());
+    }
+    void largeTextHistory() {
+        QTemporaryDir dir;
+        History writer(dir.path());
+        QVERIFY(writer.open());
+        const auto connection=newId();
+        {
+            auto db=QSqlDatabase::addDatabase("QSQLITE",connection);
+            db.setDatabaseName(dir.filePath("dictations.sqlite3"));
+            QVERIFY(db.open());
+            QSqlQuery query(db);
+            QVERIFY(query.exec(R"(WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<10000)
+                INSERT INTO dictations(id,created,status,request,provider,model,bytes,keepAudio,keepText,raw)
+                SELECT printf('%032x',i),i,'completed','{}','example','fast',4096,0,1,'Text only '||i FROM seq)"));
+        }
+        QSqlDatabase::removeDatabase(connection);
+        const auto wav=writer.audioPath(QString(31,'0')+'1');
+        // Simulate a crash between completing a text-only row and removing its audio.
+        QFile orphan(wav);
+        QVERIFY(orphan.open(QIODevice::WriteOnly));
+        orphan.close();
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY(writer.recover());
+        QVERIFY(!QFile::exists(wav));
+        const auto recover=timer.restart();
+        const auto first=writer.page({},0,50,{{"feed",true}});
+        QCOMPARE(first.size(),50);
+        QCOMPARE(first.first().toObject()["words"].toInt(),3);
+        const auto page=timer.restart();
+        QVERIFY(writer.page({},0,50,{{"filters",QJsonObject{{"status","failed"}}}}).isEmpty());
+        const auto filter=timer.restart();
+        QVERIFY(writer.prune({{"textDays",1}},86400000LL + 1001));
+        QCOMPARE(writer.page("Text only 9999").size(),1);
+        QCOMPARE(writer.page("",8999).size(),1);
+        qInfo()<<"10k rows in ms, recovery"<<recover<<"first 50"<<page<<"filter"<<filter
+               <<"expire 1k and verify"<<timer.elapsed();
     }
     void offlineRetentionAndPaging() {
         QTemporaryDir dir;

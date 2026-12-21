@@ -39,13 +39,17 @@ Item {
     signal refreshHistory()
     signal jobUpdate(var data)
     property bool active:true
+    property int pageRequests:0
     signal profileSaved()
     function ask(label,message,action,destructive=false) { question=message; confirm=action }
     function flash(message) {}
     function exportAs(name,text) { savedCopy=text }
     function call(action,params,done,failed,quiet) {
         if (action==="workbench.detach") return
-        if (action==="history.page") done(rows.filter(r=>!params.before || r.created<params.before.started).slice(0,50))
+        if (action==="history.page") {
+            pageRequests++
+            done(rows.filter(r=>!params.before || r.created<params.before.started).slice(0,50))
+        }
         else if (action==="history.get") {
             optionalGet=params.optional
             done(rows.find(r=>r.id===params.id) || {})
@@ -108,12 +112,12 @@ Item {
             fixture.confirm()
             compare(fixture.pending.action,"history.cleanup")
             verify(panel.locked)
-            panel.activate(panel.rows[1])
+            panel.activate(panel.rowAt(1))
             compare(panel.selected.id,"entry-0")
             fixture.pending.done("delayed reply")
             verify(!panel.locked && panel.dirty)
             compare(find(history,item=>item instanceof Area).text,"delayed reply")
-            panel.activate(panel.rows[1])
+            panel.activate(panel.rowAt(1))
             compare(panel.selected.id,"entry-0")
             fixture.confirm()
             compare(panel.selected.id,"entry-1")
@@ -124,14 +128,49 @@ Item {
             find(panel,item=>item instanceof Area).text="unsaved"
             verify(panel.dirty)
             panel.refresh(true,false,true)
-            tryVerify(()=>panel.rows.length===45)
+            tryVerify(()=>panel.rowCount===45)
             verify(panel.dirty)
             compare(panel.selected.id,"entry-0")
-            panel.activate(panel.rows[40])
+            panel.activate(panel.rowAt(40))
             fixture.confirm()
             tryCompare(panel.selected,"id","entry-40")
             verify(!panel.dirty)
             compare(find(panel,item=>item instanceof Area).text,"text 40")
+        }
+        function test_sourceChangesReplaceOptionalRoles() {
+            const panel=view.item
+            panel.replaceRows([{id:"a",source:"shared",scope:"first",title:"Shared",words:41}])
+            panel.replaceRows([{id:"b",source:"history",title:"Different",status:"capturing"}])
+            const row=panel.rowAt(0)
+            compare(row.source,"history")
+            verify(!row.scope)
+            verify(!row.words)
+            verify(panel.same(row,{id:"b",source:"history"}))
+        }
+        function test_deepScrollKeepsRowsOnWatcherChange() {
+            const panel=view.item
+            fixture.rows=Array.from({length:10000},(_,i)=>({
+                id:"entry-"+i,created:50000-i,status:"completed",keepAudio:0,keepText:1,
+                raw:"word",text:"text "+i,preview:"text "+i,model:"test",provider:"openai"
+            }))
+            panel.reset()
+            for (let page=1; page<20; ++page) panel.refresh(true,false,true)
+            compare(panel.rowCount,800)
+            compare(panel.rowAt(798).title,"text 798")
+            const list=find(panel,item=>item instanceof ListView && item.count===800)
+            verify(list!==null)
+            list.positionViewAtIndex(605,ListView.Beginning)
+            const y=list.contentY
+            const before=fixture.pageRequests
+            fixture.bridge.libraryChanged(true)
+            tryVerify(()=>panel.updatesAvailable)
+            compare(fixture.pageRequests,before)
+            compare(list.contentY,y)
+            fixture.rows[0].preview="revised"
+            control("Refresh from top").clicked()
+            tryCompare(panel,"rowCount",40)
+            compare(panel.rowAt(0).title,"revised")
+            verify(!panel.updatesAvailable)
         }
         function test_delayedHistoryEdit() {
             control("Edit").clicked()
@@ -191,7 +230,7 @@ Item {
             const name=find(run,item=>item instanceof Field && item.text==="First")
             name.text="replacement"
             verify(view.item.dirty)
-            view.item.activate(view.item.rows[1])
+            view.item.activate(view.item.rowAt(1))
             compare(view.item.selected.id,"run")
             fixture.confirm()
             compare(view.item.selected.id,"entry-1")
