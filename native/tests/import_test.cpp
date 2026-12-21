@@ -1,7 +1,9 @@
 #include "audio/wave.h"
 #include "core/history.h"
 #include "core/import.h"
+#include "core/kolboo_store.h"
 #include "core/settings.h"
+#include <QtEndian>
 #include <QtTest>
 using namespace kol;
 namespace {
@@ -51,6 +53,137 @@ class ImportTest final : public QObject {
         const auto clean = importKolboo(destination.path(), defaults(), options);
         QVERIFY(clean.patch.isEmpty());
         QCOMPARE(clean.summary["unsupported"], 2);
+    }
+    void incrementalMove() {
+        QTemporaryDir source, dest;
+        QVERIFY(QDir(source.path()).mkdir("recordings"));
+        const auto original = source.filePath("recordings/sample.wav");
+        auto high = waveHeader(48000 * 4);
+        qToLittleEndian<quint16>(2, high.data() + 22);
+        qToLittleEndian<quint32>(48000, high.data() + 24);
+        qToLittleEndian<quint32>(48000 * 4, high.data() + 28);
+        qToLittleEndian<quint16>(4, high.data() + 32);
+        high += QByteArray(48000 * 4, 'x');
+        writeFile(original, high);
+        const QByteArray index = R"({"entries":[
+            {"id":"one","timestamp":"2025-02-01T10:01:00Z","text":"transcript","recording_request_id":"sample"},
+            {"id":"two","timestamp":"2025-02-01T10:00:00Z","text":"retry","recording_request_id":"sample"},
+            {"id":"three","timestamp":"2025-02-01T09:00:00Z","text":"skip","recording_mode":"meeting"},
+            {"id":"four","timestamp":"2025-02-01T08:00:00Z","text":"older","recording_request_id":"expired"},
+            {"id":"five","timestamp":"2025-02-01T07:00:00Z","text":"malformed","recording_request_id":"bad"}]})";
+        writeFile(source.filePath("history.json"), index);
+        writeFile(source.filePath("recordings/bad.wav"), "broken");
+        QJsonObject options{{"folder", source.path()}, {"mode", "dictation"}, {"history", true}};
+        const auto text = importKolboo(dest.path(), defaults(), options, true);
+        QVERIFY2(text.error.isEmpty(), qPrintable(text.error));
+        QCOMPARE(text.summary["entries"], 4);
+        QCOMPARE(text.summary["filtered"], 1);
+        History h(dest.path());
+        QVERIFY(h.open());
+        const auto id = h.page().first().toObject()["id"].toString();
+        const auto retry = h.page().at(1).toObject()["id"].toString();
+        QVERIFY(h.edit(id, "local edits"));
+        options["audio"] = true;
+        options["transfer"] = "move";
+        auto preview = importKolboo(dest.path(), defaults(), options);
+        QVERIFY2(preview.error.isEmpty(), qPrintable(preview.error));
+        QCOMPARE(preview.summary["entries"], 2);
+        QCOMPARE(preview.summary["backfills"], 2);
+        QCOMPARE(preview.summary["converted"], 2);
+        QCOMPARE(preview.summary["originals"], 1);
+        QCOMPARE(preview.summary["missingAudio"], 1);
+        QCOMPARE(preview.summary["unsupportedAudio"], 1);
+        QVERIFY(!importKolboo(dest.path(), defaults(), options, true).error.isEmpty());
+        QVERIFY(!importKolboo(dest.path(), defaults(), options, true, "wrong").error.isEmpty());
+        QVERIFY(QFileInfo::exists(original));
+        const auto result =
+            importKolboo(dest.path(), defaults(), options, true, preview.summary["token"].toString());
+        QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+        QCOMPARE(result.summary["moved"], 1);
+        QCOMPARE(h.get(id)["text"], "local edits");
+        QVERIFY(h.get(id)["moved"].toBool());
+        QCOMPARE(h.get(id)["bytes"].toInteger(), BytesPerSecond);
+        QVERIFY(h.get(retry)["hasAudio"].toBool());
+        QVERIFY(!QFileInfo::exists(original));
+        QCOMPARE(importKolboo(dest.path(), defaults(), options).summary["entries"], 0);
+        KolbooStore store(h);
+        QCOMPARE(store.moved()["files"], 1);
+        QVERIFY(h.erase(retry));
+        QCOMPARE(store.moved()["files"], 1);
+        QJsonObject report;
+        writeFile(original, "changed");
+        QVERIFY(store.restore(report, {}).isEmpty());
+        QCOMPARE(report["blocked"], 1);
+        QCOMPARE(store.moved()["files"], 1);
+        QVERIFY(h.get(id)["hasAudio"].toBool());
+        QVERIFY(QFile::remove(original));
+        QVERIFY(store.restore(report, {}).isEmpty());
+        QCOMPARE(report["restored"], 1);
+        QCOMPARE(store.moved()["files"], 0);
+        QVERIFY(!h.get(id)["hasAudio"].toBool());
+        QVERIFY(!h.get(id)["moved"].toBool());
+        QCOMPARE(h.get(id)["text"], "local edits");
+        QFile restored(original);
+        QVERIFY(restored.open(QIODevice::ReadOnly));
+        QCOMPARE(restored.readAll(), high);
+        QFile history(source.filePath("history.json"));
+        QVERIFY(history.open(QIODevice::ReadOnly));
+        QCOMPARE(history.readAll(), index);
+    }
+    void incrementalCopyAndRecovery() {
+        QTemporaryDir src, dest;
+        QVERIFY(QDir(src.path()).mkdir("recordings"));
+        const auto recording = src.filePath("recordings/clip.wav");
+        const auto bytes = waveHeader(4) + "abcd";
+        writeFile(recording, bytes);
+        writeFile(
+            src.filePath("history.json"),
+            R"({"entries":[{"id":"a","timestamp":"2024-01-01T11:00:00Z","text":"backfill","recording_request_id":"clip"}]})");
+        QJsonObject options{{"folder", src.path()}, {"audio", true}};
+        auto result = importKolboo(dest.path(), defaults(), options, true);
+        QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+        QVERIFY(QFileInfo::exists(recording));
+        History h(dest.path());
+        QVERIFY(h.open());
+        auto id = h.page().first().toObject()["id"].toString();
+        QVERIFY(!h.get(id)["keepText"].toInt());
+        options["history"] = true;
+        result = importKolboo(dest.path(), defaults(), options, true);
+        QCOMPARE(result.summary["backfills"], 1);
+        QCOMPARE(h.get(id)["text"], "backfill");
+        QCOMPARE(h.page().size(), 1);
+        QVERIFY(h.get(id)["hasAudio"].toBool());
+        QVERIFY(h.erase(id));
+        options["transfer"] = "move";
+        const auto preview = importKolboo(dest.path(), defaults(), options);
+        result =
+            importKolboo(dest.path(), defaults(), options, true, preview.summary["token"].toString());
+        QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+        QVERIFY(!QFileInfo::exists(recording));
+        QCOMPARE(KolbooStore(h).moved()["files"], 1);
+        QVERIFY(h.erase(id));
+        QCOMPARE(KolbooStore(h).moved()["files"], 0);
+        QVERIFY(QDir(dest.filePath("kolboo-originals")).entryList(QDir::Files).isEmpty());
+    }
+    void cancelAndResume() {
+        QTemporaryDir src, dest;
+        QJsonArray rows;
+        for (int i = 0; i < 420; ++i)
+            rows.append(QJsonObject{
+                {"id", QString::number(i)}, {"timestamp", "2024-01-02T10:00:00Z"}, {"text", "example"}});
+        writeFile(src.filePath("history.json"), QJsonDocument(QJsonObject{{"entries", rows}}).toJson());
+        QJsonObject options{{"folder", src.path()}, {"history", true}};
+        bool stop = false;
+        ImportTask task{[&] { return stop; },
+                        [&](int n, int, QString stage) { stop = stage == "Importing" && n > 260; }};
+        const auto part = importKolboo(dest.path(), defaults(), options, true, {}, task);
+        QVERIFY2(part.error.isEmpty(), qPrintable(part.error));
+        QCOMPARE(part.summary["cancelled"], true);
+        QCOMPARE(part.summary["entries"], 256);
+        auto rest = importKolboo(dest.path(), defaults(), options, true);
+        QCOMPARE(rest.summary["duplicates"], 256);
+        QCOMPARE(rest.summary["entries"], 164);
+        QCOMPARE(importKolboo(dest.path(), defaults(), options).summary["duplicates"], 420);
     }
     void history() {
         QTemporaryDir source, dest;

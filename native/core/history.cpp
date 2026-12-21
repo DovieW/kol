@@ -1,5 +1,6 @@
 #include "history.h"
 #include "library_filter.h"
+#include "kolboo_store.h"
 #include <QCryptographicHash>
 #include "audio/wave.h"
 #include "settings.h"
@@ -103,6 +104,11 @@ bool History::open() {
         part INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY(id,part)
     ))") && exec("CREATE INDEX IF NOT EXISTS recent ON dictations(created DESC,id DESC)") &&
            exec("CREATE TABLE IF NOT EXISTS microphones(device BLOB PRIMARY KEY, uses INTEGER NOT NULL)") &&
+           exec("CREATE TABLE IF NOT EXISTS kolboo_entries(id TEXT PRIMARY KEY REFERENCES "
+                "dictations(id) ON DELETE CASCADE, source TEXT, seconds REAL, mode TEXT)") &&
+           exec("CREATE INDEX IF NOT EXISTS kolboo_audio ON kolboo_entries(source)") &&
+           exec("CREATE TABLE IF NOT EXISTS kolboo_moves(source TEXT PRIMARY KEY, folder TEXT NOT NULL,"
+                "name TEXT NOT NULL, pending INTEGER NOT NULL DEFAULT 1, signature BLOB NOT NULL, size INTEGER NOT NULL)") &&
            exec("PRAGMA user_version=1") && db_.commit();
 }
 // Keep counts independent of history retention and avoid storing hardware IDs.
@@ -207,7 +213,8 @@ bool History::removeAudio(const QString& id) {
 bool History::erase(const QString& id) {
     if (!validId(id))
         return false;
-    return exec("UPDATE dictations SET status='deleting' WHERE id=?", {id}) && removeAudio(id) &&
+    return exec("UPDATE dictations SET status='deleting' WHERE id=?", {id}) &&
+           KolbooStore(*this).forgetLast(id) && removeAudio(id) &&
            exec("DELETE FROM dictations WHERE id=?", {id});
 }
 bool History::applyPrivacy(const QString& id) {
@@ -219,30 +226,7 @@ bool History::applyPrivacy(const QString& id) {
     query.finish();
     if (!text && !audio)
         return erase(id);
-    return audio || removeAudio(id);
-}
-bool History::importEntry(const QJsonObject& row, const QString& audio) {
-    const auto id = row["id"].toString();
-    const auto file = audioPath(id);
-    if (file.isEmpty() || QFileInfo(file).exists() || QFileInfo(file).isSymLink())
-        return false;
-    const auto bytes = row["bytes"].toInteger();
-    if (!exec(
-            R"(INSERT INTO dictations(id,created,status,request,provider,model,keepText,keepAudio,bytes,raw,cleaned,edited)
-        VALUES(?,?,'importing','{}',?,?,?,?,?,?,?,?))",
-            {id, row["created"].toInteger(), row["provider"].toString(), row["model"].toString(),
-             row["raw"].isString(), bytes > 0, bytes, row["raw"].toVariant(), row["cleaned"].toVariant(),
-             row["edited"].toVariant()}))
-        return false;
-    // Reserve the row first, so interrupted copies are discoverable at startup.
-    // Never link to the original file, which Kolboo may later change or delete.
-    if ((bytes > 0 &&
-         (audioBytes(audio) != bytes || !QFile::copy(audio, file) || audioBytes(file) != bytes)) ||
-        !exec("UPDATE dictations SET status='completed' WHERE id=? AND status='importing'", {id})) {
-        erase(id);
-        return false;
-    }
-    return true;
+    return audio || (KolbooStore(*this).forgetLast(id) && removeAudio(id));
 }
 bool History::recover() {
     QSqlQuery query(db_);
@@ -355,8 +339,12 @@ QJsonArray History::page(const QString& search, int offset, int limit, const QJs
     if (!term.isEmpty())
         columns = QStringLiteral(",coalesce(raw,'')||' '||coalesce(cleaned,'')||' '||"
                                  "coalesce(edited,'')||' '||model||' '||provider AS content");
-    if (feed)
+    if (feed) {
         columns += ",coalesce(edited,cleaned,raw,'') AS transcript,request";
+        if (db_.tables().contains("kolboo_entries"))
+            columns += ",(SELECT seconds FROM kolboo_entries WHERE id=dictations.id) AS sourceSeconds,"
+                       "(SELECT mode FROM kolboo_entries WHERE id=dictations.id) AS importedMode";
+    }
     QString where;
     QVariantList args;
     if (!before.isEmpty()) {
@@ -399,7 +387,11 @@ QJsonArray History::page(const QString& search, int offset, int limit, const QJs
                 row["app"] = request["matchedApp"];
                 row["profile"] = request["activeProfile"].toString("global");
             }
+            const auto duration=row.take("sourceSeconds").toDouble();
             if (bytes>0) row["seconds"] = double(bytes) / BytesPerSecond;
+            else if (duration>0) row["seconds"]=duration;
+            row["imported"]=row["importedMode"].isString();
+            if (filters.value("imported").isBool() && filters.value("imported")!=row["imported"]) continue;
             row["hasAudio"] = row["keepAudio"].toInt() && bytes>0 && audioBytes(audioPath(row["id"].toString()))>0;
             if (!matchesLibrary(row, filters)) continue;
         }
@@ -418,6 +410,13 @@ QJsonObject History::get(const QString& id) const {
         return {};
     auto row = unpack(query);
     row["hasAudio"] = row["keepAudio"].toInt() && audioBytes(audioPath(id)) > 0;
+    query.finish();
+    if (bind(query, "SELECT mode,seconds,EXISTS(SELECT 1 FROM kolboo_moves m WHERE m.source=e.source) "
+                    "FROM kolboo_entries e WHERE id=?", {id}) && query.next()) {
+        row["importedMode"]=query.value(0).toString();
+        row["importedSeconds"]=query.value(1).toDouble();
+        row["moved"]=query.value(2).toBool();
+    }
     return row;
 }
 QJsonArray History::lastLevels() const {

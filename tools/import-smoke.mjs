@@ -40,6 +40,56 @@ try {
     writeFileSync(join(env.KOL_HOME,"settings.json"),prefs)
     assert.equal(run("history","show",entry.id).text,"hello")
     console.log("Read-only preview, filtered import, idempotency, paging and offline retention OK")
+
+    // Increase this to 1000 for a reproducible, local 96 MB transfer benchmark.
+    const count = Number(process.env.KOL_IMPORT_SAMPLES || 8)
+    assert.ok(Number.isSafeInteger(count) && count > 0 && count <= 10000)
+    const recordings = join(folder, "recordings")
+    mkdirSync(recordings)
+    const audio = Buffer.alloc(96044)
+    audio.write("RIFF")
+    audio.writeUInt32LE(audio.length - 8, 4)
+    audio.write("WAVEfmt ", 8)
+    audio.writeUInt32LE(16, 16)
+    audio.writeUInt16LE(1, 20)
+    audio.writeUInt16LE(1, 22)
+    audio.writeUInt32LE(16000, 24)
+    audio.writeUInt32LE(32000, 28)
+    audio.writeUInt16LE(2, 32)
+    audio.writeUInt16LE(16, 34)
+    audio.write("data", 36)
+    audio.writeUInt32LE(audio.length - 44, 40)
+    const entries = Array.from({length:count}, (_,i) => {
+        const id = "clip" + i
+        audio.writeUInt32LE(i, 44)
+        writeFileSync(join(recordings, id + ".wav"), audio)
+        return { id, timestamp:"2025-01-02T10:30:03Z", recording_request_id:id, text:"Example. ".repeat(18) }
+    })
+    const index = JSON.stringify({entries})
+    writeFileSync(join(folder,"history.json"),index)
+    const transfer = ["import",folder,"--history","--audio","--dictations","--move"]
+    const timing = {count}
+    const bench = (name,...command) => {
+        const start = performance.now()
+        const data = run(...command)
+        timing[name] = Math.round(performance.now()-start)
+        return data
+    }
+    const plan = bench("previewMs",...transfer)
+    assert.equal(plan.originals,count)
+    assert.equal(bench("moveMs",...transfer,"--apply","--confirm",plan.token).moved,count)
+    assert.equal(bench("repeatMs",...transfer).duplicates,count)
+    assert.equal(readFileSync(join(folder,"history.json"),"utf8"),index)
+    for (const {id} of entries) assert.equal(existsSync(join(recordings,id+".wav")),false)
+    assert.equal(run("import","--restore").files,count)
+    assert.equal(bench("returnMs","import","--restore","--apply").restored,count)
+    assert.equal(run("import","--restore").files,0)
+    for (const [i,{id}] of entries.entries()) {
+        audio.writeUInt32LE(i,44)
+        assert.deepEqual(readFileSync(join(recordings,id+".wav")),audio)
+    }
+    assert.equal(run("history","list")[0].preview,entries[0].text)
+    console.log(JSON.stringify(timing))
 } finally {
     rmSync(root,{recursive:true,force:true})
 }

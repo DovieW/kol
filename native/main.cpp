@@ -1,4 +1,5 @@
 #include "core/import.h"
+#include "core/kolboo_store.h"
 #include "desktop/desktop.h"
 #include "ipc/browser.h"
 #include "providers/mods.h"
@@ -29,6 +30,10 @@ constexpr auto help = R"(Kol — dictation and transcription
   kol history show ID | history retry ID [--current]
   kol import [DIR] --settings|--shortcuts|--words|--history|--audio
                                  Preview any combination. Add --apply to copy.
+                                 Limit history with --dictations or --meetings.
+                                 --audio --move previews a transfer. Confirm
+                                 with --apply --confirm PREVIEW_TOKEN.
+  kol import --restore [--apply]   Return moved audio and keep both histories
   kol diagnostics                  Export content-free events to stdout
   kol providers status             Check Desktop Mods access for dictation
   kol schema                       Describe available actions as JSON
@@ -244,6 +249,24 @@ int terminal(QStringList args) {
             if (args.removeAll("--" + item))
                 options[item] = true;
         }
+        const bool restore=args.removeAll("--restore")>0;
+        const bool move=args.removeAll("--move")>0;
+        const bool dictations=args.removeAll("--dictations")>0;
+        const bool meetings=args.removeAll("--meetings")>0;
+        if (dictations && meetings) return report(problem("Choose one history type."),json);
+        if (dictations || meetings) options["mode"]=dictations?"dictation":"meeting";
+        QString confirm;
+        if(move) {
+            if (!options["audio"].toBool()) return report(problem("--move requires --audio."),json);
+            options["transfer"]="move";
+            const int index=args.indexOf("--confirm");
+            if(apply && index>=0) {
+                args.removeAt(index);
+                if (index<args.size()) confirm=args.takeAt(index);
+            }
+        }
+        if (restore && (!args.isEmpty() || !options.isEmpty()))
+            return report(problem("Use --restore on its own with optional --apply."),json);
         if (args.size() > 1 || args.value(0).startsWith('-'))
             return report(problem("Invalid import option. See kol --help."), json);
         if (!args.isEmpty())
@@ -257,7 +280,17 @@ int terminal(QStringList args) {
         Settings prefs(root);
         if (auto problemText = prefs.load(); !problemText.isEmpty())
             return report(problem(problemText), json);
-        const auto result = importKolboo(root, prefs.values(), options, apply);
+        if (restore) {
+            History library(root);
+            if (apply ? !library.open() : !library.openReadOnly())
+                return report(problem("Cannot open the library."),json);
+            KolbooStore store(library);
+            if (!apply) return report(ok(store.moved()),json);
+            QJsonObject outcome;
+            const auto issue=store.restore(outcome,{});
+            return report(issue.isEmpty()?ok(outcome):problem(issue),json);
+        }
+        const auto result = importKolboo(root, prefs.values(), options, apply,confirm);
         if (!result.error.isEmpty())
             return report(problem(result.error), json);
         if (apply && !result.patch.isEmpty()) {
@@ -265,7 +298,7 @@ int terminal(QStringList args) {
                 return report(problem("History copied. Could not apply preferences: " + issue), json);
         }
         auto summary = result.summary;
-        summary.remove("token");
+        if (!move) summary.remove("token");
         return report(ok(summary), json);
     }
     if (command == "providers" && args == QStringList{"status"}) {

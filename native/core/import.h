@@ -1,9 +1,17 @@
 #pragma once
 #include <QJsonObject>
+#include <functional>
 
 namespace kol {
-// All source access is read-only. The caller owns preference persistence so the
-// running desktop can re-register shortcuts using its normal settings path.
+struct ImportTask {
+    std::function<bool()> cancelled;
+    std::function<void(int, int, QString)> progress;
+    bool stopped() const { return cancelled && cancelled(); }
+    void status(int done, int total, const QString& stage) const {
+        if (progress)
+            progress(done, total, stage);
+    }
+};
 struct ImportReport {
     QJsonObject summary;
     QJsonObject patch;
@@ -11,5 +19,6 @@ struct ImportReport {
 };
 QString kolbooFolder();
 ImportReport importKolboo(const QString& root, const QJsonObject& preferences, const QJsonObject& options,
-                          bool apply = false, const QString& previewToken = {});
+                          bool apply = false, const QString& previewToken = {},
+                          const ImportTask& task = {});
 } // namespace kol

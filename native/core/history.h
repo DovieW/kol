@@ -17,7 +17,6 @@ class History final {
     bool recover();
     bool countMicrophone(const QString& id);
     QJsonArray withUsage(QJsonArray devices) const;
-    bool importEntry(const QJsonObject& row, const QString& audio);
     QString audioPath(const QString& id) const;
     bool start(const QString& id, const QJsonObject& snapshot, qint64 timestamp);
     bool transition(const QString& id, const QString& status, qint64 bytes, const QString& error = {});
@@ -38,6 +37,7 @@ class History final {
     QString lastText() const;
 
   private:
+    friend class KolbooStore;
     bool applyPrivacy(const QString& id);
     bool removeAudio(const QString& id);
     bool exec(const QString& sql, const QVariantList& bindings = {});

@@ -33,6 +33,7 @@ add_library(kol_core STATIC
   native/core/settings.cpp
   native/core/profiles.cpp
   native/core/import.cpp
+  native/core/kolboo_store.cpp
   native/core/history.cpp
   native/core/catalog.cpp
   native/core/dictation.cpp
