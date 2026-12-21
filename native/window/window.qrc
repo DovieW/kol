@@ -3,6 +3,7 @@
     <file>Appear.qml</file>
     <file>Hint.qml</file>
     <file>AppRules.qml</file>
+    <file>BrowserSetup.qml</file>
     <file>AccessHint.qml</file>
     <file>Area.qml</file>
     <file>AudioSetup.qml</file>

@@ -361,20 +361,22 @@ still needs system permission and respects focus checks. To stop pasting
 everywhere, clear any pinned paste choices as well. Site rules cannot
 change delivery.
 
-To use site rules, install Kol and connect one Chrome or Chromium profile:
+To use site rules, install Kol and connect one Chrome or Chromium profile.
 
-1. Click **Connect Chrome / Chromium** in App rules, or run `kol browser install`
-   from the installed location. Repeat if you move the executable.
-2. Select **Download extension ZIP**. In `chrome://extensions`, enable Developer
-   mode and drag the downloaded ZIP onto the page. If Chrome requires a folder,
-   extract it, choose **Load unpacked**, select the folder containing
-   `manifest.json`, and keep it in place. Open **Kol · Dictation rules** to
-   check the connection.
-3. Open the destination site and use Kol's extension to save a rule. The default
-   **Kol · this browser** needs no other extension. **Browser Mods** is optional:
-   it needs the signed Browser Mods build with the Kol storage adapter. Switching
-   selects a separate local rule list; it does not copy or delete existing rules.
-   Edit both lists through Kol. Remove unwanted rules before uninstalling.
+1. Choose **Settings → App rules → Download extension ZIP**. Kol registers
+   the local helper for your user account and reveals `kol-chrome.zip`.
+2. Open `chrome://extensions`, turn on **Developer mode** and drag the ZIP
+   onto the page. If Chrome requires a folder, extract it and choose **Load
+   unpacked**. Select the folder containing `manifest.json` and keep it in
+   place. The desktop dialog confirms when Chrome connects.
+3. Open a site and choose **Kol** on the browser toolbar to save a rule.
+   The popup follows your desktop colors. If the signed **Browser Mods**
+   storage adapter is available, you can also switch between two separate
+   local rule lists. Switching keeps both lists intact.
+
+If you already installed the extension or moved Kol, choose **Connect
+browser** and open the extension. You can also register the helper by
+running `kol browser install` from the installed location.
 
 Site rules apply last, from broadest to most specific. They can override
 auto-enter, the transcription provider and model, and cleanup on/off,

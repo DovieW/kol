@@ -1320,9 +1320,14 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         if (zip.isEmpty())
             reply(problem("Cannot save the extension in Downloads."));
         else {
+            const auto error = installBrowser();
             revealFile(zip);
-            reply(ok(QFileInfo(zip).fileName()));
+            reply(ok(QJsonObject{{"file", QFileInfo(zip).fileName()}, {"error", error}}));
         }
+        return;
+    }
+    if (cmd == "browser.status") {
+        checkBrowser(root_, this, [reply](const QJsonObject& status) { reply(ok(status)); });
         return;
     }
     if (cmd == "browser.install") {

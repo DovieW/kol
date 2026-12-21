@@ -303,7 +303,14 @@ Panel {
     }
     Rectangle { Layout.fillWidth:true; height:1; color:Theme.line }
     Type { objectName:text; text:"Browser connection"; strong:true }
-    Info { Layout.fillWidth:true; text:"In chrome://extensions, enable Developer mode and drag the ZIP onto the page. If your browser requires a folder, extract the ZIP, choose Load unpacked and keep the folder in place." }
-    Tap { text:"Download extension ZIP"; glyph:"download"; onClicked:panel.host.call("browser.export",{},name=>panel.host.flash("Saved "+name+" in Downloads.")) }
-    Tap { text:"Connect Chrome / Chromium"; onClicked:panel.host.ask("Connect browser","Register Kol’s local helper for this user?",()=>panel.host.call("browser.install",{},()=>panel.host.flash("Registered. Reconnect in the Kol extension."))) }
+    Info {
+        Layout.fillWidth:true
+        text:"Set rules for sites in Chrome or Chromium. Both options register Kol’s local helper for this user. If you already have the extension, choose Connect browser."
+    }
+    RowLayout {
+        spacing:8
+        Tap { text:"Download extension ZIP"; glyph:"download"; onClicked:setup.start(true) }
+        Tap { text:"Connect browser"; glyph:"link"; onClicked:setup.start(false) }
+    }
+    BrowserSetup { id:setup; host:panel.host }
 }

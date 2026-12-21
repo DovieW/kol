@@ -33,7 +33,7 @@ jobs:
           test "v$version" = "$GITHUB_REF_NAME"
           cd dist
           artifacts=("kol-$version-linux-x86_64.deb" "kol-$version-linux-x86_64.AppImage"
-            "kol-$version-windows-x64.exe" "kol-$version-macos-arm64.dmg" transcribe-linux-x64 kol-extension.zip)
+            "kol-$version-windows-x64.exe" "kol-$version-macos-arm64.dmg" transcribe-linux-x64 kol-chrome.zip)
           sha256sum "${artifacts[@]}" > SHA256SUMS
           sha256sum transcribe-linux-x64 > transcribe-linux-x64.sha256
           gh release create "$GITHUB_REF_NAME" "${artifacts[@]}" SHA256SUMS transcribe-linux-x64.sha256 \

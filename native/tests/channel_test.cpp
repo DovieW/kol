@@ -28,10 +28,10 @@ class ChannelTest final : public QObject {
         QTemporaryDir downloads;
         QVERIFY(downloads.isValid());
         const auto first = exportExtension(downloads.path());
-        QVERIFY2(first.endsWith(".zip"), qPrintable(first));
+        QCOMPARE(QFileInfo(first).fileName(), QString("kol-chrome.zip"));
         QVERIFY(QFileInfo(first).isFile());
         const auto second = exportExtension(downloads.path());
-        QVERIFY(!second.isEmpty() && first != second);
+        QCOMPARE(QFileInfo(second).fileName(), QString("kol-chrome (1).zip"));
         QProcess unzip;
         unzip.start(KOL_CMAKE, {"-E", "tar", "tf", first});
         QVERIFY(unzip.waitForFinished());
@@ -39,8 +39,41 @@ class ChannelTest final : public QObject {
         const auto entries =
             QString::fromUtf8(unzip.readAllStandardOutput()).remove('\r').split('\n', Qt::SkipEmptyParts);
         QCOMPARE(entries, QStringList({"manifest.json", "popup.html", "popup.js", "rules.js", "store.js",
-                                       "style.css", "worker.js"}));
+                                       "style.css", "theme.js", "worker.js", "kol-16.png", "kol-32.png",
+                                       "kol-48.png", "kol-128.png"}));
         QCOMPARE(QDir(downloads.path()).entryList(QDir::Files).size(), 2);
+    }
+    void browserStatusRequiresLiveConnection() {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QFile manifest(":/extension/manifest.json");
+        QVERIFY(manifest.open(QIODevice::ReadOnly));
+        const auto bundled = QJsonDocument::fromJson(manifest.readAll()).object()["version"].toString().toUtf8();
+        QVERIFY(!bundled.isEmpty());
+        QFile stale(root.filePath("browser-version"));
+        QVERIFY(stale.open(QIODevice::WriteOnly));
+        QCOMPARE(stale.write(bundled), bundled.size());
+        stale.close();
+        QList<QJsonObject> results;
+        QObject lifetime;
+        auto capture = [&](const QJsonObject& result) { results.append(result); };
+        checkBrowser(root.path(), &lifetime, capture);
+        QTRY_COMPARE(results.size(), 1);
+        QVERIFY(!results.constLast()["connected"].toBool());
+
+        QLocalServer helper;
+        QVERIFY(helper.listen(socketPath(root.path()) + ".ack"));
+        for (const QByteArray& version : {QByteArray("0.1.0"), bundled}) {
+            checkBrowser(root.path(), &lifetime, capture);
+            QTRY_VERIFY(helper.hasPendingConnections());
+            auto* client = helper.nextPendingConnection();
+            client->write(version + '\n');
+            client->disconnectFromServer();
+            QTRY_COMPARE(results.size(), 2);
+            const auto result = results.takeLast();
+            QVERIFY(result["connected"].toBool());
+            QCOMPARE(result["compatible"].toBool(), version == bundled);
+        }
     }
     void disconnectAndShutdown() {
         QTemporaryDir root;

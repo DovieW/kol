@@ -1,4 +1,4 @@
-// Build-time only. Render the same vector artwork for the PE and macOS bundle.
+// Build-time only. Render the same vector artwork for the PE, macOS bundle and Chrome.
 #include <QBuffer>
 #include <QDataStream>
 #include <QDir>
@@ -7,11 +7,12 @@
 #include <QSvgRenderer>
 
 int main(int argc, char** argv) {
-    if (argc != 3)
+    const bool chrome = argc == 4 && QByteArray(argv[3]) == "--chrome";
+    if (argc != 3 && !chrome)
         return 1;
     QSvgRenderer svg(QString::fromLocal8Bit(argv[1]));
     QDir output(QString::fromLocal8Bit(argv[2]));
-    if (!svg.isValid() || !output.mkpath("Kol.iconset"))
+    if (!svg.isValid() || !output.mkpath(chrome ? "." : "Kol.iconset"))
         return 2;
     auto render = [&](int size) {
         QImage img(size, size, QImage::Format_ARGB32_Premultiplied);
@@ -21,6 +22,12 @@ int main(int argc, char** argv) {
         painter.end();
         return img;
     };
+    if (chrome) {
+        for (int size : {16, 32, 48, 128})
+            if (!render(size).save(output.filePath(QString("kol-%1.png").arg(size)), "PNG"))
+                return 3;
+        return 0;
+    }
     for (int base : {16, 32, 128, 256, 512}) {
         for (int scale : {1, 2}) {
             const QString name =

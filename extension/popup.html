@@ -1,97 +1,119 @@
 <!doctype html>
 <html lang="en">
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Kol · Site rules</title>
-  <link rel="stylesheet" href="style.css" />
-  <main>
-    <header>
-      <h1>Kol <span>/ Site rules</span></h1>
-      <button type="button" id="connect">Connect</button>
-    </header>
-    <p id="bridge" role="status"></p>
-    <p id="effective"></p>
-    <label for="source">Save rules in</label>
-    <select id="source">
-      <option value="local">Kol · this browser</option>
-      <option value="mods">Browser Mods</option>
-    </select>
-    <p>Each location keeps its own rules. Switching does not copy them.</p>
-    <label for="list">Saved rules</label>
-    <select id="list"></select>
-    <form id="form" method="post" action="popup.html" novalidate>
-      <fieldset id="fields" disabled>
-        <legend>Match this site or path</legend>
-        <input
-          id="pattern"
-          name="pattern"
-          aria-label="Site or path"
-          aria-describedby="addressHelp result"
-          required
-          type="url"
-          maxlength="1024"
-          placeholder="https://example.com/chat"
-          spellcheck="false"
-        />
-        <p id="addressHelp">Enter the site and path without ? or #. The rule includes child paths on this host and ignores queries and fragments when matching.</p>
-        <div class="row">
-          <label for="enter">Auto-enter</label>
-          <select id="enter" name="enter">
-            <option>Inherit</option>
-            <option>Off</option>
-            <option>On · verified paste only</option>
-          </select>
-        </div>
-        <label for="model">Transcription</label>
-        <select name="model" id="model">
-          <option>Inherit app model</option>
-        </select>
-        <div class="row">
-          <label for="cleanup">Cleanup</label>
-          <select name="cleanup" id="cleanup">
-            <option>Inherit</option>
-            <option>Off</option>
-            <option>On · extra request</option>
-          </select>
-        </div>
-        <section id="rewrite" hidden>
-          <label for="provider">Cleanup provider</label>
-          <select name="provider" id="provider">
-            <option value="">Use desktop settings</option>
-            <option value="openai">OpenAI</option>
-            <option value="groq">Groq</option>
-          </select>
-          <label for="textModel" id="modelLabel">Cleanup model</label>
-          <select id="textModel"></select>
-          <section id="options">
-            <label for="tier">Service tier · faster tiers cost more</label>
-            <select id="tier"></select>
-            <label for="effort">Reasoning</label>
-            <select id="effort"></select>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Kol · Site rules</title>
+    <link rel="icon" href="kol-32.png" />
+    <script src="theme.js"></script>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="kol-48.png" alt="" width="30" height="30" />
+        <h1>Kol <span>Site rules</span></h1>
+        <button type="button" id="connect" title="Check connection with Kol" disabled>Checking…</button>
+      </header>
+      <form id="form" method="post" action="popup.html" novalidate>
+        <div class="scroll">
+          <p id="bridge" role="status" hidden></p>
+          <section id="storage" hidden>
+            <div class="row">
+              <label for="source">Save rules in</label>
+              <select id="source" aria-describedby="locationHelp">
+                <option value="local">Kol · this browser</option>
+                <option value="mods">Browser Mods</option>
+              </select>
+            </div>
+            <p id="locationHelp">Each location has its own rules.</p>
           </section>
-          <label for="prompt">Instructions · blank inherits</label>
-          <textarea id="prompt" name="prompt" rows="3" maxlength="8192" dir="auto"></textarea>
-        </section>
+          <button id="local" type="button" hidden>Use this browser’s rules</button>
+          <div class="row" id="saved" hidden>
+            <label for="list">Saved rules</label>
+            <select id="list"></select>
+          </div>
+          <fieldset id="fields" disabled>
+            <div class="heading">
+              <label for="pattern">Site or path</label>
+              <button type="button" class="link" id="page" hidden>Use this page</button>
+            </div>
+            <input id="pattern" name="pattern" aria-describedby="addressHelp result" required type="url"
+              maxlength="1024" placeholder="https://example.com/chat" spellcheck="false" autocomplete="off" />
+            <p id="addressHelp">Includes child paths. Query strings and fragments are ignored.</p>
+            <div class="options">
+              <div class="row">
+                <label for="model">Transcription</label>
+                <select name="model" id="model"><option>Inherit app model</option></select>
+              </div>
+              <div class="row">
+                <label for="enter">Auto-enter</label>
+                <select id="enter" name="enter">
+                  <option>Inherit</option>
+                  <option>Off</option>
+                  <option>On · verified paste only</option>
+                </select>
+              </div>
+              <div class="row">
+                <label for="cleanup">Cleanup</label>
+                <select name="cleanup" id="cleanup">
+                  <option>Inherit</option>
+                  <option>Off</option>
+                  <option>On · extra request</option>
+                </select>
+              </div>
+              <section id="rewrite" hidden>
+                <div class="row">
+                  <label for="provider">Provider</label>
+                  <select name="provider" id="provider">
+                    <option value="">Use desktop settings</option>
+                    <option value="openai">OpenAI</option>
+                    <option value="groq">Groq</option>
+                  </select>
+                </div>
+                <div class="row" id="modelRow" hidden>
+                  <label for="textModel">Cleanup model</label>
+                  <select id="textModel"></select>
+                </div>
+                <section id="options">
+                  <div class="row">
+                    <label for="tier">Service tier</label>
+                    <select id="tier" aria-describedby="tierHelp"></select>
+                  </div>
+                  <p id="tierHelp">Faster tiers cost more.</p>
+                  <div class="row">
+                    <label for="effort">Reasoning</label>
+                    <select id="effort"></select>
+                  </div>
+                </section>
+                <label for="prompt">Instructions</label>
+                <textarea id="prompt" name="prompt" rows="3" maxlength="8192" dir="auto"
+                  placeholder="Leave blank to inherit"></textarea>
+              </section>
+            </div>
+          </fieldset>
+        </div>
         <footer>
+          <p id="effective"></p>
           <p role="status" id="result"></p>
           <div class="actions">
             <button type="button" id="remove" hidden>Remove</button>
             <button type="button" id="discard" hidden>Discard edits</button>
-            <button id="save" type="submit">Save rule</button>
+            <button id="save" type="submit" disabled>Save rule</button>
           </div>
         </footer>
-      </fieldset>
-    </form>
-    <dialog id="confirmation" aria-labelledby="removalTitle" aria-describedby="removalSite">
-      <form method="dialog">
-        <h2 id="removalTitle">Remove this rule?</h2>
-        <p id="removalSite"></p>
-        <div class="actions">
-          <button autofocus value="cancel">Cancel</button>
-          <button id="confirmRemove" value="remove">Remove rule</button>
-        </div>
       </form>
-    </dialog>
-  </main>
-  <script type="module" src="popup.js"></script>
+      <dialog id="confirmation" aria-labelledby="removalTitle" aria-describedby="removalSite">
+        <form method="dialog">
+          <h2 id="removalTitle">Remove this rule?</h2>
+          <p id="removalSite"></p>
+          <div class="actions">
+            <button autofocus value="cancel">Cancel</button>
+            <button id="confirmRemove" value="remove">Remove rule</button>
+          </div>
+        </form>
+      </dialog>
+    </main>
+    <script type="module" src="popup.js"></script>
+  </body>
 </html>

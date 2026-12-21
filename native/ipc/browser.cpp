@@ -1,6 +1,7 @@
 #include "browser.h"
 #include "channel.h"
 #include "core/settings.h"
+#include "core/profiles.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QJsonDocument>
@@ -38,16 +39,50 @@ bool extensionMismatch() {
     QFile marker(dataRoot()+"/browser-version");
     return marker.open(QIODevice::ReadOnly) && marker.read(64)!=extensionVersion().toUtf8();
 }
+// A version file can outlive a browser. Ask the live helper instead, without
+// triggering a site lookup or waiting on the recording thread.
+void checkBrowser(const QString& root, QObject* owner, std::function<void(QJsonObject)> reply) {
+    const auto path = socketPath(root);
+    if (path.isEmpty())
+        return reply({});
+    auto* socket = new QLocalSocket(owner);
+    socket->setReadBufferSize(64);
+    auto* timer = new QTimer(socket);
+    const auto finish = [socket, timer, reply] {
+        timer->stop();
+        socket->disconnect(socket);
+        socket->deleteLater();
+        const auto version = socket->canReadLine() ? socket->readLine().trimmed() : QByteArray{};
+        reply({{"connected", !version.isEmpty()}, {"compatible", version == extensionVersion().toUtf8()}});
+    };
+    QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, finish] {
+        if (socket->canReadLine())
+            finish();
+    });
+    QObject::connect(socket, &QLocalSocket::errorOccurred, socket, finish);
+    timer->setSingleShot(true);
+    QObject::connect(timer, &QTimer::timeout, socket, finish);
+    timer->start(500);
+    socket->connectToServer(path + ".ack");
+}
+static QJsonObject popupTheme(const QString& root) {
+    // Only this small allowlist crosses the native messaging boundary.
+    QFile file(root + "/settings.json");
+    if (QFileInfo(file).isSymLink() || !file.open(QIODevice::ReadOnly) || file.size() > 1024 * 1024)
+        return {};
+    return subset(QJsonDocument::fromJson(file.readAll()).object(),
+                  {"theme", "colorsLinked", "accentColor", "foregroundColor", "backgroundColor"});
+}
 QString exportExtension(QString downloads) {
     if (downloads.isEmpty())
         downloads = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
     if (downloads.isEmpty() || !QDir().mkpath(downloads) || extensionVersion().isEmpty())
         return {};
-    QFile resource(":/kol-extension.zip");
+    QFile resource(":/kol-chrome.zip");
     if (!resource.open(QIODevice::ReadOnly))
         return {};
     const auto bytes = resource.readAll();
-    QTemporaryFile zip(downloads + "/.kol-extension-XXXXXX");
+    QTemporaryFile zip(downloads + "/.kol-chrome-XXXXXX");
     if (bytes.isEmpty() || !zip.open() || zip.write(bytes) != bytes.size() || !zip.flush())
         return {};
     // Let QTemporaryFile finalize its own handle during rename. On Windows
@@ -57,7 +92,7 @@ QString exportExtension(QString downloads) {
     zip.close();
     for (int i = 0; i < 1000; ++i) {
         const QString suffix = i ? QString(" (%1)").arg(i) : QString{};
-        const auto path = downloads + "/Kol-" + extensionVersion() + suffix + ".zip";
+        const auto path = downloads + "/kol-chrome" + suffix + ".zip";
         if (QFileInfo::exists(path) || QFileInfo(path).isSymLink())
             continue;
         // Renaming a finished temporary file never overwrites an existing download.
@@ -159,6 +194,16 @@ int browserHost() {
 #endif
     if (!server.listen(path))
         return 1;
+    QLocalServer acknowledgements;
+    QByteArray connectedVersion;
+    acknowledgements.setSocketOptions(QLocalServer::UserAccessOption);
+    QObject::connect(&acknowledgements, &QLocalServer::newConnection, &acknowledgements, [&] {
+        while (auto* socket = acknowledgements.nextPendingConnection()) {
+            QObject::connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
+            socket->write(connectedVersion + '\n');
+            socket->disconnectFromServer();
+        }
+    });
     QObject::connect(&server, &QLocalServer::newConnection, &server, [&] {
         while (auto* client = server.nextPendingConnection()) {
             if (waiting.size() >= 8) {
@@ -192,6 +237,15 @@ int browserHost() {
                 [&, msg] {
                     if (msg["op"] == "version") {
                         const auto v=msg["version"].toString().left(32);
+                        connectedVersion = v.toUtf8();
+                        if (!acknowledgements.isListening()) {
+                            const auto ack = socketPath(root) + ".ack";
+#ifndef Q_OS_WIN
+                            if (!QFileInfo(ack).isSymLink() && !QFileInfo(ack).isFile())
+                                QLocalServer::removeServer(ack);
+#endif
+                            acknowledgements.listen(ack);
+                        }
                         QSaveFile marker(root+"/browser-version");
                         if(marker.open(QIODevice::WriteOnly) && marker.write(v.toUtf8())==v.toUtf8().size()) marker.commit();
                         const auto payload=frame({{"compatible",v==extensionVersion()}});
@@ -200,7 +254,7 @@ int browserHost() {
                         return;
                     }
                     if (msg["op"] == "catalog") {
-                        const auto payload = frame({{"writing", diskModels()}});
+                        const auto payload = frame({{"writing", diskModels()}, {"theme", popupTheme(root)}});
                         quint32 length = payload.size();
                         if (fwrite(&length, 4, 1, stdout) == 1 &&
                             fwrite(payload.constData(), 1, length, stdout) == length)

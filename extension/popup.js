@@ -5,6 +5,10 @@ function say(text, error = false) {
   $("result").textContent = text
   $("result").classList.toggle("error", error)
 }
+function busy(disabled) {
+  for (const id of ["fields", "list", "source", "save", "remove", "discard", "local"])
+    $(id).disabled = disabled
+}
 for (const item of models)
   $("model").add(new Option((item.provider === "groq" ? "Groq" : "OpenAI") + " · " + item.label, item.id))
 let current = "",
@@ -15,10 +19,14 @@ let current = "",
 const drafts = new Map()
 const fields = ["pattern", "enter", "model", "cleanup", "provider", "textModel", "tier", "effort", "prompt"]
 let editing, baseline
+function pageAction() {
+  $("page").textContent = $("pattern").value === current ? "Use this page" : "Use entire site"
+}
 function values() {
   return Object.fromEntries(fields.map((id) => [id, $(id).value]))
 }
 function changed() {
+  if (!baseline) return
   const draft = values()
   const dirty = fields.some((id) => draft[id] !== baseline[id])
   if (dirty) drafts.set(editing, draft)
@@ -27,6 +35,7 @@ function changed() {
   const item = $("list").selectedOptions[0]
   item.textContent = (item.value || "New rule") + (dirty ? " · draft" : "")
   $("pattern").removeAttribute("aria-invalid")
+  pageAction()
   say("")
 }
 function choices() {
@@ -52,13 +61,14 @@ function display() {
   const on = $("cleanup").selectedIndex === 2
   $("rewrite").hidden = !on
   const hide = !on || !$("provider").value
-  $("modelLabel").hidden = $("textModel").hidden = hide
+  $("modelRow").hidden = hide
   $("textModel").disabled = hide
   $("textModel").required = !hide
 }
 function edit() {
   const rule = data.rules[$("list").selectedIndex - 1] || {}
   $("pattern").value = rule.pattern || current
+  $("page").hidden = !!rule.pattern || !pageAddress || pageAddress === current + "/"
   $("remove").hidden = !rule.pattern
   $("enter").selectedIndex = rule.autoEnter === undefined ? 0 : rule.autoEnter ? 2 : 1
   $("cleanup").selectedIndex = rule.cleanup === undefined ? 0 : rule.cleanup ? 2 : 1
@@ -84,6 +94,7 @@ function edit() {
   }
   $("pattern").removeAttribute("aria-invalid")
   $("discard").hidden = !draft
+  pageAction()
   say(draft ? "Unsaved edits restored." : "")
 }
 function showEffective() {
@@ -102,6 +113,7 @@ function showEffective() {
 }
 function render(pattern) {
   showEffective()
+  $("saved").hidden = !data.rules.length
   $("list").replaceChildren(
     ...["", ...data.rules.map((r) => r.pattern)].map((key) => {
       const marker = drafts.has(JSON.stringify([shared, key])) ? " · draft" : ""
@@ -111,23 +123,28 @@ function render(pattern) {
   $("list").selectedIndex = 1 + data.rules.findIndex((r) => r.pattern === pattern)
   edit()
 }
-async function openStore() {
-  $("fields").disabled = $("list").disabled = $("source").disabled = true
+async function openStore(initial) {
+  busy(true)
   say("")
   const next = $("source").value === "mods"
   try {
-    const loaded = await load(next)
+    const loaded = initial || await load(next)
     if (next !== shared) await chrome.storage.local.set({ shared: next })
     shared = next
     data = loaded
-    render(current)
+    $("local").hidden = true
+    const active = data.rules
+      .filter(({ pattern }) => pageAddress === pattern || pageAddress.startsWith(pattern + "/"))
+      .sort((a, b) => b.pattern.length - a.pattern.length)[0]
+    render(active?.pattern)
   } catch (error) {
     $("source").value = shared ? "mods" : "local"
     if (!data) $("effective").textContent = "Rules unavailable"
     say(error.message + (data ? " Storage not switched." : ""), true)
   } finally {
-    $("fields").disabled = $("list").disabled = !data
+    busy(!data)
     $("source").disabled = false
+    $("local").disabled = false
   }
 }
 async function save(remove) {
@@ -162,7 +179,7 @@ async function save(remove) {
       rules[index < 0 ? rules.length : index] = item
       if (rules.length > 100) throw Error("Keep at most 100 rules.")
     }
-    $("fields").disabled = $("list").disabled = $("source").disabled = true
+    busy(true)
     data = await navigator.locks.request("kol-edit", () => load(shared, { rules, revision: data.revision }))
     drafts.delete(editing)
     render(item.pattern)
@@ -175,18 +192,38 @@ async function save(remove) {
       invalid.scrollIntoView({ block: "center" })
     }
   } finally {
-    $("fields").disabled = $("list").disabled = $("source").disabled = false
+    busy(false)
   }
 }
 async function connect() {
-  const ready = await chrome.runtime.sendMessage("status").catch(() => false)
-  $("bridge").textContent = ready
-    ? "Connected to Kol’s local helper."
-    : "Kol → Settings → App rules → Connect Chrome / Chromium, then reconnect."
-  $("connect").textContent = ready ? "Check" : "Reconnect"
+  const button = $("connect")
+  button.disabled = true
+  button.textContent = "Checking…"
+  const info = await chrome.runtime.sendMessage("popup").catch(() => null)
+  const ready = info?.compatible === true
+  if (info?.theme) window.syncKolTheme(info.theme)
+  if (info?.writing?.length && !drafts.size) {
+    writing.splice(0, writing.length, ...info.writing)
+    if (data) edit()
+  }
+  $("bridge").hidden = ready
+  $("bridge").textContent = ready ? "" : info?.compatible === false
+    ? "Versions differ. Get the latest extension in Kol → Settings → App rules."
+    : "In Kol, open Settings → App rules and choose Connect browser. You can still edit rules here."
+  button.classList.toggle("ready", ready)
+  button.textContent = ready ? "Connected" : "Check again"
+  button.disabled = false
 }
 $("connect").onclick = connect
-$("source").onchange = openStore
+$("source").onchange = () => openStore()
+$("local").onclick = () => {
+  $("source").value = "local"
+  openStore()
+}
+$("page").onclick = () => {
+  $("pattern").value = $("pattern").value === current ? pageAddress : current
+  changed()
+}
 $("list").onchange = edit
 $("form").oninput = changed
 $("form").onchange = changed
@@ -210,15 +247,31 @@ $("remove").onclick = () => {
 $("confirmation").onclose = () => {
   if ($("confirmation").returnValue === "remove") save(true)
 }
+// The tab and local editor never wait on the native host or another
+// extension. Probe the storage adapter before exposing any location controls.
 connect()
-const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+const adapter = Promise.race([
+  load(true).catch(() => null),
+  new Promise(resolve => setTimeout(() => resolve(null), 650)),
+])
+const [[tab], saved] = await Promise.all([
+  chrome.tabs.query({ active: true, currentWindow: true }),
+  chrome.storage.local.get("shared"),
+])
 if (/^https?:\/\//.test(tab?.url)) {
   const page = new URL(tab.url)
   current = page.origin
   pageAddress = page.origin + page.pathname
 }
-shared = !!(await chrome.storage.local.get("shared")).shared
+shared = !!saved.shared
 $("source").value = shared ? "mods" : "local"
-const fresh = await chrome.runtime.sendMessage("catalog").catch(() => null)
-if (Array.isArray(fresh) && fresh.length) writing.splice(0, writing.length, ...fresh)
-await openStore()
+if (!shared) await openStore()
+const available = await adapter
+if (available) {
+  $("storage").hidden = false
+  if (shared) await openStore(available)
+} else if (shared) {
+  // Never discard the previous location or apply a different rule silently.
+  $("local").hidden = false
+  say("The selected storage is unavailable.", true)
+}

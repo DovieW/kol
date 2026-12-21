@@ -20,14 +20,14 @@ const id = (hash) =>
     .digest("hex")
     .slice(0, 32)
     .replace(/./g, (x) => String.fromCharCode(97 + parseInt(x, 16)))
-function read() {
+function read(status = false) {
   return new Promise((resolve, reject) => {
-    const client = net.connect(join(env.KOL_HOME, "session.sock.web"))
+    const client = net.connect(join(env.KOL_HOME, status ? "session.sock.ack" : "session.sock.web"))
     let data = ""
     client.on("data", (b) => (data += b))
     client.on("error", reject)
     client.setTimeout(2000, () => client.destroy(Error("timeout")))
-    client.on("end", () => resolve(JSON.parse(data || "{}")))
+    client.on("end", () => resolve(status ? data.trim() : JSON.parse(data || "{}")))
   })
 }
 async function run() {
@@ -46,6 +46,11 @@ async function run() {
     )
   }
   execFileSync(resolve(process.argv[2] || "build/kol"), ["browser", "install"], { env })
+  const palette = { theme: "dark", accentColor: "#48bc78" }
+  const setTheme = (theme) =>
+    fs.writeFileSync(join(env.KOL_HOME, "settings.json"), JSON.stringify({ ...theme, language: "he", appRules: [] }))
+  fs.mkdirSync(env.KOL_HOME, { recursive: true })
+  setTheme(palette)
   fs.cpSync(
     join(env.XDG_CONFIG_HOME, "chromium/NativeMessagingHosts"),
     join(root, "profile/NativeMessagingHosts"),
@@ -64,7 +69,24 @@ async function run() {
     const page = await ctx.newPage()
     page.on("pageerror", (e) => console.error(e.message))
     await page.goto("chrome-extension://" + extId + "/popup.html")
-    await page.locator("#connect").filter({ hasText: "Check" }).waitFor()
+    const connected = () => page.locator("#connect").filter({ hasText: "Connected" }).waitFor()
+    const shot = async (name) => {
+      if (process.env.KOL_WINDOW_SHOTS)
+        await page.locator("main").screenshot({ path: join(process.env.KOL_WINDOW_SHOTS, name + ".png") })
+    }
+    await connected()
+    assert.equal(await read(true), require(join(dir, "manifest.json")).version)
+    const cached = () => page.evaluate(() => JSON.parse(localStorage.getItem("kol-palette")))
+    assert.deepEqual(await cached(), palette)
+    await page.locator("#pattern:enabled").waitFor()
+    if (mods) await page.locator("#storage").waitFor()
+    assert.equal(await page.locator("#storage").isVisible(), !!mods)
+    await shot("popup")
+    setTheme({ theme: "light", accentColor: "#745ada,#4478ff" })
+    await page.locator("#connect").click()
+    await connected()
+    assert.equal((await cached()).theme, "light")
+    await shot("popup-light")
     const feedback = async (message) => {
       await page.locator("#result").filter({ hasText: message }).waitFor()
       for (const id of ["result", "save"]) {
@@ -105,8 +127,8 @@ async function run() {
     await page.keyboard.press("Escape")
     assert.equal(await page.locator("#list").inputValue(), address)
     if (!mods) {
-      await page.locator("#source").selectOption("mods")
-      await feedback("Storage not switched")
+      assert.equal(await page.locator("#storage").isVisible(), false)
+      assert.ok(!(await page.locator("main").innerText()).includes("Browser Mods"))
       assert.equal(await page.locator("#source").inputValue(), "local")
       assert.equal(await page.locator("#list").inputValue(), address)
       assert.ok(await page.locator("#pattern").isEnabled())
@@ -138,10 +160,7 @@ async function run() {
       )
       assert.deepEqual(await request({ op: "kol.read.v1" }), saved)
     }
-    if (process.env.KOL_WINDOW_SHOTS)
-      await page
-        .locator("main")
-        .screenshot({ path: join(process.env.KOL_WINDOW_SHOTS, "extension.png") })
+    await shot("extension")
     const web = await ctx.newPage()
     await web.route("**/*", (r) => r.fulfill({ contentType: "text/html", body: "<input autofocus>" }))
     await web.goto("https://example.test/chat/room?secret=never")

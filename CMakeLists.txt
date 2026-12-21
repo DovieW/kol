@@ -90,11 +90,12 @@ endif()
 add_library(kol_desktop STATIC native/desktop/overlay.cpp native/desktop/desktop.cpp native/desktop/desktop_import.cpp native/desktop/desktop_meeting.cpp native/desktop/runtime.cpp native/desktop/workbench.cpp native/ipc/channel.cpp native/ipc/browser.cpp
   native/desktop/screen_context.cpp native/platform/screen_grab.cpp native/platform/files.cpp)
 # Package only extension files. Chrome requires manifest.json at the ZIP root.
-set(kol_extension manifest.json popup.html popup.js rules.js store.js style.css worker.js)
+set(kol_extension manifest.json popup.html popup.js rules.js store.js style.css theme.js worker.js
+  kol-16.png kol-32.png kol-48.png kol-128.png)
 foreach(entry IN LISTS kol_extension)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "extension/${entry}")
 endforeach()
-set(extension_zip "${CMAKE_CURRENT_BINARY_DIR}/kol-extension.zip")
+set(extension_zip "${CMAKE_CURRENT_BINARY_DIR}/kol-chrome.zip")
 execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${extension_zip}" --format=zip ${kol_extension}
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/extension" COMMAND_ERROR_IS_FATAL ANY)
 qt_add_resources(kol_desktop "extension_archive" PREFIX "/" BASE "${CMAKE_CURRENT_BINARY_DIR}"
