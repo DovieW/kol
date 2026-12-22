@@ -58,7 +58,7 @@ class Capture final : public QObject {
     void warmChanged(bool active);
     void ready(quint64 generation, QString id, QJsonObject timings);
     void formatResult(quint64 generation, QJsonObject result);
-    void opened(quint64 generation, QString id, bool fallback);
+    void opened(quint64 generation, QString id, bool switchedInput);
 
   private:
     QThread thread_;

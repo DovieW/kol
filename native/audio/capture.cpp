@@ -129,9 +129,9 @@ class CaptureWorker final : public QObject {
                     timings_["reused"] = reused;
                     timings_["rate"] = source_->format().sampleRate();
                     timings_["opened"] = trigger_.elapsed();
-                    const bool fallback = !failed_.isEmpty() || (!prefs_["device"].toString().isEmpty() &&
-                                                                 prefs_["device"] != id);
-                    emit owner_.opened(generation_, id, fallback);
+                    // An absent preferred mic is routine at startup. Only report a
+                    // switch if another input already contributed to this recording.
+                    emit owner_.opened(generation_, id, writer_.size() > 0);
                     if (!drain())
                         stop(generation_, "Cannot save audio. Check free disk space.");
                     return;

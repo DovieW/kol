@@ -594,12 +594,12 @@ void Desktop::wire() {
         refreshDevices(true);
     });
     connect(&audio_, &Capture::opened, this,
-            [this](quint64 generation, const QString& id, bool fallback) {
+            [this](quint64 generation, const QString& id, bool switchedInput) {
                 if (!dictation_.ownsCapture(generation))
                     return;
                 activeMic_ = id;
                 server_.notify("microphone", id);
-                if (fallback && !server_.hasWindow())
+                if (switchedInput && !server_.hasWindow())
                     notify("Recording continues on the next available microphone.");
             });
 }

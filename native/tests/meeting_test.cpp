@@ -103,6 +103,23 @@ class MeetingTest final : public QObject {
             QCOMPARE(samples.size(), count);
             QVERIFY(active.isEmpty());
         }
+        {
+            // A pinned USB receiver may stay unplugged across many dictations.
+            Capture input;
+            QSignalSpy opened(&input, &Capture::opened);
+            QSignalSpy ready(&input, &Capture::ready);
+            QSignalSpy done(&input, &Capture::finished);
+            const QJsonObject fallback{{"device", "absent"}, {"micFallback", true}};
+            for (int i = 1; i <= 2; ++i) {
+                input.start(i, fallback, dir.filePath(QString("fallback-%1.wav").arg(i)));
+                QTRY_COMPARE(ready.size(), i);
+                QCOMPARE(opened.size(), i);
+                QVERIFY(!opened.last()[2].toBool());
+                input.stop(i);
+                QTRY_COMPARE(done.size(), i);
+                QVERIFY(done.last()[2].toString().contains("only silence"));
+            }
+        }
         MeetingStore store(dir.path());
         QVERIFY(store.open());
         const auto id = newId();
