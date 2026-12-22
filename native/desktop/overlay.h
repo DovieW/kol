@@ -42,6 +42,9 @@ class Overlay final : public QRasterWindow {
 
   private:
     void position();
+    QSize desiredSize() const;
+    QTimer displayLayout_;
+    QMetaObject::Connection workAreaChanged_;
     void layoutQueue();
     void paintQueue(QPainter& p) const;
     QPointF bodyOffset() const;

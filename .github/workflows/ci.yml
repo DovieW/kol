@@ -110,7 +110,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           for scale in 1 1.25 1.5 2; do
-            QT_SCALE_FACTOR=$scale ./build/overlay_test physicalFrame -o build/scale.txt,txt || { cat build/scale.txt; exit 1; }
+            QT_SCALE_FACTOR=$scale ./build/overlay_test physicalFrame displayChangeWhileVisible -o build/scale.txt,txt || { cat build/scale.txt; exit 1; }
             cat build/scale.txt
             QT_SCALE_FACTOR=$scale ./build/scroll_test settingsWheel -o build/wheel.txt,txt || { cat build/wheel.txt; exit 1; }
             cat build/wheel.txt

@@ -3,6 +3,7 @@
 #include "desktop/icons.h"
 #include "core/settings.h"
 #include <QPainter>
+#include <QScreen>
 #include <QtTest>
 #include <algorithm>
 #include <array>
@@ -809,6 +810,38 @@ class OverlayTest final : public QObject {
         QTRY_VERIFY(pill.lastFrame() != before);
         QCOMPARE(pill.lastFrame().size(), pill.size() * ratio);
         pill.state(Dictation::State::Idle);
+    }
+    void displayChangeWhileVisible() {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+        Overlay pill;
+        auto prefs = defaults();
+        prefs["scale"] = 100;
+        prefs["overlay"] = "bottom";
+        prefs["style"] = "peaks";
+        prefs["loadingStyle"] = "comets";
+        pill.example(prefs, "Recording", {10, 90, 30});
+        QTRY_VERIFY(!pill.lastFrame().isNull());
+        const auto changeScale = [&] {
+            const auto original = pill.size();
+            QEvent change(QEvent::DevicePixelRatioChange);
+            QCoreApplication::sendEvent(&pill, &change);
+            // Simulate the native resize arriving after the Qt notification.
+            pill.setGeometry(QRect({7, 9}, original + QSize(48, 12)));
+            QTRY_COMPARE(pill.size(), original);
+            const auto origin = overlayOrigin(pill.screen()->availableGeometry(), original, "bottom", 22);
+            QTRY_VERIFY((pill.geometry().topLeft() - origin).manhattanLength() <= 2);
+        };
+        changeScale();
+        QTRY_COMPARE(pill.lastFrame().size(), pill.size() * pill.devicePixelRatio());
+        pill.example(prefs, "Transcribing", {});
+        changeScale();
+        pill.closeExample();
+        QVERIFY(pill.problem("Enter not sent", "test"));
+        changeScale();
+        QCOMPARE(pill.size(), QSize(172, 44));
+        pill.state(Dictation::State::Idle);
+        QTRY_VERIFY(!pill.isVisible());
+#endif
     }
     void smoothnessSettings() {
         QTemporaryDir root;

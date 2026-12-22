@@ -160,10 +160,28 @@ Overlay::Overlay() {
         }
         update();
     });
-    connect(this, &QWindow::screenChanged, this, [this] {
-        if (isVisible())
-            position();
+    // Windows can apply a suggested rectangle and update the work area
+    // after notifying Qt about a DPI change. Reapply the design once those
+    // messages have settled, even on a single display or a paused meter.
+    displayLayout_.setSingleShot(true);
+    connect(&displayLayout_, &QTimer::timeout, this, [this] {
+        if (!isVisible() || exit_.isValid())
+            return;
+        endTransition();
+        resize(desiredSize());
+        position();
+        update();
     });
+    const auto observeScreen = [this](QScreen* display) {
+        disconnect(workAreaChanged_);
+        if (display)
+            workAreaChanged_ = connect(display, &QScreen::availableGeometryChanged, this,
+                                       [this] { displayLayout_.start(); });
+        if (isVisible())
+            displayLayout_.start();
+    };
+    connect(this, &QWindow::screenChanged, this, observeScreen);
+    observeScreen(screen());
 }
 void Overlay::configure(const QJsonObject& preferences) {
     if (exit_.isValid())
@@ -294,11 +312,18 @@ int Overlay::stackHeight() const {
 QPointF Overlay::bodyOffset() const {
     return {(width() / design_.scale - design_.contentSize(!text_.isEmpty()).width()) / 2., double(stackHeight())};
 }
-void Overlay::layoutQueue() {
+QSize Overlay::desiredSize() const {
+    if (!problem_.isEmpty()) {
+        const int width = problem_.size() <= 16 ? 172 : 288;
+        return {qRound(width * design_.scale), qRound(44 * design_.scale)};
+    }
     const auto content=design_.contentSize(!text_.isEmpty());
     const auto w=qMax(content.width(),issue_.isEmpty() ? 0. : 368.);
     const auto h=stackHeight() + (issue_.isEmpty() || activeId_!=blockedId_ ? content.height() : 2.);
-    const QSize target(qRound(w * design_.scale), qRound(h * design_.scale));
+    return {qRound(w * design_.scale), qRound(h * design_.scale)};
+}
+void Overlay::layoutQueue() {
+    const auto target = desiredSize();
     if (target != size()) {
         resize(target);
         if (isVisible())
@@ -474,8 +499,7 @@ bool Overlay::problem(const QString& message, const QString& id) {
     problem_ = message.simplified();
     reviewId_ = id;
     setFlag(Qt::WindowTransparentForInput, false);
-    const int width = problem_.size() <= 16 ? 172 : 288;
-    resize(qRound(width * design_.scale), qRound(44 * design_.scale));
+    resize(desiredSize());
     position();
     showFloatingWindow(this);
     update();
@@ -724,10 +748,8 @@ bool Overlay::event(QEvent* event) {
     if (event->type() == QEvent::DevicePixelRatioChange) {
         const bool result = QRasterWindow::event(event);
         endTransition();
-        if (isVisible()) {
-            position();
-            update(); // A paused meter has no animation timer to repaint it.
-        }
+        if (isVisible())
+            displayLayout_.start();
         return result;
     }
 #endif
