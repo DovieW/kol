@@ -34,8 +34,53 @@ Item {
             tryCompare(panel,"opened",true)
         }
         function cleanup() {
+            fixture.active=false
             panel.close()
             tryCompare(panel,"visible",false)
+        }
+        function test_previewHover_data() {
+            return [{tag:"animated",reduced:false},{tag:"reduced motion",reduced:true}]
+        }
+        function test_previewHover(data) {
+            fixture.config=Object.assign({},fixture.config,{style:"peaks",reduceMotion:data.reduced})
+            const frame=findChild(panel,"overlayFrame")
+            mouseMove(fixture,4,4)
+            fixture.active=true
+            verify(frame.visible && !frame.overBody && !frame.controls)
+            compare(frame.fade,0)
+            verify(frame.framePath.includes("/normal/1/"))
+            mouseMove(frame,frame.width/2,frame.height/2)
+            tryCompare(frame,"overBody",true)
+            mouseMove(fixture,4,4)
+            wait(240)
+            compare(frame.fade,0)
+            mouseMove(frame,frame.width/2,frame.height/2)
+            tryCompare(frame,"fade",1)
+            verify(frame.controls)
+            verify(frame.framePath.includes("/controls/1/"))
+            mouseMove(fixture,4,4)
+            tryCompare(frame,"fade",0)
+            verify(!frame.controls)
+            verify(frame.framePath.includes("/normal/1/"))
+            mouseMove(frame,frame.width/2,frame.height/2)
+            tryCompare(frame,"fade",1)
+            fixture.active=false
+            tryCompare(frame,"fade",0)
+            mouseMove(fixture,4,4)
+            fixture.active=true
+            panel.selectPhase(false)
+            wait(240)
+            compare(frame.fade,0)
+            mouseMove(frame,frame.width/2,frame.height/2)
+            tryCompare(frame,"fade",1)
+            panel.close()
+            tryCompare(panel,"visible",false)
+            mouseMove(fixture,4,4)
+            panel.open()
+            tryCompare(panel,"opened",true)
+            compare(frame.fade,0)
+            verify(!frame.controls)
+            verify(frame.framePath.includes("/normal/1/"))
         }
         function find(item,match) {
             if(match(item)) return item

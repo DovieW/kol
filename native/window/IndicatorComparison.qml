@@ -242,7 +242,7 @@ Popup {
     }
     Timer {
         id:settled; interval:55; property string anchorName
-        onTriggered:if (panel.visible) marker.jump(controls,anchorName)
+        onTriggered:if (panel.visible) marker.jump(settingsColumn,anchorName)
     }
     SettingHighlight { id:presetGlow; parent:panel.contentItem }
     Timer {
@@ -298,7 +298,7 @@ Popup {
             }
         }
     }
-    onAboutToHide: { timerDialog.close(); flush(); if(external) example(false) }
+    onAboutToHide: { preview.clearHover(); timerDialog.close(); flush(); if(external) example(false) }
     onClosed:{
         request++
         localLevels=[]
@@ -307,7 +307,10 @@ Popup {
     }
     onBlockedChanged: if (blocked && external) example(false)
     onTokenChanged: if (visible && external) syncExample.restart()
-    onStageChanged: if (visible && external) syncExample.restart()
+    onStageChanged: {
+        preview.clearHover()
+        if (visible && external) syncExample.restart()
+    }
     onLevelsChanged: if (visible && external) syncExample.restart()
     Timer {
         id:revealAdvanced; interval:50
@@ -504,10 +507,17 @@ Popup {
                         height:(natural?.height || 62)*fit
                         sourceSize:Qt.size(Math.ceil(width),Math.ceil(height))
                         property bool controls:false
-                        property real fade:controls ? 1 : 0
-                        readonly property bool overBody:hover.hovered && panel.previewConfig.hoverControls
+                        property real fade:preview.controls ? 1 : 0
+                        readonly property bool canHover:visible && panel.opened && panel.host.active &&
+                            panel.previewConfig.hoverControls && !timerDialog.visible
+                        readonly property bool overBody:preview.canHover && hover.hovered
+                        function clearHover() {
+                            hoverDelay.stop()
+                            preview.controls=false
+                        }
+                        onCanHoverChanged:if (!canHover) clearHover()
                         onOverBodyChanged:{
-                            if (overBody===controls) hoverDelay.stop()
+                            if (!preview.canHover || preview.overBody===preview.controls) hoverDelay.stop()
                             else hoverDelay.restart()
                         }
                         Item {
@@ -515,7 +525,7 @@ Popup {
                             y:preview.body.y*preview.factor+preview.height-(panel.previewInfo.normal?.height || 62)*preview.fit
                             width:preview.body.width*preview.factor
                             height:preview.body.height*preview.factor
-                            HoverHandler { id:hover }
+                            HoverHandler { id:hover; enabled:preview.canHover }
                         }
                         Item {
                             visible:preview.hasWords && preview.overflow>0
@@ -544,11 +554,12 @@ Popup {
                             }
                         }
                         Behavior on fade {
-                            enabled:!panel.reduced
+                            enabled:preview.canHover && !panel.reduced
                             NumberAnimation { duration:panel.previewInfo.controlFade || 55 }
                         }
-                        source:panel.token && visible ? "image://indicator/frame/"+panel.stage+"/"+panel.ms+"/"+panel.token+"/"
-                            +(preview.fade>0?"controls/"+preview.fade:"normal/1")+"/"+preview.scrollBack : ""
+                        readonly property string framePath:"image://indicator/frame/"+panel.stage+"/"+panel.ms+"/"+panel.token+"/"
+                            +(preview.fade>0?"controls/"+preview.fade:"normal/1")+"/"+preview.scrollBack
+                        source:panel.token && visible ? preview.framePath : ""
                     }
                 }
                 RowLayout {
@@ -700,10 +711,10 @@ Popup {
                 FocusScroll {
                     id:options
                     Layout.fillHeight:true; Layout.fillWidth:true; Layout.minimumHeight:0
-                    clip:true; contentWidth:availableWidth; contentHeight:controls.implicitHeight+8
+                    clip:true; contentWidth:availableWidth; contentHeight:settingsColumn.implicitHeight+8
                     ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
                     ColumnLayout {
-                        id:controls; spacing:panel.height<750?9:12; x:5; width:options.availableWidth-18
+                        id:settingsColumn; spacing:panel.height<750?9:12; x:5; width:options.availableWidth-18
                         Setting {
                             label:"Position"
                             Choice {
