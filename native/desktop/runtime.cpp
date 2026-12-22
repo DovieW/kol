@@ -15,6 +15,7 @@
 #include <QStandardPaths>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
+#include <QWinEventNotifier>
 #endif
 
 namespace kol {
@@ -40,26 +41,22 @@ QString gitBashPath() {
     if (!git.isEmpty())
         roots << QFileInfo(git).absolutePath() + "/..";
     for (const auto& root : roots) {
-        QFileInfo bash(root + "/usr/bin/bash.exe");
-        if (bash.isFile() && bash.isAbsolute())
-            return bash.canonicalFilePath();
+        const QFileInfo launcher(root + "/git-bash.exe");
+        if (launcher.isFile() && launcher.isAbsolute() && QFileInfo(root + "/usr/bin/bash.exe").isFile())
+            return launcher.canonicalFilePath();
     }
 #endif
     return {};
 }
-bool launchDesktop(const QString& program, const QStringList& arguments, qint64* pid,
-                   const QString& bash, const QString& launchId) {
-    QProcess child;
+namespace {
+void prepareLaunch(QProcess& child, const QString& program, const QStringList& arguments,
+                   const QString& bash) {
     child.setProgram(bash.isEmpty() ? program : bash);
-    // Pass the executable and each argument separately. The shell program
-    // is constant even when the installation path contains shell punctuation.
+    // Pass paths as positional arguments, never as shell code. The Git for
+    // Windows launcher sets up the same environment as the sign-in entry.
     child.setArguments(bash.isEmpty() ? arguments :
-        QStringList{"--login", "-c", "exec \"$@\"", "kol", program} + arguments);
-    if (!launchId.isEmpty()) {
-        auto env = QProcessEnvironment::systemEnvironment();
-        env.insert("KOL_SETUP_LAUNCH", launchId);
-        child.setProcessEnvironment(env);
-    }
+        QStringList{"--hide", "--no-needs-console", "--command=usr\\bin\\bash.exe", "--login",
+                    "-c", "exec \"$@\"", "kol", QDir::fromNativeSeparators(program)} + arguments);
 #ifdef Q_OS_WIN
     // Redirection alone still inherits the CLI's pipe handles on Windows.
     // PowerShell would then wait for the tray to exit to finish reading JSON.
@@ -73,6 +70,17 @@ bool launchDesktop(const QString& program, const QStringList& arguments, qint64*
     child.setStandardOutputFile(QProcess::nullDevice());
     child.setStandardErrorFile(QProcess::nullDevice());
 #endif
+}
+} // namespace
+bool launchDesktop(const QString& program, const QStringList& arguments, qint64* pid,
+                   const QString& bash, const QString& launchId) {
+    QProcess child;
+    prepareLaunch(child, program, arguments, bash);
+    if (!launchId.isEmpty()) {
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert("KOL_SETUP_LAUNCH", launchId);
+        child.setProcessEnvironment(env);
+    }
     return child.startDetached(pid);
 }
 void stripCredentials(QProcess& child) {
@@ -85,48 +93,92 @@ void stripCredentials(QProcess& child) {
     child.setProcessEnvironment(env);
 }
 #ifdef Q_OS_WIN
-void launchUpdateCheck() {
+namespace {
+const QString runKey = QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+QString trayCommand() {
+    return "\"" + QDir::toNativeSeparators(sibling("kol-desktop")) + "\" desktop --tray";
+}
+const QString gitArgs = QStringLiteral(R"( --hide --no-needs-console --command=usr\bin\bash.exe --login -c "exec \"$@\"" kol )");
+bool ourGitCommand(const QString& entry) {
+    const auto split = entry.indexOf('"', 1);
+    return entry.startsWith('"') && split > 1 &&
+           entry.left(split).endsWith("\\git-bash.exe", Qt::CaseInsensitive) &&
+           !entry.mid(split + 1).compare(gitArgs + trayCommand(), Qt::CaseInsensitive);
+}
+} // namespace
+
+QString migrateGitLogin() {
+    QSettings startup(runKey, QSettings::NativeFormat);
+    if (startup.value("Kol").toString().compare(trayCommand() + " --git-bash", Qt::CaseInsensitive))
+        return {}; // Do not add a missing sign-in entry or replace an unrelated one.
+    return loginItem(true, "gitbash");
+}
+
+void launchUpdateCheck(const QString& method, const QString& script, QObject* owner,
+                       std::function<void(QString)> report) {
+    const bool viaGit = method == "gitbash";
+    const auto bash = viaGit ? gitBashPath() : QString{};
+    if (viaGit && bash.isEmpty())
+        return report(missingGit);
+    const auto problem = viaGit ?
+        QStringLiteral("Update deferred. Check your connection, Git Bash and Windows PowerShell permissions.") :
+        QStringLiteral("Update deferred. Check your connection and Windows PowerShell permissions.");
     wchar_t system[MAX_PATH];
     const auto length = GetSystemDirectoryW(system, MAX_PATH);
-    if (!length || length >= MAX_PATH)
-        return;
+    if (!length || length >= MAX_PATH || !QFileInfo(script).isFile())
+        return report(problem);
     QProcess child;
+    // Run the installed file under normal policy. Do not evaluate fetched code.
+    const auto powershell = QString::fromWCharArray(system) + "/WindowsPowerShell/v1.0/powershell.exe";
+    prepareLaunch(child, powershell, {"-NoLogo", "-NoProfile", "-NonInteractive", "-File",
+                                     QDir::toNativeSeparators(script), "-AutoUpdatePid",
+                                     QString::number(QCoreApplication::applicationPid())}, bash);
     stripCredentials(child);
-    child.setProgram(QString::fromWCharArray(system) + "/WindowsPowerShell/v1.0/powershell.exe");
-    // Read only the bootstrap bundled with this installation. Never fetch a script.
-    auto env = child.processEnvironment();
-    env.insert("KOL_UPDATE_SCRIPT", QCoreApplication::applicationDirPath() + "/install.ps1");
-    child.setProcessEnvironment(env);
-    child.setArguments({"-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-                        "& ([scriptblock]::Create((Get-Content -LiteralPath $env:KOL_UPDATE_SCRIPT -Raw))) "
-                        "-AutoUpdatePid " + QString::number(QCoreApplication::applicationPid())});
     child.setWorkingDirectory(QDir::tempPath());
-    child.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) {
-        args->inheritHandles = false;
-        args->startupInfo->dwFlags &= ~STARTF_USESTDHANDLES;
-        args->flags |= CREATE_NO_WINDOW;
+    qint64 pid = 0;
+    if (!child.startDetached(&pid))
+        return report(problem);
+    // Observing a detached helper via its process handle never kills it when
+    // the running tray accepts an update and exits.
+    HANDLE process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, DWORD(pid));
+    if (!process)
+        return report(problem);
+    auto* watcher = new QWinEventNotifier(process, owner);
+    QObject::connect(watcher, &QObject::destroyed, [process] { CloseHandle(process); });
+    QObject::connect(watcher, &QWinEventNotifier::activated, watcher, [=](HANDLE handle) {
+        watcher->setEnabled(false);
+        watcher->deleteLater();
+        DWORD exitCode = 0;
+        if (!GetExitCodeProcess(handle, &exitCode) || exitCode != 0)
+            return report(problem);
+        report({});
     });
-    child.startDetached();
 }
 #endif
 QString loginItem(bool enable, const QString& method) {
     Q_UNUSED(method)
     const auto error = "Could not change Start at Login.";
 #ifdef Q_OS_WIN
-    // The setup CLI and the tray must register the same windowed executable.
-    const auto executable = sibling("kol-desktop");
-    QSettings startup("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-                      QSettings::NativeFormat);
-    const auto direct = "\"" + QDir::toNativeSeparators(executable) + "\" desktop --tray";
-    const auto viaGit = direct + " --git-bash";
+    QSettings startup(runKey, QSettings::NativeFormat);
+    const auto direct = trayCommand();
     const auto old = startup.value("Kol").toString();
     if (!old.isEmpty() && old.compare(direct, Qt::CaseInsensitive) &&
-        old.compare(viaGit, Qt::CaseInsensitive))
+        old.compare(direct + " --git-bash", Qt::CaseInsensitive) && !ourGitCommand(old))
         return "Another program owns the Kol sign-in entry. Check Windows startup settings.";
-    if (enable)
-        startup.setValue("Kol", method == "gitbash" ? viaGit : direct);
-    else
+    if (enable) {
+        QString command = direct;
+        if (method == "gitbash") {
+            const auto launcher = gitBashPath();
+            if (launcher.isEmpty())
+                return missingGit;
+            command = "\"" + QDir::toNativeSeparators(launcher) + "\"" + gitArgs + direct;
+        }
+        if (command.size() > 260)
+            return "The sign-in command is too long. Use a shorter installation path.";
+        startup.setValue("Kol", command);
+    } else {
         startup.remove("Kol");
+    }
     startup.sync();
     if (startup.status() != QSettings::NoError)
         return error;

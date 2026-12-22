@@ -97,7 +97,12 @@ QString Desktop::start(bool trayOnly) {
     events_.append(Code::Launch);
     wire();
     setupTray();
+    const auto& prefs = settings_.effective();
 #ifdef Q_OS_WIN
+    if (prefs["startAtLogin"].toBool() && prefs["startupMethod"] == "gitbash" &&
+        qEnvironmentVariableIsEmpty("KOL_HOME"))
+        if (const auto error = migrateGitLogin(); !error.isEmpty())
+            notice_ = error;
     // Only installed builds have the companion script. Never update a test profile.
     if (qEnvironmentVariableIsEmpty("KOL_HOME") &&
         QFileInfo::exists(QCoreApplication::applicationDirPath() + "/install.ps1") &&
@@ -113,7 +118,6 @@ QString Desktop::start(bool trayOnly) {
             if (e.isEmpty())
                 server_.notify("settings", snapshot());
         });
-    const auto& prefs = settings_.effective();
     overlay_.configure(prefs);
     if (prefs["onboarded"].toBool())
         keys_.update(prefs);
@@ -156,8 +160,16 @@ void Desktop::checkForUpdates() {
     constexpr int minute = 60000;
     const bool ready = idleForUpdate();
     QTimer::singleShot(ready ? 24 * 60 * minute : 15 * minute, this, &Desktop::checkForUpdates);
-    if (ready)
-        launchUpdateCheck();
+    if (!ready)
+        return;
+    const auto method = settings_.values()["startupMethod"].toString();
+    launchUpdateCheck(method, QCoreApplication::applicationDirPath() + "/install.ps1", this,
+                      [this, method](const QString& problem) {
+        if (settings_.values()["startupMethod"] != method || !settings_.values()["autoUpdate"].toBool())
+            return;
+        updateError_ = problem;
+        server_.notify("status", status());
+    });
 }
 #endif
 bool Desktop::inKol() const {
@@ -898,6 +910,9 @@ QJsonObject Desktop::status() const {
             {"recording", dictation_.capturing()},
             {"warm", warm_},
             {"startup", startup_},
+#ifdef Q_OS_WIN
+            {"updateError", updateError_},
+#endif
             {"test", dictation_.mode() == Dictation::Mode::Test},
             {"comparing", !comparisonId_.isEmpty()},
             {"lastApp", lastApp_},
@@ -1143,6 +1158,10 @@ QString Desktop::configure(const QJsonObject& patch) {
             return error;
         }
     }
+#ifdef Q_OS_WIN
+    if (before["autoUpdate"] != prefs["autoUpdate"] || before["startupMethod"] != prefs["startupMethod"])
+        updateError_.clear();
+#endif
     if (before["retryUnconfirmed"].toBool() && !prefs["retryUnconfirmed"].toBool()) {
         for (const auto& row : dictation_.status())
             if (auto* job = dictation_.find(row.toObject()["id"].toString()))
@@ -1229,6 +1248,11 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         if (stop && args.contains("updatePid") &&
             (args["updatePid"].toInteger() != QCoreApplication::applicationPid() || !idleForUpdate()))
             return reply(problem("Automatic update deferred until Kol is idle in the tray."));
+#ifdef Q_OS_WIN
+        if (stop && args.contains("updatePid") && settings_.values()["startupMethod"] == "gitbash" &&
+            gitBashPath().isEmpty())
+            return reply(problem(missingGit));
+#endif
         if (stop && (recordingMeeting() || dictation_.busy() || importing_ || walletBusy_ ||
                      workbench_.busy() || input_.busy() || screen_.selecting()))
             return reply(problem("Kol is busy. Finish recording or processing before updating."));

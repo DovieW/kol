@@ -100,7 +100,7 @@ export function results(text,cfg,mods,platform,portal) {
     add(4,"Background","app color gradient","Background|Link colors")
     add(4,"Recording overlay","pill floating")
     add(4,"Start Kol at login","startup automatic autostart")
-    if(platform==="windows") add(4,"Startup method","launch native git bash login")
+    if(platform==="windows") add(4,"Launch and update method","startup native git bash login automatic updates")
     if(platform==="windows") add(4,"Automatic updates","check upgrade stable releases github")
     add(4,"Restore theme and overlay styles","reset defaults")
     add(4,"Overlay presets","style link styles settings sync animation color match loading recording pop out preview","", "overlay")

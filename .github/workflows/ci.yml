@@ -183,7 +183,7 @@ jobs:
         run: ./tools/test-installer-windows.ps1
       - name: Exercise the managed rollout with Windows PowerShell 5.1
         if: runner.os == 'Windows' && runner.environment == 'github-hosted'
-        timeout-minutes: 5
+        timeout-minutes: 7
         shell: powershell
         run: ./tools/test-setup-windows.ps1
       - name: Package Kol site rules

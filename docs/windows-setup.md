@@ -47,9 +47,22 @@ To switch back to direct launch, run
 & ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.3/install.ps1))) -Startup On -StartupMethod Native
 ```
 
-These flags also work with the gateway command. Change either choice later
-in **Settings → Appearance**. Git Bash starts Kol through its login shell
-without a console. If Git is missing, setup explains how to restore it.
+These flags also work with the gateway command. Change the saved choice in
+**Settings → Appearance → Launch and update method**. Setup, sign-in,
+automatic update checks and the restart after installation all use that
+choice. Omit `-StartupMethod` on later runs to keep it.
+
+With `GitBash`, Git for Windows starts a login shell without a terminal
+window. That shell launches Kol or the installed PowerShell update helper.
+The installer inherits the helper’s environment. With `Native`, Kol and
+Windows PowerShell start directly. If the selected launcher is missing or
+a policy blocks the helper, Kol defers the check and shows a message under
+**Automatic updates**. Restore the required program or ask your administrator
+about the policy.
+
+**Start Kol at login** and **Automatic updates** are independent. For
+example, `-Startup Off -StartupMethod GitBash` leaves sign-in off. If automatic
+updates are enabled, they still run through Git Bash while Kol is in the tray.
 
 If setup finds a manual Kol tray shortcut in your Windows Startup folder,
 Prompt offers to back it up and replace it with one managed entry. For

@@ -2,6 +2,7 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QString>
+#include <functional>
 #include <initializer_list>
 #include <utility>
 
@@ -10,11 +11,14 @@ QString sibling(const QString& name);
 bool launchDesktop(const QString& program, const QStringList& arguments, qint64* pid = nullptr,
                    const QString& bash = {}, const QString& launchId = {});
 QString gitBashPath();
-inline constexpr auto missingGit = "Install Git for Windows or choose Native startup.";
+inline constexpr auto missingGit = "Install Git for Windows or select Native in Appearance.";
 QString loginItem(bool enable, const QString& method);
 void stripCredentials(QProcess& child);
 #ifdef Q_OS_WIN
-void launchUpdateCheck();
+// The detached helper must be able to finish after the tray has shut down.
+void launchUpdateCheck(const QString& method, const QString& script, QObject* owner,
+                       std::function<void(QString)> report);
+QString migrateGitLogin();
 #endif
 class Events {
     Q_GADGET

@@ -157,8 +157,19 @@ function Resume-Kol($Installed, $Previous) {
         $status = Invoke-KolCommand $Installed.Path @('recording','status')
         if ($status.state -ne 'Offline') { return }
         $mode = if ($Previous.windowOpen) { 'desktop' } else { 'desktop --tray' }
-        if ($Previous.startupMethod -eq 'gitbash') { $mode += ' --git-bash' }
-        Start-Process -FilePath $Installed.Path -ArgumentList $mode -WindowStyle Hidden
+        $desktop = Join-Path (Split-Path -Parent $Installed.Path) 'kol-desktop.exe'
+        if ($Previous.startupMethod -eq 'gitbash') {
+            $launcher = Get-KolGitBash
+            if (!$launcher) {
+                Write-Warning 'Git for Windows is missing. Restore Git Bash before restarting Kol.'
+                return
+            }
+            $arguments = '--hide --no-needs-console --command=usr\bin\bash.exe --login -c "exec \"$@\"" kol "' +
+                         $desktop.Replace('\','/') + '" ' + $mode
+            Start-Process -FilePath $launcher -ArgumentList $arguments -WindowStyle Hidden
+        } else {
+            Start-Process -FilePath $desktop -ArgumentList $mode -WindowStyle Hidden
+        }
     } catch { Write-Warning 'Reopen Kol from the Start menu.' }
 }
 
@@ -201,17 +212,20 @@ function Install-KolPackage($Package, $Installed) {
     }
 }
 
-function Test-KolGitBash {
-    $roots = @("$env:ProgramFiles\Git","$env:LOCALAPPDATA\Programs\Git")
+function Get-KolGitBash {
+    $roots = @()
     foreach ($hive in 'HKCU:','HKLM:') {
         $roots += (Get-ItemProperty "$hive\SOFTWARE\GitForWindows" -ErrorAction SilentlyContinue).InstallPath
     }
+    $roots += @("$env:ProgramFiles\Git","$env:LOCALAPPDATA\Programs\Git")
     $git = Get-Command git.exe -ErrorAction SilentlyContinue
     if ($git) { $roots += Split-Path -Parent (Split-Path -Parent $git.Source) }
     foreach ($root in $roots) {
-        if ($root -and (Test-Path -LiteralPath "$root\usr\bin\bash.exe" -PathType Leaf)) { return $true }
+        if ($root -and (Test-Path -LiteralPath "$root\usr\bin\bash.exe" -PathType Leaf) -and
+            (Test-Path -LiteralPath "$root\git-bash.exe" -PathType Leaf)) {
+            return (Get-Item -LiteralPath "$root\git-bash.exe").FullName
+        }
     }
-    return $false
 }
 
 function Get-KolStartupShortcut([string]$Directory) {
@@ -220,15 +234,28 @@ function Get-KolStartupShortcut([string]$Directory) {
     $shell = New-Object -ComObject WScript.Shell
     $base = $Directory.Replace('\','/').TrimEnd('/')
     $posix = $base -replace '^([a-z]):/', '/$1/'
-    $pattern = '(?:' + [regex]::Escape($base) + '|' + [regex]::Escape($posix) + ')/kol(?:-desktop)?\.exe\b'
+    $pattern = '(?:' + [regex]::Escape($base) + '|' + [regex]::Escape($posix) + ')/kol(?:-desktop)?\.exe'
+    $invoke = '^\s*(?:(?:--login|-l|--no-cd|--hide|--no-needs-console)\s+)*-(?:lc|c)\s+["'']?\s*(?:exec\s+)?["'']?'
+    $tray = '["'']?\s+(?:desktop\s+)?--tray\s*["'']?\s*$'
     foreach ($link in Get-ChildItem -LiteralPath $folder -Filter '*.lnk' -File) {
         $shortcut = $shell.CreateShortcut($link.FullName)
         $target = $shortcut.TargetPath.Replace('\','/')
-        $argsText = [Environment]::ExpandEnvironmentVariables($shortcut.Arguments).Replace('\','/')
+        $argsText = [Environment]::ExpandEnvironmentVariables($shortcut.Arguments).Replace('\"','"').Replace('\','/')
         $direct = $target -match "^$pattern$" -and $argsText -match '^\s*(?:desktop\s+)?--tray\s*$'
-        $bash = $target -match '/(?:git-bash|bash)\.exe$' -and
-                $argsText -match ($pattern + '["'']?\s+(?:desktop\s+)?--tray\b')
-        if ($direct -or $bash) { $link }
+        if ($direct) { $link; continue }
+        if ($target -notmatch '/(?:git-bash|bash)\.exe$') { continue }
+        if ($argsText -match ($invoke + $pattern + $tray)) { $link; continue }
+        # Relative commands require a verified installation directory. Do not
+        # guess for shell variables, cd commands, extra commands or other apps.
+        if ($argsText -notmatch ($invoke + '(?:\./)?(?<exe>kol(?:-desktop)?\.exe)' + $tray)) { continue }
+        $name = $Matches.exe
+        $cwd = [Environment]::ExpandEnvironmentVariables($shortcut.WorkingDirectory)
+        if (!$cwd -or $cwd -notmatch '^(?:[a-z]:[\\/]|\\\\)') { continue }
+        try {
+            $candidate = [IO.Path]::GetFullPath([IO.Path]::Combine($cwd, $name))
+            $expected = [IO.Path]::GetFullPath([IO.Path]::Combine($Directory, $name))
+            if ($candidate -eq $expected -and (Test-Path -LiteralPath $expected -PathType Leaf)) { $link }
+        } catch { continue }
     }
 }
 
@@ -238,7 +265,13 @@ function Update-KolInTray($Installed) {
     if ((Get-Process -Id $AutoUpdatePid -ErrorAction Stop).Path -ne $desktop) { return }
     $package = Get-KolPackage
     if (!$package.SupportsSetup -or $package.Version -le $installed.Version) { return }
-    $installed = Install-KolPackage $package $installed
+    try { $installed = Install-KolPackage $package $installed }
+    catch {
+        # A window or recording that opened during download is normal.
+        # Leave the user alone and check again on the next scheduled run.
+        if ($_.Exception.Message -eq 'Automatic update deferred until Kol is idle in the tray.') { return }
+        throw
+    }
     Resume-Kol $installed $installed.Previous
 }
 
@@ -292,7 +325,7 @@ try {
     }
     $interactive = $StartupMethod -eq 'Prompt'
     if ($interactive) {
-        if (Test-KolGitBash) {
+        if (Get-KolGitBash) {
             $choice = Read-Host 'Startup method [1] Native (default) or [2] Git Bash'
             if ($choice -in '2','Git Bash','GitBash') { $StartupMethod = 'GitBash' }
             elseif ($choice -in '1','Native','') { $StartupMethod = 'Native' }
@@ -303,7 +336,7 @@ try {
             $StartupMethod = 'Native'
         }
     }
-    if ($StartupMethod -eq 'GitBash' -and !(Test-KolGitBash)) {
+    if ($StartupMethod -eq 'GitBash' -and !(Get-KolGitBash)) {
         throw 'Install Git for Windows or choose -StartupMethod Native.'
     }
     $directory = if ($installed) { Split-Path -Parent $installed.Path } else { "$env:LOCALAPPDATA\Programs\Kol" }

@@ -60,6 +60,24 @@ function Invoke-WebRequest {
     }
     $downloaded.Add($Uri)
     Copy-Item -LiteralPath $asset -Destination $OutFile
+    if ($script:openDuringDownload) {
+        & $cli desktop | Out-Null
+        $limit = [DateTime]::UtcNow.AddSeconds(15)
+        do {
+            Start-Sleep -Milliseconds 200
+            $opened = (& $cli recording status --json | ConvertFrom-Json).data.windowOpen
+        } until ($opened -or [DateTime]::UtcNow -gt $limit)
+        if (!$opened) { throw 'Failed to simulate a window opening during download' }
+    }
+}
+function Assert-KolLauncher([int]$TrayPid, [bool]$ViaGit) {
+    $process = Get-CimInstance Win32_Process -Filter "ProcessId=$TrayPid"
+    if ($process.Name -ne 'kol-desktop.exe') { throw 'Expected the resident tray process' }
+    $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($process.ParentProcessId)"
+    Write-Host "Tray via Git Bash expected=$ViaGit, parent=$($parent.Name)"
+    if (($parent.Name -in 'bash.exe','git-bash.exe') -ne $ViaGit) {
+        throw 'Wrong launch chain for the running tray'
+    }
 }
 # Real window and process lifetime, no microphone or third-party data.
 function Start-KolbooFixture {
@@ -151,19 +169,28 @@ try {
     # Load the installed helper in a local scope. Exercise the real stable
     # lookup once at the current version, then simulate an older version
     # without substituting any of the download, stop or install code.
-    function Test-TrayUpdate {
+    function Test-TrayUpdate([bool]$ViaGit) {
         $helper = Join-Path $installPath 'install.ps1'
         if ((Get-FileHash $helper).Hash -ne (Get-FileHash ./install.ps1).Hash) { throw 'Wrong bundled helper' }
-        $trayId = $again.setup.pid
+        $trayId = (Get-Process -Name kol-desktop).Id
+        $config = Get-Content -Raw -LiteralPath $settings
+        $startCount = $downloaded.Count
         $checks = $script:stableChecks
         . ([scriptblock]::Create((Get-Content -LiteralPath $helper -Raw))) -AutoUpdatePid $trayId
-        if ($script:stableChecks -ne ($checks + 1) -or $downloaded.Count -ne 1 -or !(Get-Process -Id $trayId)) {
+        if ($script:stableChecks -ne ($checks + 1) -or $downloaded.Count -ne $startCount -or !(Get-Process -Id $trayId)) {
             throw 'Current release should check once and leave the tray running'
         }
         $installed = Get-KolInstalled
         $installed.Version = [version]'0.0.1'
         Update-KolInTray $installed
-        if ($downloaded.Count -ne 2 -or (Get-Process -Id $trayId -ErrorAction SilentlyContinue)) {
+        if ($script:openDuringDownload) {
+            if ($downloaded.Count -ne ($startCount + 1) -or !(Get-Process -Id $trayId) -or
+                !(& $cli recording status --json | ConvertFrom-Json).data.windowOpen) {
+                throw 'A window opened during download should defer the update without stopping Kol'
+            }
+            return
+        }
+        if ($downloaded.Count -ne ($startCount + 1) -or (Get-Process -Id $trayId -ErrorAction SilentlyContinue)) {
             throw 'Tray did not replace the older installation'
         }
         $limit = [DateTime]::UtcNow.AddSeconds(15)
@@ -175,22 +202,15 @@ try {
             (Get-Content -Raw -LiteralPath $settings) -cne $config) {
             throw 'Automatic update did not restore the tray and preserve configuration'
         }
+        Assert-KolLauncher (Get-Process -Name kol-desktop).Id $ViaGit
     }
-    Test-TrayUpdate
+    Test-TrayUpdate $false
     # Exercise the normal upgrade and key rotation paths even with an identical version.
     Write-Host 'Updating an open installation'
-    & $cli desktop
-    $limit = [DateTime]::UtcNow.AddSeconds(15)
-    do {
-        Start-Sleep -Milliseconds 200
-        $opened = (& $cli recording status --json | ConvertFrom-Json).data.windowOpen
-    } until ($opened -or ([DateTime]::UtcNow -gt $limit))
-    if (!$opened) { throw 'Failed to open Kol before updating' }
+    $script:openDuringDownload = $true
+    try { Test-TrayUpdate $false }
+    finally { $script:openDuringDownload = $false }
     $currentTray = (Get-Process -Name kol-desktop).Id
-    $deferred = & $cli setup --stop-for-update $currentTray --json | ConvertFrom-Json
-    if ($deferred.ok -or $deferred.error -notmatch 'deferred' -or !(Get-Process -Id $currentTray)) {
-        throw 'An open window should defer the automatic update'
-    }
     $upgrade = & $bootstrap @flags -Installer $asset -Sha256 $hash -Key ($testKey+'v2') | ConvertFrom-Json
     if (!$upgrade.installed -or !$upgrade.setup.keySaved -or !$upgrade.setup.restarted -or $upgrade.setup.pid -eq $currentTray) {
         throw 'Pinned upgrade did not restart or rotate its key'
@@ -223,32 +243,45 @@ try {
     $null = New-Item -ItemType Directory -Path $startupDir -Force
     $manual = Join-Path $startupDir "Kol fixture $fixture.lnk"
     $unrelated = Join-Path $startupDir "Unrelated fixture $fixture.lnk"
+    $relative = Join-Path $startupDir "Relative fixture $fixture.lnk"
+    $elsewhere = Join-Path $startupDir "Other folder $fixture.lnk"
     $shell = New-Object -ComObject WScript.Shell
     $bash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'
+    $launcher = Join-Path $env:ProgramFiles 'Git\git-bash.exe'
     if (!(Test-Path -LiteralPath $bash)) { throw 'Windows test requires Git for Windows' }
-    foreach ($path in $manual,$unrelated) {
+    foreach ($path in $manual,$unrelated,$relative,$elsewhere) {
         $link = $shell.CreateShortcut($path)
         $link.TargetPath = $bash
-        $link.Arguments = if ($path -eq $manual) { '-lc "' + $cli + ' desktop --tray"' } else { '-lc pwd' }
+        $link.WorkingDirectory = if ($path -eq $elsewhere) { $env:RUNNER_TEMP } else { $installPath }
+        $link.Arguments = if ($path -eq $manual) { '-lc "' + $cli + ' desktop --tray"' }
+                          elseif ($path -eq $unrelated) { '-lc "./kol-desktop.exe desktop --tray && pwd"' }
+                          else { '-lc "exec ./kol-desktop.exe desktop --tray"' }
         $link.Save()
     }
     $refused = $false
     try { & $bootstrap -Startup On -StartupMethod GitBash -Import None -Json }
     catch { if ($_.Exception.Message -notmatch 'MigrateStartupShortcut') { throw }; $refused = $true }
-    if (!$refused -or !(Test-Path $manual) -or (Get-ItemProperty $run).Kol) { throw 'Shortcut replaced without confirmation' }
+    if (!$refused -or !(Test-Path $manual) -or !(Test-Path $relative) -or (Get-ItemProperty $run).Kol) {
+        throw 'Shortcut replaced without confirmation'
+    }
     $gitOptions = @{Startup='On'; StartupMethod='GitBash'; Import='None'; KeepKolboo=$true; Json=$true}
     $gitResult = & $bootstrap @gitOptions -MigrateStartupShortcut | ConvertFrom-Json
-    $gitEntry = '"' + (Join-Path $installPath 'kol-desktop.exe') + '" desktop --tray --git-bash'
+    $gitArgs = '--hide --no-needs-console --command=usr\bin\bash.exe --login -c "exec \"$@\"" kol "' +
+               (Join-Path $installPath 'kol-desktop.exe') + '" desktop --tray'
+    $gitEntry = '"' + $launcher + '" ' + $gitArgs
+    $backups = @(Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'Kol\Startup Backup') -File -Recurse -Filter "*$fixture.lnk")
     if ($gitResult.setup.startupMethod -ne 'gitbash' -or !(Get-Process -Id $gitResult.setup.pid) -or
-        (Get-ItemProperty $run).Kol -ne $gitEntry -or (Test-Path $manual) -or !(Test-Path $unrelated)) {
+        (Get-ItemProperty $run).Kol -ne $gitEntry -or (Test-Path $manual) -or !(Test-Path $unrelated) -or
+        (Test-Path $relative) -or !(Test-Path $elsewhere) -or $backups.Count -ne 2) {
         throw 'Failed Git Bash launch, shortcut migration or registration'
     }
+    Assert-KolLauncher $gitResult.setup.pid $true
     $repeat = & $bootstrap -Import None -KeepKolboo -Json | ConvertFrom-Json
     if ($repeat.setup.startupMethod -ne 'gitbash' -or (Get-ItemProperty $run).Kol -ne $gitEntry) {
         throw 'Rerun lost Git Bash'
     }
     & $cli setup --stop --json | Out-Null
-    Start-Process -FilePath (Join-Path $installPath 'kol-desktop.exe') -ArgumentList 'desktop --tray --git-bash'
+    Start-Process -FilePath $launcher -ArgumentList $gitArgs
     $limit = [DateTime]::UtcNow.AddSeconds(18)
     do {
         Start-Sleep -Milliseconds 250
@@ -257,14 +290,20 @@ try {
     if ($state.state -ne 'Idle' -or $state.windowOpen -or @(Get-Process -Name kol-desktop).Count -ne 1) {
         throw 'Git Bash login did not produce a single tray'
     }
+    Assert-KolLauncher (Get-Process -Name kol-desktop).Id $true
     $off = & $bootstrap -Startup Off -Import None -KeepKolboo -Json | ConvertFrom-Json
     if ($off.setup.startupMethod -ne 'gitbash' -or (Get-ItemProperty $run).Kol) { throw 'Disable lost the method' }
+    Test-TrayUpdate $true
+    if ((Get-ItemProperty $run).Kol) { throw 'Tray update turned startup back on' }
     $native = & $bootstrap -Startup On -StartupMethod Native -Import None -KeepKolboo -Json | ConvertFrom-Json
     if ($native.setup.startupMethod -ne 'native' -or (Get-ItemProperty $run).Kol -ne $startup.Kol) { throw 'Native switch failed' }
     Write-Host 'Managed Windows installation, credentials, repeat, upgrade and startup overrides passed.'
 } finally {
     if ($unrelated) { Remove-Item -LiteralPath $unrelated -ErrorAction SilentlyContinue }
     if ($manual) { Remove-Item -LiteralPath $manual -ErrorAction SilentlyContinue }
+    if ($relative) { Remove-Item -LiteralPath $relative -ErrorAction SilentlyContinue }
+    if ($elsewhere) { Remove-Item -LiteralPath $elsewhere -ErrorAction SilentlyContinue }
+    if ($backups) { $backups | Remove-Item -ErrorAction SilentlyContinue }
     if ($resident -and !$resident.HasExited) {
         $null = $resident.CloseMainWindow()
         $null = $resident.WaitForExit(3000)

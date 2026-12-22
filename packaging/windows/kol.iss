@@ -49,13 +49,27 @@ begin
     and FileExists(ExpandConstant('{app}\unins000.exe'));
 end;
 
+function IsKolGitLogin(Entry: String): Boolean;
+var
+  Delimiter: Integer;
+  Arguments: String;
+begin
+  Delimiter := Pos('" ', Entry);
+  Arguments := ' --hide --no-needs-console --command=usr\bin\bash.exe --login -c "exec \"$@\"" kol "'
+    + ExpandConstant('{app}\kol-desktop.exe') + '" desktop --tray';
+  Result := (Delimiter > 2) and (Copy(Entry, 1, 1) = '"')
+    and (CompareText(ExtractFileName(Copy(Entry, 2, Delimiter - 2)), 'git-bash.exe') = 0)
+    and (CompareText(Copy(Entry, Delimiter + 1, Length(Entry)), Arguments) = 0);
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Entry: String;
 begin
   if CurUninstallStep <> usUninstall then Exit;
   if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Kol', Entry)
-    and ((CompareText(Entry, '"' + ExpandConstant('{app}\kol-desktop.exe') + '" desktop --tray') = 0)
+    and (IsKolGitLogin(Entry)
+      or (CompareText(Entry, '"' + ExpandConstant('{app}\kol-desktop.exe') + '" desktop --tray') = 0)
       or (CompareText(Entry, '"' + ExpandConstant('{app}\kol-desktop.exe') + '" desktop --tray --git-bash') = 0))
   then RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Kol');
 end;
