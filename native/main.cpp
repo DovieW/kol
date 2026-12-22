@@ -15,7 +15,9 @@
 #include <QLockFile>
 #include <QThread>
 #include <iostream>
-#ifndef Q_OS_WIN
+#ifdef Q_OS_WIN
+#include "platform/windows_dpi.h"
+#else
 #include <unistd.h>
 #include <sys/stat.h>
 #endif
@@ -408,6 +410,10 @@ int main(int argc, char** argv) {
         // separate playback window drops this override in stripCredentials.
         if (qEnvironmentVariableIsEmpty("QT_MEDIA_BACKEND"))
             qputenv("QT_MEDIA_BACKEND", "fallback");
+#endif
+#ifdef Q_OS_WIN
+        // Select the context before Qt first queries the monitors or creates a native window.
+        const kol::PerMonitorScope dpi;
 #endif
         QApplication app(argc, argv);
         const auto args = app.arguments();

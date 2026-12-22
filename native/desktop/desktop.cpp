@@ -911,6 +911,7 @@ QJsonObject Desktop::status() const {
             {"organization", organizationStatus()},
 #ifdef Q_OS_WIN
             {"updateError", updateError_},
+            {"overlayDisplay", overlay_.displayMetrics()},
 #endif
             {"test", dictation_.testing()},
             {"comparing", !comparisonId_.isEmpty()},

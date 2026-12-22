@@ -14,6 +14,9 @@
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
+#ifdef Q_OS_WIN
+#include "platform/windows_dpi.h"
+#endif
 #ifdef KOL_LAYERS
 #include <LayerShellQt/Window>
 #endif
@@ -306,6 +309,23 @@ void Overlay::closeExample() {
 void Overlay::position() {
     positionOverlay(this,design_.position,qRound(22*design_.scale),"kol-dictation");
 }
+#ifdef Q_OS_WIN
+QJsonObject Overlay::displayMetrics() const {
+    if (!isExposed() || !handle() || QGuiApplication::platformName() != "windows")
+        return {};
+    const PerMonitorScope dpi;
+    const auto hwnd = reinterpret_cast<HWND>(winId());
+    const auto context = GetWindowDpiAwarenessContext(hwnd);
+    RECT rect{};
+    if (!GetClientRect(hwnd, &rect))
+        return {};
+    return {{"dpi", int(GetDpiForWindow(hwnd))},
+            {"perMonitorV2", bool(AreDpiAwarenessContextsEqual(context, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))},
+            {"windowDpr", devicePixelRatio()}, {"frameDpr", frame_.devicePixelRatio()},
+            {"windowPixels", QJsonArray{int(rect.right - rect.left), int(rect.bottom - rect.top)}},
+            {"framePixels", QJsonArray{frame_.width(), frame_.height()}}};
+}
+#endif
 int Overlay::stackHeight() const {
     return stacked_.size() * 22 + (issue_.isEmpty() ? 0 : 46);
 }

@@ -14,13 +14,14 @@
 #include <LayerShellQt/Window>
 #endif
 #ifdef Q_OS_WIN
-#include <windows.h>
+#include "platform/windows_dpi.h"
 #endif
 
 namespace kol {
 #ifndef Q_OS_MACOS
 void showFloatingWindow(QWindow* window) {
 #ifdef Q_OS_WIN
+    const PerMonitorScope dpi;
     if (QGuiApplication::platformName() == "windows") {
         const auto hwnd = reinterpret_cast<HWND>(window->winId());
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE,
@@ -55,6 +56,9 @@ QPoint overlayOrigin(const QRect& area, const QSize& size, const QString& positi
                   position.startsWith("bottom"))};
 }
 void positionOverlay(QWindow* window, const QString& position, int margin, const QString& scope) {
+#ifdef Q_OS_WIN
+    const PerMonitorScope dpi;
+#endif
 #ifdef KOL_LAYERS
     if (QGuiApplication::platformName().startsWith("wayland")) {
         using Window = LayerShellQt::Window;

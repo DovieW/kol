@@ -5,10 +5,11 @@
 #include <QQuickWindow>
 #include <QEventLoop>
 #include <QTimer>
+#include <QElapsedTimer>
 #ifdef Q_OS_MACOS
 #import <AppKit/AppKit.h>
 #else
-#include <windows.h>
+#include "platform/windows_dpi.h"
 #endif
 
 namespace {
@@ -35,7 +36,37 @@ bool verify(QWindow& window) {
 
 int main(int argc, char** argv) {
     qputenv("QT_QUICK_BACKEND", "software");
+#ifdef Q_OS_WIN
+    const kol::PerMonitorScope dpi;
+#endif
     QApplication app(argc, argv);
+#ifdef Q_OS_WIN
+    // Reproduce a hotkey callback entered under a compatibility context.
+    // Inspect the actual HWND and the last painted image, not just Qt's screen.
+    {
+        kol::Overlay live;
+        live.configure(kol::defaults());
+        const auto previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED);
+        if (!previous)
+            qFatal("Could not simulate a compatibility callback");
+        live.state(kol::Dictation::State::Recording);
+        if (!AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(), DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED))
+            qFatal("Overlay changed its caller's DPI context");
+        SetThreadDpiAwarenessContext(previous);
+        QElapsedTimer wait;
+        wait.start();
+        while (live.lastFrame().isNull() && wait.elapsed() < 2000)
+            QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 20);
+        const auto metrics = live.displayMetrics();
+        qInfo() << "Live dictation overlay" << metrics;
+        if (!verify(live) || !metrics["perMonitorV2"].toBool() || live.lastFrame().isNull() ||
+            metrics["framePixels"] != metrics["windowPixels"] ||
+            !qFuzzyCompare(metrics["windowDpr"].toDouble(), metrics["frameDpr"].toDouble()) ||
+            qRound(96 * metrics["windowDpr"].toDouble()) != metrics["dpi"].toInt())
+            qFatal("Recording overlay did not render at native display resolution");
+        live.hide();
+    }
+#endif
     kol::Overlay overlay;
     overlay.configure(kol::defaults());
     overlay.state(kol::Dictation::State::Starting);

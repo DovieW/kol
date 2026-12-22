@@ -26,6 +26,9 @@ class Overlay final : public QRasterWindow {
     void closeExample();
     void paint(QPainter& painter) const;
     const QImage& lastFrame() const { return frame_; }
+#ifdef Q_OS_WIN
+    QJsonObject displayMetrics() const;
+#endif
   signals:
     void review(QString id);
     void stop();
