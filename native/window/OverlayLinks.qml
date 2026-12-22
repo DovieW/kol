@@ -202,17 +202,20 @@ Popup {
             contentWidth: availableWidth
             contentHeight: rows.implicitHeight+6
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-        ScrollBar.vertical: ScrollBar {
-            id: linkScroll
-            policy: ScrollBar.AlwaysOn
-            padding: 2
-            contentItem: Rectangle {
-                implicitWidth: 5
-                radius: 3
-                color: Theme.muted
-                opacity: linkScroll.active || linkScroll.hovered ? .85 : .46
+            ScrollBar.vertical: ScrollBar {
+                id: linkScroll
+                parent: list
+                x: list.width-width
+                height: list.availableHeight
+                policy: ScrollBar.AlwaysOn
+                padding: 2
+                contentItem: Rectangle {
+                    implicitWidth: 5; implicitHeight: 5
+                    radius: 3
+                    color: Theme.muted
+                    opacity: linkScroll.active || linkScroll.hovered ? .85 : .46
+                }
             }
-        }
             ColumnLayout {
                 id: rows
                 width: list.availableWidth-13

@@ -41,7 +41,7 @@ const settings = {
   featureMeetings:true, featureFiles:true, featureYouTube:true, featureShared:true, featureCleanup:true, featureRules:true,
   screenEnabled:false, screenMode:"off", showDictate:false, micFallback:true, microphones:[], allowQueue:true,
   activeProfile:"",profiles:[],cleanupProfiles:[],overlayPresets:[],overlayHeight:0,overlaySpeed:100,linkOverlayStyle:false,linkOverlayColor:false,linkOverlayMotion:false,linkOverlayTimer:true,linkOverlayMeter:true,linkOverlayIndicator:true,
-  loadingOverrides:{},loadingSpinner:false,loadingMeter:true,loadingTimer:false,recordingLoop:false,
+  loadingOverrides:{},loadingSpinner:false,loadingMeter:true,loadingTimer:true,recordingLoop:false,
   loadingReactive:false,recordingDot:false,overlayBackground:"",overlayBorder:"",overlayForeground:"",
   overlayOpacity:100,borderWidth:1,borderOpacity:20,overlayShadow:true,followSystemMotion:false,hoverControls:true,
   visualSmoothness:35,visualSensitivity:100,accentColor:"#48bc78",pillShape:"capsule",statusWords:true,
@@ -55,7 +55,7 @@ const models = JSON.parse(readFileSync("src/catalog.json")).filter(m=>["groq","o
 const loadingKeys = "overlay pillShape scale preview hoverControls statusWords visualSensitivity statusStages overlayShadow reduceMotion followSystemMotion overlayHeight overlaySpeed overlayBackground overlayBorder overlayForeground overlayOpacity borderOpacity borderWidth visualSmoothness".split(" ")
 const overlayKeys = loadingKeys.concat("style loadingStyle meter loadingMeter recordingColor loadingColor recordingLoop loadingReactive linkOverlayStyle linkOverlayColor linkOverlayMotion linkOverlayMeter linkOverlayIndicator linkOverlayTimer loadingOverrides recordingDot loadingSpinner timer timerDelaySeconds loadingTimer".split(" "))
 const init = {modsInstalled:true,overlayKeys,loadingKeys,
-  overlayInitial:{...Object.fromEntries(overlayKeys.map(key=>[key,settings[key]])),preview:false,timer:false,statusWords:false},
+  overlayInitial:{...Object.fromEntries(overlayKeys.map(key=>[key,settings[key]])),preview:false,timer:false,loadingTimer:false,statusWords:false},
   overlayDefaults:[{id:"studio",name:"Studio"},{id:"orbit",name:"Orbit"},{id:"minimal",name:"Minimal"}],
   writing:JSON.parse(readFileSync("src/writing.json")),settings, models, page:"", notice:"",imageCapable:true,state:{state:"Idle",canStart:true,jobs:[],version:JSON.parse(readFileSync("package.json")).version,busy:false,recording:false},devices:[{id:"usb1",name:"Wireless #1",default:true},{id:"usb2",name:"Wireless #2",default:false}],
   shortcuts:{backend:"Wayland portal",requested:{toggle:"F3",send:"F4"},assigned:{toggle:"F3",send:"F4"},error:""},input:{backend:"Wayland",ready:true,pending:false,error:""}}
@@ -237,8 +237,14 @@ async function exerciseWindow() {
       await click(880,102) // Loading
       await click(200,573) // Pulsing dots
       await shot("loading-links")
-      await click(748,470) // Unlink animation speed.
-      await click(948,470)
+      await click(951,154) // Open the shared checklist from Loading.
+      await shot("overlay-links")
+      await click(268,555) // Uncheck just Animation speed.
+      await shot("overlay-links-pending")
+      await click(831,665) // Apply.
+      await until(()=>settings.loadingOverrides.overlaySpeed===100,"unlink speed without changing its value")
+      assert.deepEqual(settings.loadingOverrides,{overlaySpeed:100})
+      await click(948,526)
       await until(()=>settings.loadingOverrides.overlaySpeed>100,"custom loading speed")
       assert.equal(settings.overlaySpeed,100)
       await shot("style-gallery")

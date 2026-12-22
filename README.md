@@ -321,6 +321,7 @@ creates an editable copy. Existing installations keep their previous choices.
   For example, uncheck **Shape** to give Loading its own outline while
   keeping the position, width and height in sync. The reset arrow restores
   a default without changing the link.
+  [See the checklist with Animation speed unlinked](assets/overlay-links.png).
 - **Recording time** shows elapsed time after 15 seconds. Use the gear
   beside the switch to set a delay from 0 to 3,600 seconds. Zero shows
   the timer immediately. The linked Loading switch shows the final length

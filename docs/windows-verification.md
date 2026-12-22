@@ -72,6 +72,22 @@ second terminal. At 150%, check `data.overlayDisplay` for `dpi` 144,
 Both device pixel ratios should be 1.5 at this scale. Compare the live
 window with the preview. A forced Qt scale factor only tests raster sizing.
 
+On a 3840 × 2160 Windows 11 VM at 150%, a separate per-monitor-aware
+observer measured the visible dictation window during a microphone test.
+The compatibility case launched only the test process with GDI scaling.
+
+| Build | Launch | Window DPI | Per-monitor v2 | Physical client |
+| --- | --- | ---: | --- | --- |
+| 4.2.4 | Normal | 144 | Yes | 363 × 93 |
+| 4.2.4 | GDI scaling | 96 | No | 363 × 93 |
+| 4.2.5 candidate | Normal | 144 | Yes | 363 × 93 |
+| 4.2.5 candidate | GDI scaling | 144 | Yes | 363 × 93 |
+
+In both candidate launches the application also reported a 363 × 93
+backing image and a device pixel ratio of 1.5. The test reproduces the
+window's scaling mode. It does not explain how that mode was selected on
+the original machine.
+
 Open **Link settings**. On a fresh profile, all rows except style,
 animation color and motion source should be checked. **Timer delay**
 explains why it applies only while recording. Clear all, apply, and give
