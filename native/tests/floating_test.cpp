@@ -2,6 +2,8 @@
 #include "desktop/overlay.h"
 #include <QApplication>
 #include <QQuickWindow>
+#include <QEventLoop>
+#include <QTimer>
 #ifdef Q_OS_MACOS
 #import <AppKit/AppKit.h>
 #else
@@ -36,8 +38,14 @@ int main(int argc, char** argv) {
     kol::Overlay overlay;
     overlay.configure(kol::defaults());
     overlay.state(kol::Dictation::State::Starting);
+    if (overlay.isVisible() || overlay.isActive())
+        qFatal("Starting dictation exposed the overlay before the grace period");
+    QEventLoop waitForSpinner;
+    QObject::connect(&overlay, &QWindow::visibleChanged, &waitForSpinner, &QEventLoop::quit);
+    QTimer::singleShot(2000, &waitForSpinner, &QEventLoop::quit);
+    waitForSpinner.exec();
     if (!verify(overlay))
-        qFatal("Starting dictation changed focus or hid the recording controls");
+        qFatal("Delayed startup indicator took focus or failed to appear");
     overlay.state(kol::Dictation::State::Recording);
     overlay.suppress(true);
     overlay.suppress(false);
