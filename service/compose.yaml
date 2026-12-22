@@ -1,0 +1,20 @@
+services:
+  kol-config:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${KOL_CONFIG_PORT:-8787}:8080"
+    environment:
+      KOL_ORG_NAME: ${KOL_ORG_NAME:?Set KOL_ORG_NAME in .env}
+      KOL_GATEWAY_URL: ${KOL_GATEWAY_URL:?Set KOL_GATEWAY_URL in .env}
+      KOL_SPEECH_MODEL: ${KOL_SPEECH_MODEL:?Set KOL_SPEECH_MODEL in .env}
+      KOL_CLEANUP_MODEL: ${KOL_CLEANUP_MODEL:-}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "/kol-config", "-healthcheck"]
+      interval: 30s
+      timeout: 3s
+      start_period: 3s
+      retries: 3

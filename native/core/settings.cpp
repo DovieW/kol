@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "organization.h"
 #include "profiles.h"
 #include "appearance.h"
 #include "platform/shortcuts.h"
@@ -294,7 +295,10 @@ QString validateCustomProvider(const QJsonObject& c) {
     const auto id=customId(c["base"].toString());
     const auto name=c["name"].toString();
     const auto voice=c["speech"].toString(), rewrite=c["text"].toString();
-    if (id.isEmpty() || id != c["id"].toString())
+    if (c.contains("work")) {
+        if (const auto issue = validateWorkProvider(c); !issue.isEmpty())
+            return issue;
+    } else if (id.isEmpty() || id != c["id"].toString())
         return "Use an HTTPS or loopback base URL without embedded credentials, a query or a fragment.";
     if (c.contains("litellm")) {
         if (c["source"] != "local")
@@ -303,7 +307,7 @@ QString validateCustomProvider(const QJsonObject& c) {
             return issue;
     }
     const int optional = int(c.contains("imageInput")) + int(c.contains("speechModels")) +
-                         int(c.contains("textModels")) + int(c.contains("litellm"));
+                         int(c.contains("textModels")) + int(c.contains("litellm")) + int(c.contains("work"));
     if (c.size() != 6 + optional ||
         !c["speech"].isString() || !c["text"].isString() || name.trimmed().isEmpty() || name.size()>100 ||
         name.contains('\n') || name.contains('\r') || (c["source"]!="local" && c["source"]!="mods") ||
@@ -421,12 +425,18 @@ QString SettingsValidation::check(const QJsonObject& p) {
     if (!sameProviders) {
         compatible.clear();
         const auto custom = p["customProviders"].toArray();
+        bool hasWork = false;
         if (custom.size() > 32)
             return "Keep at most 32 compatible providers.";
         for (const auto& item : custom) {
             const auto row = item.toObject();
             if (const auto issue = validateCustomProvider(row); !issue.isEmpty())
                 return issue;
+            if (row.contains("work")) {
+                if (hasWork)
+                    return "Only one organization can supply defaults.";
+                hasWork = true;
+            }
             const auto id = row["id"].toString();
             if (compatible.contains(id))
                 return "Choose a unique provider base URL.";

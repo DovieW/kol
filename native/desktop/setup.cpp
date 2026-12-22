@@ -2,6 +2,8 @@
 #include "core/settings.h"
 #include "core/setup.h"
 #include "desktop/runtime.h"
+#include "core/organization.h"
+#include "providers/network_proxy.h"
 #include "ipc/channel.h"
 #include "providers/wallet.h"
 #ifdef Q_OS_WIN
@@ -9,6 +11,7 @@
 #endif
 #include <QDir>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFileInfo>
 #include <QLockFile>
 #include <QScopeGuard>
@@ -189,6 +192,34 @@ QJsonObject runSetup(const QString& root, const QString& desktop, const QStringL
             return problem(error);
     Settings settings(root);
     SetupPlan plan;
+    if (!o.configUrl.isEmpty()) {
+        // Resolve and validate before asking an existing instance to quit.
+        // This process never passes provider credentials to the config service.
+        if (auto error = settings.load(); !error.isEmpty())
+            return problem(error);
+        auto proxy = settings.values()["networkProxy"].toObject();
+        if (o.proxy == "system" || o.proxy == "direct")
+            proxy = {{"mode", o.proxy}};
+        else if (o.proxy != "auto" && o.proxy != "keep")
+            proxy = {{"mode", "manual"}, {"url", o.proxy},
+                     {"bypass", o.bypass.isEmpty() ? "localhost,127.0.0.1,::1" : o.bypass}};
+        configureNetworkProxy(proxy);
+        QEventLoop loop;
+        QString issue;
+        fetchOrganization(&loop, o.configUrl, [&](const QString& error, const QJsonObject& document) {
+            issue = error;
+            o.organizationConfig = document;
+            loop.quit();
+        });
+        if (issue.isEmpty() && o.organizationConfig.isEmpty())
+            loop.exec();
+        if (!issue.isEmpty())
+            return problem(issue);
+        QJsonObject patch;
+        if (auto error = organizationPatch(settings.values(), o.configUrl, o.organizationConfig, true, patch);
+            !error.isEmpty())
+            return problem(error);
+    }
     if (!o.apply) {
         if (auto error = settings.load(); !error.isEmpty())
             return problem(error);

@@ -45,13 +45,13 @@ replace the URL and model aliases, then enter your virtual key when prompted.
 This imports compatible Kolboo data once and disables Kolboo at sign-in.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.4/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.5/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey
 ```
 
 To update and restart Kol without changing providers, importing data or touching Kolboo, run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.4/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.5/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
 ```
 
 The script version is pinned. Both commands check for the latest stable app.
@@ -60,6 +60,20 @@ Choose Native or Git Bash under **Settings → Appearance → Launch and update 
 See [Windows setup](docs/windows-setup.md) for unattended deployment and
 [LiteLLM budgets](docs/litellm.md#reuse-one-setup-across-computers) for per-user tracking.
 
+### Organization settings
+
+Run the [small Linux service with Docker Compose](service/README.md) to update
+your team's gateway and suggested models from a single `.env` file. Connect
+under **Settings → AI providers** or enroll during Windows setup.
+
+```powershell
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.5/install.ps1))) -ConfigUrl 'https://config.example.org' -PromptKey
+```
+
+Kol follows these defaults when idle. People can choose other models, keep
+personal profiles and pause updates. Only trust a settings service that
+can choose the destination for your work key and dictation.
+
 ### Linux
 
 The Linux build targets x86-64 Ubuntu/Kubuntu 26.04. The DEB installs the desktop
@@ -67,7 +81,7 @@ entry and all three executables. The AppImage bundles Qt but relies on modern
 system media and desktop libraries.
 
 ```sh
-sudo apt install ./kol-4.2.4-linux-x86_64.deb
+sudo apt install ./kol-4.2.5-linux-x86_64.deb
 kol desktop
 ```
 

@@ -57,6 +57,8 @@ export function results(text,cfg,mods,platform,portal) {
     for(const item of [{id:"openai",name:"OpenAI"},{id:"groq",name:"Groq"}].concat(cfg.customProviders || []))
         add(7,item.name,"access key api token test transcription credentials "+(item.id.startsWith("custom-")?"custom":""),"provider-"+item.id)
     add(7,"Custom provider","add openai compatible endpoint url api key","Add OpenAI-compatible provider")
+    const work=(cfg.customProviders || []).find(p=>p.work)
+    add(7,work ? "Sync organization settings" : "Connect an organization","work managed gateway config url suggested models sync defaults",work ? "provider-"+work.id : "Connect an organization")
     const budgetHints="lite llm light llm gateway customer member organization id username spending limit"
     for (const item of cfg.customProviders || [])
         if (item.source==="local")

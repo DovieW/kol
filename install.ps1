@@ -26,7 +26,8 @@ param(
     [string]$Installer,
     [string]$Sha256,
     [ValidateRange(1,2147483647)][int]$AutoUpdatePid,
-    [switch]$Json
+    [switch]$Json,
+    [string]$ConfigUrl
 )
 
 $ErrorActionPreference = 'Stop'
@@ -280,17 +281,23 @@ if ($env:OS -ne 'Windows_NT' -or ![Environment]::Is64BitOperatingSystem) {
 }
 if ([Security.Principal.WindowsIdentity]::GetCurrent().IsSystem) { throw 'Run as the target user, not SYSTEM.' }
 if ($PSBoundParameters.ContainsKey('Key') -and (!$Key -or $PromptKey)) { throw 'Specify a nonempty -Key or use -PromptKey.' }
-if (!$Gateway -and ($Key -or $PromptKey -or $Speech -or $TextModel -or $Organization -or $Name -or $CustomerId -or $NoIdentity -or $Providers -eq 'Gateway')) {
-    throw 'Specify -Gateway with gateway options.'
+if ($PSBoundParameters.ContainsKey('ConfigUrl') -and [string]::IsNullOrWhiteSpace($ConfigUrl)) {
+    throw 'Supply a trusted organization URL with -ConfigUrl.'
 }
-if ($Gateway) {
-    if ($Providers -notin 'Auto','Gateway') { throw 'Omit -Providers when specifying -Gateway.' }
+if (!$Gateway -and !$ConfigUrl -and ($Key -or $PromptKey -or $Speech -or $TextModel -or $Organization -or $Name -or $CustomerId -or $NoIdentity -or $Providers -eq 'Gateway')) {
+    throw 'Specify -Gateway or -ConfigUrl with gateway options.'
+}
+if ($Gateway -or $ConfigUrl) {
+    if ($ConfigUrl -and ($Gateway -or $Speech -or $TextModel -or $Name)) {
+        throw '-ConfigUrl supplies the gateway, name and models. Omit -Gateway, -Name, -Speech and -TextModel.'
+    }
+    if ($Providers -notin 'Auto','Gateway') { throw 'Omit -Providers when specifying -Gateway or -ConfigUrl.' }
     if ($NoIdentity -and ($Organization -or $CustomerId)) { throw 'Remove -NoIdentity to specify a customer.' }
-    if ($Cleanup -eq 'On' -and !$TextModel) { throw 'Supply -TextModel to enable gateway cleanup.' }
-    $uri = $Gateway -as [uri]
+    if ($Gateway -and $Cleanup -eq 'On' -and !$TextModel) { throw 'Supply -TextModel to enable gateway cleanup.' }
+    $uri = if ($ConfigUrl) { $ConfigUrl -as [uri] } else { $Gateway -as [uri] }
     if (!$uri.IsAbsoluteUri -or !$uri.Host -or $uri.Query -or $uri.Fragment -or $uri.UserInfo -or
         ($uri.Scheme -ne 'https' -and !($uri.Scheme -eq 'http' -and $uri.IsLoopback))) {
-        throw 'Supply an HTTPS gateway base URL with no embedded credentials, query or fragment.'
+        throw 'Supply an HTTPS URL with no embedded credentials, query or fragment.'
     }
 }
 if ($PromptKey) {
@@ -356,6 +363,9 @@ try {
     }
     $package = Get-KolPackage
     $fresh = !$installed
+    if ($ConfigUrl -and $package.Version -lt [version]'4.2.5' -and ($fresh -or $installed.Version -lt [version]'4.2.5')) {
+        throw '-ConfigUrl requires Kol 4.2.5 or later.'
+    }
     $upgrade = $fresh -or $installed.Version -lt $package.Version -or
         ($installed.Version -eq $package.Version -and (!$installed.Supported -or $Installer -or
             ($package.Revision -and $package.Revision -ne $installed.Revision)))
@@ -378,7 +388,7 @@ try {
     if ($NoAudio) { $options += '--no-audio' }
     if ($NoIdentity) { $options += '--no-identity' }
     foreach ($item in @{
-        '--gateway'=$Gateway; '--name'=$Name; '--speech'=$Speech; '--text'=$TextModel
+        '--gateway'=$Gateway; '--config-url'=$ConfigUrl; '--name'=$Name; '--speech'=$Speech; '--text'=$TextModel
         '--organization'=$Organization; '--customer-id'=$CustomerId; '--from'=$From
     }.GetEnumerator()) {
         if ($item.Value) { $options += @($item.Key,$item.Value) }
@@ -414,7 +424,8 @@ try {
                 Write-Warning 'Some source items were unavailable or skipped. Originals remain in Kolboo. Review Import in Settings > Data & privacy.'
             }
         }
-        if ($report.gateway) { Write-KolProgress 'AI gateway configured.' }
+        if ($report.organizationSync) { Write-KolProgress 'Organization settings connected. Manage updates in Settings > AI providers.' }
+        elseif ($report.gateway) { Write-KolProgress 'AI gateway configured.' }
         if ($report.skippedTrust) { Write-Warning 'Kol uses system certificate trust. Install any required trusted certificates in Windows.' }
         if ($report.kolbooDisabled) { Write-KolProgress 'Kolboo is closed and its sign-in entry is disabled.' }
         if ($report.shortcutError) { Write-Warning $report.shortcutError }

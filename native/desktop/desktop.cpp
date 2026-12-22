@@ -5,6 +5,7 @@
 #include <QScopedValueRollback>
 #include "ipc/browser.h"
 #include "core/profiles.h"
+#include "core/organization.h"
 #include "providers/wallet.h"
 #include "providers/litellm.h"
 #include "providers/network_proxy.h"
@@ -97,6 +98,9 @@ QString Desktop::start(bool trayOnly) {
     events_.append(Code::Launch);
     wire();
     setupTray();
+    organizationTimer_.setSingleShot(true);
+    connect(&organizationTimer_, &QTimer::timeout, this, [this] { checkOrganization(); });
+    scheduleOrganization({});
     const auto& prefs = settings_.effective();
 #ifdef Q_OS_WIN
     if (prefs["startAtLogin"].toBool() && prefs["startupMethod"] == "gitbash" &&
@@ -149,7 +153,11 @@ QString Desktop::start(bool trayOnly) {
 bool Desktop::idleForUpdate() const {
     return settings_.values()["autoUpdate"].toBool() && !quitting_ && !windowOpen_ &&
            !server_.hasWindow() && (preparing_ || ui_.state() == QProcess::NotRunning) &&
-           !recordingMeeting() && !capturingMeeting_ && !transcribingMeeting_ && !takingPicture_ &&
+           !organizationChecking_ && idleForProviderChange();
+}
+bool Desktop::idleForProviderChange() const {
+    return !quitting_ && !(meeting_ && meeting_->working()) && !recordingMeeting() &&
+           !capturingMeeting_ && !transcribingMeeting_ && !takingPicture_ &&
            !dictation_.busy() && !importing_ && !walletBusy_ && !testingProvider_ &&
            !workbench_.busy() && !input_.busy() && !screen_.selecting();
 }
@@ -900,6 +908,7 @@ QJsonObject Desktop::status() const {
             {"recording", dictation_.capturing()},
             {"warm", warm_},
             {"startup", startup_},
+            {"organization", organizationStatus()},
 #ifdef Q_OS_WIN
             {"updateError", updateError_},
 #endif
@@ -1203,6 +1212,8 @@ QString Desktop::configure(const QJsonObject& patch) {
             return "Settings saved. Some expired items could not be removed.";
         server_.notify("history");
     }
+    if (patch.contains("customProviders"))
+        scheduleOrganization(raw);
     if (inputChanged || before["allowQueue"] != prefs["allowQueue"] ||
         before["featureMeetings"] != prefs["featureMeetings"] ||
         before["featureFiles"] != prefs["featureFiles"] ||
@@ -1229,6 +1240,27 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
     if (cmd == "status") {
         reply(ok(status()));
         return;
+    }
+    if (cmd == "organization.status")
+        return reply(ok(organizationStatus()));
+    if (cmd == "organization.refresh")
+        return checkOrganization(reply);
+    if (window && cmd == "organization.connect") {
+        const auto url = organizationUrl(args["url"].toString());
+        if (url.isEmpty())
+            return reply(problem("Enter an HTTPS organization URL without credentials, query or fragment."));
+        return checkOrganization(reply, url);
+    }
+    if (window && cmd == "organization.defaults") {
+        const auto row = workProvider(settings_.values());
+        if (row.isEmpty() || row["id"] != args["id"])
+            return reply(problem("Check the connected organization and try again."));
+        if (!idleForProviderChange())
+            return reply(problem("Finish recording or processing before changing defaults."));
+        auto patch = workDefaults(row);
+        rememberWorkChoices(settings_.values(), patch);
+        const auto issue = configure(patch);
+        return reply(issue.isEmpty() ? ok(snapshot()) : problem(issue));
     }
     if (cmd == "setup.status" || cmd == "setup.stop") {
         const bool stop = cmd == "setup.stop";
@@ -1572,7 +1604,9 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
     }
     if (cmd == "settings.save") {
         auto patch = args;
-        auto error = editSettings(settings_.values(), patch);
+        auto error = validWorkEdit(settings_.values(), patch)
+                         ? editSettings(settings_.values(), patch)
+                         : QString("The work provider changed. Check its settings and try again.");
         if (error.isEmpty())
             error = configure(patch);
         // Native switches and combo boxes update before the write. Restore

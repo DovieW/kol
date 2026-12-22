@@ -32,6 +32,7 @@ class Desktop final : public QObject {
   private:
     void wire();
     void setupTray();
+    bool idleForProviderChange() const;
     bool idleForUpdate() const;
 #ifdef Q_OS_WIN
     void checkForUpdates();
@@ -59,6 +60,14 @@ class Desktop final : public QObject {
     bool capturingMeeting_ = false;
     bool transcribingMeeting_ = false;
     using Reply = std::function<void(QJsonObject)>;
+    void scheduleOrganization(const QJsonObject& before);
+    QJsonObject organizationStatus() const;
+    void checkOrganization(const Reply& reply = {}, const QString& connectUrl = {});
+    QTimer organizationTimer_;
+    QString organizationError_;
+    qint64 organizationCheckedAt_ = 0;
+    quint64 organizationGeneration_ = 0;
+    bool organizationChecking_ = false;
     void meetingCommand(const QString& command, const QJsonObject& args, const Reply& reply);
     void meetingPicture(const QString& id, const Reply& reply);
     QTimer retention_;

@@ -1,0 +1,122 @@
+// Kol's organization service distributes public defaults only.
+// It never receives gateway credentials or proxies inference requests.
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
+)
+
+type config struct {
+	Version int      `json:"version"`
+	Name    string   `json:"name"`
+	Gateway string   `json:"gateway"`
+	Speech  []string `json:"speech"`
+	Cleanup []string `json:"cleanup"`
+}
+
+var alias = regexp.MustCompile(`^[\p{L}\p{N}_.+@:/ -]{1,200}$`)
+
+func models(value string) ([]string, error) {
+	out := []string{}
+	if strings.TrimSpace(value) == "" {
+		return out, nil
+	}
+	seen := make(map[string]bool)
+	for _, name := range strings.Split(value, ",") {
+		name = strings.TrimSpace(name)
+		if !alias.MatchString(name) || seen[name] || len(out) >= 64 {
+			return nil, errors.New("use a comma-separated list of up to 64 unique model IDs")
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	return out, nil
+}
+
+func load(getenv func(string) string) (config, error) {
+	c := config{Version: 1}
+	c.Name = strings.TrimSpace(getenv("KOL_ORG_NAME"))
+	if c.Name == "" || !utf8.ValidString(c.Name) || len(utf16.Encode([]rune(c.Name))) > 100 ||
+		strings.IndexFunc(c.Name, unicode.IsControl) >= 0 {
+		return config{}, errors.New("KOL_ORG_NAME must be a single line of 1 to 100 characters")
+	}
+	c.Gateway = strings.TrimRight(strings.TrimSpace(getenv("KOL_GATEWAY_URL")), "/")
+	u, err := url.Parse(c.Gateway)
+	if err != nil || len(c.Gateway) > 2048 || u.Hostname() == "" || u.User != nil ||
+		strings.ContainsAny(c.Gateway, "\\?# \t\r\n") || u.Port() == "0" ||
+		(u.Scheme != "https" && !(u.Scheme == "http" &&
+			(u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1"))) {
+		return config{}, errors.New("KOL_GATEWAY_URL must be an HTTPS base URL without credentials, query or fragment")
+	}
+	if u.Port() != "" {
+		port, err := strconv.ParseUint(u.Port(), 10, 16)
+		if err != nil || port == 0 {
+			return config{}, errors.New("KOL_GATEWAY_URL has an invalid port")
+		}
+	}
+	c.Speech, err = models(getenv("KOL_SPEECH_MODEL"))
+	if err != nil || len(c.Speech) == 0 {
+		return config{}, errors.New("KOL_SPEECH_MODEL needs one default and up to 63 unique alternatives")
+	}
+	c.Cleanup, err = models(getenv("KOL_CLEANUP_MODEL"))
+	if err != nil {
+		return config{}, errors.New("KOL_CLEANUP_MODEL must be blank or list up to 64 unique model IDs")
+	}
+	if body, err := json.Marshal(c); err != nil || len(body) > 64*1024 {
+		return config{}, errors.New("shorten the model lists to keep the response within 64 KiB")
+	}
+	return c, nil
+}
+
+func handler(c config) http.Handler {
+	body, _ := json.Marshal(c)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("GET /v1/config", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Write(body)
+	})
+	return mux
+}
+
+func main() {
+	if len(os.Args) == 2 && os.Args[1] == "-healthcheck" {
+		client := http.Client{Timeout: 2 * time.Second}
+		resp, err := client.Get("http://127.0.0.1:8080/healthz")
+		if err != nil || resp.StatusCode != http.StatusNoContent {
+			os.Exit(1)
+		}
+		resp.Body.Close()
+		return
+	}
+	c, err := load(os.Getenv)
+	if err != nil {
+		log.Fatal(err)
+	}
+	s := &http.Server{
+		Addr:              ":8080",
+		Handler:           handler(c),
+		ReadHeaderTimeout: 5 * time.Second,
+		WriteTimeout:      5 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    8192,
+	}
+	log.Print("Kol configuration service listening on port 8080")
+	log.Fatal(s.ListenAndServe())
+}

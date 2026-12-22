@@ -1,5 +1,11 @@
 # Budgeting for Kol with LiteLLM
 
+To roll out gateway and model changes from one place, use the
+[Kol organization service](../service/README.md). The Windows setup option
+`-ConfigUrl` points at that service. `-Org` selects your LiteLLM customer
+organization alias. Kol sends customer details only to the gateway.
+Changing the display name in the service's `.env` leaves budget assignments intact.
+
 For an internal rollout, create a customer organization with a **default
 member budget** in LiteLLM. Give everyone the same gateway settings in Kol
 and select **System username**. A new member can get their own allowance
@@ -97,7 +103,7 @@ For the `staff` organization above, replace the URL and model aliases, then
 run this in PowerShell under each person's Windows account.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.4/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey -Org 'staff'
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.5/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey -Org 'staff'
 ```
 
 For classic customer budgets, remove `-Org 'staff'`. To override the account

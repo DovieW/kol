@@ -297,8 +297,63 @@ try {
     if ((Get-ItemProperty $run).Kol) { throw 'Tray update turned startup back on' }
     $native = & $bootstrap -Startup On -StartupMethod Native -Import None -KeepKolboo -Json | ConvertFrom-Json
     if ($native.setup.startupMethod -ne 'native' -or (Get-ItemProperty $run).Kol -ne $startup.Kol) { throw 'Native switch failed' }
+    Write-Host 'Checking work provider enrollment, isolated keys and a gateway move'
+    $configRoot = Join-Path $env:KOL_HOME 'organization'
+    $null = New-Item -ItemType Directory "$configRoot\v1" -Force
+    $configFile = "$configRoot\v1\config"
+    $config = @{version=1;name='Fixture';gateway=$flags.Gateway;speech=@('one','two');cleanup=@('clean')}
+    $config | ConvertTo-Json -Compress | Set-Content -Encoding Ascii $configFile
+    $service = Start-Job -ArgumentList $configRoot -ScriptBlock {
+        param($directory)
+        $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+        $listener.Start()
+        [IO.File]::WriteAllText("$directory\port", [string]$listener.LocalEndpoint.Port)
+        try {
+            while ($true) {
+                $client = $listener.AcceptTcpClient()
+                try {
+                    $stream = $client.GetStream()
+                    $reader = [IO.StreamReader]::new($stream)
+                    if ($reader.ReadLine() -notmatch '^GET /v1/config HTTP/') { throw 'Wrong config request' }
+                    while ($line = $reader.ReadLine()) {
+                        if ($line -match '^(Authorization|Cookie|x-litellm-.*):') { throw 'Unexpected credential' }
+                    }
+                    $body = [IO.File]::ReadAllText("$directory\v1\config")
+                    $response = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Type: application/json`r`nConnection: close`r`n`r`n$body")
+                    $stream.Write($response, 0, $response.Length)
+                } finally { $client.Dispose() }
+            }
+        } finally { $listener.Stop() }
+    }
+    $limit = [DateTime]::UtcNow.AddSeconds(15)
+    while (!(Test-Path "$configRoot\port") -and [DateTime]::UtcNow -lt $limit) { Start-Sleep -Milliseconds 100 }
+    $configUrl = 'http://127.0.0.1:' + (Get-Content -Raw "$configRoot\port")
+    $workOptions = @{ConfigUrl=$configUrl;Org='staff';Import='None';KeepKolboo=$true;NetworkProxy='direct';Json=$true}
+    $enrollment = & $bootstrap @workOptions -Key ($testKey + 'work') | ConvertFrom-Json
+    $prefs = Get-Content -Raw $settings | ConvertFrom-Json
+    $workId = $prefs.provider
+    $work = @($prefs.customProviders | Where-Object id -eq $workId)
+    if (!$enrollment.setup.organizationSync -or $workId -notmatch '^custom-work-[a-f0-9]{32}$' -or
+        $work.Count -ne 1 -or $work[0].litellm.organization -ne 'staff' -or $prefs.model -ne 'one' -or
+        $providerId -notin $prefs.customProviders.id -or (Get-Content -Raw $settings).Contains($testKey)) {
+        throw 'Work enrollment failed'
+    }
+    $config.gateway = 'https://next.example.invalid/v1'
+    $config.speech = @('next')
+    $config | ConvertTo-Json -Compress | Set-Content -Encoding Ascii $configFile
+    $repeat = & $bootstrap @workOptions | ConvertFrom-Json
+    $prefs = Get-Content -Raw $settings | ConvertFrom-Json
+    $workStatus = & $cli organization status --json | ConvertFrom-Json
+    if (!$repeat.setup.restarted -or !$workStatus.data.enabled -or $prefs.model -ne 'next' -or
+        $prefs.provider -ne $workId -or ($prefs.customProviders | Where-Object id -eq $workId).base -ne $config.gateway) {
+        throw 'Gateway move lost the managed provider or key'
+    }
     Write-Host 'Managed Windows installation, credentials, repeat, upgrade and startup overrides passed.'
 } finally {
+    if ($service) { Remove-Job -Job $service -Force }
+    if ($workId -match '^custom-work-[0-9a-f]{32}$') {
+        & cmdkey.exe "/delete:transcribe-cli/$workId" | Out-Null
+    }
     if ($unrelated) { Remove-Item -LiteralPath $unrelated -ErrorAction SilentlyContinue }
     if ($manual) { Remove-Item -LiteralPath $manual -ErrorAction SilentlyContinue }
     if ($relative) { Remove-Item -LiteralPath $relative -ErrorAction SilentlyContinue }

@@ -1,0 +1,236 @@
+#include "core/organization.h"
+#include "core/profiles.h"
+#include "core/settings.h"
+#include "core/setup.h"
+#include "providers/provider.h"
+#include "providers/wallet.h"
+#include <QNetworkProxy>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QtTest>
+
+using namespace kol;
+namespace {
+const QString url = "https://config.example/work/v1/config";
+const QString gateway = "https://gateway.example/v1";
+const QString id = workProviderId(url);
+QJsonObject example() {
+    return {{"version", 1},
+            {"name", "Team"},
+            {"gateway", gateway},
+            {"speech", QJsonArray{"team-voice", "fast"}},
+            {"cleanup", QJsonArray{"team-text", "brief"}}};
+}
+QJsonObject newer() {
+    auto doc = example();
+    doc["speech"] = QJsonArray{"voice-v2"};
+    doc["cleanup"] = QJsonArray{"text-v2"};
+    doc["gateway"] = "https://new.example/v1";
+    return doc;
+}
+} // namespace
+
+class OrganizationTest final : public QObject {
+    Q_OBJECT
+  private slots:
+    void trustedSources() {
+        QCOMPARE(organizationUrl(" https://CONFIG.example/work/ "), url);
+        QCOMPARE(organizationUrl(url + "/"), url);
+        QCOMPARE(organizationUrl("http://[::1]:8787"), QString("http://[::1]:8787/v1/config"));
+        for (const auto* input : {"", "https://", "file:///etc/passwd", "http://config.example",
+                                  "https://user@config.example", "https://@config.example", "https://x:0",
+                                  "https://x?t=a", "https://x#", "ftp://localhost"})
+            QVERIFY2(organizationUrl(input).isEmpty(), input);
+        QVERIFY(isWorkProvider(id));
+        QVERIFY(id != workProviderId("https://other.example/v1/config"));
+        QVERIFY(environmentKey(id).startsWith("KOL_WORK_"));
+        QVERIFY(environmentKey(id) != environmentKey(customId(gateway)));
+        for (const auto& args : QList<QStringList>{{"--speech", "other"},
+                                                   {"--gateway", gateway},
+                                                   {"--name", "Other"},
+                                                   {"--text", "other"},
+                                                   {"--providers", "import"}}) {
+            SetupOptions o;
+            QVERIFY(!parseSetup(QStringList{"--config-url", url} + args, o).isEmpty());
+        }
+    }
+    void setupAndRepeat() {
+        QTemporaryDir dir;
+        SetupOptions o;
+        SetupPlan plan;
+        QCOMPARE(parseSetup({"--config-url", "https://config.example/work", "--import", "none",
+                             "--organization", "office", "--customer-id", "staff-1", "--cleanup", "on"},
+                            o),
+                 QString());
+        QCOMPARE(o.configUrl, url);
+        o.organizationConfig = example();
+        auto current = defaults();
+        const QJsonObject personal{{"id", customId(gateway)}, {"base", gateway},  {"name", "Mine"},
+                                   {"source", "local"},       {"speech", "mine"}, {"text", ""}};
+        current["customProviders"] = QJsonArray{personal};
+        QCOMPARE(planSetup(dir.path(), current, o, plan), QString());
+        QCOMPARE(plan.gatewayId, id);
+        QCOMPARE(plan.settings["provider"].toString(), id);
+        QCOMPARE(plan.settings["model"].toString(), QString("team-voice"));
+        QCOMPARE(plan.settings["cleanupModel"].toString(), QString("team-text"));
+        QVERIFY(plan.settings["cleanup"].toBool());
+        const auto row = workProvider(plan.settings);
+        QCOMPARE(row["litellm"].toObject()["organization"].toString(), QString("office"));
+        QCOMPARE(row["litellm"].toObject()["id"].toString(), QString("staff-1"));
+        QCOMPARE(plan.settings["customProviders"].toArray().at(0).toObject(), personal);
+        auto job = sampleSubmission(plan.settings, id, "fast");
+        QCOMPARE(job.validate(), QString());
+        QCOMPARE(job.request[id + "Base"].toString(), gateway);
+        job.request[id + "Source"] = "mods";
+        QVERIFY(!job.validate().isEmpty());
+        current = plan.settings;
+        current["provider"] = personal["id"];
+        current["model"] = "mine";
+        current["cleanup"] = false;
+        SetupOptions again;
+        QCOMPARE(parseSetup({"--config-url", url, "--import", "none"}, again), QString());
+        again.organizationConfig = newer();
+        QCOMPARE(planSetup(dir.path(), current, again, plan), QString());
+        QCOMPARE(plan.settings["provider"], personal["id"]);
+        QCOMPARE(plan.settings["model"].toString(), QString("mine"));
+        QCOMPARE(plan.settings["cleanupModel"].toString(), QString("text-v2"));
+        QVERIFY(!plan.settings["cleanup"].toBool());
+        QCOMPARE(workProvider(plan.settings)["litellm"].toObject(), row["litellm"].toObject());
+        QCOMPARE(plan.settings["customProviders"].toArray().size(), 2);
+    }
+    void preserveSelectionsAcrossReopen() {
+        QTemporaryDir dir;
+        Settings prefs(dir.path());
+        QJsonObject patch;
+        QCOMPARE(organizationPatch(prefs.values(), url, example(), false, patch), QString());
+        QVERIFY(!patch.contains("provider"));
+        QCOMPARE(prefs.update(patch), QString());
+        const auto row = workProvider(prefs.values());
+        QCOMPARE(prefs.update(workDefaults(row)), QString());
+        const QJsonObject choice{{"provider", id}, {"model", "team-voice"}};
+        const QJsonArray profiles{QJsonObject{{"id", newId()}, {"name", "Mine"}, {"values", choice}}};
+        const QJsonArray rules{QJsonObject{{"app", "editor"}, {"provider", id}, {"model", "fast"}}};
+        const QJsonArray sites{QJsonObject{
+            {"pattern", "https://example.org"}, {"cleanupProvider", id}, {"cleanupModel", "brief"}}};
+        QCOMPARE(prefs.update({{"profiles", profiles}, {"appRules", rules}, {"siteRules", sites}}),
+                 QString());
+        QCOMPARE(organizationPatch(prefs.values(), url, newer(), false, patch), QString());
+        QCOMPARE(prefs.update(patch), QString());
+        Settings saved(dir.path());
+        QCOMPARE(saved.load(), QString());
+        const auto p = saved.values();
+        QCOMPARE(p["model"].toString(), QString("voice-v2"));
+        QCOMPARE(p["cleanupModel"].toString(), QString("text-v2"));
+        QCOMPARE(p["profiles"].toArray(), profiles);
+        QCOMPARE(p["appRules"].toArray(), rules);
+        QCOMPARE(p["siteRules"].toArray(), sites);
+        const auto updated = workProvider(p);
+        QCOMPARE(updated["id"], row["id"]);
+        QCOMPARE(updated["base"], newer().value("gateway"));
+        QVERIFY(customModelEnabled(updated, "speech", "team-voice"));
+        QVERIFY(customModelEnabled(updated, "speech", "fast"));
+        QVERIFY(customModelEnabled(updated, "text", "brief"));
+        QVERIFY(!customModelEnabled(updated, "text", "team-text"));
+        QVERIFY(!validWorkEdit(p, {{"customProviders", QJsonArray{row}}}));
+        auto paused = updated;
+        auto work = updated["work"].toObject();
+        work["sync"] = false;
+        paused["work"] = work;
+        paused["imageInput"] = true;
+        QVERIFY(validWorkEdit(p, {{"customProviders", QJsonArray{paused}}}));
+        QCOMPARE(organizationPatch(p, url, newer(), false, patch), QString());
+        QCOMPARE(patch.size(), 1);
+        QCOMPARE(patch.value("customProviders"), p["customProviders"]);
+    }
+    void localPinsStayLocal() {
+        QTemporaryDir dir;
+        Settings prefs(dir.path());
+        QJsonObject patch;
+        QCOMPARE(organizationPatch(prefs.values(), url, example(), true, patch), QString());
+        QCOMPARE(prefs.update(patch), QString());
+        patch = {{"model", "fast"}, {"cleanupModel", "brief"}};
+        QCOMPARE(editSettings(prefs.values(), patch), QString());
+        QCOMPARE(prefs.update(patch), QString());
+        auto temporary = example();
+        temporary["speech"] = QJsonArray{"fast"};
+        temporary["cleanup"] = QJsonArray{"brief"};
+        for (const auto& doc : {temporary, newer()}) {
+            QCOMPARE(organizationPatch(prefs.values(), url, doc, false, patch), QString());
+            QCOMPARE(prefs.update(patch), QString());
+            QCOMPARE(prefs.values()["model"].toString(), QString("fast"));
+            QCOMPARE(prefs.values()["cleanupModel"].toString(), QString("brief"));
+        }
+        patch = workDefaults(workProvider(prefs.values()));
+        rememberWorkChoices(prefs.values(), patch);
+        QCOMPARE(prefs.update(patch), QString());
+        auto speechOnly = example();
+        speechOnly["cleanup"] = QJsonArray{};
+        QCOMPARE(organizationPatch(prefs.values(), url, speechOnly, false, patch), QString());
+        QCOMPARE(prefs.update(patch), QString());
+        QCOMPARE(prefs.values()["model"].toString(), QString("team-voice"));
+        QCOMPARE(prefs.values()["cleanupModel"].toString(), QString("text-v2"));
+    }
+    void invalidUpdatesNeverApply() {
+        QJsonObject patch;
+        QCOMPARE(organizationPatch(defaults(), url, example(), true, patch), QString());
+        auto row = workProvider(patch);
+        QVERIFY(!organizationPatch(patch, "https://elsewhere.example/v1/config", example(), true, row)
+                     .isEmpty());
+        for (const auto& bad : QList<QJsonObject>{{{"version", 2}},
+                                                  {{"secret", "no"}},
+                                                  {{"apiKey", "no"}},
+                                                  {{"name", "Team\nname"}},
+                                                  {{"name", "Team\tname"}},
+                                                  {{"gateway", "http://127.0.0.1:8080"}},
+                                                  {{"gateway", "https://user:pass@host"}},
+                                                  {{"speech", QJsonArray{}}},
+                                                  {{"speech", QJsonArray{"x", "x"}}},
+                                                  {{"cleanup", "bad"}},
+                                                  {{"cleanup", QJsonArray{QJsonObject{}}}},
+                                                  {{"litellm", true}},
+                                                  {{"screenEnabled", true}},
+                                                  {{"startupMethod", "native"}}}) {
+            auto doc = example();
+            doc.insert(bad.begin().key(), bad.begin().value());
+            QVERIFY(!organizationPatch(defaults(), url, doc, true, patch).isEmpty());
+            QVERIFY(patch.isEmpty());
+        }
+    }
+    void httpContract() {
+        QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        const auto source = organizationUrl("http://127.0.0.1:" + QString::number(server.serverPort()));
+        const auto valid = QJsonDocument(example()).toJson(QJsonDocument::Compact);
+        const QByteArray header = "HTTP/1.1 200 OK\r\nContent-Type: application/json; "
+                                  "charset=utf-8\r\nConnection: close\r\n\r\n";
+        for (const auto& packet :
+             QList<QByteArray>{header + valid, header + "{", header + QByteArray(66000, ' ') + valid,
+                               "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n" + valid,
+                               "HTTP/1.1 302 Found\r\nLocation: /other\r\n\r\n"}) {
+            bool finished = false;
+            QString issue;
+            QJsonObject body;
+            fetchOrganization(this, source, [&](QString error, QJsonObject doc) {
+                issue = error;
+                body = doc;
+                finished = true;
+            });
+            QTRY_VERIFY(server.hasPendingConnections());
+            auto* client = server.nextPendingConnection();
+            QTRY_VERIFY(client->canReadLine());
+            const auto request = client->readAll().toLower();
+            QVERIFY(request.startsWith("get /v1/config "));
+            QVERIFY(!request.contains("authorization:"));
+            QVERIFY(!request.contains("cookie:"));
+            client->write(packet);
+            client->disconnectFromHost();
+            QTRY_VERIFY(finished);
+            QCOMPARE(issue.isEmpty(), packet == header + valid);
+            QCOMPARE(body, issue.isEmpty() ? example() : QJsonObject{});
+            QVERIFY(!server.hasPendingConnections());
+        }
+    }
+};
+QTEST_GUILESS_MAIN(OrganizationTest)
+#include "organization_test.moc"

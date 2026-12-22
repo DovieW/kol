@@ -1,4 +1,5 @@
 #include "profiles.h"
+#include "organization.h"
 #include "settings.h"
 #include <QMap>
 #include <QSet>
@@ -462,8 +463,10 @@ QString editSettings(const QJsonObject& raw, QJsonObject& patch) {
                 rows.replace(i, row);
         patch[group] = rows;
     }
-    if (active.isEmpty())
+    if (active.isEmpty()) {
+        rememberWorkChoices(raw, patch);
         return {};
+    }
     const auto keys = profileKeys();
     if (patch.contains("model") || patch.contains("provider")) {
         if (!patch.contains("provider"))

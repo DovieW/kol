@@ -32,6 +32,7 @@ add_library(kol_core STATIC
   native/catalog.qrc
   native/core/settings.cpp
   native/core/setup.cpp
+  native/core/organization.cpp
   native/providers/network_proxy.cpp
   native/core/profiles.cpp
   native/core/import.cpp
@@ -92,7 +93,7 @@ else()
   target_link_libraries(kol_core PUBLIC Qt6::DBus)
 endif()
 add_library(kol_desktop STATIC native/desktop/overlay.cpp native/desktop/desktop.cpp native/desktop/desktop_import.cpp native/desktop/desktop_meeting.cpp native/desktop/runtime.cpp native/desktop/workbench.cpp native/ipc/channel.cpp native/ipc/browser.cpp
-  native/desktop/screen_context.cpp native/platform/screen_grab.cpp native/platform/files.cpp)
+  native/desktop/screen_context.cpp native/desktop/organization.cpp native/platform/screen_grab.cpp native/platform/files.cpp)
 # Package only extension files. Chrome requires manifest.json at the ZIP root.
 set(kol_extension manifest.json popup.html popup.js rules.js store.js style.css theme.js worker.js
   kol-16.png kol-32.png kol-48.png kol-128.png)
@@ -226,6 +227,7 @@ if(BUILD_TESTING)
   kol_test(profile_test)
   kol_test(import_test)
   kol_test(setup_test)
+  kol_test(organization_test)
   kol_test(provider_test)
   kol_test(dictation_test)
   kol_test(shortcut_test)

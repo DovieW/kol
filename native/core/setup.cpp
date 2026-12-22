@@ -1,5 +1,6 @@
 #include "setup.h"
 #include "import.h"
+#include "organization.h"
 #include "profiles.h"
 #include "providers/litellm.h"
 #include "providers/network_proxy.h"
@@ -15,6 +16,7 @@ QString parseSetup(const QStringList& args, SetupOptions& o) {
     QString wait;
     QHash<QString, QString*> fields{{"--from", &o.folder},
                                     {"--gateway", &o.gateway},
+                                    {"--config-url", &o.configUrl},
                                     {"--name", &o.name},
                                     {"--speech", &o.speech},
                                     {"--text", &o.text},
@@ -74,15 +76,24 @@ QString parseSetup(const QStringList& args, SetupOptions& o) {
                    validateNetworkProxy({{"mode", "manual"}, {"url", o.proxy}, {"bypass", o.bypass}});
                !error.isEmpty())
         return error;
-    if (o.gateway.isEmpty()) {
+    if (o.gateway.isEmpty() && o.configUrl.isEmpty()) {
         if (o.keyStdin || o.noIdentity || !o.name.isEmpty() || !o.speech.isEmpty() || !o.text.isEmpty() ||
             !o.organization.isEmpty() || !o.customer.isEmpty() || o.providers == "gateway")
-            return "Specify --gateway with the gateway options.";
+            return "Specify --gateway or --config-url with the gateway options.";
     } else {
         if (o.providers != "auto" && o.providers != "gateway")
             return "A gateway replaces provider import. Omit --providers or use gateway.";
         if (o.noIdentity && (!o.organization.isEmpty() || !o.customer.isEmpty()))
             return "Do not supply a customer or organization with --no-identity.";
+        o.providers = "gateway";
+        if (!o.configUrl.isEmpty()) {
+            if (!o.gateway.isEmpty() || !o.name.isEmpty() || !o.speech.isEmpty() || !o.text.isEmpty())
+                return "--config-url supplies the gateway, name and models. Omit their individual options.";
+            o.configUrl = organizationUrl(o.configUrl);
+            if (o.configUrl.isEmpty())
+                return "Use an HTTPS organization URL without credentials, a query or a fragment.";
+            return {};
+        }
         if (o.cleanup == "on" && o.text.isEmpty())
             return "Choose a gateway text model with --text to enable cleanup.";
         while (o.gateway.endsWith('/'))
@@ -91,7 +102,6 @@ QString parseSetup(const QStringList& args, SetupOptions& o) {
             return "Use an HTTPS gateway base URL without credentials, a query or a fragment.";
         if (o.speech.isEmpty())
             o.speech = "gpt-transcribe";
-        o.providers = "gateway";
     }
     return {};
 }
@@ -130,6 +140,66 @@ void route(QJsonObject& values, const SetupOptions& o, const QString& id, bool g
         values["cleanup"] = o.cleanup == "on";
 }
 
+QString setIdentity(const SetupOptions& o, QJsonObject& row, QJsonObject& report) {
+    if (o.noIdentity)
+        row.remove("litellm");
+    else {
+        QJsonObject identity;
+        if (o.customer.isEmpty()) {
+            if (liteLLMUsername().isEmpty())
+                return "Set a printable LiteLLM ID with --customer-id.";
+            identity["identity"] = "username";
+        } else
+            identity = {{"identity", "custom"}, {"id", o.customer}};
+        if (!o.organization.isEmpty())
+            identity["organization"] = o.organization;
+        row["litellm"] = identity;
+    }
+    report["identity"] = o.noIdentity ? "none" : o.customer.isEmpty() ? "username" : "custom";
+    return {};
+}
+
+QString installWorkProvider(const SetupOptions& o, SetupPlan& plan) {
+    auto& next = plan.settings;
+    const bool first = workProvider(next).isEmpty();
+    QJsonObject patch;
+    if (auto error = organizationPatch(next, o.configUrl, o.organizationConfig, true, patch);
+        !error.isEmpty())
+        return error;
+    auto providers = patch["customProviders"].toArray();
+    plan.gatewayId = workProviderId(o.configUrl);
+    for (int i = 0; i < providers.size(); ++i) {
+        auto row = providers.at(i).toObject();
+        if (row["id"] != plan.gatewayId)
+            continue;
+        if (first || o.noIdentity || !o.customer.isEmpty() || !o.organization.isEmpty()) {
+            if (auto issue = setIdentity(o, row, plan.summary); !issue.isEmpty())
+                return issue;
+            providers.replace(i, row);
+        }
+        if (row["text"].toString().isEmpty()) {
+            if (o.cleanup == "on")
+                return "The organization must supply a cleanup model to enable cleanup.";
+            if (first)
+                patch["cleanup"] = false;
+        }
+        plan.summary["organizationName"] = row["name"];
+        plan.summary["gatewayUrl"] = row["base"];
+        plan.summary["speech"] = row["speech"];
+        plan.summary["text"] = row["text"];
+        break;
+    }
+    patch["customProviders"] = providers;
+    for (auto it = patch.begin(); it != patch.end(); ++it)
+        next[it.key()] = it.value();
+    next["sourceChosen"] = true;
+    if (o.cleanup != "keep")
+        next["cleanup"] = o.cleanup == "on";
+    plan.summary["gateway"] = true;
+    plan.summary["organizationSync"] = true;
+    return {};
+}
+
 QString installGateway(const SetupOptions& o, SetupPlan& plan) {
     auto& next = plan.settings;
     const auto id = customId(o.gateway);
@@ -148,20 +218,8 @@ QString installGateway(const SetupOptions& o, SetupPlan& plan) {
         row["name"] = o.name;
     selectModel(row, "speech", o.speech);
     selectModel(row, "text", o.text);
-    if (o.noIdentity)
-        row.remove("litellm");
-    else {
-        QJsonObject identity;
-        if (o.customer.isEmpty()) {
-            if (liteLLMUsername().isEmpty())
-                return "Set a printable LiteLLM ID with --customer-id.";
-            identity["identity"] = "username";
-        } else
-            identity = {{"identity", "custom"}, {"id", o.customer}};
-        if (!o.organization.isEmpty())
-            identity["organization"] = o.organization;
-        row["litellm"] = identity;
-    }
+    if (auto issue = setIdentity(o, row, plan.summary); !issue.isEmpty())
+        return issue;
     if (auto issue = validateCustomProvider(row); !issue.isEmpty())
         return issue;
     if (index == providers.size())
@@ -193,7 +251,6 @@ QString installGateway(const SetupOptions& o, SetupPlan& plan) {
     }
     plan.summary["routesUpdated"] = changed;
     plan.summary["gateway"] = true;
-    plan.summary["identity"] = o.noIdentity ? "none" : o.customer.isEmpty() ? "username" : "custom";
     return {};
 }
 
@@ -244,7 +301,7 @@ QString planSetup(const QString& root, const QJsonObject& current, const SetupOp
         if (prefs) {
             sel["settings"] = true;
             sel["desktopPreferences"] = true;
-            sel["cleanupChoice"] = providers || !o.gateway.isEmpty();
+            sel["cleanupChoice"] = providers || !o.gateway.isEmpty() || !o.configUrl.isEmpty();
             sel["networkProxy"] = o.proxy == "auto";
             sel["shortcuts"] = true;
             sel["words"] = true;
@@ -295,8 +352,9 @@ QString planSetup(const QString& root, const QJsonObject& current, const SetupOp
                         {"url", o.proxy},
                         {"bypass", o.bypass.isEmpty() ? "localhost,127.0.0.1,::1" : o.bypass}};
     report["networkProxy"] = next["networkProxy"].toObject()["mode"].toString("default");
-    if (!o.gateway.isEmpty()) {
-        if (auto issue = installGateway(o, plan); !issue.isEmpty())
+    if (!o.gateway.isEmpty() || !o.configUrl.isEmpty()) {
+        const auto issue = o.configUrl.isEmpty() ? installGateway(o, plan) : installWorkProvider(o, plan);
+        if (!issue.isEmpty())
             return issue;
         mark("gateway");
         next["onboarded"] = true;

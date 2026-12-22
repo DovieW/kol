@@ -3,6 +3,7 @@
 #include "mods.h"
 #include "audio/wave.h"
 #include "core/settings.h"
+#include "core/organization.h"
 #include "wallet.h"
 
 #include <QFile>
@@ -18,6 +19,15 @@
 namespace kol {
 namespace {
 constexpr int maxResponse = 4 * 1024 * 1024;
+bool customSubmission(const Submission& job) {
+    const auto id = job.provider();
+    if (!id.startsWith("custom-"))
+        return false;
+    const auto baseId = customId(job.request[id + "Base"].toString());
+    // Work IDs follow the configuration URL. submit() also requires an
+    // exact match to the active local provider and its current gateway.
+    return !baseId.isEmpty() && (baseId == id || (isWorkProvider(id) && job.source() == "local"));
+}
 Outcome failure(const QString& message, ProviderFailure reason = ProviderFailure::Rejected) {
     return {{}, message, reason};
 }
@@ -77,8 +87,7 @@ bool Submission::supportsImage(const QJsonObject& modsStatus) const {
             .contains(model());
     if (provider() == "groq")
         return QStringList{"qwen/qwen3.8-27b", "meta-models/muse-spark-open"}.contains(model());
-    return provider().startsWith("custom-") && request["imageModel"] == model() &&
-           customId(request[provider() + "Base"].toString()) == provider();
+    return customSubmission(*this) && request["imageModel"] == model();
 }
 QString Submission::instructions() const {
     auto prompt = request["cleanupPrompt"].toString();
@@ -94,7 +103,7 @@ QString Submission::validate() const {
                               !image.startsWith(QByteArray::fromHex("ffd8ff"))) ||
                              (source() != "mods" && !supportsImage())))
         return "This cleanup model or image cannot be used for screen context.";
-    const bool custom=provider().startsWith("custom-") && customId(request[provider()+"Base"].toString())==provider();
+    const bool custom = customSubmission(*this);
     const bool account = !modsKind(provider()).isEmpty() && source() == "mods";
     if ((!account && !custom && provider() != "openai" && provider() != "groq") ||
         (source() != "mods" && source() != "local"))

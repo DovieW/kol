@@ -152,6 +152,7 @@ jobs:
           node tools/package-linux.mjs build
           cp dist/transcribe dist/transcribe-linux-x64
           dpkg-deb -x dist/*.deb build/installed
+          xvfb-run -a dbus-run-session -- bash tools/organization-smoke.sh build/installed/usr/bin/kol
           KOL_IMPORT_SAMPLES=1000 node tools/import-smoke.mjs build/installed/usr/bin/kol
           KOL_IMPORT_SOURCE_PARENT=/dev/shm node tools/import-smoke.mjs build/installed/usr/bin/kol
           xvfb-run -a dbus-run-session -- node tools/tray-smoke.mjs build/installed/usr/bin/kol build/installed/usr/bin/kol

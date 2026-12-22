@@ -41,6 +41,7 @@ constexpr auto help = R"(Kol — dictation and transcription
   kol diagnostics                  Export content-free events to stdout
   kol setup --help                 Preview or apply a managed desktop setup
   kol providers status             Check Desktop Mods access for dictation
+  kol organization status|refresh  Check or refresh work defaults in the running app
   kol schema                       Describe available actions as JSON
   kol browser install              Register Chrome / Chromium site rules
 
@@ -80,6 +81,8 @@ QJsonObject schema() {
                                "diagnostics",
                                "setup",
                                "providers status",
+                               "organization status",
+                               "organization refresh",
                                "import",
                                "browser install"}},
         {"workbench",
@@ -160,7 +163,7 @@ QString desktopProgram() {
 QJsonObject dispatch(const QString& root, const QString& command, const QJsonObject& params = {}) {
     bool connected = false;
     const QJsonObject request{{"action", command}, {"params", params}};
-    auto result = call(root, request, connected);
+    auto result = call(root, request, connected, command == "organization.refresh" ? 11000 : 3000);
     if (connected)
         return result;
     const auto action = params["command"].toString();
@@ -246,7 +249,7 @@ int terminal(QStringList args) {
         return report(runSetup(dataRoot(), desktopProgram(), args), json);
     }
 #endif
-    if (!QStringList{"recording", "dictate", "history", "diagnostics", "providers", "import"}.contains(
+    if (!QStringList{"recording", "dictate", "history", "diagnostics", "providers", "import", "organization"}.contains(
             command)) {
         if (command == "workbench")
             args.removeFirst();
@@ -256,6 +259,11 @@ int terminal(QStringList args) {
     const auto json = args.removeAll("--json") > 0;
     args.removeFirst();
     const auto sub = args.value(0);
+    if (command == "organization") {
+        if (args.size() != 1 || (sub != "status" && sub != "refresh"))
+            return report(problem("Use kol organization status or refresh."), json);
+        return report(dispatch(root, "organization." + sub), json);
+    }
     if (command == "import") {
         const bool apply = args.removeAll("--apply") > 0;
         QJsonObject options;

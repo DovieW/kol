@@ -7,7 +7,9 @@ ColumnLayout {
     readonly property var cfg: host.config
     property var access: ({})
     property var draftBudget: null
-    readonly property bool dirty:!!(name.text || base.text || speech.text || rewrite.text || draftBudget)
+    readonly property bool dirty:!!(name.text || base.text || speech.text || rewrite.text || draftBudget || configUrl.text)
+    readonly property var organization: (cfg.customProviders || []).find(p => p.work)
+    readonly property var syncStatus: host.status?.organization || {}
     property var fileAccess:null
     property bool checkedFiles:false
     Component.onDestruction: if (checkedFiles && host) host.call("workbench.detach")
@@ -135,6 +137,46 @@ ColumnLayout {
                 }
             }
             Info { visible:!!row.modelData.base; Layout.fillWidth:true; text:row.modelData.base || "" }
+            ColumnLayout {
+                visible: !!row.modelData.work
+                Layout.fillWidth: true
+                spacing: 12
+                Setting {
+                    label: "Sync organization settings"
+                    help: row.modelData.work?.url || ""
+                    Toggle {
+                        objectName: "organization-sync"
+                        checked: !!row.modelData.work?.sync
+                        onClicked: {
+                            const work = Object.assign({}, row.modelData.work, {sync: checked})
+                            const updated = Object.assign({}, row.modelData, {work})
+                            root.host.save({customProviders: root.cfg.customProviders.map(p => p.id === row.key ? updated : p)})
+                        }
+                    }
+                }
+                Setting {
+                    visible: !!row.modelData.work?.sync
+                    label: root.syncStatus.checking ? "Checking for changes…" :
+                           root.syncStatus.error ? "Using the last saved settings" :
+                           root.syncStatus.checkedAt ? "Checked " + Theme.date(root.syncStatus.checkedAt) : "Automatic updates"
+                    help: root.syncStatus.error || "Kol checks every 15 minutes when idle."
+                    Tap {
+                        text: "Check now"
+                        enabled: !root.syncStatus.checking && !root.host.status?.busy
+                        onClicked: root.host.call("organization.refresh")
+                    }
+                }
+                Setting {
+                    label: "Suggested models"
+                    help: [row.modelData.speech, row.modelData.text].filter(Boolean).join(" · ")
+                    Tap {
+                        text: "Use defaults"
+                        onClicked: root.host.ask("Use suggested models",
+                            "Follow the organization’s suggested models in Global settings. Your profiles, rules and cleanup switch will stay as they are.",
+                            () => root.host.call("organization.defaults", {id:row.key}, data => root.host.setSnapshot(data)))
+                    }
+                }
+            }
             BudgetSetting {
                 visible: row.modelData.source==="local" && !!row.modelData.base
                 providerId: row.key
@@ -198,6 +240,34 @@ ColumnLayout {
             Tap {
                 visible:!!row.modelData.base; text:"Remove provider"; kind:"delete"
                 onClicked:root.host.ask("Remove provider","Switch away from this provider and its rules first. Saved wallet keys are not deleted.",()=>root.host.save({customProviders:root.cfg.customProviders.filter(c=>c.id!==row.key)}),true)
+            }
+        }
+    }
+    Panel {
+        visible: !root.organization
+        title: "Connect an organization"
+        Info {
+            Layout.fillWidth: true
+            text: "Add a work provider from a trusted settings URL. You can still choose your own models."
+        }
+        Field {
+            id: configUrl
+            objectName: "organization-url"
+            Layout.fillWidth: true
+            placeholderText: "https://config.example.org"
+            enabled: !root.syncStatus.checking
+        }
+        Tap {
+            text: root.syncStatus.checking ? "Connecting…" : "Connect organization"
+            enabled: !!configUrl.text.trim() && !root.syncStatus.checking && !root.host.status?.busy
+            onClicked: {
+                const url = configUrl.text.trim()
+                root.host.ask("Trust this organization?",
+                    url + " can change the gateway that receives your work key and dictation when you use this provider. Connecting keeps your current model selections.",
+                    () => root.host.call("organization.connect", {url}, () => {
+                        configUrl.clear()
+                        root.host.flash("Work provider added. Save its API key, then choose Use defaults or pick a model.")
+                    }))
             }
         }
     }
