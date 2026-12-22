@@ -234,6 +234,8 @@ if(BUILD_TESTING)
   target_link_libraries(overlay_test PRIVATE kol_desktop)
   if(WIN32)
     # Invoked with the installed window's PID by the installer smoke test.
+    add_executable(windows_paste_test native/tests/windows_paste_test.cpp)
+    target_link_libraries(windows_paste_test PRIVATE kol_core Qt6::Test user32)
     add_executable(window_paint_test native/tests/window_paint_test.cpp)
     set_target_properties(window_paint_test PROPERTIES AUTOMOC OFF)
     target_link_libraries(window_paint_test PRIVATE user32 gdi32)

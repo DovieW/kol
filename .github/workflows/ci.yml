@@ -67,6 +67,16 @@ jobs:
           cmake --build build --target workbench_test --parallel 3
       - name: Native offline tests
         run: ctest --test-dir build --output-on-failure
+      - name: Paste into a separate Windows editor and text-range-free target
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
+        shell: pwsh
+        env:
+          KOL_TEST_WINDOWS_DESKTOP: 1
+        run: |
+          ./build/windows_paste_test.exe -o build/paste.txt,txt
+          $result = $LASTEXITCODE
+          Get-Content build/paste.txt
+          exit $result
       - name: Exercise fractional raster overlay scaling
         shell: bash
         env:

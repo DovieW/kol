@@ -1,0 +1,159 @@
+// Opt-in only. This test uses the real desktop and clipboard of a disposable
+// Windows runner. The target is a second process so Qt must cross Win32's
+// clipboard boundary, just as it does when pasting into another application.
+#include "platform/insertion.h"
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QImage>
+#include <QProcess>
+#include <QWindow>
+#include <QtTest>
+#include <windows.h>
+
+namespace {
+constexpr UINT stats = WM_APP + 7;
+constexpr auto sample = L"Kol test 123";
+WNDPROC original = nullptr;
+int pastes = 0, enters = 0;
+bool terminal = false;
+LRESULT CALLBACK receive(HWND window, UINT message, WPARAM key, LPARAM data) {
+    if (message == stats)
+        return pastes + 100 * enters;
+    if (message == WM_KEYDOWN && key == VK_RETURN)
+        ++enters;
+    if (message == WM_KEYDOWN && key == 'V' && (GetKeyState(VK_CONTROL) & 0x8000)) {
+        ++pastes;
+        if (terminal) {
+            // No edit control, UI Automation provider, text range or readback.
+            if (OpenClipboard(window)) {
+                auto handle = GetClipboardData(CF_UNICODETEXT);
+                if (auto* text = static_cast<wchar_t*>(GlobalLock(handle))) {
+                    SetWindowTextW(window, text);
+                    GlobalUnlock(handle);
+                }
+                CloseClipboard();
+            }
+            return 0;
+        }
+    }
+    if (message == WM_DESTROY)
+        PostQuitMessage(0);
+    return CallWindowProcW(original, window, message, key, data);
+}
+
+int runTarget(bool console) {
+    terminal = console;
+    const auto window = CreateWindowExW(0, console ? L"STATIC" : L"EDIT", L"",
+        WS_OVERLAPPEDWINDOW | (console ? 0 : ES_MULTILINE), 20, 20, 480, 200,
+        nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!window)
+        return 2;
+    original = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(window, GWLP_WNDPROC,
+                                                            reinterpret_cast<LONG_PTR>(receive)));
+    ShowWindow(window, SW_SHOW);
+    SetForegroundWindow(window);
+    SetFocus(window);
+    MSG message{};
+    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+    return 0;
+}
+
+HWND focusedTarget(qint64 pid) {
+    DWORD actual = 0;
+    const auto window = GetForegroundWindow();
+    if (!window || !GetWindowThreadProcessId(window, &actual) || actual != pid)
+        return nullptr;
+    return window;
+}
+
+QString received(HWND window) {
+    wchar_t text[128]{};
+    SendMessageW(window, WM_GETTEXT, 128, reinterpret_cast<LPARAM>(text));
+    return QString::fromWCharArray(text);
+}
+
+class WindowsPaste : public QObject {
+    Q_OBJECT
+    QProcess target;
+    HWND window = nullptr;
+  private slots:
+    void cleanup() {
+        if (window && window == focusedTarget(target.processId()))
+            PostMessageW(window, WM_CLOSE, 0, 0);
+        if (target.state() != QProcess::NotRunning && !target.waitForFinished(800)) {
+            target.kill();
+            target.waitForFinished();
+        }
+        window = nullptr;
+    }
+    void sendOnce_data() {
+        QTest::addColumn<bool>("console");
+        QTest::addColumn<bool>("screenshot");
+        QTest::addColumn<bool>("held");
+        QTest::addRow("editor") << false << false << false;
+        QTest::addRow("terminal") << true << false << false;
+        QTest::addRow("editor-image") << false << true << false;
+        QTest::addRow("terminal-image") << true << true << false;
+        QTest::addRow("shortcut-release") << true << false << true;
+    }
+    void sendOnce() {
+        QFETCH(bool, console);
+        QFETCH(bool, screenshot);
+        QFETCH(bool, held);
+        target.start(QCoreApplication::applicationFilePath(), {console ? "--terminal" : "--editor"});
+        QVERIFY(target.waitForStarted());
+        QTRY_VERIFY_WITH_TIMEOUT((window = focusedTarget(target.processId())) != nullptr, 4000);
+        auto* clipboard = QGuiApplication::clipboard();
+        QImage picture;
+        if (screenshot) {
+            picture = QImage(3840, 2160, QImage::Format_RGB32);
+            picture.fill(QColor("#235483"));
+            picture.setPixelColor(8, 9, QColor("#562838"));
+            clipboard->setImage(picture);
+        } else {
+            clipboard->setText("prior text");
+        }
+        kol::Insertion insertion;
+        insertion.mode("standard", false);
+        insertion.mark();
+        QSignalSpy finished(&insertion, &kol::Insertion::finished);
+        QVERIFY(focusedTarget(target.processId()) == window);
+        if (held) {
+            INPUT modifier{};
+            modifier.type = INPUT_KEYBOARD;
+            modifier.ki.wVk = VK_SHIFT;
+            QVERIFY(SendInput(1, &modifier, sizeof(INPUT)) == 1);
+            modifier.ki.dwFlags = KEYEVENTF_KEYUP;
+            QTimer::singleShot(60, this, [modifier]() mutable { SendInput(1, &modifier, sizeof(INPUT)); });
+        }
+        insertion.paste(1, QString::fromWCharArray(sample), false);
+        if (held)
+            QTest::qWait(100);
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 3000);
+        const auto error = finished[0][1].toString();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QTRY_COMPARE_WITH_TIMEOUT(received(window), QString::fromWCharArray(sample), 1000);
+        QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(1));
+        if (screenshot)
+            QCOMPARE(clipboard->image().convertToFormat(QImage::Format_RGB32), picture);
+        else
+            QCOMPARE(clipboard->text(), QString("prior text"));
+    }
+};
+} // namespace
+
+int main(int argc, char** argv) {
+    if (!qEnvironmentVariableIsSet("KOL_TEST_WINDOWS_DESKTOP"))
+        return 2;
+    if (argc == 2 && QByteArray(argv[1]) == "--terminal")
+        return runTarget(true);
+    if (argc == 2 && QByteArray(argv[1]) == "--editor")
+        return runTarget(false);
+    QGuiApplication app(argc, argv);
+    WindowsPaste test;
+    return QTest::qExec(&test, argc, argv);
+}
+#include "windows_paste_test.moc"
