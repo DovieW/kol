@@ -1,9 +1,8 @@
 #include "insertion.h"
 #include <QFileInfo>
-#include <QClipboard>
-#include <QGuiApplication>
-#include <QMimeData>
-#include <QPointer>
+#include "windows_clipboard.h"
+#include <QElapsedTimer>
+#include <QMetaEnum>
 #include <QTimer>
 #include <windows.h>
 #include <objbase.h>
@@ -12,6 +11,13 @@
 #include <wrl/client.h>
 
 namespace kol {
+bool kolForeground(qint64 libraryPid, bool reportedActive) {
+    DWORD pid = 0;
+    const auto window = GetForegroundWindow();
+    if (!window || !GetWindowThreadProcessId(window, &pid) || !pid)
+        return reportedActive;
+    return pid == GetCurrentProcessId() || pid == libraryPid;
+}
 namespace {
 using Microsoft::WRL::ComPtr;
 struct Target {
@@ -111,6 +117,10 @@ class WindowsInput final : public DesktopInput {
                    SUCCEEDED(automation_->CompareElements(current.Get(), field.Get(), &equal)) && equal;
         };
     }
+    void markFocused() override {
+        field_.Reset();
+        target_ = {};
+    }
     void mark() override {
         target_ = foreground();
         field_.Reset();
@@ -128,62 +138,74 @@ class WindowsInput final : public DesktopInput {
                SUCCEEDED(automation_->CompareElements(current.Get(), field_.Get(), &equal)) && equal &&
                SUCCEEDED(current->get_CurrentIsPassword(&secret)) && !secret;
     }
-    QJsonObject status() const override { return {{"backend", "Windows"}, {"ready", true}}; }
+    Failure failure() const override { return failure_; }
+    QJsonObject status() const override {
+        return {{"backend", "Windows"}, {"ready", true},
+                {"lastResult", QString::fromLatin1(QMetaEnum::fromType<Failure>().valueToKey(int(failure_)))}};
+    }
     bool pasteFocused(const QString& text) override {
         deliver(text, false, false);
         return true;
     }
     void paste(const QString& text, bool verify) override { deliver(text, verify, true); }
+    void refuse(Failure reason) {
+        failure_ = reason;
+        cancel();
+        const auto message = [reason] {
+            switch (reason) {
+            case Failure::DestinationChanged: return "Unable to verify a safe destination. Paste skipped.";
+            case Failure::KolFocused: return "Kol has focus. Paste paused.";
+            case Failure::InputBlocked: return "Paste was blocked by Windows. Check the destination.";
+            case Failure::ModifiersHeld: return "Release the shortcut keys and retry paste.";
+            case Failure::ClipboardBusy: return "Another app is using the clipboard. Retry paste.";
+            case Failure::ClipboardChanged: return "Clipboard changed. Paste skipped.";
+            case Failure::ClipboardProtected: return "Paste paused to preserve a protected clipboard item.";
+            case Failure::ClipboardTooLarge: return "The clipboard is too large to preserve. Paste paused.";
+            default: return "Could not preserve the clipboard. Paste paused.";
+            }
+        }();
+        emit pasted(false, QString::fromLatin1(message));
+    }
     void deliver(const QString& text, bool verify, bool requireTarget) {
-        auto* clip = QGuiApplication::clipboard();
-        auto saved = std::make_unique<QMimeData>();
-        qsizetype size = 0;
-        if (requireTarget && !sameTarget()) {
-            emit pasted(false, "Unable to verify a safe destination. Paste skipped.");
-            return;
-        }
-        if (const auto* mime = clip->mimeData()) {
-            const auto formats = mime->formats();
-            if (formats.size() > 16 || mime->hasUrls()) {
-                emit pasted(false, "Could not safely preserve the clipboard.");
-                return;
-            }
-            const auto counter = GetClipboardSequenceNumber();
-            for (const auto& name : formats) {
-                const auto data = mime->data(name);
-                size += data.size();
-                if (data.isNull() || size > 8 * 1024 * 1024 ||
-                    name.contains("ExcludeClipboardContentFromMonitorProcessing")) {
-                    emit pasted(false, "Could not safely preserve the clipboard.");
-                    return;
-                }
-                saved->setData(name, data);
-            }
-            if (GetClipboardSequenceNumber() != counter) {
-                emit pasted(false, "Clipboard changed. Paste skipped.");
-                return;
-            }
-        }
+        failure_ = Failure::NoFailure;
+        wait_.start();
+        prepare(text, verify, requireTarget);
+    }
+    void prepare(const QString& text, bool verify, bool requireTarget) {
+        const auto generation = generation_;
+        if (requireTarget && !sameTarget())
+            return refuse(Failure::DestinationChanged);
         auto before = verify ? selection(field_.Get()) : ComPtr<IUIAutomationTextRange>{};
-        saved_ = std::move(saved);
-        offer_ = new QMimeData;
-        offer_->setText(text);
-        clip->setMimeData(offer_);
-        sequence_ = GetClipboardSequenceNumber();
-        if (!offer_ || !clip->ownsClipboard() || !modifiersClear() || (requireTarget && !sameTarget())) {
-            cancel();
-            emit pasted(false, "Focus, clipboard or modifiers changed. Paste skipped.");
+        auto offer = std::make_unique<ClipboardSwap>();
+        const auto reason = modifiersClear() ? offer->offer(text) : Failure::ModifiersHeld;
+        // Wait for key-up or a temporary clipboard lock *before* changing the
+        // clipboard. Once any keystroke is sent, never replay the shortcut.
+        if ((reason == Failure::ModifiersHeld || reason == Failure::ClipboardBusy) && wait_.elapsed() < 500) {
+            QTimer::singleShot(20, this, [this, generation, text, verify, requireTarget] {
+                if (generation == generation_)
+                    prepare(text, verify, requireTarget);
+            });
             return;
         }
+        if (reason != Failure::NoFailure)
+            return refuse(reason);
+        if (generation != generation_)
+            return;
+        swap_ = std::move(offer);
+        if (!swap_->current())
+            return refuse(Failure::ClipboardChanged);
+        if (kolForeground(0, false))
+            return refuse(Failure::KolFocused);
+        if (!modifiersClear())
+            return refuse(Failure::ModifiersHeld);
+        if (requireTarget && !sameTarget())
+            return refuse(Failure::DestinationChanged);
         INPUT combo[] = {stroke(VK_CONTROL, true), stroke('V', true), stroke('V', false),
                          stroke(VK_CONTROL, false)};
         if (SendInput(4, combo, sizeof(INPUT)) != 4) {
             SendInput(2, combo + 2, sizeof(INPUT));
-            cancel();
-            emit pasted(false, "Paste was blocked by Windows. Check the destination.");
-            return;
+            return refuse(Failure::InputBlocked);
         }
-        const auto generation = ++generation_;
         QTimer::singleShot(220, this, [this, generation, text, before, verify] {
             if (generation != generation_)
                 return;
@@ -206,9 +228,23 @@ class WindowsInput final : public DesktopInput {
                     SysFreeString(value);
                 }
             }
-            cancel();
-            emit pasted(confirmed, {});
+            finish(confirmed, 0);
         });
+    }
+    void finish(bool confirmed, int retries) {
+        const auto result = swap_->restore();
+        if (result == Failure::ClipboardBusy && retries < 20) {
+            QTimer::singleShot(20, this, [this, generation = generation_, confirmed, retries] {
+                if (generation == generation_)
+                    finish(confirmed, retries + 1);
+            });
+            return;
+        }
+        // A completed paste must not be offered for retry on a restore failure.
+        if (result != Failure::NoFailure)
+            failure_ = Failure::ClipboardRestore;
+        cancel();
+        emit pasted(confirmed, {});
     }
     bool enter() override {
         if (!modifiersClear() || !sameTarget())
@@ -221,28 +257,18 @@ class WindowsInput final : public DesktopInput {
     }
     void cancel() override {
         ++generation_;
-        if (!saved_)
-            return;
-        auto* clipboard = QGuiApplication::clipboard();
-        if (offer_ && clipboard->ownsClipboard() && GetClipboardSequenceNumber() == sequence_) {
-            if (saved_->formats().isEmpty())
-                clipboard->clear();
-            else
-                clipboard->setMimeData(saved_.release());
-        }
-        saved_.reset();
-        offer_.clear();
+        swap_.reset();
     }
 
   private:
+    Failure failure_ = Failure::Unknown;
+    QElapsedTimer wait_;
+    std::unique_ptr<ClipboardSwap> swap_;
     Target target_;
     bool initialized_ = false;
     quint64 generation_ = 0;
-    DWORD sequence_ = 0;
     ComPtr<IUIAutomation> automation_;
     ComPtr<IUIAutomationElement> field_;
-    std::unique_ptr<QMimeData> saved_;
-    QPointer<QMimeData> offer_;
 };
 } // namespace
 std::unique_ptr<DesktopInput> platformInput() {

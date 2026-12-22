@@ -6,7 +6,7 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QProcess>
-#include <QWindow>
+#include <QScopeGuard>
 #include <QtTest>
 #include <windows.h>
 
@@ -118,9 +118,12 @@ class WindowsPaste : public QObject {
         }
         kol::Insertion insertion;
         insertion.mode("standard", false);
-        insertion.mark();
+        insertion.mark(false);
         QSignalSpy finished(&insertion, &kol::Insertion::finished);
         QVERIFY(focusedTarget(target.processId()) == window);
+        QVERIFY(!kol::kolForeground(0, false)); // tray only
+        QVERIFY(!kol::kolForeground(GetCurrentProcessId(), true)); // stale library activation
+        QVERIFY(kol::kolForeground(target.processId(), false)); // library in front
         if (held) {
             INPUT modifier{};
             modifier.type = INPUT_KEYBOARD;
@@ -141,6 +144,41 @@ class WindowsPaste : public QObject {
             QCOMPARE(clipboard->image().convertToFormat(QImage::Format_RGB32), picture);
         else
             QCOMPARE(clipboard->text(), QString("prior text"));
+    }
+    void recoveryAndUserCopy() {
+        target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
+        QVERIFY(target.waitForStarted());
+        QTRY_VERIFY_WITH_TIMEOUT((window = focusedTarget(target.processId())) != nullptr, 4000);
+        auto* clipboard = QGuiApplication::clipboard();
+        clipboard->setText("original");
+        kol::Insertion insertion;
+        insertion.mode("standard", false);
+        QSignalSpy finished(&insertion, &kol::Insertion::finished);
+        {
+            QVERIFY(OpenClipboard(nullptr));
+            const auto release = qScopeGuard([] { CloseClipboard(); });
+            insertion.mark(false);
+            insertion.paste(1, "must not arrive", false);
+            QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 2000);
+            QCOMPARE(insertion.failure(), kol::DesktopInput::Failure::ClipboardBusy);
+        }
+        QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(0));
+        QCOMPARE(clipboard->text(), QString("original"));
+        QVERIFY(window == focusedTarget(target.processId()));
+        insertion.mark(false);
+        insertion.paste(2, "retry once", false);
+        QTRY_COMPARE_WITH_TIMEOUT(received(window), QString("retry once"), 1000);
+        clipboard->setText("user copied this");
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 2, 1500);
+        QCOMPARE(finished[1][1].toString(), QString{});
+        QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(1));
+        QCOMPARE(clipboard->text(), QString("user copied this"));
+        insertion.mode("standard", true);
+        insertion.mark(false);
+        insertion.contextValid = [] { return false; };
+        insertion.paste(3, "protected", true, true);
+        QCOMPARE(insertion.failure(), kol::DesktopInput::Failure::DestinationChanged);
+        QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(1));
     }
 };
 } // namespace

@@ -3,6 +3,7 @@
 #include <QGuiApplication>
 #include <utility>
 namespace kol {
+using Failure = DesktopInput::Failure;
 Insertion::Insertion(std::unique_ptr<DesktopInput> input) : input_(std::move(input)) {
     connect(input_.get(), &DesktopInput::changed, this, &Insertion::changed);
     connect(input_.get(), &DesktopInput::pasted, this, [this](bool accepted, const QString& warning) {
@@ -17,13 +18,17 @@ Insertion::Insertion(std::unique_ptr<DesktopInput> input) : input_(std::move(inp
              !input_->enter());
         if (enterOnly)
             notice = "Enter was not sent. Check the destination before sending.";
+        failure_ = enterOnly ? Failure::EnterUnconfirmed : input_->failure();
         emit finished(token, notice, enterOnly);
     });
 }
-void Insertion::mark() {
+void Insertion::mark(bool maySend) {
     cancel();
     contextValid = {};
-    input_->mark();
+    if (protectFocus_ || maySend)
+        input_->mark();
+    else
+        input_->markFocused();
 }
 void Insertion::enable(bool active, bool revoked) {
     revoked_ = revoked;
@@ -36,8 +41,10 @@ void Insertion::revoke() {
     const auto pending = token_;
     cancel();
     input_->revoke();
-    if (pending)
+    if (pending) {
+        failure_ = Failure::AccessRevoked;
         emit finished(pending, "Paste access revoked. Check the destination before retrying.");
+    }
 }
 bool Insertion::retryEnter() {
     if (revoked_ || token_ || pasteMode == "copy" || (checkTarget_ && contextValid && !contextValid()))
@@ -50,7 +57,9 @@ void Insertion::cancel() {
     input_->cancel();
 }
 void Insertion::paste(quint64 token, const QString& text, bool send, bool automaticEnter) {
+    failure_ = Failure::Unknown;
     if (revoked_ && pasteMode != "copy") {
+        failure_ = Failure::AccessRevoked;
         emit finished(token, "Paste access revoked. Allow access or copy the transcript manually.");
         return;
     }
@@ -66,7 +75,10 @@ void Insertion::paste(quint64 token, const QString& text, bool send, bool automa
         if (pasteMode == "copy") {
             auto* clipboard = QGuiApplication::clipboard();
             clipboard->setText(text);
-            emit finished(token, clipboard->text() == text ? QString{} : "Unable to copy the dictation.");
+            const bool copied = clipboard->text() == text;
+            if (!copied)
+                failure_ = Failure::ClipboardWrite;
+            emit finished(token, copied ? QString{} : "Unable to copy the dictation.");
             return;
         }
     }
@@ -85,6 +97,8 @@ void Insertion::paste(quint64 token, const QString& text, bool send, bool automa
     const bool confirm = protectFocus_ || automaticEnter;
     if (!token || token_ || text.trimmed().isEmpty() || (confirm && contextValid && !contextValid()) ||
         !input_->sameTarget()) {
+        failure_ = !token || token_ || text.trimmed().isEmpty() ? Failure::InvalidRequest
+                                                               : Failure::DestinationChanged;
         emit finished(token, "No paste. Focus changed or the destination could not be verified.");
         return;
     }

@@ -1,6 +1,7 @@
 #include "runtime.h"
 #include "core/settings.h"
 #include "providers/failure.h"
+#include "platform/insertion.h"
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -214,6 +215,11 @@ QJsonObject Events::diagnostics() const {
             if (kind == int(Code::TranscriptionFailed)) {
                 const auto reason = QMetaEnum::fromType<ProviderFailure>().valueToKey(line[3].toInt());
                 entry["reason"] = reason ? QString::fromLatin1(reason) : QStringLiteral("Other");
+            }
+            if (kind == int(Code::PasteRefused) || kind == int(Code::PasteBlocked) ||
+                kind == int(Code::EnterUnconfirmed) || kind == int(Code::CopyFailed)) {
+                const auto reason = QMetaEnum::fromType<DesktopInput::Failure>().valueToKey(line[3].toInt());
+                entry["reason"] = reason ? QString::fromLatin1(reason) : QStringLiteral("Unknown");
             }
             events.append(entry);
         }

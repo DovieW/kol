@@ -58,7 +58,13 @@ class Events {
         WindowReactivated,
         PasteRefused,
         PasteBlocked,
-        EnterUnconfirmed
+        EnterUnconfirmed,
+        PasteRetry,
+        CopyInstead,
+        PasteSent,
+        Copied,
+        CopyFailed,
+        ClipboardRestoreFailed
     };
     Q_ENUM(Code)
     void append(Code code, qint64 metric = -1) { append({{code, metric}}); }

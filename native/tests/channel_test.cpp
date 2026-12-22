@@ -1,3 +1,4 @@
+#include "platform/insertion.h"
 #include "desktop/runtime.h"
 #include "ipc/browser.h"
 #include "ipc/channel.h"
@@ -24,6 +25,25 @@ class ChannelTest final : public QObject {
         QCOMPARE(events[2].toObject()["metric"].toInt(), 48000);
         QCOMPARE(events[3].toObject()["event"].toString(), "InputReused");
         QCOMPARE(events[3].toObject()["timestamp"], events[1].toObject()["timestamp"]);
+    }
+    void distinguishPasteRefusalFromRecovery() {
+        QTemporaryDir root;
+        Events log(root.path());
+        using Code = Events::Code;
+        log.append(Code::PasteRefused); // A pre-upgrade event without a reason.
+        log.append(Code::PasteRefused, int(DesktopInput::Failure::KolFocused));
+        log.append(Code::PasteRetry);
+        log.append(Code::PasteRefused, int(DesktopInput::Failure::ClipboardBusy));
+        log.append(Code::CopyInstead);
+        log.append(Code::Copied);
+        const auto events = Events(root.path()).diagnostics()["events"].toArray();
+        QCOMPARE(events.size(), 6);
+        QCOMPARE(events[0].toObject()["reason"].toString(), "Unknown");
+        QCOMPARE(events[1].toObject()["reason"].toString(), "KolFocused");
+        QCOMPARE(events[2].toObject()["event"].toString(), "PasteRetry");
+        QCOMPARE(events[3].toObject()["reason"].toString(), "ClipboardBusy");
+        QCOMPARE(events[4].toObject()["event"].toString(), "CopyInstead");
+        QCOMPARE(events[5].toObject()["event"].toString(), "Copied");
     }
     void retryDiagnosticsKeepTheFirstError() {
         QTemporaryDir root;

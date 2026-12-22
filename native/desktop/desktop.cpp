@@ -32,6 +32,7 @@
 namespace kol {
 using State = Dictation::State;
 using Code = Events::Code;
+using PasteFailure = DesktopInput::Failure;
 namespace {
 constexpr quint64 lastPaste = ~quint64(0);
 QJsonObject checked(const QString& error) {
@@ -160,11 +161,17 @@ void Desktop::checkForUpdates() {
 }
 #endif
 bool Desktop::inKol() const {
+#ifdef Q_OS_WIN
+    // The library's activation notification crosses a process boundary and
+    // can arrive after the user has switched back to the destination.
+    return kolForeground(ui_.processId(), server_.hasWindow() && windowActive_);
+#else
     if (!server_.hasWindow())
         return false;
     const auto app = input_.application().toLower();
     return windowActive_ || app == "kol-window" || app == "kol-window.exe" ||
            app == "app.kol.dictation" || app == "kol";
+#endif
 }
 void Desktop::rememberTarget(const QString& id, const QString& app, const QJsonObject& site) {
     const auto check = input_.focusCheck();
@@ -509,17 +516,23 @@ void Desktop::wire() {
                 if (job->copyOnly() && input_.pasteMode != "copy") {
                     auto* clipboard = QApplication::clipboard();
                     clipboard->setText(text);
-                    dictation_.inserted(tag, clipboard->text() == text ? QString{}
-                                                                       : "Unable to copy the dictation.");
+                    const bool copied = clipboard->text() == text;
+                    if (copied)
+                        events_.append(Code::Copied);
+                    else
+                        events_.append(Code::CopyFailed, int(PasteFailure::ClipboardWrite));
+                    dictation_.inserted(tag, copied ? QString{} : "Unable to copy the dictation.");
                     return;
                 }
                 if (!job->copyOnly() && inKol()) {
+                    events_.append(Code::PasteRefused, int(PasteFailure::KolFocused));
+                    lastPasteFailure_ = "KolFocused";
                     dictation_.inserted(tag, "Kol has focus. Paste paused.");
                     return;
                 }
-                input_.mark();
-                input_.contextValid = targets_.value(job->id());
                 bool automatic = job->automaticEnter();
+                input_.mark(send || automatic);
+                input_.contextValid = targets_.value(job->id());
                 if (automatic && !settings_.effective()["protectPasteFocus"].toBool() &&
                     (!input_.contextValid || !input_.contextValid())) {
                     automatic = send = false;
@@ -534,14 +547,19 @@ void Desktop::wire() {
     connect(&dictation_, &DictationQueue::cancelInsertion, &input_, &Insertion::cancel);
     connect(&input_, &Insertion::finished, this,
             [this](quint64 tag, const QString& message, bool enterOnly) {
-                if (!message.isEmpty())
+                const auto reason = input_.failure();
+                const bool copy = input_.pasteMode == "copy";
+                if (!message.isEmpty()) {
                     events_.append(enterOnly ? Code::EnterUnconfirmed :
-                                   message.startsWith("Paste was blocked by Windows") ? Code::PasteBlocked :
-                                   Code::PasteRefused);
-                if (!message.isEmpty() && input_.pasteMode == "simple") {
-                    lastPasteFailure_ = input_.status()["lastResult"].toString();
-                    if (lastPasteFailure_ == "shortcut sent")
-                        lastPasteFailure_ = "destination changed before Enter";
+                                   reason == PasteFailure::InputBlocked ? Code::PasteBlocked :
+                                   copy ? Code::CopyFailed : Code::PasteRefused, int(reason));
+                    lastPasteFailure_ = QString::fromLatin1(QMetaEnum::fromType<PasteFailure>().valueToKey(int(reason)));
+                    if (input_.pasteMode == "simple" && reason == PasteFailure::Unknown)
+                        lastPasteFailure_ = input_.status()["lastResult"].toString(lastPasteFailure_);
+                } else {
+                    if (reason == PasteFailure::ClipboardRestore)
+                        events_.append(Code::ClipboardRestoreFailed);
+                    events_.append(copy ? Code::Copied : Code::PasteSent);
                 }
                 if (tag == lastPaste) {
                     if (!message.isEmpty())
@@ -937,6 +955,8 @@ QString Desktop::resolveJob(const QString& id, const QString& action) {
     if (action == "cancel")
         return dictation_.cancel(id);
     auto* job = dictation_.find(id);
+    if (job && job->issue() == Dictation::Issue::Paste && (action == "retry" || action == "copy"))
+        events_.append(action == "copy" ? Code::CopyInstead : Code::PasteRetry);
     if (action == "omit" && job && job->wantsImage() && job->state() != State::Cleaning) {
         screen_.cancel(id);
         job->omitScreenshot();
@@ -988,7 +1008,7 @@ QString Desktop::action(const QString& command) {
             clipboard->setText(text);
             return clipboard->text() == text ? QString{} : "Unable to copy the dictation.";
         }
-        input_.mark();
+        input_.mark(false);
         input_.paste(lastPaste, text, false);
         return {};
     }

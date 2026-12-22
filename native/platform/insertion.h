@@ -10,7 +10,17 @@ namespace kol {
 class DesktopInput : public QObject {
     Q_OBJECT
   public:
+    // Persisted in events.log. Append new reasons without renumbering existing ones.
+    enum class Failure {
+        Unknown = -1, NoFailure, KolFocused, AccessRevoked, InvalidRequest, DestinationChanged,
+        ClipboardBusy, ClipboardProtected, ClipboardUnsupported, ClipboardTooLarge,
+        ClipboardRead, ClipboardWrite, ClipboardChanged, ModifiersHeld, InputBlocked,
+        EnterUnconfirmed, ClipboardRestore
+    };
+    Q_ENUM(Failure)
+    virtual Failure failure() const { return Failure::Unknown; }
     virtual void mark() = 0;
+    virtual void markFocused() { mark(); }
     virtual QString application() const { return {}; }
     virtual QStringList applicationIds() const { return {application()}; }
     virtual QByteArray windowId() const { return {}; }
@@ -33,11 +43,15 @@ class DesktopInput : public QObject {
     void changed();
 };
 std::unique_ptr<DesktopInput> platformInput();
+#ifdef Q_OS_WIN
+bool kolForeground(qint64 libraryPid, bool reportedActive);
+#endif
 class Insertion final : public QObject {
     Q_OBJECT
   public:
     explicit Insertion(std::unique_ptr<DesktopInput> input = platformInput());
-    void mark();
+    void mark(bool maySend = true);
+    DesktopInput::Failure failure() const { return failure_; }
     QString application() const { return input_->application(); }
     QStringList applicationIds() const { return input_->applicationIds(); }
     QByteArray windowId() const { return input_->windowId(); }
@@ -63,6 +77,7 @@ class Insertion final : public QObject {
 
   private:
     std::unique_ptr<DesktopInput> input_;
+    DesktopInput::Failure failure_ = DesktopInput::Failure::Unknown;
     quint64 token_ = 0;
     bool send_ = false;
     bool protectFocus_ = false;

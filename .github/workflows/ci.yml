@@ -5,6 +5,11 @@ on:
     branches: [master]
   pull_request:
   workflow_dispatch:
+    inputs:
+      windows_only:
+        description: Run the Windows desktop and installer checks only
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
@@ -18,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, windows-2025, macos-15]
+        os: ${{ fromJSON(inputs.windows_only && '["windows-2025"]' || '["ubuntu-26.04","windows-2025","macos-15"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
