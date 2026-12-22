@@ -153,6 +153,7 @@ Item {
                 onClicked: {
                     if (!root.host.selectedMic) root.host.configurePage(0)
                     else if (root.needsProvider) root.host.configurePage(7)
+                    else if (root.guide.key && checkPaste && root.host.input.backend==="macOS") root.host.checkMacPaste()
                     else if (!root.guide.key || checkPaste) root.host.configurePage(3)
                     else root.host.call("record",{command:root.guide.quick?"quick":"start"})
                 }

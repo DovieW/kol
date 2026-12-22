@@ -207,9 +207,8 @@ Panel {
         label: "Accessibility"
         help: panel.host.input.ready ? "Paste is available." : "In System Settings, open Privacy & Security and allow Kol under Accessibility."
         Tap {
-            text: "Grant access"
-            visible: !panel.host.input.ready
-            onClicked: panel.host.call("paste.grant")
+            text: "Check access"
+            onClicked: panel.host.checkMacPaste()
         }
     }
 }

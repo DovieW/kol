@@ -158,7 +158,7 @@ void Desktop::checkAccess() {
     if (requestedAccess_ || status["ready"].toBool() || !needsPasteAccess(p) ||
         p["pasteRevoked"].toBool() ||
         (p["pasteAsked"].toBool() && !restoreFailed) ||
-        (status["backend"] != "Wayland" && status["backend"] != "macOS"))
+        status["backend"] != "Wayland")
         return;
     requestedAccess_ = true;
     if (settings_.update({{"pasteAsked", true}}).isEmpty())

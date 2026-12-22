@@ -189,6 +189,7 @@ QJsonObject defaults() {
             {"recordingColor", ""},
             {"loadingColor", ""},
             {"pasteAsked", false},
+            {"macPasteHintDismissed", false},
             {"pasteRevoked", false},
             {"style", "studio"},
             {"timer", false},

@@ -74,8 +74,13 @@ On Wayland, approve the shortcut and keyboard/clipboard prompts on launch.
 Kol asks once for paste access. Retry or revoke in **Settings → Shortcuts**. Check the actual assignment shown
 there; the desktop can decline or change a requested key. Availability of the
 overlay, focus tracking and paste depends on the compositor, portals and target
-application. On macOS, grant Microphone and Accessibility permissions. If
-automatic paste is unavailable or disabled, use History.
+application.
+
+On macOS, recording needs Microphone access. Automatic paste also needs
+Accessibility. Choose **Settings → Shortcuts → Check access** to check this
+copy of Kol. If an update leaves Kol enabled in System Settings but the check
+still fails, remove the old Accessibility entry and add `/Applications/Kol.app`
+again. You can also choose **Copy only** and paste manually.
 
 ### Commands
 

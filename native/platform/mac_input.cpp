@@ -1,6 +1,8 @@
 #include "insertion.h"
 #include <ApplicationServices/ApplicationServices.h>
+#include <QDesktopServices>
 #include <QFileInfo>
+#include <QUrl>
 #include <QTimer>
 #include <libproc.h>
 #include <type_traits>
@@ -43,12 +45,9 @@ class MacInput final : public DesktopInput {
         release(system_);
     }
     void grant() override {
-        const void* keys[] = {kAXTrustedCheckOptionPrompt};
-        const void* values[] = {kCFBooleanTrue};
-        auto options = CFDictionaryCreate(nullptr, keys, values, 1, &kCFTypeDictionaryKeyCallBacks,
-                                          &kCFTypeDictionaryValueCallBacks);
-        AXIsProcessTrustedWithOptions(options);
-        CFRelease(options);
+        // Only reached on an explicit click. Trust may have changed since the window checked.
+        if (!AXIsProcessTrusted())
+            QDesktopServices::openUrl(QUrl("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"));
         emit changed();
     }
     QJsonObject status() const override {

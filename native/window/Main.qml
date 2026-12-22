@@ -149,6 +149,7 @@ ApplicationWindow {
     property int settingsPage: 0
     SettingHighlight { id:profileGlow; parent:app.contentItem }
     function highlightProfile() { profileGlow.show(topProfile) }
+    function checkMacPaste() { Guide.checkMacPaste(app) }
     function configurePage(index) {
         if (view==="settings") { currentPage.setSection(index); return }
         settingsPage = index
@@ -357,6 +358,8 @@ ApplicationWindow {
             switch(packet.event) {
             case "status":
                 app.status = data
+                if (data.pasteStatus?.backend === "macOS" && app.input.ready !== data.pasteStatus.ready)
+                    app.input = data.pasteStatus
                 if (!data.recording) { app.levels = {}; app.liveMic = "" }
                 break
             case "test.formats": app.formatReport=data; break
@@ -659,16 +662,25 @@ ApplicationWindow {
         }
         Rectangle {
             visible: app.view!=="meeting" && app.config.onboarded===true && app.delivery==="paste" && !app.accessDismissed &&
-                     !app.input.ready && !app.input.pending && ["Wayland","macOS"].includes(app.input.backend) &&
+                     !app.input.ready && !app.input.pending &&
+                     (app.input.backend==="Wayland" || (app.input.backend==="macOS" && app.view==="library" && !app.config.macPasteHintDismissed)) &&
                      (!app.blocked || !app.notice)
             Layout.fillWidth:true; implicitHeight:access.implicitHeight+14
             color:Theme.shade
             RowLayout {
                 id:access
                 anchors.centerIn:parent; width:parent.width-36
-                Info { Layout.fillWidth:true; color:Theme.ink; text:"Allow keyboard and clipboard access to paste dictations at the cursor." }
-                Tap { text:"Allow access"; compact:true; onClicked:app.call("paste.grant") }
-                Tap { tip:"Dismiss"; glyph:"close"; kind:"quiet"; compact:true; onClicked:app.accessDismissed=true }
+                readonly property bool mac: app.input.backend==="macOS"
+                Info { Layout.fillWidth:true; color:Theme.ink; text:access.mac ? "Automatic paste is unavailable. You can still copy text from Kol." : "Allow keyboard and clipboard access to paste dictations at the cursor." }
+                Tap { text:access.mac ? "Check access" : "Allow access"; compact:true; onClicked:access.mac ? app.checkMacPaste() : app.call("paste.grant") }
+                Tap {
+                    tip:access.mac ? "Dismiss · Check again in Settings → Shortcuts" : "Dismiss"
+                    glyph:"close"; kind:"quiet"; compact:true
+                    onClicked: {
+                        if (access.mac) app.save({macPasteHintDismissed:true})
+                        else app.accessDismissed=true
+                    }
+                }
             }
         }
         Loader {

@@ -63,3 +63,15 @@ export function guide(config,keys,bridge) {
     const finish=end ? "Press "+(end===key?"it again":end)+" to "+result+"." : "Choose Stop in Kol to finish."
     return {key,quick:!start,label:start?key:"Quick transcribe · "+key,text:begin+finish}
 }
+
+export function checkMacPaste(app) {
+    app.call("paste.status", {}, state => {
+        app.input = state
+        if (state.ready) {
+            app.flash("Automatic paste is available")
+            return
+        }
+        app.ask("Open Accessibility", "macOS hasn’t enabled automatic paste for this copy of Kol. In System Settings → Privacy & Security → Accessibility, enable Kol. If it’s already on after an update, remove the old entry with − and add Kol from Applications with +.",
+                () => app.call("paste.grant"))
+    })
+}

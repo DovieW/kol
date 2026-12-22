@@ -19,6 +19,30 @@ TestCase {
         compare(Guide.ruleDelivery(config,"editor"),"history")
     }
 
+    function test_macPasteRechecksBeforeOfferingSettings() {
+        const calls=[]
+        let openSettings=null
+        let ready=true
+        const host={
+            input:{backend:"macOS",ready:false},
+            call:(action,params,done)=>{
+                calls.push(action)
+                if (action==="paste.status") done({backend:"macOS",ready})
+            },
+            flash:message=>calls.push("flash"),
+            ask:(label,message,accept)=>{ openSettings=accept }
+        }
+        Guide.checkMacPaste(host)
+        verify(host.input.ready)
+        compare(openSettings,null)
+        compare(calls,["paste.status","flash"])
+        ready=false
+        Guide.checkMacPaste(host)
+        verify(!host.input.ready)
+        compare(calls,["paste.status","flash","paste.status"])
+        openSettings()
+        compare(calls[3],"paste.grant")
+    }
     function test_nativeKeyLabels() {
         const config={onboarded:false,paste:true,toggle:"Ctrl+K"}
         const bridge={shortcutText:key=>key==="Ctrl+K" ? "⌘K" : key}
