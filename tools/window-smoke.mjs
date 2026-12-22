@@ -40,7 +40,7 @@ for (const key of Object.keys(env)) if (key.endsWith("_API_KEY") || key.startsWi
 const settings = {
   featureMeetings:true, featureFiles:true, featureYouTube:true, featureShared:true, featureCleanup:true, featureRules:true,
   screenEnabled:false, screenMode:"off", showDictate:false, micFallback:true, microphones:[], allowQueue:true,
-  activeProfile:"",profiles:[],cleanupProfiles:[],overlayPresets:[],overlayHeight:0,overlaySpeed:100,
+  activeProfile:"",profiles:[],cleanupProfiles:[],overlayPresets:[],overlayHeight:0,overlaySpeed:100,linkOverlayStyle:false,linkOverlayColor:false,
   loadingOverrides:{},loadingSpinner:false,loadingMeter:true,loadingTimer:false,recordingLoop:false,
   loadingReactive:false,recordingDot:false,overlayBackground:"",overlayBorder:"",overlayForeground:"",
   overlayOpacity:100,borderWidth:1,borderOpacity:20,overlayShadow:true,followSystemMotion:false,hoverControls:true,
@@ -53,7 +53,7 @@ const settings = {
 }
 const models = JSON.parse(readFileSync("src/catalog.json")).filter(m=>["groq","openai"].includes(m.provider) && !m.diarization)
 const loadingKeys = "overlay pillShape scale preview hoverControls statusWords visualSensitivity statusStages overlayShadow reduceMotion followSystemMotion overlayHeight overlaySpeed overlayBackground overlayBorder overlayForeground overlayOpacity borderOpacity borderWidth".split(" ")
-const overlayKeys = loadingKeys.concat("style loadingStyle meter loadingMeter visualSmoothness recordingColor loadingColor recordingLoop loadingReactive loadingOverrides recordingDot loadingSpinner timer timerDelaySeconds loadingTimer".split(" "))
+const overlayKeys = loadingKeys.concat("style loadingStyle meter loadingMeter visualSmoothness recordingColor loadingColor recordingLoop loadingReactive linkOverlayStyle linkOverlayColor loadingOverrides recordingDot loadingSpinner timer timerDelaySeconds loadingTimer".split(" "))
 const init = {modsInstalled:true,overlayKeys,loadingKeys,
   overlayInitial:{...Object.fromEntries(overlayKeys.map(key=>[key,settings[key]])),preview:false,timer:false,statusWords:false},
   overlayDefaults:[{id:"studio",name:"Studio"},{id:"orbit",name:"Orbit"},{id:"minimal",name:"Minimal"}],
@@ -237,8 +237,8 @@ async function exerciseWindow() {
       await click(880,102) // Loading
       await click(200,573) // Pulsing dots
       await shot("loading-links")
-      await click(782,460) // Unlink animation speed.
-      await click(948,460)
+      await click(748,470) // Unlink animation speed.
+      await click(948,470)
       await until(()=>settings.loadingOverrides.overlaySpeed>100,"custom loading speed")
       assert.equal(settings.overlaySpeed,100)
       await shot("style-gallery")

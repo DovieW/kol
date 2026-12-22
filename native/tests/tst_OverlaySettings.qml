@@ -11,6 +11,7 @@ Item {
     property var overlayInitial: ({statusStages:["Transcribing","Inserting"],loadingOverrides:{},
         overlaySpeed:100,scale:100,overlayHeight:0,loadingSpinner:false,loadingTimer:false})
     property var profileData: ({loadingKeys:["overlayBackground","overlayBorder","overlaySpeed","scale","overlayHeight","overlay","preview",
+        "pillShape","overlayOpacity","overlayShadow","overlayForeground","reduceMotion","followSystemMotion",
         "statusWords","statusStages","borderWidth","borderOpacity","visualSensitivity","hoverControls"]})
     property var config: ({})
     property var examples: []
@@ -258,6 +259,109 @@ Item {
             compare(panel.base.style,"peaks")
             compare(panel.loading.loadingStyle,"comets")
             compare(x(field),left)
+        }
+        function test_alignedActionColumns_data() {
+            return [{tag:"wide",width:948},{tag:"compact",width:736}]
+        }
+        function test_alignedActionColumns(data) {
+            const original=panel.width
+            const item=name=>find(panel.contentItem,o=>o.objectName===name)
+            const center=o=>o.mapToItem(panel.contentItem,o.width/2,0).x
+            try {
+                panel.width=data.width
+                panel.advanced=true
+                for (const tab of ["Recording","Loading"]) {
+                    item("tab-"+tab).clicked()
+                    for (const modified of [false,true]) {
+                        if (modified) panel.save({overlaySpeed:170,scale:125,overlayHeight:115,pillShape:"square",
+                                                  overlay:"top",borderWidth:2,overlayShadow:false})
+                        wait(60)
+                        const link=center(item("link-overlay"))
+                        const reset=center(item("reset-overlay"))
+                        const resize=center(item("resize-scale"))
+                        verify(link+29<resize && resize+29<reset,[link,resize,reset].join(", "))
+                        for (const key of ["overlay","pillShape","scale","overlaySpeed","overlayBackground",
+                                           "overlayBorder","borderWidth","overlayShadow","hoverControls",
+                                           tab==="Recording"?"recordingColor":"loadingColor"]) {
+                            const chain=item("link-"+key)
+                            verify(chain.visible,key)
+                            verify(Math.abs(center(chain)-link)<=1,key+" alignment at "+center(chain)+" vs "+link)
+                            const restore=item("reset-"+key)
+                            if (restore.visible) verify(Math.abs(center(restore)-reset)<=1,key+" reset")
+                        }
+                        const track=center(item("slider-overlaySpeed"))
+                        item("link-overlaySpeed").clicked()
+                        wait(20)
+                        compare(center(item("slider-overlaySpeed")),track)
+                        item("link-overlaySpeed").clicked()
+                        if (modified) {
+                            item("reset-overlaySpeed").clicked()
+                            wait(20)
+                            compare(center(item("slider-overlaySpeed")),track)
+                        }
+                    }
+                    panel.restore()
+                }
+            } finally { panel.width=original }
+        }
+        function test_visibleLinkChoicesPersist() {
+            fixture.config={style:"peaks",loadingStyle:"comets",recordingColor:"#123456",loadingColor:"#feeffe",
+                overlayBackground:"#333333",overlayBorder:"#999999",borderWidth:1,
+                loadingOverrides:{overlayBackground:"#111111",overlayBorder:"#cccccc",borderWidth:3}}
+            const item=name=>find(panel.contentItem,o=>o.objectName===name)
+            const dialog=findChild(panel,"overlayLinkDialog")
+            const choose=(name,keep,scope)=>{
+                const button=item(name)
+                verify(button.visible && button.enabled,name)
+                mouseClick(button)
+                tryCompare(dialog,"opened",true)
+                compare(dialog.scope,scope)
+                mouseClick(find(dialog.contentItem,o=>o.objectName==="keep"+keep))
+                tryCompare(dialog,"visible",false)
+            }
+            wait(80)
+            choose("linkSettings","Loading","surface")
+            compare(panel.base.overlayBackground,"#111111")
+            compare(panel.base.overlayBorder,"#cccccc")
+            compare(panel.overrides,{borderWidth:3})
+            compare(panel.base.style,"peaks")
+            compare(panel.base.loadingStyle,"comets")
+            choose("linkStyles","Loading","style")
+            compare(panel.base.style,"comets")
+            verify(panel.base.linkOverlayStyle)
+            choose("link-recordingColor","Recording","color")
+            compare(panel.base.loadingColor,"#123456")
+            verify(panel.base.linkOverlayColor)
+            panel.close()
+            tryCompare(panel,"visible",false)
+            panel.open()
+            tryCompare(panel,"opened",true)
+            verify(panel.base.linkOverlayStyle && panel.base.linkOverlayColor)
+            for (const name of ["recordingStyle","loadingStyle"]) {
+                mouseClick(item(name))
+                tryCompare(panel,"gallery",true)
+                const style=name==="recordingStyle"?"peaks":"stars"
+                const list=find(panel.contentItem,o=>o instanceof ListView && o.visible && o.count===21)
+                verify(list)
+                tryVerify(()=>list.height>0 && list.contentY>0)
+                tryVerify(()=>!!item("style-"+style),1000)
+                mouseClick(item("style-"+style))
+                tryVerify(()=>panel.base.style===style)
+                compare(panel.base.loadingStyle,style)
+                mouseClick(find(panel.contentItem,o=>o.text==="Back" && o.visible && o instanceof Tap))
+                tryCompare(panel,"gallery",false)
+            }
+            mouseClick(item("linkStyles"))
+            verify(!panel.base.linkOverlayStyle)
+            compare(panel.base.style,"stars")
+            compare(panel.base.loadingStyle,"stars")
+            panel.save({loadingStyle:"wave",loadingColor:"#ff3333"})
+            compare(panel.base.style,"stars")
+            compare(panel.base.recordingColor,"#ff3333")
+            item("link-loadingColor").clicked()
+            verify(!panel.base.linkOverlayColor)
+            compare(panel.base.loadingColor,"#ff3333")
+            compare(panel.overrides,{borderWidth:3})
         }
         function test_phaseOverridesAndSliderReset() {
             const reset=find(panel.contentItem,o=>o.objectName==="reset-overlaySpeed")

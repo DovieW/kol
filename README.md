@@ -287,19 +287,22 @@ creates an editable copy. Existing installations keep their previous choices.
 ![Recording and loading styles, preview and motion controls](assets/recording-overlay.png)
 
 - Choose **Recording** or **Loading** to edit that part of the preset.
-  Select a style card to browse 21 styles. Matching copies the style and
-  motion. Recording follows the microphone by default. For spinning Fireflies
+  Select a card to browse 21 styles. **Link styles** keeps the two styles
+  in sync. **Copy once** copies the style and motion without changing any links.
+  Recording follows the microphone by default. For spinning Fireflies
   while speaking, try Orbit or choose **Loading loop** for recording motion.
 - Linked settings change both Recording and Loading. Select the chain beside
   a setting to edit it independently. Link it again on the tab whose value
   you want to keep. The reset arrow restores the default without changing
-  the link. **Use Recording for all** restores all shared links. The loading
-  style, motion, color, spinner, timer and meter stay independent.
+  the link. **Link settings** lets you keep either tab’s background and
+  border colors, animation style, animation color or all shared settings.
+  Style and animation color links are optional and saved per preset.
+  Motion, indicators, timers and meters stay independent.
   Rules can select a complete preset for a particular app.
 - **Recording time** shows elapsed time after 15 seconds. Use the gear
   beside the switch to set a delay from 0 to 3,600 seconds. Zero shows
   the timer immediately. **Show recorded length** in Loading is separate.
-- **Smoothness** defaults to 50% for distinct syllables and a soft falloff.
+- **Smoothness** defaults to 35% for distinct syllables and a soft falloff.
   At 0% the motion tracks the input directly. **Animation speed** controls
   moving patterns. Neither affects the recorded sound.
 - Choose one of eight positions or Off and one of eight shapes. Unlink

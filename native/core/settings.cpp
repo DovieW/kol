@@ -183,6 +183,8 @@ QJsonObject defaults() {
             {"loadingTimer", false},
             {"loadingMeter", true},
             {"loadingOverrides", QJsonObject{}},
+            {"linkOverlayStyle", false},
+            {"linkOverlayColor", false},
             {"followSystemMotion", false},
             {"colorsLinked", true},
             {"backgroundColor", ""},

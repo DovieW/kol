@@ -29,7 +29,8 @@ QStringList overlayKeys() {
         QStringList{
             "style",          "loadingStyle",   "meter",         "loadingMeter",    "visualSmoothness",
             "recordingColor", "loadingColor",   "recordingLoop", "loadingReactive", "loadingOverrides",
-            "recordingDot",   "loadingSpinner", "timer", "timerDelaySeconds", "loadingTimer"};
+            "recordingDot",   "loadingSpinner", "timer", "timerDelaySeconds", "loadingTimer",
+            "linkOverlayStyle", "linkOverlayColor"};
     return keys;
 }
 QJsonObject loadingValues(const QJsonObject& values) {
@@ -400,6 +401,20 @@ QString editSettings(const QJsonObject& raw, QJsonObject& patch) {
     for (const auto& value : reset)
         values.remove(value.toString());
     const auto current = resolveSettings(raw).values;
+    // Keep a complete value on each side. Unlinking then changes only the
+    // switch, so the first frame after an unlink is identical on both tabs.
+    const auto sync = [&](const QString& link, const QString& recording, const QString& loading) {
+        if (patch.contains("overlayPreset") || !patch.value(link).toBool(current[link].toBool()))
+            return;
+        if (patch.contains(recording))
+            patch[loading] = patch.value(recording);
+        else if (patch.contains(loading))
+            patch[recording] = patch.value(loading);
+        else if (patch.contains(link))
+            patch[loading] = current[recording];
+    };
+    sync("linkOverlayStyle", "style", "loadingStyle");
+    sync("linkOverlayColor", "recordingColor", "loadingColor");
     // A selected preset is shared. Editing one of the bundled examples makes
     // a private copy on the first change, leaving the examples restorable.
     for (const bool overlay : {false, true}) {

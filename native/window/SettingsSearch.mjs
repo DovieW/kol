@@ -103,7 +103,7 @@ export function results(text,cfg,mods,platform,portal) {
     if(platform==="windows") add(4,"Startup method","launch native git bash login")
     if(platform==="windows") add(4,"Automatic updates","check upgrade stable releases github")
     add(4,"Restore theme and overlay styles","reset defaults")
-    add(4,"Overlay presets","style match loading recording pop out preview","", "overlay")
+    add(4,"Overlay presets","style link styles settings sync animation color match loading recording pop out preview","", "overlay")
     for(const [name,hints,anchor] of [["Position","move hide off location"],["Shape","rounded square capsule pill"],
         ["Overlay size","width height scale split","Overlay size|Width"],["Recording color","gradient"],["Loading color","gradient"],
         ["Smoothness","jitter smoothing response"],["Animation speed","recording motion"],["Recording time","timer clock delay seconds"],

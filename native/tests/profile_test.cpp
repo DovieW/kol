@@ -138,6 +138,41 @@ class ProfileTest final : public QObject {
             QVERIFY(!validate(bad).isEmpty());
         }
     }
+    void optionalStyleAndColorLinksBelongToOnePreset() {
+        QTemporaryDir dir;
+        Settings settings(dir.path());
+        auto change = [&](QJsonObject edit) {
+            auto error = editSettings(settings.values(), edit);
+            return error.isEmpty() ? settings.update(edit) : error;
+        };
+        QCOMPARE(change({{"overlayPreset", "orbit"}}), QString{});
+        QCOMPARE(change({{"style", "peaks"}, {"loadingStyle", "comets"},
+                         {"loadingOverrides", QJsonObject{{"borderWidth", 3}}}}), QString{});
+        const auto preset = settings.effective()["overlayPreset"].toString();
+        QVERIFY(validId(preset));
+        QCOMPARE(settings.effective()["style"].toString(), "peaks");
+        QCOMPARE(settings.effective()["loadingStyle"].toString(), "comets");
+        QCOMPARE(change({{"linkOverlayStyle", true}, {"loadingStyle", "comets"},
+                         {"linkOverlayColor", true}, {"recordingColor", "#ffffff"}}), QString{});
+        QCOMPARE(settings.effective()["style"].toString(), "comets");
+        QCOMPARE(settings.effective()["loadingColor"].toString(), "#ffffff");
+        QCOMPARE(change({{"style","studio"}, {"loadingColor","#336699"}}), QString{});
+        Settings restored(dir.path());
+        QCOMPARE(restored.load(), QString{});
+        QCOMPARE(restored.effective()["loadingStyle"].toString(), "studio");
+        QCOMPARE(restored.effective()["recordingColor"].toString(), "#336699");
+        QCOMPARE(loadingValues(restored.effective())["borderWidth"].toInt(), 3);
+        QCOMPARE(change({{"overlayPreset", "minimal"}}), QString{});
+        QVERIFY(!settings.effective()["linkOverlayStyle"].toBool());
+        QVERIFY(!settings.effective()["linkOverlayColor"].toBool());
+        QCOMPARE(change({{"overlayPreset", preset}}), QString{});
+        QVERIFY(settings.effective()["linkOverlayStyle"].toBool());
+        QCOMPARE(change({{"linkOverlayStyle",false}, {"linkOverlayColor",false}}), QString{});
+        QCOMPARE(settings.effective()["style"],settings.effective()["loadingStyle"]);
+        QCOMPARE(change({{"loadingStyle", "peaks"}, {"loadingColor","#ffffff"}}), QString{});
+        QCOMPARE(settings.effective()["style"].toString(),"studio");
+        QCOMPARE(settings.effective()["recordingColor"].toString(),"#336699");
+    }
     void sharedVocabulary() {
         auto p = defaults();
         QJsonArray words, rules;
