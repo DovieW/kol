@@ -55,6 +55,7 @@ var
 begin
   if CurUninstallStep <> usUninstall then Exit;
   if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Kol', Entry)
-    and (CompareText(Entry, '"' + ExpandConstant('{app}\kol-desktop.exe') + '" desktop --tray') = 0)
+    and ((CompareText(Entry, '"' + ExpandConstant('{app}\kol-desktop.exe') + '" desktop --tray') = 0)
+      or (CompareText(Entry, '"' + ExpandConstant('{app}\kol-desktop.exe') + '" desktop --tray --git-bash') = 0))
   then RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Kol');
 end;

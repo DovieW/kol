@@ -44,7 +44,7 @@ const settings = {
   loadingOverrides:{},loadingSpinner:false,loadingMeter:true,loadingTimer:false,recordingLoop:false,
   loadingReactive:false,recordingDot:false,overlayBackground:"",overlayBorder:"",overlayForeground:"",
   overlayOpacity:100,borderWidth:1,borderOpacity:20,overlayShadow:true,followSystemMotion:false,hoverControls:true,
-  visualSmoothness:50,visualSensitivity:100,accentColor:"#48bc78",pillShape:"capsule",statusWords:true,
+  visualSmoothness:35,visualSensitivity:100,accentColor:"#48bc78",pillShape:"capsule",statusWords:true,
   statusStages:["Transcribing","Cleaning","Inserting"],recordingColor:"#23aa93,#56d778,#c0ec68",loadingColor:"#ef5468,#ff984d,#ffe064",
   appRules:[], siteRules:[], loadingStyle:"wave", onboarded: false, customProviders:[], timer:true,timerDelaySeconds:15,meter:true,style:"wave", provider:"openai", model:"gpt-transcribe", openaiSource:"mods",groqSource:"local", language:"auto", device:"",
   preview:true,autoCatalog:false,effort:"auto",serviceTier:"default",cleanup:false, cleanupProvider:"openai", cleanupModel:"gpt-6-luna", cleanupPrompt:"Correct spelling and punctuation.",
@@ -260,7 +260,7 @@ async function exerciseWindow() {
       await shot("reset")
       await click(692,401) // Confirm Reset overlay in the centered dialog.
       await click(1004,50)
-      await until(()=>settings.visualSmoothness===50,"reset recording smoothness")
+      await until(()=>settings.visualSmoothness===35,"reset recording smoothness")
       assert.deepEqual(settings.loadingOverrides,{})
     }
   }
@@ -430,7 +430,7 @@ try {
   if (packaged) settings.onboarded = true
   server.listen(endpoint)
   await once(server,"listening")
-  child = spawn(resolve(process.argv[2] || "build/kol-window"),["--attach"],{env,stdio:["pipe","ignore","pipe"]})
+  child = spawn(resolve(process.argv[2] || "build/kol-window"),[(process.env.KOL_TEST_PREPARE ? "--prepare" : "--attach")],{env,stdio:["pipe","ignore","pipe"]})
   child.stderr.on("data",s=>{stderr+=s})
   child.stdin.end(JSON.stringify({socket,ticket:"test-ticket"})+"\n")
   if (packaged) await exercisePackage()

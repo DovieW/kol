@@ -190,7 +190,7 @@ QJsonObject defaults() {
             {"loadingStyle", "studio"},
             {"pillShape", "capsule"},
             {"visualSensitivity", 100},
-            {"visualSmoothness", 50},
+            {"visualSmoothness", 35},
             {"accentColor", "#48bc78"},
             {"recordingColor", ""},
             {"loadingColor", ""},
@@ -227,6 +227,7 @@ QJsonObject defaults() {
             {"paste", true},
             {"protectPasteFocus", false},
             {"plasmaPaste", defaultPasteMode()},
+            {"startupMethod", "native"},
             {"startAtLogin", false}};
 }
 QString spellingHint(const QJsonObject& prefs) {
@@ -409,6 +410,8 @@ QString SettingsValidation::check(const QJsonObject& p) {
             if (!allowed.remove(group.toString()))
                 return "Invalid setup import state.";
     }
+    if (!QStringList{"native", "gitbash"}.contains(p["startupMethod"].toString()))
+        return "Choose Native or Git Bash for startup.";
     if (!QStringList{"standard", "simple", "copy"}.contains(p["plasmaPaste"].toString()))
         return "Choose a valid paste mode.";
     const bool sameProviders = p["customProviders"] == previous_.value("customProviders");

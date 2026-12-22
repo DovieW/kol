@@ -309,6 +309,16 @@ Item {
                         }
                         Setting {
                             visible: Qt.platform.os === "windows"
+                            label: "Startup method"
+                            help: "Git Bash requires Git for Windows."
+                            Choice {
+                                model: ["Native","Git Bash"]
+                                currentIndex: root.cfg.startupMethod==="gitbash" ? 1 : 0
+                                onActivated: index => root.host.save({startupMethod:index ? "gitbash" : "native"})
+                            }
+                        }
+                        Setting {
+                            visible: Qt.platform.os === "windows"
                             label: "Automatic updates"
                             help: "Check GitHub for stable releases and install while Kol is idle in the tray."
                             Toggle { checked:root.cfg.autoUpdate !== false; onClicked:root.host.save({autoUpdate:checked}) }

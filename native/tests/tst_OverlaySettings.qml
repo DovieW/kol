@@ -139,6 +139,14 @@ Item {
             compare(panel.localLevels,[])
             compare(panel.environment,3)
         }
+        function test_defaultSmoothness() {
+            compare(panel.initial.visualSmoothness,35)
+            panel.save({visualSmoothness:50})
+            const reset=find(panel.contentItem,o=>o.objectName==="reset-visualSmoothness")
+            tryCompare(reset,"visible",true)
+            reset.clicked()
+            tryVerify(()=>panel.config.visualSmoothness===35)
+        }
         function test_sliderAlignment() {
             const item=name=>find(panel.contentItem,o=>o.objectName===name)
             const x=o=>o.mapToItem(panel.contentItem,0,0).x

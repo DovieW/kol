@@ -309,7 +309,7 @@ class ProfileTest final : public QObject {
         QCOMPARE(reloaded.values()["overlayPresets"].toArray().size(), 1);
         QCOMPARE(change({{"overlayPreset", "orbit"}}), QString{});
         QVERIFY(settings.effective()["loadingOverrides"].toObject().isEmpty());
-        QCOMPARE(settings.effective()["visualSmoothness"].toInt(), 50);
+        QCOMPARE(settings.effective()["visualSmoothness"].toInt(), 35);
     }
 };
 

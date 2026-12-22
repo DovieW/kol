@@ -24,6 +24,7 @@ safely, apply, then launch the installed desktop and verify its response.
   --disable-kolboo    Close idle Kolboo and disable its Windows login entry
                       after a verified restart. Requires --restart when applying
   --wait-seconds N    Allow time to quit Kolboo manually if needed (0-3600)
+  --startup-method MODE  keep, native or gitbash (Windows)
   --start-at-login MODE  keep, on or off (Windows)
   --restart           Start a fresh desktop after applying settings
   --show              Reopen a previously visible window with --restart

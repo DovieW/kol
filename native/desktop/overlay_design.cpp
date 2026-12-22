@@ -87,8 +87,14 @@ void positionOverlay(QWindow* window, const QString& position, int margin, const
     auto* screen = window->isVisible() ? window->screen() : QGuiApplication::screenAt(QCursor::pos());
     if (!screen)
         screen = window->screen();
-    if (screen)
+    if (screen) {
+#ifdef Q_OS_WIN
+        // Select the target DPI before Windows allocates the translucent surface.
+        if (screen != window->screen() && !window->isVisible())
+            window->setScreen(screen);
+#endif
         window->setPosition(overlayOrigin(screen->availableGeometry(), window->size(), position, margin));
+    }
 }
 QJsonArray previewLevels(int environment) {
     // Build the four envelopes once, lazily. Reuse the offline speech sample

@@ -20,6 +20,8 @@ param(
     [switch]$KeepKolboo,
     [ValidateSet('Auto','On','Off','Keep')][string]$Startup = 'Auto',
     [ValidateRange(0,3600)][int]$WaitSeconds = 300,
+    [ValidateSet('Keep','Native','GitBash','Prompt')][string]$StartupMethod = 'Keep',
+    [switch]$MigrateStartupShortcut,
     [switch]$Preview,
     [string]$Installer,
     [string]$Sha256,
@@ -155,6 +157,7 @@ function Resume-Kol($Installed, $Previous) {
         $status = Invoke-KolCommand $Installed.Path @('recording','status')
         if ($status.state -ne 'Offline') { return }
         $mode = if ($Previous.windowOpen) { 'desktop' } else { 'desktop --tray' }
+        if ($Previous.startupMethod -eq 'gitbash') { $mode += ' --git-bash' }
         Start-Process -FilePath $Installed.Path -ArgumentList $mode -WindowStyle Hidden
     } catch { Write-Warning 'Reopen Kol from the Start menu.' }
 }
@@ -195,6 +198,35 @@ function Install-KolPackage($Package, $Installed) {
         throw
     } finally {
         Remove-Item -LiteralPath $scratch -Force -Recurse -ErrorAction SilentlyContinue
+    }
+}
+
+function Test-KolGitBash {
+    $roots = @("$env:ProgramFiles\Git","$env:LOCALAPPDATA\Programs\Git")
+    foreach ($hive in 'HKCU:','HKLM:') {
+        $roots += (Get-ItemProperty "$hive\SOFTWARE\GitForWindows" -ErrorAction SilentlyContinue).InstallPath
+    }
+    $git = Get-Command git.exe -ErrorAction SilentlyContinue
+    if ($git) { $roots += Split-Path -Parent (Split-Path -Parent $git.Source) }
+    foreach ($root in $roots) {
+        if ($root -and (Test-Path -LiteralPath "$root\usr\bin\bash.exe" -PathType Leaf)) { return $true }
+    }
+    return $false
+}
+
+function Get-KolStartupShortcut([string]$Directory) {
+    $folder = [Environment]::GetFolderPath('Startup')
+    if (!$folder -or !(Test-Path -LiteralPath $folder)) { return }
+    $shell = New-Object -ComObject WScript.Shell
+    $pattern = [regex]::Escape($Directory.Replace('\','/').TrimEnd('/')) + '/kol(?:-desktop)?\.exe\b'
+    foreach ($link in Get-ChildItem -LiteralPath $folder -Filter '*.lnk' -File) {
+        $shortcut = $shell.CreateShortcut($link.FullName)
+        $target = $shortcut.TargetPath.Replace('\','/')
+        $argsText = [Environment]::ExpandEnvironmentVariables($shortcut.Arguments).Replace('\','/')
+        $direct = $target -match "^$pattern$" -and $argsText -match '^\s*(?:desktop\s+)?--tray\s*$'
+        $bash = $target -match '/(?:git-bash|bash)\.exe$' -and
+                $argsText -match $pattern -and $argsText -match '\bdesktop\s+--tray\b'
+        if ($direct -or $bash) { $link }
     }
 }
 
@@ -256,6 +288,37 @@ try {
         if ($PSBoundParameters.Count -eq 1) { Update-KolInTray $installed }
         return
     }
+    $interactive = $StartupMethod -eq 'Prompt'
+    if ($interactive) {
+        if (Test-KolGitBash) {
+            $choice = Read-Host 'Startup method [1] Native (default) or [2] Git Bash'
+            if ($choice -in '2','Git Bash','GitBash') { $StartupMethod = 'GitBash' }
+            elseif ($choice -in '1','Native','') { $StartupMethod = 'Native' }
+            else { throw 'Choose 1 for Native or 2 for Git Bash.' }
+        } else {
+            $choice = Read-Host 'Git Bash unavailable. Install Git for Windows to use it. Continue with Native? [y/N]'
+            if ($choice -notin 'y','yes') { throw 'Setup cancelled.' }
+            $StartupMethod = 'Native'
+        }
+    }
+    if ($StartupMethod -eq 'GitBash' -and !(Test-KolGitBash)) {
+        throw 'Install Git for Windows or choose -StartupMethod Native.'
+    }
+    $directory = if ($installed) { Split-Path -Parent $installed.Path } else { "$env:LOCALAPPDATA\Programs\Kol" }
+    $manual = @(Get-KolStartupShortcut $directory)
+    if ($manual.Count -and $Startup -ne 'Off') {
+        if ($interactive -and !$MigrateStartupShortcut) {
+            $names = ($manual.Name -join ', ')
+            $MigrateStartupShortcut = (Read-Host "Replace $names with one Kol sign-in entry and back up the shortcuts? [y/N]") -in 'y','yes'
+        }
+        if ($MigrateStartupShortcut) { $Startup = 'On' }
+        elseif ($Startup -eq 'On') {
+            throw 'Existing Kol Startup shortcut found. Confirm with -MigrateStartupShortcut or leave startup unchanged.'
+        } else {
+            Write-Warning 'Keeping your manual Kol Startup shortcut. Add -MigrateStartupShortcut to let Kol manage sign-in.'
+            $Startup = 'Keep'
+        }
+    }
     $package = Get-KolPackage
     $fresh = !$installed
     $upgrade = $fresh -or $installed.Version -lt $package.Version -or
@@ -273,6 +336,7 @@ try {
     $options = @('setup','--apply','--restart','--import',$Import.ToLowerInvariant(),
                  '--providers',$Providers.ToLowerInvariant(),'--start-at-login',$Startup.ToLowerInvariant(),
                  '--cleanup',$Cleanup.ToLowerInvariant(),'--network-proxy',$NetworkProxy)
+    if ($StartupMethod -ne 'Keep') { $options += @('--startup-method',$StartupMethod.ToLowerInvariant()) }
     if ($ProxyBypass) { $options += @('--proxy-bypass',$ProxyBypass) }
     if (!$KeepKolboo) { $options += @('--disable-kolboo','--wait-seconds',[string]$WaitSeconds) }
     if ($installed.Previous.windowOpen) { $options += '--show' }
@@ -292,6 +356,17 @@ try {
         throw
     }
     if (!$report.restarted -or (!$KeepKolboo -and !$report.kolbooDisabled)) { throw 'Kol could not confirm setup.' }
+    if ($manual.Count -and $MigrateStartupShortcut -and $report.startAtLogin -and $Startup -eq 'On') {
+        $backup = Join-Path $env:LOCALAPPDATA ('Kol\Startup Backup\' + [guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Directory -Path $backup -Force
+        $confirmed = @(Get-KolStartupShortcut $directory)
+        foreach ($link in $manual) {
+            if ($link.FullName -in $confirmed.FullName) {
+                Move-Item -LiteralPath $link.FullName -Destination $backup -ErrorAction Stop
+            }
+        }
+        Write-KolProgress "Previous Kol shortcuts saved in $backup"
+    }
     if ($Json) {
         [ordered]@{version=$installed.Version.ToString(); revision=$installed.Revision
                    installed=$upgrade; setup=$report} | ConvertTo-Json -Depth 5 -Compress

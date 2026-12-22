@@ -47,6 +47,8 @@ Desktop::~Desktop() {
     tray_.hide();
     input_.cancel();
     if (ui_.state() != QProcess::NotRunning) {
+        if (preparing_)
+            ui_.closeWriteChannel();
         server_.notify("exit");
         if (!ui_.waitForFinished(500)) {
             ui_.terminate();
@@ -134,11 +136,13 @@ QString Desktop::start(bool trayOnly) {
     }
     if (!trayOnly)
         show();
+    else
+        prepareWindow();
     return {};
 }
 bool Desktop::idleForUpdate() const {
     return settings_.values()["autoUpdate"].toBool() && !quitting_ && !windowOpen_ &&
-           !server_.hasWindow() && ui_.state() == QProcess::NotRunning &&
+           !server_.hasWindow() && (preparing_ || ui_.state() == QProcess::NotRunning) &&
            !recordingMeeting() && !capturingMeeting_ && !transcribingMeeting_ && !takingPicture_ &&
            !dictation_.busy() && !importing_ && !walletBusy_ && !testingProvider_ &&
            !workbench_.busy() && !input_.busy() && !screen_.selecting();
@@ -338,8 +342,14 @@ void Desktop::wire() {
         if (dictation_.mode() == Dictation::Mode::Test && dictation_.capturing())
             dictation_.stop();
     });
+    connect(&ui_, &QProcess::started, this, [this] {
+        if (!preparing_ && windowClock_.isValid())
+            events_.append(Code::WindowProcess, windowClock_.elapsed());
+    });
     connect(&ui_, &QProcess::errorOccurred, this, [this](auto error) {
         if (error != QProcess::FailedToStart || quitting_)
+            return;
+        if (std::exchange(preparing_, false))
             return;
         events_.append(Code::WindowFailed);
         notify("The Kol window is unavailable. Check the installation.");
@@ -348,9 +358,13 @@ void Desktop::wire() {
         windowActive_ = false;
         if (quitting_)
             return;
+        if (std::exchange(preparing_, false))
+            return;
         if (code || status != QProcess::NormalExit) {
             events_.append(Code::WindowFailed);
             notify("The window closed unexpectedly. Dictation is still running.");
+        } else {
+            prepareWindow();
         }
     });
     connect(&dictation_, &DictationQueue::beginCapture, this,
@@ -705,27 +719,54 @@ void Desktop::refreshDevices(bool hardwareChanged) {
         devices_ = history_.withUsage(devices_);
     server_.notify("devices", deviceSnapshot());
 }
+void Desktop::prepareWindow() {
+#ifdef Q_OS_WIN
+    // Compile the window in its own process while idle. It has no ticket,
+    // settings, history or visible window until the user actually opens Kol.
+    QTimer::singleShot(1500, this, [this] {
+        if (quitting_ || ui_.state() != QProcess::NotRunning || server_.hasWindow())
+            return;
+        if (dictation_.busy() || recordingMeeting() || importing_) {
+            prepareWindow();
+            return;
+        }
+        preparing_ = true;
+        stripCredentials(ui_);
+        ui_.setStandardOutputFile(QProcess::nullDevice());
+        ui_.setStandardErrorFile(QProcess::nullDevice());
+        ui_.start(sibling("kol-window"), {"--prepare"});
+    });
+#endif
+}
 void Desktop::show(const QString& page, const QString& activation) {
     page_ = recordingMeeting() ? "meeting:" + meeting_->id() : page;
     if (server_.hasWindow()) {
+        if (!windowOpen_)
+            return; // init consumes the most recent requested page.
+        windowClock_.start();
+        events_.append(Code::WindowReactivated, 0);
         server_.notify("show", page_);
         // Plasma grants focus to the tray process, but the window lives in kol-window.
         if (!activation.isEmpty())
             server_.notify("activate", activation);
         return;
     }
-    if (ui_.state() != QProcess::NotRunning)
+    if (!preparing_ && ui_.state() != QProcess::NotRunning)
         return;
-    stripCredentials(ui_);
-    if (!activation.isEmpty()) {
-        auto env = ui_.processEnvironment();
-        env.insert("XDG_ACTIVATION_TOKEN", activation);
-        ui_.setProcessEnvironment(env);
+    windowClock_.start();
+    events_.append(preparing_ ? Code::WindowPrepared : Code::WindowRequested, 0);
+    if (!std::exchange(preparing_, false)) {
+        stripCredentials(ui_);
+        if (!activation.isEmpty()) {
+            auto env = ui_.processEnvironment();
+            env.insert("XDG_ACTIVATION_TOKEN", activation);
+            ui_.setProcessEnvironment(env);
+        }
+        ui_.setStandardOutputFile(QProcess::nullDevice());
+        ui_.setStandardErrorFile(QProcess::nullDevice());
+        ui_.start(sibling("kol-window"), QStringList{"--attach"});
     }
-    ui_.setStandardOutputFile(QProcess::nullDevice());
-    ui_.setStandardErrorFile(QProcess::nullDevice());
-    ui_.start(sibling("kol-window"), QStringList{"--attach"});
-    ui_.write(frame({{"socket", socketPath(root_)}, {"ticket", server_.windowTicket()}}));
+    ui_.write(frame({{"socket", socketPath(root_)}, {"ticket", server_.windowTicket()}, {"timings", true}}));
     ui_.closeWriteChannel();
     events_.append(Code::WindowStarted);
 }
@@ -1030,8 +1071,12 @@ QString Desktop::configure(const QJsonObject& patch) {
             return problem + " The previous shortcut settings were kept.";
         }
     }
-    if (before["startAtLogin"] != prefs["startAtLogin"]) {
-        if (auto error = loginItem(prefs["startAtLogin"].toBool()); !error.isEmpty()) {
+    if (before["startAtLogin"] != prefs["startAtLogin"] || before["startupMethod"] != prefs["startupMethod"]) {
+        const auto method = prefs["startupMethod"].toString();
+        const bool enabled = prefs["startAtLogin"].toBool();
+        const bool missing = method == "gitbash" && (enabled || before["startupMethod"] != method) &&
+                             gitBashPath().isEmpty();
+        if (auto error = missing ? QString(missingGit) : loginItem(enabled, method); !error.isEmpty()) {
             settings_.update(raw);
             if (before["onboarded"].toBool())
                 keys_.update(before);
@@ -1129,6 +1174,8 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
             return reply(problem("Kol is busy. Finish recording or processing before updating."));
         reply(ok(QJsonObject{{"version", KOL_VERSION}, {"pid", QCoreApplication::applicationPid()},
                             {"windowOpen", windowOpen_}, {"onboarded", settings_.values()["onboarded"]},
+                            {"startupMethod", settings_.values()["startupMethod"]},
+                            {"launchId", qEnvironmentVariable("KOL_SETUP_LAUNCH")},
                             {"shortcutError", keys_.status()["error"]}}));
         // Use the tray's normal Quit path. An open window flushes pending edits
         // and can decline to close while work is outstanding.
@@ -1390,10 +1437,22 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         workbench_.request(action, params, reply);
         return;
     }
+    if (window && cmd == "window.timing" && windowClock_.isValid()) {
+        const auto stage = args["stage"].toString();
+        if (stage == "attached") events_.append(Code::WindowAttached, windowClock_.elapsed());
+        if (stage == "frame") events_.append(Code::WindowFrame, windowClock_.elapsed());
+        if (stage == "responsive") events_.append(Code::WindowResponsive, windowClock_.elapsed());
+        if (stage == "input") events_.append(Code::WindowInput, windowClock_.elapsed());
+        return;
+    }
     if (cmd == "init") {
+        if (window && windowClock_.isValid())
+            events_.append(Code::WindowQml, windowClock_.elapsed());
         // A started process or an attached socket alone doesn't mean QML loaded.
         windowOpen_ = true;
         reply(ok(snapshot()));
+        if (window && windowClock_.isValid())
+            events_.append(Code::WindowSnapshot, windowClock_.elapsed());
         page_.clear();
         return;
     }

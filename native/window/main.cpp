@@ -22,6 +22,9 @@
 #include <QMutex>
 #include <QPainter>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
+#include <QQuickWindow>
+#include <QTimer>
 #include <QQuickImageProvider>
 #include <QQuickStyle>
 #include <QScreen>
@@ -33,6 +36,7 @@
 #include <QtConcurrentRun>
 #include <cmath>
 #include <iostream>
+#include <utility>
 
 namespace {
 using namespace kol;
@@ -169,7 +173,7 @@ class IndicatorPreview final : public QQuickImageProvider {
             resetMotion();
         if (ms != lastFrame_) {
             motion_.advance(simulatedLevels(ms, levels_), lastFrame_ < 0 ? 17 : ms - lastFrame_,
-                            recordingDesign_.values["visualSmoothness"].toInt(50));
+                            recordingDesign_.values["visualSmoothness"].toInt(35));
             lastFrame_ = ms;
         }
         return motion_.frame();
@@ -201,7 +205,25 @@ class Bridge final : public QObject {
         return preview->configure(options, levels, loading);
     }
     Q_INVOKABLE void releasePreview() { preview->release(); }
+    bool timings = false, waitingFrame = false, waitingInput = false;
+    void timing(const QString& stage) {
+        if (timings)
+            request(0, "window.timing", {{"stage", stage}});
+    }
+    bool eventFilter(QObject* obj, QEvent* event) override {
+        if (waitingInput && (event->type() == QEvent::KeyPress ||
+                             event->type() == QEvent::MouseButtonPress ||
+                             event->type() == QEvent::TouchBegin)) {
+            waitingInput = false;
+            timing("input");
+        }
+        return QObject::eventFilter(obj, event);
+    }
     Q_INVOKABLE void presentLibrary(QWindow* window) {
+        if (timings) {
+            waitingFrame = waitingInput = true;
+            window->requestUpdate();
+        }
 #ifdef Q_OS_MACOS
         presentMacLibrary(window);
 #else
@@ -251,11 +273,14 @@ class Bridge final : public QObject {
         });
     }
     bool systemDark() const { return qApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark; }
-    bool attach() {
+    static QJsonObject readTicket() {
         std::string line;
         if (!std::getline(std::cin, line) || line.size() > 4096)
-            return false;
-        const auto auth = QJsonDocument::fromJson(QByteArray::fromStdString(line)).object();
+            return {};
+        return QJsonDocument::fromJson(QByteArray::fromStdString(line)).object();
+    }
+    bool attach(const QJsonObject& auth) {
+        timings = auth["timings"].toBool();
         if (auth["socket"].toString().isEmpty() || auth["ticket"].toString().isEmpty())
             return false;
         socket_.connectToServer(auth["socket"].toString());
@@ -266,6 +291,7 @@ class Bridge final : public QObject {
             return false;
         // Windows named pipes can still be completing this write. flush() only
         // reports immediate progress. The event loop drains the queue in order.
+        timing("attached");
         socket_.flush();
         return socket_.state() == QLocalSocket::ConnectedState;
     }
@@ -347,7 +373,8 @@ class Bridge final : public QObject {
 };
 } // namespace
 int main(int argc, char** argv) {
-    if (argc != 2 || QByteArray(argv[1]) != "--attach")
+    const bool prepare = argc == 2 && QByteArray(argv[1]) == "--prepare";
+    if (!prepare && (argc != 2 || QByteArray(argv[1]) != "--attach"))
         return 2;
     QGuiApplication app(argc, argv);
     app.setApplicationName("Kol");
@@ -356,8 +383,7 @@ int main(int argc, char** argv) {
     QQuickStyle::setStyle("Basic");
     Bridge bridge;
     app.installEventFilter(&bridge.scroll);
-    if (!bridge.attach())
-        return 1;
+    app.installEventFilter(&bridge);
 #ifdef Q_OS_MACOS
     kol::prepareMacLibrary();
 #endif
@@ -366,12 +392,39 @@ int main(int argc, char** argv) {
     bridge.preview = new IndicatorPreview;
     engine.addImageProvider("indicator", bridge.preview);
     engine.setInitialProperties({{"bridge", QVariant::fromValue(&bridge)}});
-    engine.load(QUrl("qrc:/ui/Main.qml"));
-    if (engine.rootObjects().isEmpty())
-        return 1;
+    const QUrl mainUrl("qrc:/ui/Main.qml");
+    const auto open = [&](const QJsonObject& ticket) {
+        if (!bridge.attach(ticket))
+            return false;
+        engine.load(mainUrl);
+        if (engine.rootObjects().isEmpty())
+            return false;
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        if (!window)
+            return false;
 #ifdef KOL_KDE_TRAY
-    bridge.window = qobject_cast<QWindow*>(engine.rootObjects().first());
+        bridge.window = window;
 #endif
+        QObject::connect(window, &QQuickWindow::frameSwapped, &bridge, [&bridge] {
+            if (!std::exchange(bridge.waitingFrame, false))
+                return;
+            bridge.timing("frame");
+            QTimer::singleShot(0, &bridge, [&bridge] { bridge.timing("responsive"); });
+        }, Qt::QueuedConnection);
+        return true;
+    };
+    QFutureWatcher<QJsonObject> pending;
+    QQmlComponent preload(&engine);
+    if (prepare) {
+        QObject::connect(&pending, &QFutureWatcherBase::finished, &app, [&] {
+            if (!open(pending.result()))
+                app.quit();
+        });
+        pending.setFuture(QtConcurrent::run(&Bridge::readTicket));
+        preload.loadUrl(mainUrl);
+    } else if (!open(Bridge::readTicket())) {
+        return 1;
+    }
     return app.exec();
 }
 #include "main.moc"

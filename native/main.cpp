@@ -7,6 +7,7 @@
 #include "ipc/browser.h"
 #include "providers/mods.h"
 #include <QApplication>
+#include <QMessageBox>
 #include <QDateTime>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -402,6 +403,18 @@ int main(int argc, char** argv) {
 #endif
         QApplication app(argc, argv);
         const auto args = app.arguments();
+#ifdef Q_OS_WIN
+        if (args.contains("--git-bash")) {
+            const auto bash = kol::gitBashPath();
+            if (bash.isEmpty()) {
+                QMessageBox::warning(nullptr, "Kol", kol::missingGit);
+                return 1;
+            }
+            auto forwarded = args.mid(1);
+            forwarded.removeAll("--git-bash");
+            return kol::launchDesktop(desktopProgram(), forwarded, nullptr, bash) ? 0 : 1;
+        }
+#endif
         return graphical(app, kol::dataRoot(), args.contains("--tray"));
     }
     QCoreApplication app(argc, argv);

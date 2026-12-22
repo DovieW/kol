@@ -176,7 +176,7 @@ void Overlay::activateDesign(bool loading) {
         loading_ = loading;
     }
     const auto& preferences = design_.values;
-    smoothness_ = preferences["visualSmoothness"].toInt(50);
+    smoothness_ = preferences["visualSmoothness"].toInt(35);
     timer_ = preferences["timer"].toBool();
     hoverControls_ = preferences["hoverControls"].toBool(true);
     if (!hoverControls_ && !imageAction_)
@@ -711,6 +711,17 @@ void Overlay::pointer(QPointF point) {
     }
 }
 bool Overlay::event(QEvent* event) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    if (event->type() == QEvent::DevicePixelRatioChange) {
+        const bool result = QRasterWindow::event(event);
+        endTransition();
+        if (isVisible()) {
+            position();
+            update(); // A paused meter has no animation timer to repaint it.
+        }
+        return result;
+    }
+#endif
     if (event->type() == QEvent::Enter) {
         // Wayland reports the initial pointer location on map, not before show().
         if (initialEnter_ && clock_.elapsed() < 150)
@@ -747,7 +758,9 @@ void Overlay::paintEvent(QPaintEvent*) {
     }
     // Keep the last presented pixels, including hover controls and preview.
     // Reuse the backing image so ending a session never recomputes its visual.
-    const auto ratio = devicePixelRatio();
+    QPainter painter(this);
+    // Match the raster backing store, including fractional monitor scaling.
+    const qreal ratio = painter.deviceTransform().m11();
     if (frame_.size() != size() * ratio || frame_.devicePixelRatio() != ratio) {
         frame_ = QImage(size() * ratio, QImage::Format_ARGB32_Premultiplied);
         frame_.setDevicePixelRatio(ratio);
@@ -763,9 +776,11 @@ void Overlay::paintEvent(QPaintEvent*) {
         else
             blendOverlayFrames(frame_, previousFrame_, double(transition_.elapsed()) / transitionMs);
     }
-    QPainter painter(this);
     painter.setCompositionMode(QPainter::CompositionMode_Source);
-    painter.drawImage(QPoint{}, frame_);
+    // Blit in physical pixels. Never round the image to a logical destination
+    // rectangle and scale it back, particularly for odd widths at 125/150%.
+    painter.scale(1. / ratio, 1. / ratio);
+    painter.drawImage(frame_.rect(), frame_, frame_.rect());
 }
 void Overlay::paint(QPainter& p) const {
     p.setCompositionMode(QPainter::CompositionMode_Source);

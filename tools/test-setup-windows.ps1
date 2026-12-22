@@ -218,8 +218,53 @@ try {
     if (!$closed.setup.kolbooDisabled -or !$resident.WaitForExit(2000) -or (Get-ItemProperty $run).Kolboo) {
         throw 'Idle Kolboo was left running or enabled'
     }
+    Write-Host 'Testing Native and Git Bash first launch, registration and manual shortcut migration'
+    $startupDir = [Environment]::GetFolderPath('Startup')
+    $null = New-Item -ItemType Directory -Path $startupDir -Force
+    $manual = Join-Path $startupDir "Kol fixture $fixture.lnk"
+    $unrelated = Join-Path $startupDir "Unrelated fixture $fixture.lnk"
+    $shell = New-Object -ComObject WScript.Shell
+    $bash = Join-Path $env:ProgramFiles 'Git\bin\bash.exe'
+    if (!(Test-Path -LiteralPath $bash)) { throw 'Windows test requires Git for Windows' }
+    foreach ($path in $manual,$unrelated) {
+        $link = $shell.CreateShortcut($path)
+        $link.TargetPath = $bash
+        $link.Arguments = if ($path -eq $manual) { '-lc "' + $cli + ' desktop --tray"' } else { '-lc pwd' }
+        $link.Save()
+    }
+    $refused = $false
+    try { & $bootstrap -Startup On -StartupMethod GitBash -Import None -Json }
+    catch { if ($_.Exception.Message -notmatch 'MigrateStartupShortcut') { throw }; $refused = $true }
+    if (!$refused -or !(Test-Path $manual) -or (Get-ItemProperty $run).Kol) { throw 'Shortcut replaced without confirmation' }
+    $gitOptions = @{Startup='On'; StartupMethod='GitBash'; Import='None'; KeepKolboo=$true; Json=$true}
+    $gitResult = & $bootstrap @gitOptions -MigrateStartupShortcut | ConvertFrom-Json
+    $gitEntry = '"' + (Join-Path $installPath 'kol-desktop.exe') + '" desktop --tray --git-bash'
+    if ($gitResult.setup.startupMethod -ne 'gitbash' -or !(Get-Process -Id $gitResult.setup.pid) -or
+        (Get-ItemProperty $run).Kol -ne $gitEntry -or (Test-Path $manual) -or !(Test-Path $unrelated)) {
+        throw 'Failed Git Bash launch, shortcut migration or registration'
+    }
+    $repeat = & $bootstrap -Import None -KeepKolboo -Json | ConvertFrom-Json
+    if ($repeat.setup.startupMethod -ne 'gitbash' -or (Get-ItemProperty $run).Kol -ne $gitEntry) {
+        throw 'Rerun lost Git Bash'
+    }
+    & $cli setup --stop --json | Out-Null
+    Start-Process -FilePath (Join-Path $installPath 'kol-desktop.exe') -ArgumentList 'desktop --tray --git-bash'
+    $limit = [DateTime]::UtcNow.AddSeconds(18)
+    do {
+        Start-Sleep -Milliseconds 250
+        $state = (& $cli recording status --json | ConvertFrom-Json).data
+    } until ($state.state -ne 'Offline' -or [DateTime]::UtcNow -gt $limit)
+    if ($state.state -ne 'Idle' -or $state.windowOpen -or @(Get-Process -Name kol-desktop).Count -ne 1) {
+        throw 'Git Bash login did not produce a single tray'
+    }
+    $off = & $bootstrap -Startup Off -Import None -KeepKolboo -Json | ConvertFrom-Json
+    if ($off.setup.startupMethod -ne 'gitbash' -or (Get-ItemProperty $run).Kol) { throw 'Disable lost the method' }
+    $native = & $bootstrap -Startup On -StartupMethod Native -Import None -KeepKolboo -Json | ConvertFrom-Json
+    if ($native.setup.startupMethod -ne 'native' -or (Get-ItemProperty $run).Kol -ne $startup.Kol) { throw 'Native switch failed' }
     Write-Host 'Managed Windows installation, credentials, repeat, upgrade and startup overrides passed.'
 } finally {
+    if ($unrelated) { Remove-Item -LiteralPath $unrelated -ErrorAction SilentlyContinue }
+    if ($manual) { Remove-Item -LiteralPath $manual -ErrorAction SilentlyContinue }
     if ($resident -and !$resident.HasExited) {
         $null = $resident.CloseMainWindow()
         $null = $resident.WaitForExit(3000)

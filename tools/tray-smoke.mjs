@@ -66,6 +66,10 @@ try {
   }
   // Normal second-instance activation must attach the real window over the
   // resident's socket. The isolated QML fixture uses a different pipe server.
+  if (process.platform === "win32") {
+    await delay(2200) // Let the tray prepare the QML cache without opening a window.
+    assert.equal(run("recording","status").windowOpen,false)
+  }
   const opening = performance.now()
   execFileSync(desktop, ["desktop"], { env, timeout: 10000, windowsHide: true })
   do {
@@ -75,6 +79,9 @@ try {
     assert.ok(performance.now() - opening < 15000, "Installed window never initialized")
   } while (!status.windowOpen)
   report.windowMs = Math.round(performance.now() - opening)
+  const activation = () => execFileSync(desktop, ["desktop"], {env, timeout:10000, windowsHide:true})
+  activation()
+  activation()
   await delay(700)
   status = run("recording", "status")
   assert.equal(status.windowOpen, true, "Installed window disconnected during startup")
@@ -89,6 +96,12 @@ try {
     : execFileSync("pgrep", ["-P", String(child.pid), "-x", "kol-window"], opts)
   assert.match(id.trim(), /^\d+$/)
   windowPid = Number(id)
+  report.timings = run("diagnostics").events.filter(e=>e.event.startsWith("Window")).map(e=>[e.event,e.metric])
+  assert.ok(report.timings.some(([event])=>event==="WindowReactivated"))
+  if (process.platform === "win32") {
+    assert.ok(report.timings.some(([event])=>event==="WindowPrepared"))
+    assert.ok(report.timings.some(([event])=>event==="WindowResponsive"))
+  }
   console.log("Packaged tray, CLI and window OK", JSON.stringify(report))
 } catch (error) {
   console.error(logs)

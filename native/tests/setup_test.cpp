@@ -35,6 +35,23 @@ const QStringList team{"--gateway",  gateway + "/",    "--speech", "team-voice",
 class SetupTest final : public QObject {
     Q_OBJECT
   private slots:
+    void startupMethod() {
+        QTemporaryDir to;
+        SetupOptions o;
+        SetupPlan plan;
+        QVERIFY(parseSetup({"--startup-method", "gitbash", "--start-at-login", "on",
+                            "--import", "none"}, o).isEmpty());
+        QVERIFY(planSetup(to.path(), defaults(), o, plan).isEmpty());
+        const auto first = plan.settings;
+        QCOMPARE(first["startupMethod"].toString(), QString("gitbash"));
+        QVERIFY(first["startAtLogin"].toBool());
+        SetupOptions off;
+        QVERIFY(parseSetup({"--start-at-login","off","--import","none"},off).isEmpty());
+        QVERIFY(planSetup(to.path(),first,off,plan).isEmpty());
+        QVERIFY(!plan.settings["startAtLogin"].toBool());
+        QCOMPARE(plan.settings["startupMethod"].toString(), QString("gitbash"));
+        QVERIFY(!parseSetup({"--startup-method","unknown"},o).isEmpty());
+    }
     void flags() {
         for (const QStringList& args : QList<QStringList>{
                  {"--unknown"},

@@ -15,7 +15,7 @@ Popup {
     readonly property var statusIds: ["Recording","Stopping","Copying","Connecting","Uploading","Transcribing","Receiving","Cleaning","Waiting","Copy","Inserting","Cancelling"]
     readonly property var statusNames: ["Recording","Finishing audio","Preparing file","Connecting","Uploading","Transcribing","Receiving text","Cleaning up","Waiting in queue","Copying","Pasting","Cancelling"]
     property var changes: ({})
-    readonly property var initial: Object.assign({pillShape:"capsule",visualSensitivity:100,visualSmoothness:50,hoverControls:true,
+    readonly property var initial: Object.assign({pillShape:"capsule",visualSensitivity:100,visualSmoothness:35,hoverControls:true,
         loadingStyle:"studio",meter:true,timer:false,timerDelaySeconds:15,style:"studio",scale:100,overlayHeight:0,overlaySpeed:100,
         overlay:"bottom",overlayShadow:true,recordingLoop:false,loadingReactive:false,loadingMeter:true,
         loadingTimer:false,recordingDot:false,loadingSpinner:false,loadingOverrides:{},reduceMotion:false,

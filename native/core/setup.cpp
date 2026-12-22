@@ -23,6 +23,7 @@ QString parseSetup(const QStringList& args, SetupOptions& o) {
                                     {"--providers", &o.providers},
                                     {"--import", &o.migration},
                                     {"--cleanup", &o.cleanup},
+                                    {"--startup-method", &o.startupMethod},
                                     {"--start-at-login", &o.startup}};
     QHash<QString, bool*> switches{{"--apply", &o.apply},
                                    {"--key-stdin", &o.keyStdin},
@@ -53,6 +54,7 @@ QString parseSetup(const QStringList& args, SetupOptions& o) {
     if (!QStringList{"auto", "all", "settings", "history", "none"}.contains(o.migration) ||
         !QStringList{"auto", "import", "keep", "gateway"}.contains(o.providers) ||
         !QStringList{"keep", "on", "off"}.contains(o.cleanup) ||
+        !QStringList{"keep", "native", "gitbash"}.contains(o.startupMethod) ||
         !QStringList{"keep", "on", "off"}.contains(o.startup))
         return "Invalid setup mode. See kol setup --help.";
     if (!wait.isEmpty()) {
@@ -302,6 +304,8 @@ QString planSetup(const QString& root, const QJsonObject& current, const SetupOp
         next["cleanup"] = o.cleanup == "on";
     if (o.cleanup == "on")
         next["featureCleanup"] = true;
+    if (o.startupMethod != "keep")
+        next["startupMethod"] = o.startupMethod;
     if (o.startup != "keep")
         next["startAtLogin"] = o.startup == "on";
     next["setupImports"] = completed;
@@ -312,6 +316,7 @@ QString planSetup(const QString& root, const QJsonObject& current, const SetupOp
     report["changed"] = next != current;
     report["import"] = !sel.isEmpty();
     report["onboarded"] = next["onboarded"];
+    report["startupMethod"] = next["startupMethod"];
     report["startAtLogin"] = next["startAtLogin"];
     return {};
 }

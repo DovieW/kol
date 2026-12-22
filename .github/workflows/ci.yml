@@ -67,6 +67,15 @@ jobs:
           cmake --build build --target workbench_test --parallel 3
       - name: Native offline tests
         run: ctest --test-dir build --output-on-failure
+      - name: Exercise fractional raster overlay scaling
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          for scale in 1 1.25 1.5 2; do
+            QT_SCALE_FACTOR=$scale ./build/overlay_test physicalFrame -o build/scale.txt,txt || { cat build/scale.txt; exit 1; }
+            cat build/scale.txt
+          done
       - name: Measure recording and loading frames at 1x and 2x
         shell: bash
         env:

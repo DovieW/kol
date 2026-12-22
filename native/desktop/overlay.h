@@ -25,6 +25,7 @@ class Overlay final : public QRasterWindow {
     void example(QJsonObject preferences, const QString& stage, const QJsonArray& peaks);
     void closeExample();
     void paint(QPainter& painter) const;
+    const QImage& lastFrame() const { return frame_; }
   signals:
     void review(QString id);
     void stop();
@@ -61,7 +62,7 @@ class Overlay final : public QRasterWindow {
     bool demo_ = false;
     QJsonArray peaks_;
     QString detail_;
-    int smoothness_ = 50;
+    int smoothness_ = 35;
     Dictation::State status_ = Dictation::State::Idle;
     QString text_;
     OverlayCaption caption_;

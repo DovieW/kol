@@ -7,8 +7,11 @@
 
 namespace kol {
 QString sibling(const QString& name);
-bool launchDesktop(const QString& program, const QStringList& arguments, qint64* pid = nullptr);
-QString loginItem(bool enable);
+bool launchDesktop(const QString& program, const QStringList& arguments, qint64* pid = nullptr,
+                   const QString& bash = {}, const QString& launchId = {});
+QString gitBashPath();
+inline constexpr auto missingGit = "Install Git for Windows or choose Native startup.";
+QString loginItem(bool enable, const QString& method);
 void stripCredentials(QProcess& child);
 #ifdef Q_OS_WIN
 void launchUpdateCheck();
@@ -42,7 +45,17 @@ class Events {
         InputReused,
         TranscriptionFailed,
         TranscriptionAutoRetry,
-        TranscriptionManualRetry
+        TranscriptionManualRetry,
+        WindowRequested,
+        WindowProcess,
+        WindowAttached,
+        WindowQml,
+        WindowSnapshot,
+        WindowFrame,
+        WindowResponsive,
+        WindowInput,
+        WindowPrepared,
+        WindowReactivated
     };
     Q_ENUM(Code)
     void append(Code code, qint64 metric = -1) { append({{code, metric}}); }

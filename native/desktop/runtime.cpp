@@ -24,10 +24,41 @@ QString sibling(const QString& name) {
 #endif
     return path;
 }
-bool launchDesktop(const QString& program, const QStringList& arguments, qint64* pid) {
+QString gitBashPath() {
+#ifdef Q_OS_WIN
+    QStringList roots;
+    for (const auto* hive : {"HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE"}) {
+        QSettings git(QString(hive) + "/SOFTWARE/GitForWindows", QSettings::NativeFormat);
+        const auto dir = git.value("InstallPath").toString();
+        if (!dir.isEmpty())
+            roots << dir;
+    }
+    roots << qEnvironmentVariable("ProgramFiles") + "/Git"
+          << qEnvironmentVariable("LOCALAPPDATA") + "/Programs/Git";
+    const auto git = QStandardPaths::findExecutable("git.exe");
+    if (!git.isEmpty())
+        roots << QFileInfo(git).absolutePath() + "/..";
+    for (const auto& root : roots) {
+        QFileInfo bash(root + "/usr/bin/bash.exe");
+        if (bash.isFile() && bash.isAbsolute())
+            return bash.canonicalFilePath();
+    }
+#endif
+    return {};
+}
+bool launchDesktop(const QString& program, const QStringList& arguments, qint64* pid,
+                   const QString& bash, const QString& launchId) {
     QProcess child;
-    child.setProgram(program);
-    child.setArguments(arguments);
+    child.setProgram(bash.isEmpty() ? program : bash);
+    // Pass the executable and each argument separately. The shell program
+    // is constant even when the installation path contains shell punctuation.
+    child.setArguments(bash.isEmpty() ? arguments :
+        QStringList{"--login", "-c", "exec \"$@\"", "kol", program} + arguments);
+    if (!launchId.isEmpty()) {
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert("KOL_SETUP_LAUNCH", launchId);
+        child.setProcessEnvironment(env);
+    }
 #ifdef Q_OS_WIN
     // Redirection alone still inherits the CLI's pipe handles on Windows.
     // PowerShell would then wait for the tray to exit to finish reading JSON.
@@ -77,15 +108,22 @@ void launchUpdateCheck() {
     child.startDetached();
 }
 #endif
-QString loginItem(bool enable) {
+QString loginItem(bool enable, const QString& method) {
+    Q_UNUSED(method)
     const auto error = "Could not change Start at Login.";
 #ifdef Q_OS_WIN
     // The setup CLI and the tray must register the same windowed executable.
     const auto executable = sibling("kol-desktop");
     QSettings startup("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
                       QSettings::NativeFormat);
+    const auto direct = "\"" + QDir::toNativeSeparators(executable) + "\" desktop --tray";
+    const auto viaGit = direct + " --git-bash";
+    const auto old = startup.value("Kol").toString();
+    if (!old.isEmpty() && old.compare(direct, Qt::CaseInsensitive) &&
+        old.compare(viaGit, Qt::CaseInsensitive))
+        return "Another program owns the Kol sign-in entry. Check Windows startup settings.";
     if (enable)
-        startup.setValue("Kol", "\"" + QDir::toNativeSeparators(executable) + "\" desktop --tray");
+        startup.setValue("Kol", method == "gitbash" ? viaGit : direct);
     else
         startup.remove("Kol");
     startup.sync();

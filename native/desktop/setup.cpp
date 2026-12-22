@@ -53,7 +53,13 @@ QJsonObject stopForSetup(const QString& root, qint64 updatePid = 0) {
 
 QString launch(const QString& root, const QString& desktop, bool show, QJsonObject& report) {
     qint64 pid = 0;
-    if (!launchDesktop(desktop, show ? QStringList{"desktop"} : QStringList{"desktop", "--tray"}, &pid))
+    const bool viaGit = report["startupMethod"] == "gitbash";
+    const auto bash = viaGit ? gitBashPath() : QString{};
+    if (viaGit && bash.isEmpty())
+        return missingGit;
+    const auto launchId = viaGit ? newId() : QString{};
+    if (!launchDesktop(desktop, show ? QStringList{"desktop"} : QStringList{"desktop", "--tray"},
+                       &pid, bash, launchId))
         return "Cannot start the installed Kol desktop.";
     QElapsedTimer timeout;
     timeout.start();
@@ -62,7 +68,8 @@ QString launch(const QString& root, const QString& desktop, bool show, QJsonObje
         const auto reply = call(root, {{"action", "setup.status"}}, connected, 1200);
         if (reply["ok"].toBool()) {
             const auto state = reply["data"].toObject();
-            if (state["version"] != KOL_VERSION || state["pid"].toInteger() != pid)
+            if (state["version"] != KOL_VERSION ||
+                (viaGit ? state["launchId"] != launchId : state["pid"].toInteger() != pid))
                 return "Another copy of Kol started. Quit it and run setup again.";
             if (show && !state["windowOpen"].toBool()) {
                 QThread::msleep(120);
@@ -70,7 +77,7 @@ QString launch(const QString& root, const QString& desktop, bool show, QJsonObje
             }
             if (report.contains("onboarded") && report["onboarded"] != state["onboarded"])
                 return "The desktop loaded different settings. Check the installation.";
-            report["pid"] = pid;
+            report["pid"] = state["pid"];
             report["restarted"] = true;
             report["shortcutError"] = state["shortcutError"];
             return {};
@@ -172,7 +179,7 @@ QJsonObject runSetup(const QString& root, const QString& desktop, const QStringL
     if (o.apply && o.disableKolboo && !o.restart)
         return problem("Use --restart to verify Kol before disabling Kolboo.");
 #ifndef Q_OS_WIN
-    if (o.disableKolboo || o.startup != "keep")
+    if (o.disableKolboo || o.startup != "keep" || o.startupMethod != "keep")
         return problem("Automated login switching is only available on Windows.");
 #endif
     QByteArray key;
@@ -197,10 +204,16 @@ QJsonObject runSetup(const QString& root, const QString& desktop, const QStringL
     setup.setStaleLockTime(0);
     if (!setup.tryLock())
         return problem("Another setup is running.");
+    if (auto error = settings.load(); !error.isEmpty())
+        return problem(error);
+    const auto savedMethod = settings.values()["startupMethod"];
+    const bool viaGit = o.startupMethod == "gitbash" || (o.startupMethod == "keep" && savedMethod == "gitbash");
+    if (viaGit && (o.restart || o.startup == "on" || o.startupMethod == "gitbash") && gitBashPath().isEmpty())
+        return problem(missingGit);
     bool reopen = false, show = false;
     const auto recover = qScopeGuard([&] {
         if (reopen) {
-            QJsonObject ignored;
+            QJsonObject ignored{{"startupMethod", savedMethod}};
             launch(root, desktop, show, ignored);
         }
     });
@@ -230,8 +243,9 @@ QJsonObject runSetup(const QString& root, const QString& desktop, const QStringL
             return problem(error);
     }
 #ifdef Q_OS_WIN
-    if (o.startup != "keep")
-        if (auto error = loginItem(settings.values()["startAtLogin"].toBool()); !error.isEmpty())
+    if (o.startup != "keep" || o.startupMethod != "keep" || settings.values()["startAtLogin"].toBool())
+        if (auto error = loginItem(settings.values()["startAtLogin"].toBool(),
+                                   settings.values()["startupMethod"].toString()); !error.isEmpty())
             return problem(error);
     if (o.disableKolboo) {
         if (auto error = disableKolbooLogin(); !error.isEmpty())

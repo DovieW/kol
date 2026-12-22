@@ -760,6 +760,29 @@ class OverlayTest final : public QObject {
             QVERIFY(!pill.isVisible());
         }
     }
+    void physicalFrame() {
+        Overlay pill;
+        auto prefs = defaults();
+        prefs["style"] = "wave";
+        prefs["loadingStyle"] = "sine";
+        prefs["pillShape"] = "capsule";
+        prefs["scale"] = 95;
+        prefs["timer"] = true;
+        prefs["timerDelaySeconds"] = 0;
+        pill.configure(prefs);
+        pill.state(Dictation::State::Recording);
+        pill.levels({QVector<float>(28, .7f), WaveWindowBytes * 12});
+        QTRY_VERIFY(!pill.lastFrame().isNull());
+        const auto ratio = pill.devicePixelRatio();
+        QCOMPARE(pill.lastFrame().devicePixelRatio(), ratio);
+        QCOMPARE(pill.lastFrame().size(), pill.size() * ratio);
+        qInfo() << "Overlay logical" << pill.size() << "DPR" << ratio << "pixels" << pill.lastFrame().size();
+        const QImage before = pill.lastFrame();
+        pill.state(Dictation::State::Transcribing);
+        QTRY_VERIFY(pill.lastFrame() != before);
+        QCOMPARE(pill.lastFrame().size(), pill.size() * ratio);
+        pill.state(Dictation::State::Idle);
+    }
     void smoothnessSettings() {
         QTemporaryDir root;
         QFile file(root.filePath("settings.json"));
@@ -768,8 +791,12 @@ class OverlayTest final : public QObject {
         file.close();
         Settings prefs(root.path());
         QCOMPARE(prefs.load(), QString{});
-        QCOMPARE(prefs.values()["visualSmoothness"].toInt(), 50);
+        QCOMPARE(prefs.values()["visualSmoothness"].toInt(), 35);
         const auto request = requestSnapshot(prefs.values());
+        QCOMPARE(prefs.update({{"visualSmoothness", 50}}), QString{});
+        Settings existing(root.path());
+        QCOMPARE(existing.load(), QString{});
+        QCOMPARE(existing.values()["visualSmoothness"].toInt(), 50);
         for (int value : {0, 100, 65})
             QCOMPARE(prefs.update({{"visualSmoothness", value}}), QString{});
         for (double invalid : {-5., 105., 42., 99.5})

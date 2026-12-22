@@ -87,6 +87,9 @@ class Desktop final : public QObject {
     Server server_;
     Workbench workbench_;
     QProcess ui_;
+    QElapsedTimer windowClock_;
+    bool preparing_ = false;
+    void prepareWindow();
     std::unique_ptr<QMenu> menu_;
 #ifdef KOL_KDE_TRAY
     std::unique_ptr<KStatusNotifierItem> kdeTray_;
