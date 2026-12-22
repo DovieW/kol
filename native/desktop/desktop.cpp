@@ -214,10 +214,14 @@ void Desktop::setupTray() {
     }
 #endif
     tray_.setContextMenu(menu_.get());
+#ifndef Q_OS_MACOS
+    // On macOS the menu starts tracking on mouse-down and Qt emits Trigger
+    // before the user picks an action. Only "Show Kol" should restore it.
     connect(&tray_, &QSystemTrayIcon::activated, this, [this](auto reason) {
         if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
             show();
     });
+#endif
     connect(&tray_, &QSystemTrayIcon::messageClicked, this, [this] { show(); });
     tray_.show();
     publish();

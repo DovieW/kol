@@ -316,10 +316,7 @@ ApplicationWindow {
             if (view==="settings") currentPage.setSection(6)
             else configurePage(6)
         } else switchTo(config.onboarded ? page : "setup")
-        if (visibility === Window.Minimized) showNormal()
-        show()
-        raise()
-        requestActivate()
+        bridge.presentLibrary(app)
     }
     property bool closingNow: false
     function finish(quitApp) {

@@ -1,5 +1,6 @@
 #include "core/settings.h"
 #include "desktop/overlay.h"
+#include "platform/session.h"
 #include <QApplication>
 #include <QQuickWindow>
 #include <QEventLoop>
@@ -59,4 +60,28 @@ int main(int argc, char** argv) {
     kol::showFloatingWindow(&meeting);
     if (!verify(meeting))
         qFatal("Meeting controls could take focus or disappear while minimized");
+#ifdef Q_OS_MACOS
+    meeting.hide();
+    kol::prepareMacLibrary();
+    if (NSApp.activationPolicy != NSApplicationActivationPolicyRegular)
+        qFatal("Library missing from the Dock");
+    QQuickWindow library;
+    library.resize(640, 480);
+    kol::presentMacLibrary(&library);
+    auto settle = [] {
+        QEventLoop events;
+        QTimer::singleShot(800, &events, &QEventLoop::quit);
+        events.exec();
+    };
+    settle();
+    library.showMinimized();
+    settle();
+    NSView* view = (__bridge NSView*)reinterpret_cast<void*>(library.winId());
+    if (!view.window.miniaturized)
+        qFatal("Library did not minimize");
+    kol::presentMacLibrary(&library);
+    settle();
+    if (!view.window.visible || view.window.miniaturized || NSApp.hidden)
+        qFatal("Library did not stay visible after restore");
+#endif
 }

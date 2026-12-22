@@ -5,6 +5,25 @@
 #include <QGuiApplication>
 
 namespace kol {
+// The resident and library executables share an LSUIElement bundle.
+// Only the library should be a normal Dock and Command-Tab application.
+void prepareMacLibrary() {
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+}
+void presentMacLibrary(QWindow* window) {
+    if (!window)
+        return;
+    if (NSApp.hidden)
+        [NSApp unhide:nil];
+    if (!window->isVisible())
+        window->show();
+    NSView* view = (__bridge NSView*)reinterpret_cast<void*>(window->winId());
+    NSWindow* library = view.window;
+    if (library.miniaturized)
+        [library deminiaturize:nil];
+    [library makeKeyAndOrderFront:nil];
+    window->requestActivate();
+}
 void showFloatingWindow(QWindow* window) {
     if (QGuiApplication::platformName() != "cocoa") {
         window->show();

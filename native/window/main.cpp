@@ -5,6 +5,7 @@
 #include "desktop/icons.h"
 #include "desktop/workbench.h"
 #include "ipc/channel.h"
+#include "platform/session.h"
 #include <QClipboard>
 #ifdef KOL_KDE_TRAY
 #include <KWindowSystem>
@@ -200,6 +201,17 @@ class Bridge final : public QObject {
         return preview->configure(options, levels, loading);
     }
     Q_INVOKABLE void releasePreview() { preview->release(); }
+    Q_INVOKABLE void presentLibrary(QWindow* window) {
+#ifdef Q_OS_MACOS
+        presentMacLibrary(window);
+#else
+        if (window->visibility() == QWindow::Minimized)
+            window->showNormal();
+        window->show();
+        window->raise();
+        window->requestActivate();
+#endif
+    }
     Q_INVOKABLE void showMeetingControls(QWindow* window) {
         if (window)
             showFloatingWindow(window);
@@ -346,6 +358,9 @@ int main(int argc, char** argv) {
     app.installEventFilter(&bridge.scroll);
     if (!bridge.attach())
         return 1;
+#ifdef Q_OS_MACOS
+    kol::prepareMacLibrary();
+#endif
     QQmlApplicationEngine engine;
     engine.addImageProvider("glyph", new GlyphProvider);
     bridge.preview = new IndicatorPreview;
