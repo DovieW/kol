@@ -82,6 +82,7 @@ class ClipboardSwap final {
     Failure save() {
         formats_.clear();
         std::vector<UINT> ids;
+        int ownerFormats = 0;
         for (UINT id = 0;;) {
             SetLastError(ERROR_SUCCESS);
             id = EnumClipboardFormats(id);
@@ -101,9 +102,12 @@ class ClipboardSwap final {
                     return Failure::ClipboardRead;
                 if (lstrcmpiW(name, L"ExcludeClipboardContentFromMonitorProcessing") == 0)
                     return Failure::ClipboardProtected;
-                // These are OLE bookkeeping for an owner, not transferable data.
-                if (!lstrcmpiW(name, L"DataObject") || !lstrcmpiW(name, L"Ole Private Data"))
+                // Clearing via OLE can leave just these owner records. There is
+                // no payload to duplicate or restore on that empty clipboard.
+                if (!lstrcmpiW(name, L"DataObject") || !lstrcmpiW(name, L"Ole Private Data")) {
+                    ++ownerFormats;
                     continue;
+                }
                 if (!lstrcmpiW(name, L"FileContents"))
                     return Failure::ClipboardUnsupported; // virtual files need their original owner
             }
@@ -142,7 +146,7 @@ class ClipboardSwap final {
             if (!formats_.back().data)
                 return Failure::ClipboardRead;
         }
-        if (formats_.empty() && CountClipboardFormats() > 0)
+        if (formats_.empty() && CountClipboardFormats() > ownerFormats)
             return Failure::ClipboardUnsupported;
         return Failure::NoFailure;
     }

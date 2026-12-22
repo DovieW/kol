@@ -171,6 +171,59 @@ class WindowsPaste : public QObject {
         else
             QCOMPARE(clipboard->text(), QString("prior text"));
     }
+    void emptyClipboard_data() {
+        using Failure = kol::DesktopInput::Failure;
+        QTest::addColumn<QStringList>("formats");
+        QTest::addColumn<Failure>("expected");
+        const QStringList ole{"DataObject", "Ole Private Data"};
+        QTest::newRow("empty") << QStringList{} << Failure::NoFailure;
+        QTest::newRow("cleared-by-ole") << ole << Failure::NoFailure;
+        QTest::newRow("virtual-file") << (ole + QStringList{"FileContents"}) << Failure::ClipboardUnsupported;
+        QTest::newRow("protected") << (ole + QStringList{"ExcludeClipboardContentFromMonitorProcessing"})
+                                   << Failure::ClipboardProtected;
+    }
+    void emptyClipboard() {
+        using Failure = kol::DesktopInput::Failure;
+        QFETCH(QStringList, formats);
+        QFETCH(Failure, expected);
+        target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
+        QVERIFY(target.waitForStarted());
+        QTRY_VERIFY_WITH_TIMEOUT((window = focusedTarget(target.processId())) != nullptr, 4000);
+        const HWND owner = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE,
+                                           nullptr, GetModuleHandleW(nullptr), nullptr);
+        QVERIFY(owner);
+        const auto destroy = qScopeGuard([owner] { DestroyWindow(owner); });
+        {
+            QVERIFY(OpenClipboard(owner));
+            const auto release = qScopeGuard([] { CloseClipboard(); });
+            QVERIFY(EmptyClipboard());
+            for (const auto& name : formats) {
+                const auto id = RegisterClipboardFormatW(name.toStdWString().c_str());
+                QVERIFY(id);
+                // Advertise owner-only formats without fabricating COM data.
+                SetClipboardData(id, nullptr);
+                QVERIFY(IsClipboardFormatAvailable(id));
+            }
+        }
+        const auto sequence = GetClipboardSequenceNumber();
+        kol::Insertion insertion;
+        insertion.mode("standard", false);
+        insertion.mark(false);
+        QSignalSpy finished(&insertion, &kol::Insertion::finished);
+        insertion.paste(1, QString::fromWCharArray(sample), false);
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 3000);
+        QCOMPARE(insertion.failure(), expected);
+        if (expected == Failure::NoFailure) {
+            QTRY_VERIFY_WITH_TIMEOUT(!insertion.status()["clipboardRestorePending"].toBool(), 2400);
+            QCOMPARE(received(window), QString::fromWCharArray(sample));
+            QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(1));
+            QCOMPARE(CountClipboardFormats(), 0);
+        } else {
+            QCOMPARE(GetClipboardSequenceNumber(), sequence);
+            QCOMPARE(GetClipboardOwner(), owner);
+            QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(0));
+        }
+    }
     void repeatedF3Delivery() {
         target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
         QVERIFY(target.waitForStarted());

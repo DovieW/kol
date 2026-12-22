@@ -363,8 +363,8 @@ try {
     }
     $package = Get-KolPackage
     $fresh = !$installed
-    if ($ConfigUrl -and $package.Version -lt [version]'4.2.6' -and ($fresh -or $installed.Version -lt [version]'4.2.6')) {
-        throw '-ConfigUrl requires Kol 4.2.6 or later.'
+    if ($ConfigUrl -and $package.Version -lt [version]'4.2.7' -and ($fresh -or $installed.Version -lt [version]'4.2.7')) {
+        throw '-ConfigUrl requires Kol 4.2.7 or later.'
     }
     $upgrade = $fresh -or $installed.Version -lt $package.Version -or
         ($installed.Version -eq $package.Version -and (!$installed.Supported -or $Installer -or

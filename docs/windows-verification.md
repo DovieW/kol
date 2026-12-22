@@ -87,7 +87,7 @@ Check the library as well as the live overlay. With `__COMPAT_LAYER` set
 to `GDIDPISCALING DPIUNAWARE` for both processes, the 4.2.5 candidate's
 overlay reported 144 DPI but its separate library reported 96 DPI. On
 the same 4K VM, the library drew in the upper left and left the rest
-of the window blank. In 4.2.6, both processes request per-monitor DPI
+of the window blank. Since the 4.2.6 candidate, both processes request per-monitor DPI
 before starting Qt. The installer test checks the actual library window
 on a normal launch and a preloaded launch with compatibility scaling.
 On the VM, verify the library fills the frame and a click lands on the
@@ -126,6 +126,11 @@ the resident process and a private virtual microphone.
   text and a 4K bitmap, key release, blocked input, a foreground Kol
   window, recovery and the next dictation. Count a paste only when the
   target receives the expected text exactly once.
+- Repeat with an empty clipboard and with only the Windows OLE owner
+  records `DataObject` and `Ole Private Data`. The 4.2.6 candidate paused
+  every paste in the latter state on the Windows 11 VM. Both cases must
+  leave the clipboard empty after delivery. A virtual file or protected
+  item alongside the owner records must remain intact with no keystrokes.
 - Repeat F3 start and stop with a terminal that reads immediately, after
   440 ms and after 940 ms. Read the clipboard from a second process first
   in one case. Check that a newer user copy survives, a missing read offers
