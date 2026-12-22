@@ -418,6 +418,33 @@ Popup {
         }
     }
     background:Rectangle { color:Theme.paper; radius:16; border.color:Theme.line }
+    // Qt already scales sourceSize by the window DPR. Paint that many physical
+    // pixels at an integer device origin, even when a centered card or its
+    // parent column starts on a half pixel.
+    component RasterPreview: Image {
+        required property size logicalSize
+        readonly property real ratio: Screen.devicePixelRatio || 1
+        readonly property point origin: {
+            let left=0, top=0
+            for (let node=parent; node; node=node.parent) {
+                left+=node.x
+                top+=node.y
+            }
+            return Qt.point(left,top)
+        }
+        sourceSize:Qt.size(Math.max(1,Math.round(logicalSize.width)),Math.max(1,Math.round(logicalSize.height)))
+        width:Math.round(sourceSize.width*ratio)/ratio
+        height:Math.round(sourceSize.height*ratio)/ratio
+        x:Math.round((origin.x+(parent.width-width)/2)*ratio)/ratio-origin.x
+        y:Math.round((origin.y+(parent.height-height)/2)*ratio)/ratio-origin.y
+        cache:false
+        smooth:false
+    }
+    component StylePreview: RasterPreview {
+        objectName:"styleImage"
+        readonly property real fit:Math.min(parent.width/146,parent.height/32)
+        logicalSize:Qt.size(146*fit,32*fit)
+    }
     component AdvancedButton: Tap {
         objectName:"advancedOverlay"
         text:"Advanced"; Layout.fillWidth:true; alignLeft:true
@@ -538,11 +565,9 @@ Popup {
                 Type { text:card.recording?"Recording":"Loading"; size:13; strong:true; Layout.fillWidth:true }
                 Glyph { name:"edit"; implicitWidth:14 }
             }
-            Image {
+            Item {
                 Layout.fillWidth:true; Layout.preferredHeight:panel.compactView?22:36; Layout.preferredWidth:105
-                fillMode:Image.PreserveAspectFit; cache:false
-                sourceSize:Qt.size(164,36)
-                source:panel.gallery?"":panel.source(card.style,card.recording)
+                StylePreview { source:panel.gallery?"":panel.source(card.style,card.recording) }
             }
             Type { text:card.name; size:13; color:Theme.muted; Layout.fillWidth:true }
         }
@@ -585,9 +610,9 @@ Popup {
                     Layout.preferredHeight:Math.max(panel.compactView ? 84 : 104, preview.height+22)
                     Layout.minimumHeight:Layout.preferredHeight
                     Type { anchors.centerIn:parent; visible:panel.previewConfig.overlay==="off"; text:"Overlay off"; color:Theme.muted }
-                    Image {
+                    RasterPreview {
                         id:preview; objectName:"overlayFrame"
-                        anchors.centerIn:parent; cache:false; visible:panel.previewConfig.overlay!=="off"
+                        visible:panel.previewConfig.overlay!=="off"
                         readonly property bool hasWords: !!panel.previewConfig.preview && panel.stage!=="Starting"
                         readonly property var natural: hasWords ? panel.previewInfo.words : panel.previewInfo.normal
                         // Never shrink the meter just because its height or the caption changed.
@@ -599,9 +624,7 @@ Popup {
                         property real scrollBack:0
                         onHasWordsChanged:scrollBack=0
                         onOverflowChanged:scrollBack=Math.min(scrollBack,overflow)
-                        width:(natural?.width || 242)*fit
-                        height:(natural?.height || 62)*fit
-                        sourceSize:Qt.size(Math.ceil(width),Math.ceil(height))
+                        logicalSize:Qt.size((natural?.width || 242)*fit,(natural?.height || 62)*fit)
                         property bool controls:false
                         property real fade:preview.controls ? 1 : 0
                         readonly property bool canHover:visible && panel.opened && panel.host.active &&
@@ -654,7 +677,7 @@ Popup {
                             NumberAnimation { duration:panel.previewInfo.controlFade || 55 }
                         }
                         readonly property string framePath:"image://indicator/frame/"+panel.stage+"/"+panel.ms+"/"+panel.token+"/"
-                            +(preview.fade>0?"controls/"+preview.fade:"normal/1")+"/"+preview.scrollBack
+                            +(preview.fade>0?"controls/"+preview.fade:"normal/1")+"/"+preview.scrollBack+"/"+preview.ratio+"/"+preview.fit
                         source:panel.token && visible ? preview.framePath : ""
                     }
                 }
@@ -764,11 +787,9 @@ Popup {
                         Accessible.checked:highlighted
                         contentItem:RowLayout {
                             Type { Layout.fillWidth:true; text:panel.names[row.index]; size:13 }
-                            Image {
+                            Item {
                                 Layout.preferredWidth:132; Layout.preferredHeight:32
-                                fillMode:Image.PreserveAspectFit; cache:false
-                                sourceSize:Qt.size(146,32)
-                                source:panel.source(row.modelData,panel.showRecording)
+                                StylePreview { source:panel.source(row.modelData,panel.showRecording) }
                             }
                         }
                         background:Rectangle {radius:10; border.color:row.highlighted || row.visualFocus?Theme.accent:Theme.line

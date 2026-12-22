@@ -77,9 +77,12 @@ class IndicatorPreview final : public QQuickImageProvider {
             if (scene.stage == "Recording")
                 scene.audio = recordingFrame(ms);
             const auto logical = design.contentSize(!scene.words.isEmpty());
-            const auto factor = requested.isEmpty() ? design.scale :
-                qMin(requested.width() / logical.width(), requested.height() / logical.height());
-            QImage image((logical * factor).toSize(), QImage::Format_ARGB32_Premultiplied);
+            // The request already includes display scaling. Match the live
+            // transform without deriving it from the shorter rounded side.
+            const auto dpr = parts.value(7, "1").toDouble();
+            const auto factor = design.scale * dpr * parts.value(8, "1").toDouble();
+            QImage image(requested.isEmpty() ? (logical * factor).toSize() : requested,
+                         QImage::Format_ARGB32_Premultiplied);
             image.fill(Qt::transparent);
             if (size)
                 *size = image.size();
@@ -96,12 +99,14 @@ class IndicatorPreview final : public QQuickImageProvider {
             frame = recordingFrame(ms);
         else if (reactive)
             frame = loopingLevels(elapsed);
-        const auto factor = requested.isEmpty() ? 1. : requested.height() / 32.;
-        QImage image(qRound(146 * factor), qRound(32 * factor), QImage::Format_ARGB32_Premultiplied);
+        const auto pixels = requested.isEmpty() ? QSize(146, 32) : requested;
+        const auto factor = qMin(pixels.width() / 146., pixels.height() / 32.);
+        QImage image(pixels, QImage::Format_ARGB32_Premultiplied);
         image.fill(Qt::transparent);
         if (size)
             *size = image.size();
         QPainter p(&image);
+        p.translate((pixels.width() - 146 * factor) / 2, (pixels.height() - 32 * factor) / 2);
         p.scale(factor, factor);
         p.setRenderHint(QPainter::Antialiasing);
         drawIndicator(p, parts.first(), {6, 2, 134, 28}, elapsed, recording || reactive ? &frame : nullptr,

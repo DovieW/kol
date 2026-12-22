@@ -497,10 +497,19 @@ void drawBackdrop(QPainter& p, const OverlayDesign& design, const OverlayScene& 
         for (int i = 5; i > 0; --i)
             p.drawPath(outline(rect.adjusted(-i, -i + 2, i, i + 2), design.shape, amount));
     }
-    const auto path = outline(rect, design.shape, amount);
+    // Anchor the outer edge to device pixels. Keep the selected stroke width
+    // (e.g. a 1.5-pixel line) and let antialiasing cover its inner edge.
+    auto snapped = rect;
+    const auto matrix = p.deviceTransform();
+    const auto border = prefs["borderWidth"].toInt(1);
+    if (matrix.type() <= QTransform::TxScale && matrix.isInvertible() && design.shape != "contour") {
+        const auto half = prefs["borderOpacity"].toInt(20) ? border / 2. : 0.;
+        const auto outside = matrix.mapRect(rect.adjusted(-half, -half, half, half));
+        snapped = matrix.inverted().mapRect(QRectF(outside.toRect())).adjusted(half, half, -half, -half);
+    }
+    const auto path = outline(snapped, design.shape, amount);
     p.setOpacity(prefs["overlayOpacity"].toInt(100) / 100.);
     p.fillPath(path, gradient(design.background, rect, true));
-    const auto border = prefs["borderWidth"].toInt(1);
     if (border) {
         p.setOpacity(prefs["borderOpacity"].toInt(20) / 100.);
         p.strokePath(path, QPen(gradient(design.border, rect), border, Qt::SolidLine, Qt::RoundCap,

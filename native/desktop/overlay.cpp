@@ -86,10 +86,18 @@ void drawControls(QPainter& p, bool recording, int hover, int pressed) {
         tint.setAlpha(pressed == id ? 95 : hover == id ? 65 : 34);
         p.setBrush(tint);
         p.drawEllipse(QPointF(), 19, 19);
-        static const auto bin = iconImage("trash-2", QColor("#ff737b"), 64);
-        static const auto stop = iconImage("square", QColor("#55df98"), 64);
-        p.setRenderHint(QPainter::SmoothPixmapTransform);
-        p.drawImage(QRectF(-11, -11, 22, 22), id == 2 ? bin : stop);
+        // Render the SVG for the actual monitor and overlay size, including
+        // during hover fades. Keep one raster per button on the painting thread.
+        const auto matrix = p.deviceTransform();
+        const auto side = qBound(1, qRound(22 * matrix.m11()), 512);
+        static thread_local QImage bin, stop;
+        QImage& glyph = id == 2 ? bin : stop;
+        if (glyph.width() != side)
+            glyph = iconImage(id == 2 ? "trash-2" : "square", color, side);
+        const QPointF origin = matrix.map(QPointF()) - QPointF(side / 2., side / 2.);
+        const QRect pixels(origin.toPoint(), glyph.size());
+        p.setRenderHint(QPainter::SmoothPixmapTransform, false);
+        p.drawImage(matrix.inverted().mapRect(QRectF(pixels)), glyph);
         p.restore();
     };
     button(2, cancelCenter(recording), QColor("#ff737b"));

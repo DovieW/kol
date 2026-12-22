@@ -492,12 +492,14 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
         }
         field.draw();
     } else if (style == "peaks") {
+        // Avoid long, straight facets on a wide or high-DPI meter.
+        const int steps = qBound(24, qCeil(box.width() * p.deviceTransform().m11() / 2), 512);
         p.setPen(Qt::NoPen);
         for (const int direction : {1, -1}) {
             QPainterPath path;
             path.moveTo(box.left(), center + 10);
-            for (int i = 0; i <= 24; ++i) {
-                const double t = i / 24.;
+            for (int i = 0; i <= steps; ++i) {
+                const double t = double(i) / steps;
                 const double u = direction > 0 ? t : 1 - t;
                 const auto hill = .5 * (1 + std::cos(tau * u - phase));
                 const double y = std::sin(tau * .5 * t) * (.3 + .7 * peak(u)) * (.55 + .45 * hill);

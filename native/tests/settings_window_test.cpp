@@ -1,6 +1,7 @@
 // Exercise the real ApplicationWindow and popups. Only the daemon is replaced,
 // so these checks never use a microphone, account, or saved preferences.
 #include "core/settings.h"
+#include "desktop/overlay.h"
 #include "window/image_providers.h"
 #include "window/scroll_filter.h"
 #include <QQmlApplicationEngine>
@@ -15,6 +16,21 @@
 #endif
 
 namespace {
+class PreviewProbe : public QQuickImageProvider {
+  public:
+    kol::IndicatorPreview renderer;
+    QHash<QString, QSize> requests;
+    QHash<QString, QImage> frames;
+    PreviewProbe() : QQuickImageProvider(Image) {}
+    QImage requestImage(const QString& id, QSize* size, const QSize& requested) override {
+        const QString name = id.section('/', 0, 0);
+        const auto image = renderer.requestImage(id, size, requested);
+        requests.insert(name, requested);
+        frames.insert(name, image);
+        return image;
+    }
+};
+
 class TestBridge : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool systemDark READ systemDark CONSTANT)
@@ -45,6 +61,10 @@ class TestBridge : public QObject {
                 prefs["style"] = "peaks";
                 prefs["loadingStyle"] = "comets";
                 prefs["warmSeconds"] = 15;
+                prefs["timer"] = true;
+                prefs["timerDelaySeconds"] = 0;
+                prefs["preview"] = false;
+                prefs["recordingColor"] = "#23aa93,#56d778,#c0ec68";
                 data = {{"page", "settings"}, {"settings", prefs.toVariantMap()},
                         {"state", QVariantMap{{"state", "Idle"}, {"jobs", QVariantList{}}}},
                         {"devices", QVariantList{}}, {"models", QVariantList{}},
@@ -176,6 +196,110 @@ class SettingsWindowTest : public QObject {
         }
     }
 #endif
+    void pixels() {
+        TestBridge bridge;
+        QQmlApplicationEngine engine;
+        engine.addImageProvider("glyph", new kol::GlyphProvider);
+        auto* probe = new PreviewProbe;
+        engine.addImageProvider("indicator", probe);
+        bridge.preview = &probe->renderer;
+        engine.setInitialProperties({{"bridge", QVariant::fromValue(&bridge)}});
+        engine.load(QUrl("qrc:/ui/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(window);
+        QTRY_VERIFY(window->isExposed());
+        window->resize(1060, 720);
+        window->setPosition(0, 0);
+        auto find = [window](const QString& name) { return visibleItem(window->contentItem(), name); };
+        QTRY_VERIFY(find("Microphone startup"));
+        auto* prefs = window->property("currentPage").value<QObject*>();
+        QVERIFY(prefs);
+        QVERIFY(prefs->setProperty("section", 4));
+        QTRY_VERIFY(find("Style overlay"));
+        QTest::qWait(120);
+        QTest::mouseClick(window, Qt::LeftButton, {}, center(find("Style overlay")));
+        QTRY_VERIFY(find("overlayFrame"));
+        QTest::mouseMove(window, QPoint(3, 3));
+        QTest::qWait(350);
+        const auto dpr = window->devicePixelRatio();
+        const auto folder = qEnvironmentVariable("KOL_CAPTURE_OVERLAY");
+        const auto save = [&](const QString& name, const QImage& image) {
+            if (!folder.isEmpty())
+                QVERIFY(image.save(folder + "/" + name + ".png"));
+        };
+        const auto check = [&](const QString& name, QQuickItem* item) {
+            QVERIFY(item);
+            const auto key = name.section('-', 0, 0);
+            QTRY_VERIFY(probe->frames.contains(key));
+            const auto painted = QSizeF(item->property("paintedWidth").toReal(),
+                                        item->property("paintedHeight").toReal());
+            const auto center = item->mapToScene(item->boundingRect().center());
+            const QRectF bounds((center - QPointF(painted.width(), painted.height()) / 2) * dpr, painted * dpr);
+            const auto screenshot = window->grabWindow();
+            const auto image = probe->frames.value(key);
+            qInfo() << name << "DPR" << dpr << "request" << probe->requests[key]
+                    << "returned" << image.size() << "painted pixels" << bounds;
+            QCOMPARE(image.size(), probe->requests[key]);
+            QCOMPARE(bounds.size().toSize(), image.size());
+            QVERIFY(qAbs(bounds.x() - qRound(bounds.x())) < .01);
+            QVERIFY(qAbs(bounds.y() - qRound(bounds.y())) < .01);
+            save(name + "-source", image);
+            save(name + "-shown", screenshot.copy(bounds.toAlignedRect()));
+        };
+        auto* frame = find("overlayFrame");
+        check("frame-idle", frame);
+        for (const auto& name : {QString("recordingStyle"), QString("loadingStyle")}) {
+            auto* card = find(name);
+            QVERIFY(card);
+            auto* image = card->findChild<QQuickItem*>("styleImage");
+            check(name == "recordingStyle" ? "peaks" : "comets", image);
+        }
+        if (window->isActive()) {
+            QTest::mouseMove(window, center(frame));
+            QTRY_COMPARE(frame->property("fade").toDouble(), 1.);
+            check("frame-hover", frame);
+            QTest::mouseMove(window, QPoint(3, 3));
+            QTRY_COMPARE(frame->property("fade").toDouble(), 0.);
+        }
+        auto config = kol::defaults();
+        config["style"] = "peaks";
+        config["loadingStyle"] = "comets";
+        config["recordingColor"] = "#23aa93,#56d778,#c0ec68";
+        config["timer"] = true;
+        config["preview"] = false;
+        config["timerDelaySeconds"] = 0;
+        kol::Overlay live;
+        live.configure(config);
+        live.state(kol::Dictation::State::Recording);
+        live.levels({QVector<float>(28, .7f), kol::WaveWindowBytes * 12});
+        QTRY_VERIFY(!live.lastFrame().isNull());
+        QTest::qWait(350);
+        qInfo() << "Live window" << live.size() << "DPR" << live.devicePixelRatio()
+                << "backing" << live.lastFrame().size();
+#ifdef Q_OS_WIN
+        if (QGuiApplication::platformName() == "windows") {
+            const auto hwnd = reinterpret_cast<HWND>(live.winId());
+            RECT client{};
+            QVERIFY(GetClientRect(hwnd, &client));
+            qInfo() << "Native window DPI" << GetDpiForWindow(hwnd)
+                    << "client pixels" << client.right << client.bottom;
+            QCOMPARE(QSize(client.right, client.bottom), live.lastFrame().size());
+        }
+#endif
+        save("live", live.lastFrame());
+        QCOMPARE(live.lastFrame().size(), live.size() * live.devicePixelRatio());
+        QTest::mouseMove(&live, QPoint(1, 1));
+        QTest::mouseMove(&live, QPoint(live.width()/2, live.height()/2));
+        QTest::qWait(370);
+        save("live-hover", live.lastFrame());
+        QTest::mouseMove(&live, QPoint(1, 1));
+        QTest::qWait(200);
+        live.state(kol::Dictation::State::Transcribing);
+        QTest::qWait(430);
+        save("live-loading", live.lastFrame());
+        live.state(kol::Dictation::State::Idle);
+    }
     void wheel() {
         TestBridge bridge;
         QQmlApplicationEngine engine;
