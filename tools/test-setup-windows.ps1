@@ -4,8 +4,8 @@ $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP -or $env:OS -ne 'Windows_NT') {
     throw 'This check requires a fresh GitHub-hosted Windows runner.'
 }
-$manifest = Get-Content package.json -Raw | ConvertFrom-Json
-$filename = "kol-$($manifest.version)-windows-x64.exe"
+$repoManifest = Get-Content package.json -Raw | ConvertFrom-Json
+$filename = "kol-$($repoManifest.version)-windows-x64.exe"
 $asset = (Resolve-Path "dist\$filename").Path
 $hash = (Get-FileHash -LiteralPath $asset).Hash
 $bootstrap = [scriptblock]::Create((Get-Content -Raw install.ps1))
@@ -27,25 +27,73 @@ $flags = @{Gateway="https://$fixture.example.invalid/v1"; Speech='team-voice'; T
 $login = '"C:\Program Files\Kolboo\Kolboo.exe" '
 $testKey = 'fixture-' + [guid]::NewGuid().ToString('N')
 $downloaded = [Collections.Generic.List[string]]::new()
-# Exercise the latest-release code path without fetching a public build.
+# Use the actual installer with deterministic metadata and offline downloads.
+$fixtureZip = Join-Path $env:RUNNER_TEMP "$fixture.zip"
+$revision = $env:GITHUB_SHA
+$api = 'https://api.github.com/repos/DovieW/kol/actions'
 function Invoke-RestMethod {
     param([string]$Uri,[switch]$UseBasicParsing,[int]$TimeoutSec)
+    if ($Uri -eq "$api/workflows/ci.yml/runs?branch=master&event=push&status=success&per_page=1") {
+        return @{workflow_runs=@(@{head_repository=@{full_name='DovieW/kol'}; head_branch='master'
+                    event='push'; conclusion='success'; path='.github/workflows/ci.yml'; head_sha=$revision; id=123})}
+    }
+    if ($Uri -eq "$api/runs/123/artifacts") {
+        return @{artifacts=@(@{name='kol-windows-2025'; expired=$false; digest="sha256:$archiveHash"})}
+    }
+    if ($Uri -eq "https://raw.githubusercontent.com/DovieW/kol/$revision/package.json") {
+        return @{version=$repoManifest.version}
+    }
     if ($Uri -ne 'https://github.com/DovieW/kol/releases/latest/download/SHA256SUMS') { throw 'Unexpected metadata URL' }
     return "$hash  $filename`n$hash  install.ps1`n"
 }
 function Invoke-WebRequest {
     param([string]$Uri,[switch]$UseBasicParsing,[int]$TimeoutSec,[string]$OutFile)
-    if ($Uri -ne "https://github.com/DovieW/kol/releases/download/v$($manifest.version)/$filename") {
+    if ($Uri -eq 'https://nightly.link/DovieW/kol/actions/runs/123/kol-windows-2025.zip') {
+        $downloaded.Add($Uri)
+        Copy-Item -LiteralPath $fixtureZip -Destination $OutFile
+        return
+    }
+    if ($Uri -ne "https://github.com/DovieW/kol/releases/download/v$($repoManifest.version)/$filename") {
         throw 'Unexpected installer URL'
     }
     $downloaded.Add($Uri)
     Copy-Item -LiteralPath $asset -Destination $OutFile
 }
+# Real window and process lifetime, no microphone or third-party data.
+function Start-KolbooFixture {
+    $binary = Join-Path $old 'kolboo.exe'
+    Add-Type -OutputAssembly $binary -OutputType WindowsApplication -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition @'
+using System;
+using System.Windows.Forms;
+public static class TestResident {
+    [STAThread] public static void Main() {
+        var timer = new Timer { Interval = 90000 };
+        timer.Tick += (s, e) => Application.Exit();
+        timer.Start();
+        Application.Run(new Form { Text = "Fixture", WindowState = FormWindowState.Minimized });
+    }
+}
+'@
+    $p = Start-Process $binary -PassThru
+    if (!$p.WaitForInputIdle(8000)) { throw 'Kolboo fixture did not start' }
+    $null = New-Item -ItemType Directory (Join-Path $old 'diagnostics')
+    return $p
+}
+function Write-KolbooPhase([string]$Phase) {
+    $record = @{pid=$resident.Id; phase=$Phase; clean_shutdown=$false
+                started_ms=([DateTimeOffset]$resident.StartTime).ToUnixTimeMilliseconds()
+                updated_ms=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()}
+    Set-Content -LiteralPath (Join-Path $old 'diagnostics\state.json') -Encoding ASCII -Value ($record | ConvertTo-Json)
+}
+$resident = $null
 $providerId = $null
 try {
+    Compress-Archive -LiteralPath $asset -DestinationPath $fixtureZip -CompressionLevel NoCompression
+    $archiveHash = (Get-FileHash -LiteralPath $fixtureZip).Hash.ToLowerInvariant()
     $null = New-Item -ItemType Directory $old
     Set-Content -LiteralPath (Join-Path $old 'settings.json') -Encoding ASCII -Value @'
 {"theme":"dark","stt_language":"yi","stt_vocabulary":{"entries":[{"term":"Hello"}]},
+ "proxy_settings":{"mode":"manual","manual":{"proxy_url":"http://proxy.invalid:3128","no_proxy":"localhost,.example.invalid"}},
  "custom_providers":[{"id":"custom_old","name":"Old","base_url":"https://old.invalid","stt_models":["old-voice"]}],
  "openai_api_key":"old-secret-never-import","stt_provider":"groq","stt_model":"whisper-large-v3","stt_use_managed_inference":false}
 '@
@@ -54,7 +102,8 @@ try {
 '@
     Set-ItemProperty -Path $run -Name Kolboo -Value $login
     Set-ItemProperty -Path $run -Name KolbooOther -Value 'untouched'
-    $raw = & $bootstrap @flags -Key $testKey
+    Write-Host 'Installing a verified preview with a disposable gateway key'
+    $raw = & $bootstrap @flags -Preview -Key $testKey
     $result = $raw | ConvertFrom-Json
     if (!$result.installed -or !$result.setup.keySaved -or $result.setup.entries -ne 1 -or !$result.setup.kolbooDisabled -or
         !$result.setup.restarted -or !($result.setup.pid -gt 0) -or $downloaded.Count -ne 1) { throw 'Incomplete initial install' }
@@ -68,6 +117,7 @@ try {
         $prefs.customProviders.Count -ne 1 -or $prefs.customProviders[0].litellm.identity -ne 'username' -or
         $prefs.customProviders[0].litellm.organization -ne 'Team A' -or $prefs.customProviders[0].name -ne 'Team Gateway' -or
         $prefs.model -ne 'team-voice' -or !$prefs.cleanup -or $prefs.cleanupModel -ne 'team-text' -or
+        $prefs.networkProxy.url -ne 'http://proxy.invalid:3128' -or $prefs.networkProxy.bypass -ne 'localhost,.example.invalid' -or
         $providerId -ne $prefs.cleanupProvider) { throw 'Gateway settings did not win over imported preferences' }
     $startup = Get-ItemProperty $run
     if ($startup.Kolboo -or $startup.KolbooOther -ne 'untouched' -or
@@ -81,25 +131,54 @@ try {
     if (!$bad -or !(Get-Process -Id $first) -or !(Get-ItemProperty $run).Kolboo) { throw 'Checksum mismatch had side effects' }
 
     # No key supplied. Requires an actual read-back from Windows Credential Manager.
-    $again = & $bootstrap @flags | ConvertFrom-Json
+    Write-Host 'Checking a repeat run with the stored key'
+    $again = & $bootstrap @flags -Preview | ConvertFrom-Json
     if ($again.installed -or $downloaded.Count -ne 1 -or $again.setup.changed -or $again.setup.import -or
         !$again.setup.restarted -or $again.setup.pid -eq $first -or (Get-ItemProperty $run).Kolboo) { throw 'Repeat changed settings or failed to restart' }
     if ((Get-Content -Raw -LiteralPath $settings) -cne $config) { throw 'Repeat overwrote preferences' }
     $null = Get-Process -Id $again.setup.pid
     # Exercise the normal upgrade and key rotation paths even with an identical version.
+    Write-Host 'Updating an open installation'
+    & $cli desktop
+    $limit = [DateTime]::UtcNow.AddSeconds(15)
+    do {
+        Start-Sleep -Milliseconds 200
+        $opened = (& $cli recording status --json | ConvertFrom-Json).data.windowOpen
+    } until ($opened -or ([DateTime]::UtcNow -gt $limit))
+    if (!$opened) { throw 'Failed to open Kol before updating' }
     $upgrade = & $bootstrap @flags -Installer $asset -Sha256 $hash -Key ($testKey+'v2') | ConvertFrom-Json
     if (!$upgrade.installed -or !$upgrade.setup.keySaved -or !$upgrade.setup.restarted -or $upgrade.setup.pid -eq $again.setup.pid) {
         throw 'Pinned upgrade did not restart or rotate its key'
     }
+    if (!(& $cli recording status --json | ConvertFrom-Json).data.windowOpen) { throw 'Update lost the open window' }
     $rows = & $cli history list --json | ConvertFrom-Json
     if ($rows.data.Count -ne 1) { throw 'Repeated migration duplicated entries' }
     Set-ItemProperty -Path $run -Name Kolboo -Value $login
-    $kept = & $bootstrap -KeepKolboo -Import None -Startup Off -Json | ConvertFrom-Json
-    if (!(Get-ItemProperty $run).Kolboo -or (Get-ItemProperty $run).Kol -or $kept.setup.startAtLogin) {
+    $kept = & $bootstrap -KeepKolboo -Import None -Startup Off -NetworkProxy Direct -Json | ConvertFrom-Json
+    if (!(Get-ItemProperty $run).Kolboo -or (Get-ItemProperty $run).Kol -or $kept.setup.startAtLogin -or
+        $kept.setup.networkProxy -ne 'direct') {
         throw 'Explicit startup overrides were ignored'
+    }
+    Write-Host 'Checking Kolboo recording protection and normal idle shutdown'
+    $resident = Start-KolbooFixture
+    Write-KolbooPhase recording
+    $blocked = $false
+    try { & $bootstrap @flags }
+    catch { if ($_.Exception.Message -notmatch 'Kolboo is still running') { throw }; $blocked = $true }
+    if (!$blocked -or $resident.HasExited -or !(Get-ItemProperty $run).Kolboo) {
+        throw 'Setup interrupted an active recording'
+    }
+    Write-KolbooPhase idle
+    $closed = & $bootstrap @flags | ConvertFrom-Json
+    if (!$closed.setup.kolbooDisabled -or !$resident.WaitForExit(2000) -or (Get-ItemProperty $run).Kolboo) {
+        throw 'Idle Kolboo was left running or enabled'
     }
     Write-Host 'Managed Windows installation, credentials, repeat, upgrade and startup overrides passed.'
 } finally {
+    if ($resident -and !$resident.HasExited) {
+        $null = $resident.CloseMainWindow()
+        $null = $resident.WaitForExit(3000)
+    }
     if (Test-Path -LiteralPath $cli) {
         & $cli setup --stop --json | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Could not stop test Kol' }
@@ -113,5 +192,5 @@ try {
         $p = Start-Process -FilePath $unins -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
         if ($p.ExitCode -ne 0) { throw 'Could not remove test installation' }
     }
-    Remove-Item -Recurse -Force -LiteralPath $old,$env:KOL_HOME -ErrorAction SilentlyContinue
+    Remove-Item -Recurse -Force -LiteralPath $old,$env:KOL_HOME,$fixtureZip -ErrorAction SilentlyContinue
 }

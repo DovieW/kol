@@ -2,6 +2,7 @@
 #include "import.h"
 #include "profiles.h"
 #include "providers/litellm.h"
+#include "providers/network_proxy.h"
 #include "settings.h"
 #include <QFileInfo>
 #include <QHash>
@@ -28,8 +29,11 @@ QString parseSetup(const QStringList& args, SetupOptions& o) {
                                    {"--no-identity", &o.noIdentity},
                                    {"--no-audio", &o.noAudio},
                                    {"--disable-kolboo", &o.disableKolboo},
+                                   {"--show", &o.show},
                                    {"--restart", &o.restart}};
     fields.insert("--wait-seconds", &wait);
+    fields.insert("--network-proxy", &o.proxy);
+    fields.insert("--proxy-bypass", &o.bypass);
     QSet<QString> seen;
     for (int i = 0; i < args.size(); ++i) {
         const auto arg = args[i];
@@ -57,8 +61,17 @@ QString parseSetup(const QStringList& args, SetupOptions& o) {
         if (!valid || o.waitSeconds < 0 || o.waitSeconds > 3600 || !o.disableKolboo)
             return "Use --wait-seconds 0 to 3600 with --disable-kolboo.";
     }
+    if (o.show && !o.restart)
+        return "Use --show with --restart.";
     if (o.keyStdin && !o.apply)
         return "Use --key-stdin with --apply.";
+    if (QStringList{"auto", "keep", "direct", "system"}.contains(o.proxy)) {
+        if (!o.bypass.isEmpty())
+            return "Use --proxy-bypass with a manual proxy URL.";
+    } else if (auto error =
+                   validateNetworkProxy({{"mode", "manual"}, {"url", o.proxy}, {"bypass", o.bypass}});
+               !error.isEmpty())
+        return error;
     if (o.gateway.isEmpty()) {
         if (o.keyStdin || o.noIdentity || !o.name.isEmpty() || !o.speech.isEmpty() || !o.text.isEmpty() ||
             !o.organization.isEmpty() || !o.customer.isEmpty() || o.providers == "gateway")
@@ -185,7 +198,7 @@ QString installGateway(const SetupOptions& o, SetupPlan& plan) {
 void copyCounts(QJsonObject& into, const QJsonObject& summary) {
     for (const auto* field : {"entries", "audioFiles", "audioBytes", "duplicates", "unsupportedAudio",
                               "missingAudio", "words", "skipped", "unsupported", "addedProviders",
-                              "updatedProviders", "expired", "invalidNames", "edits"})
+                              "updatedProviders", "expired", "invalidNames", "edits", "skippedTrust"})
         if (summary.contains(field))
             into[field] = summary[field];
 }
@@ -228,6 +241,7 @@ QString planSetup(const QString& root, const QJsonObject& current, const SetupOp
     if (hasPrefs && (prefs || providers)) {
         if (prefs) {
             sel["settings"] = true;
+            sel["networkProxy"] = o.proxy == "auto";
             sel["shortcuts"] = true;
             sel["words"] = true;
             mark("settings");
@@ -269,6 +283,14 @@ QString planSetup(const QString& root, const QJsonObject& current, const SetupOp
         for (auto it = preview.patch.begin(); it != preview.patch.end(); ++it)
             next[it.key()] = it.value();
     }
+    if (o.proxy == "direct" || o.proxy == "system")
+        next["networkProxy"] = QJsonObject{{"mode", o.proxy}};
+    else if (o.proxy != "auto" && o.proxy != "keep")
+        next["networkProxy"] =
+            QJsonObject{{"mode", "manual"},
+                        {"url", o.proxy},
+                        {"bypass", o.bypass.isEmpty() ? "localhost,127.0.0.1,::1" : o.bypass}};
+    report["networkProxy"] = next["networkProxy"].toObject()["mode"].toString("default");
     if (!o.gateway.isEmpty()) {
         if (auto issue = installGateway(o, plan); !issue.isEmpty())
             return issue;

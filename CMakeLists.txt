@@ -32,6 +32,7 @@ add_library(kol_core STATIC
   native/catalog.qrc
   native/core/settings.cpp
   native/core/setup.cpp
+  native/providers/network_proxy.cpp
   native/core/profiles.cpp
   native/core/import.cpp
   native/core/kolboo_store.cpp

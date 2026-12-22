@@ -4,6 +4,7 @@
 #include "kolboo_store.h"
 #include "platform/shortcuts.h"
 #include "profiles.h"
+#include "providers/network_proxy.h"
 #include "settings.h"
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -100,6 +101,17 @@ QString preferences(const QJsonObject& old, const QJsonObject& current, const QJ
         return !options.contains("providers") || options["providers"].toObject().contains(id);
     };
     if (options["settings"].toBool()) {
+        if (options["networkProxy"].toBool() && old.contains("proxy_settings")) {
+            QJsonObject proxy;
+            bool skippedTrust = false;
+            if (!old["proxy_settings"].isObject())
+                return "Cannot read Kolboo proxy settings. Choose a network proxy explicitly.";
+            if (auto error = importNetworkProxy(old["proxy_settings"].toObject(), proxy, skippedTrust);
+                !error.isEmpty())
+                return error;
+            next["networkProxy"] = proxy;
+            summary["skippedTrust"] = skippedTrust;
+        }
         for (const auto& task : QStringList{"transcription", "rewrite"}) {
             const auto selection = old["model_selection_" + task].toObject();
             const bool speech = task == "transcription";
@@ -335,7 +347,7 @@ QString preferences(const QJsonObject& old, const QJsonObject& current, const QJ
         if (it.value() == current[it.key()])
             continue;
         report.patch.insert(it.key(), it.value());
-        if (it.key() != "vocabulary" && it.key() != "customProviders")
+        if (it.key() != "vocabulary" && it.key() != "customProviders" && it.key() != "networkProxy")
             changes.insert(it.key(), it.value());
     }
     summary["changes"] = changes;

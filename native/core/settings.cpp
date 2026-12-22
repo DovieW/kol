@@ -3,6 +3,7 @@
 #include "appearance.h"
 #include "platform/shortcuts.h"
 #include "providers/litellm.h"
+#include "providers/network_proxy.h"
 #include <QCryptographicHash>
 #include <QUrl>
 #include <QDir>
@@ -122,6 +123,7 @@ QJsonObject defaults() {
     return {{"version", 1},
             {"onboarded", false},
             {"setupImports", QJsonArray{}},
+            {"networkProxy", QJsonObject{}},
             {"appRules", QJsonArray{}},
             {"siteRules", QJsonArray{}},
             {"activeProfile", ""},
@@ -397,6 +399,9 @@ QString SettingsValidation::check(const QJsonObject& p) {
     }
     if (spec.size() != p.size() || p["version"] != 1)
         return "Settings format not supported.";
+    if (p["networkProxy"] != previous_.value("networkProxy"))
+        if (auto issue = validateNetworkProxy(p["networkProxy"].toObject()); !issue.isEmpty())
+            return issue;
     if (p["setupImports"] != previous_.value("setupImports")) {
         QSet<QString> allowed{"settings", "history", "audio", "gateway"};
         for (const auto& group : p["setupImports"].toArray())
@@ -683,7 +688,12 @@ QString Settings::update(const QJsonObject& patch) {
         next.insert(it.key(), it.value());
     if (auto error = validate(next); !error.isEmpty())
         return error;
-    const auto bytes = QJsonDocument(next).toJson();
+    auto saved = next;
+    if (saved["setupImports"].toArray().isEmpty())
+        saved.remove("setupImports");
+    if (saved["networkProxy"].toObject().isEmpty())
+        saved.remove("networkProxy");
+    const auto bytes = QJsonDocument(saved).toJson();
     if (bytes.size() > 1024 * 1024)
         return "Settings are too large to save.";
     QSaveFile file(path_);

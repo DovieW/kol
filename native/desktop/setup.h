@@ -15,6 +15,8 @@ safely, apply, then launch the installed desktop and verify its response.
   --organization NAME LiteLLM organization alias (default classic customer)
   --customer-id ID    Override the system username
   --no-identity       Omit LiteLLM identity headers
+  --network-proxy MODE  auto (import), keep, direct, system or HTTP/SOCKS5 URL
+  --proxy-bypass LIST   Comma-separated exceptions for a manual network proxy
   --import MODE       auto (once), all, settings, history or none
   --from DIR          Kolboo data folder (default this user's local folder)
   --no-audio          Skip recording files
@@ -24,6 +26,7 @@ safely, apply, then launch the installed desktop and verify its response.
   --wait-seconds N    Allow time to quit Kolboo manually if needed (0-3600)
   --start-at-login MODE  keep, on or off (Windows)
   --restart           Start a fresh desktop after applying settings
+  --show              Reopen a previously visible window with --restart
   --stop              Quit an idle Kol for an upgrade, used alone
 )";
 QJsonObject runSetup(const QString& root, const QString& desktop, const QStringList& args);

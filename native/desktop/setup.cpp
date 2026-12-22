@@ -9,11 +9,12 @@
 #endif
 #include <QDir>
 #include <QElapsedTimer>
-#include <QFile>
+#include <QFileInfo>
 #include <QLockFile>
 #include <QScopeGuard>
 #include <QThread>
 #include <algorithm>
+#include <cstdio>
 
 namespace kol {
 namespace {
@@ -81,21 +82,29 @@ QString launch(const QString& root, const QString& desktop, bool show, QJsonObje
 }
 
 QString readKey(QByteArray& key) {
-    QFile input;
-    if (!input.open(stdin, QIODevice::ReadOnly))
-        return "Cannot open standard input.";
-    key = input.readLine(2052);
-    if (key.endsWith('\n'))
-        key.chop(1);
+    // stdin is a pipe on Windows. Read through the CRT without seeking or
+    // querying file size. Some PowerShell profiles emit a UTF-8 preamble.
+    key.reserve(2052);
+    for (int c; key.size() < 2052 && (c = std::fgetc(stdin)) != EOF && c != '\n';)
+        key.append(char(c));
+    if (std::ferror(stdin))
+        return "Could not read the gateway key from standard input.";
+    if (key.startsWith("\xef\xbb\xbf"))
+        key.remove(0, 3);
     if (key.endsWith('\r'))
         key.chop(1);
-    if (key.isEmpty() || key.size() > 2048 ||
+    if (key.isEmpty())
+        return "No gateway key received on standard input.";
+    if (key.size() > 2048 ||
         std::any_of(key.begin(), key.end(), [](char c) { return c < '!' || c > '~'; }))
         return "Supply a valid gateway key on standard input.";
     return {};
 }
 
-QString commit(const QString& root, Settings& prefs, SetupPlan& plan, const QByteArray& key) {
+QString commit(const QString& root, Settings& prefs, SetupPlan& plan, const SetupOptions& options,
+               const QByteArray& key) {
+    if (auto error = planSetup(root, prefs.values(), options, plan); !error.isEmpty())
+        return error;
     const auto id = plan.gatewayId;
     Credential previous;
     auto scrub = qScopeGuard([&] { previous.key.fill(0); });
@@ -109,8 +118,17 @@ QString commit(const QString& root, Settings& prefs, SetupPlan& plan, const QByt
         if (key.isEmpty() && !previous.ready())
             return "This gateway needs a key. Use --key-stdin.";
     }
-    if (auto error = copySetupHistory(root, prefs.values(), plan); !error.isEmpty())
-        return error;
+#ifdef Q_OS_WIN
+    if (options.disableKolboo) {
+        bool wasRunning = false;
+        if (auto error = closeIdleKolboo(options.waitSeconds, wasRunning); !error.isEmpty())
+            return error;
+        // The old app may have saved another recording or flushed edits on exit.
+        if (wasRunning)
+            if (auto error = planSetup(root, prefs.values(), options, plan); !error.isEmpty())
+                return error;
+    }
+#endif
     const bool writing = !key.isEmpty() && previous.key != key;
     const auto undo = [&](const QString& message) {
         if (writing) {
@@ -129,6 +147,8 @@ QString commit(const QString& root, Settings& prefs, SetupPlan& plan, const QByt
         if (!matches)
             return undo("Cannot verify the gateway key in the system wallet.");
     }
+    if (auto error = copySetupHistory(root, prefs.values(), plan); !error.isEmpty())
+        return undo(error);
     if (plan.settings != prefs.values()) {
         if (auto error = prefs.update(plan.settings); !error.isEmpty())
             return undo(error);
@@ -184,7 +204,7 @@ QJsonObject runSetup(const QString& root, const QString& desktop, const QStringL
         if (!stopped["ok"].toBool())
             return stopped;
         reopen = stopped["data"].toObject()["running"].toBool();
-        show = stopped["data"].toObject()["windowOpen"].toBool();
+        show = o.show || stopped["data"].toObject()["windowOpen"].toBool();
     }
     QLockFile lock(root + "/session.lock");
     lock.setStaleLockTime(0);
@@ -192,15 +212,7 @@ QJsonObject runSetup(const QString& root, const QString& desktop, const QStringL
         return problem("Quit Kol or use --restart after finishing any active work.");
     if (auto error = settings.load(); !error.isEmpty())
         return problem(error);
-#ifdef Q_OS_WIN
-    if (o.disableKolboo) {
-        if (auto error = closeIdleKolboo(o.waitSeconds); !error.isEmpty())
-            return problem(error);
-    }
-#endif
-    if (auto error = planSetup(root, settings.values(), o, plan); !error.isEmpty())
-        return problem(error);
-    if (auto error = commit(root, settings, plan, key); !error.isEmpty())
+    if (auto error = commit(root, settings, plan, o, key); !error.isEmpty())
         return problem(error);
     key.fill(0);
     plan.summary["applied"] = true;

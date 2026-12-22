@@ -2,6 +2,8 @@
 #include "core/profiles.h"
 #include "core/settings.h"
 #include "core/setup.h"
+#include "providers/network_proxy.h"
+#include <QNetworkProxyFactory>
 #include <QtTest>
 
 using namespace kol;
@@ -18,6 +20,11 @@ const QByteArray oldSettings = R"({
     "model_selection_rewrite":{"provider_id":"openai","model_id":"gpt-6-luna","source":"byok"},
     "openai_api_key":"never-transfer","custom_old_api_key":"never-transfer",
     "hotkey_shortcuts":[{"type":"toggle","hotkey":{"key":"F7","modifiers":[]}}]})";
+const QByteArray manualProxy = "{\"proxy_settings\":{\"mode\":\"manual\",\"manual\":{\"proxy_url\":"
+                               "\"http://proxy.example:8443\",\"no_proxy\":\".inside.example,*.lab.test "
+                               "10.0.0.0/"
+                               "8,192.168.3.9,::1\"},\"trusted_ca_certificates\":[{\"data_base64\":"
+                               "\"private-data\"}],\"danger_accept_invalid_certs\":true}}";
 const QString gateway = "https://gateway.example/v1";
 const QStringList team{"--gateway",  gateway + "/",    "--speech", "team-voice",    "--text",
                        "team-clean", "--organization", "staff",    "--customer-id", "person-1"};
@@ -26,24 +33,29 @@ class SetupTest final : public QObject {
     Q_OBJECT
   private slots:
     void flags() {
-        for (const QStringList& args :
-             QList<QStringList>{{"--unknown"},
-                                {"--key", "no-argv"},
-                                {"--gateway", "https://user:password@example.test"},
-                                {"--gateway", "http://private.example/v1"},
-                                {"--key-stdin"},
-                                {"--apply", "--key-stdin"},
-                                {"--organization", "test"},
-                                {"--from", "--apply"},
-                                {"--providers", "gateway"},
-                                {"--gateway", "/"},
-                                {"--import", "ha"},
-                                {"--import", "all", "--import", "history"},
-                                {"--speech", "a"},
-                                {"--gateway", gateway, "--cleanup", "on"},
-                                team + QStringList{"--no-identity"},
-                                team + QStringList{"--providers", "keep"},
-                                team + QStringList{"--key-stdin"}}) {
+        for (const QStringList& args : QList<QStringList>{
+                 {"--unknown"},
+                 {"--key", "no-argv"},
+                 {"--gateway", "https://user:password@example.test"},
+                 {"--gateway", "http://private.example/v1"},
+                 {"--key-stdin"},
+                 {"--apply", "--key-stdin"},
+                 {"--organization", "test"},
+                 {"--from", "--apply"},
+                 {"--providers", "gateway"},
+                 {"--gateway", "/"},
+                 {"--import", "ha"},
+                 {"--import", "all", "--import", "history"},
+                 {"--network-proxy", "https://proxy.invalid:443"},
+                 {"--network-proxy", "http://user:password@proxy.invalid:8080"},
+                 {"--network-proxy", "http://proxy.invalid/path"},
+                 {"--network-proxy", "http://proxy.invalid", "--proxy-bypass", "1.2.3.4/49"},
+                 {"--network-proxy", "system", "--proxy-bypass", "localhost"},
+                 {"--speech", "a"},
+                 {"--gateway", gateway, "--cleanup", "on"},
+                 team + QStringList{"--no-identity"},
+                 team + QStringList{"--providers", "keep"},
+                 team + QStringList{"--key-stdin"}}) {
             SetupOptions options;
             const auto error = parseSetup(args, options);
             QVERIFY2(!error.isEmpty(), qPrintable(args.join(" ")));
@@ -126,6 +138,51 @@ class SetupTest final : public QObject {
         QVERIFY(planSetup(to.path(), defaults(), o, p).isEmpty());
         QCOMPARE(p.summary["addedProviders"], 1);
         QCOMPARE(p.settings["theme"], defaults()["theme"]);
+    }
+    void networkProxy() {
+        QTemporaryDir from, to;
+        save(from.filePath("settings.json"), manualProxy);
+        SetupPlan p;
+        SetupOptions o;
+        QVERIFY(parseSetup(team + QStringList{"--from", from.path()}, o).isEmpty());
+        auto issue = planSetup(to.path(), defaults(), o, p);
+        QVERIFY2(issue.isEmpty(), qPrintable(issue));
+        QCOMPARE(p.summary["networkProxy"], "manual");
+        QCOMPARE(p.summary["skippedTrust"], true);
+        QVERIFY(!QJsonDocument(p.settings).toJson().contains("private-data"));
+        QVERIFY(!QJsonDocument(p.summary).toJson().contains("proxy.example"));
+        configureNetworkProxy(p.settings["networkProxy"].toObject());
+        const auto lookup = [](const QString& url) {
+            return QNetworkProxyFactory::proxyForQuery(QNetworkProxyQuery(QUrl(url))).first();
+        };
+        for (const auto url :
+             {"https://inside.example", "https://sub.inside.example", "https://a.lab.test",
+              "https://10.2.3.4", "https://192.168.3.9", "https://[::1]"})
+            QCOMPARE(lookup(url).type(), QNetworkProxy::NoProxy);
+        const auto proxy = lookup("https://outsideinside.example/test");
+        QCOMPARE(proxy.type(), QNetworkProxy::HttpProxy);
+        QCOMPARE(proxy.hostName(), "proxy.example");
+        QCOMPARE(proxy.port(), 8443);
+        QCOMPARE(lookup("https://192.168.3.10").type(), QNetworkProxy::HttpProxy);
+        save(from.filePath("settings.json"),
+             "{\"proxy_settings\":{\"mode\":\"manual\",\"manual\":{\"proxy_url\":\"http://"
+             "example.test\",\"password\":\"private-password\"}}}");
+        const auto previous = p.settings;
+        QVERIFY(planSetup(to.path(), previous, o, p).isEmpty());
+        QCOMPARE(p.settings, previous);
+        QVERIFY(planSetup(to.path(), defaults(), o, p).contains("credentials"));
+        o.proxy = "socks5://proxy.example:1081";
+        QVERIFY(planSetup(to.path(), defaults(), o, p).isEmpty());
+        configureNetworkProxy(p.settings["networkProxy"].toObject());
+        QCOMPARE(lookup("https://elsewhere.test").type(), QNetworkProxy::Socks5Proxy);
+        o.proxy = "direct";
+        QVERIFY(planSetup(to.path(), defaults(), o, p).isEmpty());
+        configureNetworkProxy(p.settings["networkProxy"].toObject());
+        QCOMPARE(lookup("https://elsewhere.test").type(), QNetworkProxy::NoProxy);
+        QVERIFY(!QJsonDocument(p.settings).toJson().contains("private-password"));
+        o.proxy = "keep";
+        QVERIFY(planSetup(to.path(), defaults(), o, p).isEmpty());
+        QCOMPARE(p.settings["networkProxy"], QJsonObject{});
     }
     void profilesAndRules() {
         QTemporaryDir from, to;

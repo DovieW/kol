@@ -6,6 +6,7 @@
 #include "core/profiles.h"
 #include "providers/wallet.h"
 #include "providers/litellm.h"
+#include "providers/network_proxy.h"
 #include "providers/mods.h"
 #include <QApplication>
 #ifdef KOL_KDE_TRAY
@@ -83,6 +84,7 @@ QString Desktop::start(bool trayOnly) {
     connect(&retention_, &QTimer::timeout, this, &Desktop::checkRetention);
     if (auto error = settings_.load(); !error.isEmpty())
         return error;
+    configureNetworkProxy(settings_.values()["networkProxy"].toObject());
     if (!history_.open() || !history_.recover() || !pruneHistory())
         return "Unable to open the private dictation library. Check permissions, available disk space "
                "and file format.";

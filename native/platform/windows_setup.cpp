@@ -67,7 +67,7 @@ bool idleRecord(DWORD pid, FILETIME creation) {
            state["clean_shutdown"] == false && state["started_ms"].toInteger() >= started - 1000 &&
            state["started_ms"].toInteger() <= ms && age >= 0 && age <= 75000;
 }
-bool requestClose(DWORD pid) {
+bool requestClose(DWORD pid, bool& attempted) {
     const auto process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
     if (!process)
         return false;
@@ -86,13 +86,17 @@ bool requestClose(DWORD pid) {
     // Request an ordinary Windows app shutdown of exactly this process.
     // No force flag, no process-name kill, no shutdown of dependent apps.
     if (RmRegisterResources(session, 0, nullptr, 1, &instance, 0, nullptr) != ERROR_SUCCESS ||
-        !idleRecord(pid, instance.ProcessStartTime) || RmShutdown(session, 0, nullptr) != ERROR_SUCCESS)
+        !idleRecord(pid, instance.ProcessStartTime))
+        return false;
+    attempted = true;
+    if (RmShutdown(session, 0, nullptr) != ERROR_SUCCESS)
         return false;
     return WaitForSingleObject(process, 3000) == WAIT_OBJECT_0;
 }
 } // namespace
 
-QString closeIdleKolboo(int seconds) {
+QString closeIdleKolboo(int seconds, bool& wasRunning) {
+    wasRunning = false;
     QElapsedTimer waiting;
     waiting.start();
     bool asked = false, attempted = false;
@@ -102,11 +106,11 @@ QString closeIdleKolboo(int seconds) {
             return "Cannot check whether Kolboo is running. Quit Kolboo and try again.";
         if (pids->isEmpty())
             return {};
-        if (!attempted && pids->size() == 1) {
-            attempted = true;
-            if (requestClose(pids->first()))
-                continue;
-        }
+        wasRunning = true;
+        // Recheck a busy tray as it finishes recording. Ask Windows to close
+        // an idle tray only once, even if the app declines that request.
+        if (!attempted && pids->size() == 1 && requestClose(pids->first(), attempted))
+            continue;
         if (waiting.elapsed() >= seconds * 1000)
             break;
         if (!asked) {

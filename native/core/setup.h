@@ -7,10 +7,11 @@ namespace kol {
 // Non-secret settings only. Credentials travel separately on stdin.
 struct SetupOptions {
     QString folder, gateway, name, speech, text, organization, customer;
+    QString proxy = "auto", bypass;
     QString providers = "auto", migration = "auto", cleanup = "keep", startup = "keep";
     bool apply = false, keyStdin = false, noIdentity = false, noAudio = false;
     int waitSeconds = 0;
-    bool disableKolboo = false, restart = false;
+    bool disableKolboo = false, restart = false, show = false;
 };
 QString parseSetup(const QStringList& args, SetupOptions& options);
 

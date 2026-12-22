@@ -14,6 +14,8 @@ param(
     [ValidateSet('Auto','Import','Keep','Gateway')][string]$Providers = 'Auto',
     [ValidateSet('Auto','All','Settings','History','None')][string]$Import = 'Auto',
     [string]$From,
+    [Alias('Proxy')][string]$NetworkProxy = 'auto',
+    [string]$ProxyBypass,
     [switch]$NoAudio,
     [switch]$KeepKolboo,
     [ValidateSet('Auto','On','Off','Keep')][string]$Startup = 'Auto',
@@ -104,6 +106,9 @@ function Get-KolInstalled {
 function Invoke-KolCommand([string]$Path, [string[]]$Options, [string]$InputKey) {
     if ($InputKey) {
         # Never add the key to a child process command line, file, log or environment.
+        # The value was validated as printable ASCII. Avoid any profile-specific
+        # Unicode encoding or byte order mark on the native pipeline in PS 5.1.
+        $OutputEncoding = [Text.Encoding]::ASCII
         $response = $InputKey | & $Path @Options --key-stdin --json
     } else {
         $response = & $Path @Options --json
@@ -142,22 +147,33 @@ function Save-KolInstaller($Package, [string]$Directory) {
     return $exe
 }
 
+function Resume-Kol($Installed, $Previous) {
+    if (!$Previous.running -or !(Test-Path -LiteralPath $Installed.Path -PathType Leaf)) { return }
+    try {
+        $status = Invoke-KolCommand $Installed.Path @('recording','status')
+        if ($status.state -ne 'Offline') { return }
+        $mode = if ($Previous.windowOpen) { 'desktop' } else { 'desktop --tray' }
+        Start-Process -FilePath $Installed.Path -ArgumentList $mode -WindowStyle Hidden
+    } catch { Write-Warning 'Reopen Kol from the Start menu.' }
+}
+
 function Install-KolPackage($Package, $Installed) {
     $scratch = Join-Path ([IO.Path]::GetTempPath()) ('kol-' + [guid]::NewGuid().ToString('N'))
     $null = New-Item -ItemType Directory -Path $scratch
-    $stopped = $false
+    $previous = $null
     try {
         $exe = Save-KolInstaller $Package $scratch
         $flags = '/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NORESTARTAPPLICATIONS /NOFORCECLOSEAPPLICATIONS'
         if ($Installed) {
             if ($Installed.Supported) {
-                $stopped = (Invoke-KolCommand $Installed.Path @('setup','--stop')).running
+                $previous = Invoke-KolCommand $Installed.Path @('setup','--stop')
             } else {
                 $status = Invoke-KolCommand $Installed.Path @('recording','status')
                 if ($status.busy -or $status.recording -or $status.meetingRecording -or $status.importing) {
                     throw 'Kol is busy. Finish the active work before upgrading.'
                 }
                 # Legacy versions lack setup.stop. Let Inno request normal app closure.
+                $previous = @{running=$status.state -ne 'Offline'; windowOpen=$status.windowOpen}
             }
         }
         Write-KolProgress "Installing Kol $($Package.Version) for this user..."
@@ -168,11 +184,10 @@ function Install-KolPackage($Package, $Installed) {
             ($Package.Revision -and $Package.Revision -ne $current.Revision)) {
             throw 'The installed CLI does not match this setup package.'
         }
+        $current.Previous = $previous
         return $current
     } catch {
-        if ($stopped -and (Test-Path -LiteralPath $Installed.Path)) {
-            Start-Process -FilePath $Installed.Path -ArgumentList 'desktop --tray' -WindowStyle Hidden
-        }
+        Resume-Kol $Installed $previous
         throw
     } finally {
         Remove-Item -LiteralPath $scratch -Force -Recurse -ErrorAction SilentlyContinue
@@ -204,6 +219,16 @@ if ($PromptKey) {
     if (!$Key) { throw 'No gateway key supplied.' }
 }
 if ($Key -and $Key -cnotmatch '\A[!-~]{1,2048}\z') { throw 'Invalid gateway key format.' }
+if ($NetworkProxy -in 'auto','keep','system','direct') {
+    $NetworkProxy = $NetworkProxy.ToLowerInvariant()
+    if ($ProxyBypass) { throw 'Supply a manual -NetworkProxy URL with -ProxyBypass.' }
+} else {
+    $proxyUri = $NetworkProxy -as [uri]
+    if (!$proxyUri.IsAbsoluteUri -or !$proxyUri.Host -or $proxyUri.Scheme -notin 'http','socks5' -or
+        $proxyUri.UserInfo -or $proxyUri.Query -or $proxyUri.Fragment -or $proxyUri.AbsolutePath -ne '/') {
+        throw 'Use system, direct, keep, auto or a plain HTTP or SOCKS5 proxy URL without credentials.'
+    }
+}
 
 $mutex = [Threading.Mutex]::new($false, 'Local\app.kol.dictation.setup')
 $locked = $false
@@ -227,8 +252,10 @@ try {
     if ($Startup -eq 'Auto') { $Startup = if ($fresh) { 'On' } else { 'Keep' } }
     $options = @('setup','--apply','--restart','--import',$Import.ToLowerInvariant(),
                  '--providers',$Providers.ToLowerInvariant(),'--start-at-login',$Startup.ToLowerInvariant(),
-                 '--cleanup',$Cleanup.ToLowerInvariant())
+                 '--cleanup',$Cleanup.ToLowerInvariant(),'--network-proxy',$NetworkProxy)
+    if ($ProxyBypass) { $options += @('--proxy-bypass',$ProxyBypass) }
     if (!$KeepKolboo) { $options += @('--disable-kolboo','--wait-seconds',[string]$WaitSeconds) }
+    if ($installed.Previous.windowOpen) { $options += '--show' }
     if ($NoAudio) { $options += '--no-audio' }
     if ($NoIdentity) { $options += '--no-identity' }
     foreach ($item in @{
@@ -238,7 +265,12 @@ try {
         if ($item.Value) { $options += @($item.Key,$item.Value) }
     }
     Write-KolProgress 'Checking Kolboo, applying settings and starting Kol...'
-    $report = Invoke-KolCommand $installed.Path $options $Key
+    try { $report = Invoke-KolCommand $installed.Path $options $Key }
+    catch {
+        Resume-Kol $installed $installed.Previous
+        if ($_.Exception.Message -match 'Use --key-stdin') { throw 'Use -Key or -PromptKey to save a key for this gateway.' }
+        throw
+    }
     if (!$report.restarted -or (!$KeepKolboo -and !$report.kolbooDisabled)) { throw 'Kol could not confirm setup.' }
     if ($Json) {
         [ordered]@{version=$installed.Version.ToString(); installed=$upgrade; setup=$report} | ConvertTo-Json -Depth 5 -Compress
@@ -252,6 +284,7 @@ try {
             }
         }
         if ($report.gateway) { Write-KolProgress 'AI gateway configured.' }
+        if ($report.skippedTrust) { Write-Warning 'Kol uses system certificate trust. Install any required trusted certificates in Windows.' }
         if ($report.kolbooDisabled) { Write-KolProgress 'Kolboo is closed and its sign-in entry is disabled.' }
         if ($report.shortcutError) { Write-Warning $report.shortcutError }
         Write-KolProgress "Kol $($installed.Version) is running."
