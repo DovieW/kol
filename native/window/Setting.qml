@@ -8,6 +8,7 @@ GridLayout {
     property string glyph: ""
     property string help: ""
     property bool active: true
+    property bool rightAlignControls: false
     default property alias options: controls.data
     Layout.fillWidth: true
     columns: width > 0 && width < controls.implicitWidth + 150 && controls.implicitWidth > 100 ? 1 : 2
@@ -23,6 +24,7 @@ GridLayout {
         },
         RowLayout {
             id: controls
+            Layout.alignment: item.rightAlignControls ? Qt.AlignRight : Qt.AlignLeft
             spacing: 6
             enabled: item.active
             Accessible.name: item.label

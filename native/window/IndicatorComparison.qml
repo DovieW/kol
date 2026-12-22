@@ -284,6 +284,7 @@ Popup {
     }
     component Adjustment: Setting {
         id: adjustment
+        rightAlignControls:true
         required property string key
         property int low:0
         property int high:100
@@ -291,6 +292,16 @@ Popup {
         property string unit:"%"
         readonly property bool canReset:!panel.showRecording && panel.sharedKeys.includes(key)
             ? panel.pinned(key) : key==="overlayHeight" ? panel.config[key]!==100 : panel.changed(key)
+        Item {
+            implicitWidth:30; implicitHeight:30
+            Tap {
+                objectName:"reset-"+adjustment.key
+                compact:true; visible:adjustment.canReset
+                glyph:"rotate-ccw"; kind:"quiet"
+                tip:(panel.pinned(adjustment.key) ? "Follow recording · " : "Reset ")+adjustment.label.toLowerCase()
+                onClicked:panel.resetKeys([adjustment.key])
+            }
+        }
         Tap {
             visible:adjustment.key==="scale"
             glyph:panel.config.overlayHeight?"unlink":"link"
@@ -300,6 +311,7 @@ Popup {
         }
         Slider {
             id:slider
+            objectName:"slider-"+adjustment.key
             implicitWidth:panel.width<900?106:132; implicitHeight:32
             horizontalPadding:1
             background:Rectangle {
@@ -322,17 +334,7 @@ Popup {
             onMoved:panel.save({[adjustment.key]:Math.round(value)})
             onPressedChanged:if (!pressed && panel.liveAdjustment && autosave.running) panel.commit()
         }
-        Type { text:Math.round(slider.value)+adjustment.unit; Layout.preferredWidth:42 }
-        Item {
-            implicitWidth:30; implicitHeight:30
-            Tap {
-                objectName:"reset-"+adjustment.key
-                compact:true; visible:adjustment.canReset
-                glyph:"rotate-ccw"; kind:"quiet"
-                tip:(panel.pinned(adjustment.key) ? "Follow recording · " : "Reset ")+adjustment.label.toLowerCase()
-                onClicked:panel.resetKeys([adjustment.key])
-            }
-        }
+        Type { text:Math.round(slider.value)+adjustment.unit; Layout.preferredWidth:42; horizontalAlignment:Text.AlignRight }
     }
     component StyleCard: Button {
         id: card

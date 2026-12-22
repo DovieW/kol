@@ -223,11 +223,11 @@ async function exerciseWindow() {
     if (name === "appearance") {
       await click(841,400)
       await shot("styles")
-      await click(923,405)
+      await click(959,405)
       await until(()=>settings.visualSmoothness===100,"smoothest simulated preview")
       x("key","Left")
       await until(()=>settings.visualSmoothness===95,"smoothness keyboard step")
-      await click(798,405)
+      await click(834,405)
       await until(()=>settings.visualSmoothness===0,"raw recording preview")
       await click(165,398) // Open the style gallery only when editing.
       await click(370,274) // Local levels remain available inside the gallery.
@@ -236,7 +236,7 @@ async function exerciseWindow() {
       await click(208,520) // Sine wave
       await click(880,102) // Loading
       await click(200,573) // Pulsing dots
-      await click(912,449)
+      await click(948,449)
       await until(()=>settings.loadingOverrides.overlaySpeed>100,"custom loading speed")
       assert.equal(settings.overlaySpeed,100)
       await shot("style-gallery")

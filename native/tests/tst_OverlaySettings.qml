@@ -123,6 +123,29 @@ Item {
             compare(panel.localLevels,[])
             compare(panel.environment,3)
         }
+        function test_sliderAlignment() {
+            const item=name=>find(panel.contentItem,o=>o.objectName===name)
+            const x=o=>o.mapToItem(panel.contentItem,0,0).x
+            const speed=item("slider-overlaySpeed")
+            const reset=item("reset-overlaySpeed")
+            const scale=item("slider-scale")
+            waitForPolish(panel.contentItem)
+            const start=x(speed)
+            verify(start>0)
+            compare(x(scale),start)
+            panel.save({overlaySpeed:150,scale:135,overlayHeight:115})
+            panel.advanced=true
+            tryVerify(()=>reset.visible && x(reset)+reset.width<=x(speed))
+            for (const key of ["scale","overlayHeight","visualSmoothness","overlaySpeed",
+                               "overlayOpacity","borderWidth","borderOpacity","visualSensitivity"]) {
+                const slider=item("slider-"+key)
+                tryCompare(slider,"visible",true)
+                tryVerify(()=>Math.abs(x(slider)-start)<1,1000,key)
+            }
+            reset.clicked()
+            tryCompare(reset,"visible",false)
+            compare(x(speed),start)
+        }
         function test_phaseOverridesAndSliderReset() {
             const reset=find(panel.contentItem,o=>o.objectName==="reset-overlaySpeed")
             verify(!reset.visible)
