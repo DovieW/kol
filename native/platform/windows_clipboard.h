@@ -137,7 +137,7 @@ class ClipboardSwap final {
         GlobalUnlock(unicode.data);
         if (!OpenClipboard(owner_))
             return Failure::ClipboardBusy;
-        const auto close = qScopeGuard([] { CloseClipboard(); });
+        auto close = qScopeGuard([] { CloseClipboard(); });
         if (const auto reason = save(); reason != Failure::NoFailure)
             return reason;
         if (!EmptyClipboard())
@@ -146,6 +146,10 @@ class ClipboardSwap final {
             publishSaved();
             return Failure::ClipboardWrite;
         }
+        // Windows can add synthesized text formats and advance the sequence
+        // number as it closes the clipboard. Take the stamp after that work.
+        CloseClipboard();
+        close.dismiss();
         sequence_ = GetClipboardSequenceNumber();
         active_ = true;
         return Failure::NoFailure;
