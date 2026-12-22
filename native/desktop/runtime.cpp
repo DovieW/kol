@@ -52,6 +52,31 @@ void stripCredentials(QProcess& child) {
         env.remove(key);
     child.setProcessEnvironment(env);
 }
+#ifdef Q_OS_WIN
+void launchUpdateCheck() {
+    wchar_t system[MAX_PATH];
+    const auto length = GetSystemDirectoryW(system, MAX_PATH);
+    if (!length || length >= MAX_PATH)
+        return;
+    QProcess child;
+    stripCredentials(child);
+    child.setProgram(QString::fromWCharArray(system) + "/WindowsPowerShell/v1.0/powershell.exe");
+    // Read only the bootstrap bundled with this installation. Never fetch a script.
+    auto env = child.processEnvironment();
+    env.insert("KOL_UPDATE_SCRIPT", QCoreApplication::applicationDirPath() + "/install.ps1");
+    child.setProcessEnvironment(env);
+    child.setArguments({"-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                        "& ([scriptblock]::Create((Get-Content -LiteralPath $env:KOL_UPDATE_SCRIPT -Raw))) "
+                        "-AutoUpdatePid " + QString::number(QCoreApplication::applicationPid())});
+    child.setWorkingDirectory(QDir::tempPath());
+    child.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) {
+        args->inheritHandles = false;
+        args->startupInfo->dwFlags &= ~STARTF_USESTDHANDLES;
+        args->flags |= CREATE_NO_WINDOW;
+    });
+    child.startDetached();
+}
+#endif
 QString loginItem(bool enable) {
     const auto error = "Could not change Start at Login.";
 #ifdef Q_OS_WIN

@@ -11,7 +11,7 @@ try {
     Copy-Item "$build\$exe.exe" $stage
   }
   Copy-Item "$dist\transcribe.exe" $stage
-  Copy-Item "LICENSE" $stage
+  Copy-Item "LICENSE","install.ps1" $stage
   node tools/notices.mjs "$stage\notices"
   $qt = (Get-Command windeployqt).Source
   & $qt --release --no-compiler-runtime --no-translations --qmldir native/window --dir $stage.FullName "$stage\kol-window.exe" "$stage\kol-desktop.exe" "$stage\kol.exe"

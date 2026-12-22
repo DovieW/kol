@@ -10,6 +10,9 @@ QString sibling(const QString& name);
 bool launchDesktop(const QString& program, const QStringList& arguments, qint64* pid = nullptr);
 QString loginItem(bool enable);
 void stripCredentials(QProcess& child);
+#ifdef Q_OS_WIN
+void launchUpdateCheck();
+#endif
 class Events {
     Q_GADGET
   public:

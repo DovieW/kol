@@ -307,6 +307,12 @@ Item {
                             help: "Keep shortcuts ready without opening a window."
                             Toggle { checked: root.cfg.startAtLogin; onClicked: root.host.save({startAtLogin:checked}) }
                         }
+                        Setting {
+                            visible: Qt.platform.os === "windows"
+                            label: "Automatic updates"
+                            help: "Check GitHub for stable releases and install while Kol is idle in the tray."
+                            Toggle { checked:root.cfg.autoUpdate; onClicked:root.host.save({autoUpdate:checked}) }
+                        }
                         Tap {
                             objectName:text; text:"Restore theme and overlay styles"
                             kind:"quiet"

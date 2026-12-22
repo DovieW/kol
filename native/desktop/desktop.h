@@ -32,6 +32,10 @@ class Desktop final : public QObject {
   private:
     void wire();
     void setupTray();
+    bool idleForUpdate() const;
+#ifdef Q_OS_WIN
+    void checkForUpdates();
+#endif
     void show(const QString& page = {}, const QString& activation = {});
     void notify(const QString& message);
     void publish();

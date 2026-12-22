@@ -5,6 +5,24 @@ person who will use Kol. It installs for that user on Windows x64 without
 requiring administrator privileges. Each person runs the same command on
 their own PC. Rerun it to update, restart and check startup settings.
 
+## Automatic updates on Windows
+
+Kol 4.1.0 needs a manual upgrade to get the updater. In builds that include
+it, **Settings → Appearance → Automatic updates** is on by default. Close
+the main window and leave Kol running in the tray. Kol first checks five
+minutes after startup. If the window is open or Kol is busy, it tries again
+in 15 minutes. After a check, the next one is due in 24 hours or after a restart.
+
+Kol uses the bundled PowerShell helper and the system network settings to
+read the latest stable release checksums from GitHub. It only downloads
+a newer Windows installer and verifies its SHA-256 before asking the same
+tray process to quit. If you open the window or start dictating during the
+download, Kol defers installation. When an update succeeds, Kol returns to
+the tray without running migration or changing your gateway or startup preferences.
+
+If your organization manages updates or blocks PowerShell, turn off
+automatic updates and use the manual command below.
+
 ## Update an existing installation
 
 To keep the current providers, network proxy and startup preferences and skip

@@ -18,10 +18,15 @@
 
 namespace kol {
 namespace {
-QJsonObject stopForSetup(const QString& root) {
+QJsonObject stopForSetup(const QString& root, qint64 updatePid = 0) {
     bool connected = false;
-    const auto response = call(root, {{"action", "setup.stop"}}, connected);
+    QJsonObject command{{"action", "setup.stop"}};
+    if (updatePid)
+        command["params"] = QJsonObject{{"updatePid", updatePid}};
+    const auto response = call(root, command, connected);
     if (!connected) {
+        if (updatePid)
+            return problem("Kol closed before the automatic update.");
         if (!QFileInfo::exists(root + "/session.lock"))
             return ok(QJsonObject{{"running", false}});
         QLockFile check(root + "/session.lock");
@@ -153,6 +158,12 @@ QString commit(const QString& root, Settings& prefs, SetupPlan& plan, const Setu
 } // namespace
 
 QJsonObject runSetup(const QString& root, const QString& desktop, const QStringList& args) {
+    if (args.size() == 2 && args.first() == "--stop-for-update") {
+        const auto pid = args.last().toLongLong();
+        if (pid <= 0)
+            return problem("Invalid Kol process ID.");
+        return stopForSetup(root, pid);
+    }
     if (args == QStringList{"--stop"})
         return stopForSetup(root);
     SetupOptions o;

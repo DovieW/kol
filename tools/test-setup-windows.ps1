@@ -26,6 +26,7 @@ $flags = @{Gateway="https://$fixture.example.invalid/v1"; Speech='team-voice'; T
            Organization='Team A'; Name='Team Gateway'; Cleanup='On'; WaitSeconds=0; Json=$true}
 $login = '"C:\Program Files\Kolboo\Kolboo.exe" '
 $testKey = 'fixture-' + [guid]::NewGuid().ToString('N')
+$script:stableChecks = 0
 $downloaded = [Collections.Generic.List[string]]::new()
 # Use the actual installer with deterministic metadata and offline downloads.
 $fixtureZip = Join-Path $env:RUNNER_TEMP "$fixture.zip"
@@ -44,6 +45,7 @@ function Invoke-RestMethod {
         return @{version=$repoManifest.version}
     }
     if ($Uri -ne 'https://github.com/DovieW/kol/releases/latest/download/SHA256SUMS') { throw 'Unexpected metadata URL' }
+    $script:stableChecks++
     return "$hash  $filename`n$hash  install.ps1`n"
 }
 function Invoke-WebRequest {
@@ -146,6 +148,35 @@ try {
         !$again.setup.restarted -or $again.setup.pid -eq $first -or (Get-ItemProperty $run).Kolboo) { throw 'Repeat changed settings or failed to restart' }
     if ((Get-Content -Raw -LiteralPath $settings) -cne $config) { throw 'Repeat overwrote preferences' }
     $null = Get-Process -Id $again.setup.pid
+    # Load the installed helper in a local scope. Exercise the real stable
+    # lookup once at the current version, then simulate an older version
+    # without substituting any of the download, stop or install code.
+    function Test-TrayUpdate {
+        $helper = Join-Path $installPath 'install.ps1'
+        if ((Get-FileHash $helper).Hash -ne (Get-FileHash ./install.ps1).Hash) { throw 'Wrong bundled helper' }
+        $trayId = $again.setup.pid
+        $checks = $script:stableChecks
+        . ([scriptblock]::Create((Get-Content -LiteralPath $helper -Raw))) -AutoUpdatePid $trayId
+        if ($script:stableChecks -ne ($checks + 1) -or $downloaded.Count -ne 1 -or !(Get-Process -Id $trayId)) {
+            throw 'Current release should check once and leave the tray running'
+        }
+        $installed = Get-KolInstalled
+        $installed.Version = [version]'0.0.1'
+        Update-KolInTray $installed
+        if ($downloaded.Count -ne 2 -or (Get-Process -Id $trayId -ErrorAction SilentlyContinue)) {
+            throw 'Tray did not replace the older installation'
+        }
+        $limit = [DateTime]::UtcNow.AddSeconds(15)
+        do {
+            Start-Sleep -Milliseconds 200
+            $state = (& $cli recording status --json | ConvertFrom-Json).data
+        } until ($state.state -ne 'Offline' -or [DateTime]::UtcNow -gt $limit)
+        if ($state.state -ne 'Idle' -or $state.windowOpen -or
+            (Get-Content -Raw -LiteralPath $settings) -cne $config) {
+            throw 'Automatic update did not restore the tray and preserve configuration'
+        }
+    }
+    Test-TrayUpdate
     # Exercise the normal upgrade and key rotation paths even with an identical version.
     Write-Host 'Updating an open installation'
     & $cli desktop
@@ -155,8 +186,13 @@ try {
         $opened = (& $cli recording status --json | ConvertFrom-Json).data.windowOpen
     } until ($opened -or ([DateTime]::UtcNow -gt $limit))
     if (!$opened) { throw 'Failed to open Kol before updating' }
+    $currentTray = (Get-Process -Name kol-desktop).Id
+    $deferred = & $cli setup --stop-for-update $currentTray --json | ConvertFrom-Json
+    if ($deferred.ok -or $deferred.error -notmatch 'deferred' -or !(Get-Process -Id $currentTray)) {
+        throw 'An open window should defer the automatic update'
+    }
     $upgrade = & $bootstrap @flags -Installer $asset -Sha256 $hash -Key ($testKey+'v2') | ConvertFrom-Json
-    if (!$upgrade.installed -or !$upgrade.setup.keySaved -or !$upgrade.setup.restarted -or $upgrade.setup.pid -eq $again.setup.pid) {
+    if (!$upgrade.installed -or !$upgrade.setup.keySaved -or !$upgrade.setup.restarted -or $upgrade.setup.pid -eq $currentTray) {
         throw 'Pinned upgrade did not restart or rotate its key'
     }
     if (!(& $cli recording status --json | ConvertFrom-Json).data.windowOpen) { throw 'Update lost the open window' }

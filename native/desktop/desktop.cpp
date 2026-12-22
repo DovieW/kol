@@ -93,6 +93,13 @@ QString Desktop::start(bool trayOnly) {
     events_.append(Code::Launch);
     wire();
     setupTray();
+#ifdef Q_OS_WIN
+    // Only installed builds have the companion script. Never update a test profile.
+    if (qEnvironmentVariableIsEmpty("KOL_HOME") &&
+        QFileInfo::exists(QCoreApplication::applicationDirPath() + "/install.ps1") &&
+        QFileInfo::exists(sibling("unins000")))
+        QTimer::singleShot(5 * 60 * 1000, this, &Desktop::checkForUpdates);
+#endif
     if (settings_.effective()["featureRules"].toBool() && extensionMismatch()) {
         notice_="Update the Kol extension in Settings → Rules → Sites. The last connected version does not match this build.";
         notify(notice_);
@@ -129,6 +136,24 @@ QString Desktop::start(bool trayOnly) {
         show();
     return {};
 }
+bool Desktop::idleForUpdate() const {
+    return settings_.values()["autoUpdate"].toBool() && !quitting_ && !windowOpen_ &&
+           !server_.hasWindow() && ui_.state() == QProcess::NotRunning &&
+           !recordingMeeting() && !capturingMeeting_ && !transcribingMeeting_ && !takingPicture_ &&
+           !dictation_.busy() && !importing_ && !walletBusy_ && !testingProvider_ &&
+           !workbench_.busy() && !input_.busy() && !screen_.selecting();
+}
+#ifdef Q_OS_WIN
+void Desktop::checkForUpdates() {
+    // The helper must outlive this process to replace the installed executables.
+    // Recheck the PID and idle state in the same event as shutdown after download.
+    constexpr int minute = 60000;
+    const bool ready = idleForUpdate();
+    QTimer::singleShot(ready ? 24 * 60 * minute : 15 * minute, this, &Desktop::checkForUpdates);
+    if (ready)
+        launchUpdateCheck();
+}
+#endif
 bool Desktop::inKol() const {
     if (!server_.hasWindow())
         return false;
@@ -1096,6 +1121,9 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
     }
     if (cmd == "setup.status" || cmd == "setup.stop") {
         const bool stop = cmd == "setup.stop";
+        if (stop && args.contains("updatePid") &&
+            (args["updatePid"].toInteger() != QCoreApplication::applicationPid() || !idleForUpdate()))
+            return reply(problem("Automatic update deferred until Kol is idle in the tray."));
         if (stop && (recordingMeeting() || dictation_.busy() || importing_ || walletBusy_ ||
                      workbench_.busy() || input_.busy() || screen_.selecting()))
             return reply(problem("Kol is busy. Finish recording or processing before updating."));

@@ -23,6 +23,7 @@ param(
     [switch]$Preview,
     [string]$Installer,
     [string]$Sha256,
+    [ValidateRange(1,2147483647)][int]$AutoUpdatePid,
     [switch]$Json
 )
 
@@ -167,7 +168,9 @@ function Install-KolPackage($Package, $Installed) {
         $flags = '/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NORESTARTAPPLICATIONS /NOFORCECLOSEAPPLICATIONS'
         if ($Installed) {
             if ($Installed.Supported) {
-                $previous = Invoke-KolCommand $Installed.Path @('setup','--stop')
+                $stop = if ($AutoUpdatePid) { @('setup','--stop-for-update',"$AutoUpdatePid") }
+                        else { @('setup','--stop') }
+                $previous = Invoke-KolCommand $Installed.Path $stop
             } else {
                 $status = Invoke-KolCommand $Installed.Path @('recording','status')
                 if ($status.busy -or $status.recording -or $status.meetingRecording -or $status.importing) {
@@ -193,6 +196,16 @@ function Install-KolPackage($Package, $Installed) {
     } finally {
         Remove-Item -LiteralPath $scratch -Force -Recurse -ErrorAction SilentlyContinue
     }
+}
+
+function Update-KolInTray($Installed) {
+    if (!$installed.Supported) { return }
+    $desktop = Join-Path (Split-Path -Parent $installed.Path) 'kol-desktop.exe'
+    if ((Get-Process -Id $AutoUpdatePid -ErrorAction Stop).Path -ne $desktop) { return }
+    $package = Get-KolPackage
+    if (!$package.SupportsSetup -or $package.Version -le $installed.Version) { return }
+    $installed = Install-KolPackage $package $installed
+    Resume-Kol $installed $installed.Previous
 }
 
 if ($env:OS -ne 'Windows_NT' -or ![Environment]::Is64BitOperatingSystem) {
@@ -237,6 +250,12 @@ try {
     try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
     if (!$locked) { throw 'Kol setup is already running.' }
     $installed = Get-KolInstalled
+    # The tray only follows stable releases. Never migrate, change settings,
+    # restart an up-to-date app or replace a different installation.
+    if ($AutoUpdatePid) {
+        if ($PSBoundParameters.Count -eq 1) { Update-KolInTray $installed }
+        return
+    }
     $package = Get-KolPackage
     $fresh = !$installed
     $upgrade = $fresh -or $installed.Version -lt $package.Version -or
