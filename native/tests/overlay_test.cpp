@@ -158,6 +158,30 @@ class OverlayTest final : public QObject {
         QVERIFY(!pill.problem("Error", "test"));
         QVERIFY(!pill.isVisible());
     }
+    void startupGracePeriod() {
+        Overlay pill;
+        pill.configure(defaults());
+        using State = Dictation::State;
+        pill.state(State::Starting);
+        QVERIFY(!pill.isVisible());
+        QTest::qWait(75);
+        pill.state(State::Starting); // A queue update should not show it early.
+        QVERIFY(!pill.isVisible());
+        pill.state(State::Recording);
+        QVERIFY(pill.isVisible());
+
+        Overlay cancelled;
+        cancelled.configure(defaults());
+        cancelled.state(State::Starting);
+        cancelled.state(State::Idle);
+        Overlay slow;
+        slow.configure(defaults());
+        slow.state(State::Starting);
+        QTRY_VERIFY(slow.isVisible());
+        QVERIFY(!cancelled.isVisible());
+        slow.state(State::Recording);
+        QVERIFY(slow.isVisible());
+    }
     void initiallyCovered() {
         Overlay pill;
         pill.configure(defaults());
@@ -384,6 +408,8 @@ class OverlayTest final : public QObject {
         QVERIFY(QTest::qWaitForWindowExposed(&pill));
         pill.state(Dictation::State::Idle);
         pill.state(Dictation::State::Starting);
+        QVERIFY(!pill.isVisible());
+        pill.state(Dictation::State::Recording);
         QVERIFY(pill.isVisible());
         QVERIFY(capture() != blank);
     }

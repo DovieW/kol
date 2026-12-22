@@ -136,6 +136,11 @@ Kol tries the pinned mic, saved priorities, the system default, then other
 enabled inputs. If a mic drops out, recording continues in the same file
 when a backup opens. Speech during the switch can be lost.
 
+The recording overlay appears on the first audio buffer. If the microphone
+takes longer than 250 ms to start, Kol shows a spinner until it is ready.
+On macOS, Kol uses the microphone’s native format when its sample rate
+differs from 16 kHz and converts the audio locally.
+
 Expand **Microphone startup** for slow devices.
 
 - Check the last start times or run **Compare** for three trials each at

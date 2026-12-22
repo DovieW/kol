@@ -70,7 +70,7 @@ class Overlay final : public QRasterWindow {
     bool hoverControls_ = true, inside_ = false;
     bool initialEnter_ = false, waitForExit_ = false;
     QPointF pointerPosition_;
-    QTimer hoverDelay_;
+    QTimer hoverDelay_, startupDelay_;
     QElapsedTimer fade_;
     QImage frame_;
     mutable OverlayBackdrop backdrop_;

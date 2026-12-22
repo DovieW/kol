@@ -180,8 +180,17 @@ class CaptureWorker final : public QObject {
     bool openInput(const QAudioDevice& input) {
         const auto epoch = ++epoch_;
         auto format = speechFormat();
-        if (prefs_["nativeInput"].toBool() || !input.isFormatSupported(format))
-            format = input.preferredFormat();
+        const auto preferred = input.preferredFormat();
+        bool native = prefs_["nativeInput"].toBool() || !input.isFormatSupported(format);
+#ifdef Q_OS_MACOS
+        // Core Audio may accept a 16 kHz stream but deliver no buffers
+        // when converting from the built-in mic. Let Normalizer resample.
+        // The explicit comparison must still exercise both formats.
+        if (!probe_ && preferred.sampleRate() != SampleRate && Normalizer(preferred).usable())
+            native = true;
+#endif
+        if (native)
+            format = preferred;
         normalizer_ = std::make_unique<Normalizer>(format);
         if (!normalizer_->usable())
             return false;

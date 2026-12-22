@@ -136,7 +136,9 @@ Panel {
         }
         Setting {
             label: "Use the microphone’s native format"
-            help: "Try this if your microphone starts slowly. Kol still saves 16 kHz speech audio."
+            help: Qt.platform.os === "osx"
+                ? "Kol already uses the native format when the mic runs above or below 16 kHz. Turn this on to always use it."
+                : "Try this if your microphone starts slowly. Kol still saves 16 kHz speech audio."
             Toggle { checked: !!form.host.config.nativeInput; onClicked: form.host.save({nativeInput:checked}) }
         }
         Setting {

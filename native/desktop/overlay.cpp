@@ -72,6 +72,12 @@ Overlay::Overlay() {
     tick_.setTimerType(Qt::PreciseTimer);
     dismiss_.setSingleShot(true);
     connect(&dismiss_, &QTimer::timeout, this, &Overlay::finishExit);
+    startupDelay_.setSingleShot(true);
+    startupDelay_.setTimerType(Qt::PreciseTimer);
+    connect(&startupDelay_, &QTimer::timeout, this, [this] {
+        if (status_ == Dictation::State::Starting)
+            state(status_);
+    });
     hoverDelay_.setSingleShot(true);
     hoverDelay_.setTimerType(Qt::PreciseTimer);
     connect(&hoverDelay_, &QTimer::timeout, this, [this] {
@@ -398,6 +404,7 @@ bool Overlay::problem(const QString& message, const QString& id) {
     if (exit_.isValid())
         finishExit();
     tick_.stop();
+    startupDelay_.stop();
     status_ = Dictation::State::Idle;
     setWords({});
     clearHover();
@@ -448,6 +455,8 @@ void Overlay::suppress(bool hidden, QScreen* display) {
     }
 }
 void Overlay::state(Dictation::State next) {
+    if (next != Dictation::State::Starting || demo_ || design_.position == "off")
+        startupDelay_.stop();
     if (exit_.isValid()) {
         if (next == Dictation::State::Idle)
             return;
@@ -500,6 +509,14 @@ void Overlay::state(Dictation::State next) {
         motion_ = {};
         lastFrame_ = 0;
         clock_.start();
+    }
+    // Defer only the startup surface. First audio must show Recording
+    // immediately, even when it arrives during the grace period.
+    if (next == Dictation::State::Starting && !demo_ && !isVisible()) {
+        if (old != next)
+            startupDelay_.start(250);
+        if (startupDelay_.isActive())
+            return;
     }
     if (!isVisible() && !suppressed_) {
         position();
