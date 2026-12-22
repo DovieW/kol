@@ -338,6 +338,7 @@ Popup {
         id:actions
         required property var fields
         required property string title
+        property Item fallbackFocus:panel.contentItem
         spacing:4
         readonly property bool separate:fields.some(key=>panel.overrides[key]!==undefined)
         Tap {
@@ -361,7 +362,7 @@ Popup {
                 onClicked:{
                     if (linkAction.visible)
                         linkAction.forceActiveFocus()
-                    else panel.contentItem.forceActiveFocus()
+                    else actions.fallbackFocus.forceActiveFocus()
                     panel.resetKeys(actions.fields)
                 }
             }
@@ -385,7 +386,7 @@ Popup {
         property int high:100
         property int step:5
         property string unit:"%"
-        leadingActions:Actions { fields:[adjustment.key]; title:adjustment.label }
+        leadingActions:Actions { fields:[adjustment.key]; title:adjustment.label; fallbackFocus:slider }
         Tap {
             visible:adjustment.key==="scale"
             glyph:panel.config.overlayHeight?"unlink":"link"
@@ -689,7 +690,8 @@ Popup {
                         text:"Linked settings change both. Link from this tab to keep its value."
                     }
                     Tap {
-                        visible:!panel.showRecording && !!panel.overrideCount
+                        visible:!panel.showRecording
+                        enabled:!!panel.overrideCount
                         compact:true; glyph:"link"; text:"Use Recording for all"
                         tip:"Restore shared settings. Keep the loading style, motion, color and indicators."
                         onClicked:{panel.retain(Object.keys(panel.overrides)); panel.write({loadingOverrides:{}})}

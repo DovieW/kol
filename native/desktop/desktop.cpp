@@ -1020,8 +1020,11 @@ QString Desktop::action(const QString& command) {
     if (!dictation_.canStart(command != "test" && prefs["allowQueue"].toBool()))
         return dictation_.status().size() >= 5 ? "Five dictations pending"
                                                : "Another operation is still in progress.";
-    if (command == "test")
+    if (command == "test") {
+        if (compareStart_)
+            prefs["timedComparison"] = true;
         return dictation_.start(prefs, Dictation::Mode::Test);
+    }
     lastApp_ = target.apps.value(0);
     QString origin = resolved.site ? "Site rule" : !resolved.app.isEmpty() ? "App rule"
                      : !prefs["activeProfile"].toString().isEmpty() ? "Profile" : "Defaults";

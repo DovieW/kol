@@ -87,7 +87,9 @@ QString Dictation::start(const QJsonObject& prefs, Mode mode, bool autoEnter, co
     ++token_;
     set(State::Starting);
     if (mode == Mode::Test) {
-        QTimer::singleShot(15000, this, [this, session = token_] {
+        // Twelve trials can each take up to four seconds on slow devices.
+        const int timeout = prefs["timedComparison"].toBool() ? 60000 : 15000;
+        QTimer::singleShot(timeout, this, [this, session = token_] {
             if (session == token_ && capturing())
                 stop();
         });

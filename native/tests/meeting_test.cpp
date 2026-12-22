@@ -116,6 +116,18 @@ class MeetingTest final : public QObject {
             input.compareFormats(4, benchmark);
             QTRY_COMPARE(done.size(), 4);
             QVERIFY(samples.last()[1].toJsonObject()["message"].toString().contains("match"));
+            benchmark["startup"] = QJsonObject{{"warmSeconds", 600}, {"preRoll", true}};
+            benchmark["device"] = "missing";
+            input.compareFormats(5, benchmark);
+            QTRY_COMPARE(done.size(), 5);
+            QVERIFY(samples.last()[1].toJsonObject()["message"].toString().contains("available"));
+            samples.clear();
+            benchmark["device"] = other;
+            input.compareFormats(6, benchmark);
+            QTRY_VERIFY(samples.size() >= 3);
+            input.stop(6);
+            QTRY_COMPARE(done.size(), 6);
+            QVERIFY(samples.last()[1].toJsonObject()["message"].toString().contains("stopped"));
             QVERIFY(active.isEmpty());
         }
         {

@@ -196,6 +196,13 @@ Item {
             compare(panel.base.borderWidth,1)
             panel.flush()
             compare(fixture.config.loadingOverrides,{borderWidth:3})
+            panel.close()
+            tryCompare(panel,"visible",false)
+            panel.open()
+            tryCompare(panel,"opened",true)
+            panel.advanced=true
+            compare(panel.loading.overlayBorder,"#333333")
+            compare(panel.loading.borderWidth,3)
             panel.selectPhase(false)
             panel.save({overlayBackground:"#000000"})
             compare(panel.base.overlayBackground,"#000000")
