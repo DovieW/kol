@@ -83,6 +83,17 @@ The compatibility case launched only the test process with GDI scaling.
 | 4.2.5 candidate | Normal | 144 | Yes | 363 × 93 |
 | 4.2.5 candidate | GDI scaling | 144 | Yes | 363 × 93 |
 
+Check the library as well as the live overlay. With `__COMPAT_LAYER` set
+to `GDIDPISCALING DPIUNAWARE` for both processes, the 4.2.5 candidate's
+overlay reported 144 DPI but its separate library reported 96 DPI. On
+the same 4K VM, the library drew in the upper left and left the rest
+of the window blank. In 4.2.6, both processes request per-monitor DPI
+before starting Qt. The installer test checks the actual library window
+on a normal launch and a preloaded launch with compatibility scaling.
+On the VM, verify the library fills the frame and a click lands on the
+visible control in both cases. Keep the compatibility override local to
+the test process.
+
 In both candidate launches the application also reported a 363 × 93
 backing image and a device pixel ratio of 1.5. The test reproduces the
 window's scaling mode. It does not explain how that mode was selected on

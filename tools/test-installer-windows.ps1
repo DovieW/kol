@@ -20,6 +20,14 @@ try {
   if ((& "$dir\kol.exe" workbench version) -ne "transcribe $version") { throw "Installed workbench version mismatch" }
   $env:KOL_TEST_WINDOW = "package"
   node tools/window-smoke.mjs "$dir\kol-window.exe" "build\window_paint_test.exe"
+  # Also exercise the preloaded library when a launcher overrides the DPI manifest.
+  $env:KOL_TEST_PREPARE = "1"
+  $env:__COMPAT_LAYER = "GDIDPISCALING DPIUNAWARE"
+  try {
+    node tools/window-smoke.mjs "$dir\kol-window.exe" "build\window_paint_test.exe"
+  } finally {
+    Remove-Item Env:KOL_TEST_PREPARE, Env:__COMPAT_LAYER
+  }
   node tools/import-smoke.mjs "$dir\kol.exe"
   node tools/tray-smoke.mjs "$dir\kol-desktop.exe" "$dir\kol.exe"
   $legacy = @("icuuc.dll", "vc_redist.x64.exe", "sqldrivers\qsqlodbc.dll")

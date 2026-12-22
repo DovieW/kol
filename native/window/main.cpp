@@ -6,6 +6,9 @@
 #include "desktop/workbench.h"
 #include "ipc/channel.h"
 #include "platform/session.h"
+#ifdef Q_OS_WIN
+#include "platform/windows_dpi.h"
+#endif
 #include <QClipboard>
 #ifdef KOL_KDE_TRAY
 #include <KWindowSystem>
@@ -252,6 +255,11 @@ int main(int argc, char** argv) {
     const bool prepare = argc == 2 && QByteArray(argv[1]) == "--prepare";
     if (!prepare && (argc != 2 || QByteArray(argv[1]) != "--attach"))
         return 2;
+#ifdef Q_OS_WIN
+    // The library runs in a separate process. Set its context before Qt
+    // measures the screens, even when a launcher requested GDI scaling.
+    const kol::PerMonitorScope dpi;
+#endif
     QGuiApplication app(argc, argv);
     app.setApplicationName("Kol");
     app.setDesktopFileName("app.kol.dictation");

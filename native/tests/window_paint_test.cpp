@@ -54,11 +54,18 @@ int main(int argc, char** argv) {
     Client client{argc == 2 ? std::strtoul(argv[1], nullptr, 10) : 0};
     if (!client.pid)
         return 2;
+    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const auto start = GetTickCount64();
     do {
         EnumWindows(findClient, reinterpret_cast<LPARAM>(&client));
         if (client.window && painted(client.window)) {
-            std::puts("Installed Kol library painted on first open");
+            const auto context = GetWindowDpiAwarenessContext(client.window);
+            const auto dpi = GetDpiForWindow(client.window);
+            if (!AreDpiAwarenessContextsEqual(context, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {
+                std::fprintf(stderr, "Installed library inherited compatibility scaling (%u DPI)\n", dpi);
+                return 1;
+            }
+            std::printf("Installed Kol library painted on first open (PerMonitorV2, %u DPI)\n", dpi);
             return 0;
         }
         Sleep(100);

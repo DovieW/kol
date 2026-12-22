@@ -12,7 +12,7 @@ Give staff its HTTPS URL. The service can choose where each computer sends
 its work key and dictation. Only connect a domain you trust.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.5/install.ps1))) -ConfigUrl 'https://config.example.org' -PromptKey -Org staff -Cleanup On
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.6/install.ps1))) -ConfigUrl 'https://config.example.org' -PromptKey -Org staff -Cleanup On
 ```
 
 Use `-ConfigUrl` in place of `-Gateway`, `-Name`, `-Speech` and `-TextModel`.
@@ -56,19 +56,19 @@ Setup remembers your choice for restarts, even with sign-in disabled.
 To choose interactively before launch, run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.5/install.ps1))) -Startup On -StartupMethod Prompt
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.6/install.ps1))) -Startup On -StartupMethod Prompt
 ```
 
 For a workstation that needs Git Bash, install Git for Windows first and run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.5/install.ps1))) -Startup On -StartupMethod GitBash
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.6/install.ps1))) -Startup On -StartupMethod GitBash
 ```
 
 To switch back to direct launch, run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.5/install.ps1))) -Startup On -StartupMethod Native
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.6/install.ps1))) -Startup On -StartupMethod Native
 ```
 
 These flags also work with the gateway command. Change the saved choice in
@@ -105,7 +105,7 @@ To keep the current providers, network proxy and startup preferences and skip
 all Kolboo actions, finish active work and run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.5/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.6/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
 ```
 
 If Kol is already current, the script skips the download of the installer
@@ -116,7 +116,7 @@ and still restarts Kol. A previously open window reopens.
 Replace the example URL and model aliases. This also works on the current version.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.5/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey -Name 'Work' -Import None -NetworkProxy Keep -KeepKolboo
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.6/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey -Name 'Work' -Import None -NetworkProxy Keep -KeepKolboo
 ```
 
 A different base URL adds and selects a provider. The same URL updates the
@@ -133,7 +133,7 @@ Use a restricted LiteLLM **virtual key** with access only to the models people
 need. Never distribute your gateway's management key.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.5/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -Key 'YOUR_VIRTUAL_KEY'
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.6/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -Key 'YOUR_VIRTUAL_KEY'
 ```
 
 - **Classic customer budgets** use the Windows username. For organization
@@ -149,7 +149,7 @@ need. Never distribute your gateway's management key.
   the saved key in Windows Credential Manager. Omit the key on subsequent
   runs with the same gateway URL, or supply a new one to rotate it.
 - **Distribution** — Review [install.ps1](../install.ps1) before running it.
-  The URL fixes the setup script at version 4.2.5. Each run still checks
+  The URL fixes the setup script at version 4.2.6. Each run still checks
   for the latest stable Kol release.
 
 ## Choose a build
@@ -160,7 +160,7 @@ refuses a downgrade. The Windows installer is unsigned. Downloads receive
 no gateway key.
 
 To pin a package, add
-`-Installer 'C:\Deploy\kol-4.2.5-windows-x64.exe' -Sha256 '…'`
+`-Installer 'C:\Deploy\kol-4.2.6-windows-x64.exe' -Sha256 '…'`
 using the original filename and its trusted 64-digit SHA-256. An HTTPS
 installer URL also works. A pin reinstalls even at the same version.
 
@@ -207,7 +207,7 @@ If a step fails, correct the reported problem and rerun the command.
 To migrate without configuring a team gateway, use the shorter command.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.5/install.ps1)))
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.6/install.ps1)))
 ```
 
 This imports compatible provider definitions and model selections. Existing
@@ -222,7 +222,7 @@ the window. To move old wallet keys, use the explicit key choices under
 | `-From 'D:\Kolboo backup'` | Choose the source folder, including `settings.json` or `history.json`. Use an explicit import mode to revisit a completed category. |
 | `-NoAudio` | Skip audio for this run. |
 | `-Providers Keep` or `Import` | Keep Kol's providers or request a provider import. Omit this flag with `-Gateway` or `-ConfigUrl`. |
-| `-ConfigUrl URL` | Follow a trusted organization's work gateway and suggested models. Requires Kol 4.2.5 or later. |
+| `-ConfigUrl URL` | Follow a trusted organization's work gateway and suggested models. Requires Kol 4.2.6 or later. |
 | `-KeepKolboo` | Leave the running Kolboo process and its login entry alone. Shortcuts may conflict. |
 | `-WaitSeconds 0` | Return immediately if Kolboo needs you to quit it. The maximum wait is 3600 seconds. |
 | `-Startup On`, `Off`, `Keep` | Change or preserve Kol's own start-at-login setting. The default enables login on new installs and preserves it on upgrades. |
