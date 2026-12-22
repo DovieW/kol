@@ -173,6 +173,16 @@ and assembles a draft release for review.
   permission handler and linked libraries, then mounts the DMG read-only
   and smoke-tests the packaged tray, window and CLI.
 
+For recurring local Mac previews, set `KOL_MACOS_SIGN_IDENTITY` to the
+fingerprint of an installed Apple Development identity before packaging.
+Use the same team and bundle identifier across updates. The script signs
+nested code first and rejects an invalid identity. Without an identity,
+CI and local builds use ad hoc signatures, whose designated requirements
+can change with each rebuild. Compare `codesign -dr - /Applications/Kol.app`
+with the same command on the mounted preview before replacing the app.
+Switching identities can require fresh approval for Accessibility and
+Microphone. This development option does not notarize the app.
+
 ## Acceptance before release
 
 See the [Kol 4 verification log](kol-4-verification.md) for the findings,

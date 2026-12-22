@@ -38,11 +38,29 @@ for symbol in QDarwinMicrophonePermissionHandler 'requestAccessForMediaType:comp
     exit 1
   fi
 done
-# Sign the copied inner executables first, then seal the development bundle.
+# Use the same Apple Development identity on successive local previews.
+# A missing or invalid requested identity must fail the build, never fall back.
+identity=${KOL_MACOS_SIGN_IDENTITY:--}
+if [[ "$identity" != - ]]; then
+  find "$app/Contents" -type f -name '*.dylib' -print0 > "$stage/sign-list"
+  find "$app/Contents" -depth -type d -name '*.framework' -print0 >> "$stage/sign-list"
+  while IFS= read -r -d '' component; do
+    codesign --force --sign "$identity" "$component"
+  done < "$stage/sign-list"
+  rm "$stage/sign-list"
+fi
 for program in kol-window kol-cli transcribe; do
-  codesign --force --sign - "$bin/$program"
+  codesign --force --sign "$identity" "$bin/$program"
 done
-codesign --force --deep --sign - "$app"
+if [[ "$identity" == - ]]; then
+  codesign --force --deep --sign - "$app"
+else
+  codesign --force --sign "$identity" "$app"
+  codesign -dv "$app" 2>&1 | grep '^Authority=Apple Development:' >/dev/null || {
+    echo "Expected an Apple Development signing identity." >&2
+    exit 1
+  }
+fi
 codesign --verify --deep --strict "$app"
 test "$("$bin/kol-cli" --version)" = "kol $version"
 test "$("$bin/kol-cli" workbench version)" = "transcribe $version"
