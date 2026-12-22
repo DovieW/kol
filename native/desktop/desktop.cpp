@@ -139,6 +139,56 @@ void Desktop::rememberTarget(const QString& id, const QString& app, const QJsonO
                (site["token"].toString().isEmpty() || siteContext(root_) == site);
     };
 }
+Destination Desktop::destination(bool rules) const {
+    Destination target;
+    target.apps = input_.applicationIds();
+    target.window = input_.windowId();
+    target.browser = rules && chromiumApp(target.app());
+    if (target.browser)
+        target.context = siteContext(root_);
+    return target;
+}
+void Desktop::finishCapture(Dictation* job) {
+    const auto start = std::exchange(recordingTarget_, {});
+    const auto base = std::exchange(recordingRules_, {});
+    if (screen_.selecting()) {
+        // A region picker owns focus. It isn't the user's new destination.
+        screen_.stopped(job->id());
+        return;
+    }
+    const auto target = destination(base["featureRules"].toBool() &&
+                                    settings_.effective()["featureRules"].toBool());
+    lastApp_ = target.apps.value(0);
+    // Preserve the existing paste policy. Automatic Enter always belongs to
+    // the original destination, including when processing settings change.
+    if (job->preferences()["paste"].toBool() && !job->copyOnly() &&
+        settings_.effective()["protectPasteFocus"].toBool() && !job->automaticEnter())
+        rememberTarget(job->id(), target.app(), target.context);
+
+    if (start != target) {
+        screen_.cancel(job->id());
+        auto route = resolveDestination(base, target);
+        if (target.app().isEmpty() || !settings_.effective()["featureRules"].toBool())
+            route = {};
+        job->retarget(route);
+        const auto& prefs = job->preferences();
+        if (job->wantsImage()) {
+            screen_.prepare(job->id(), prefs, target.window, [this, target] {
+                return destination(target.browser) == target;
+            });
+        }
+        if (!route.values.isEmpty() && route.error.isEmpty()) {
+            lastRoute_["origin"] = route.site ? "Site rule" : !route.app.isEmpty() ? "App rule"
+                                    : !prefs["activeProfile"].toString().isEmpty() ? "Profile" : "Defaults";
+            lastRoute_["app"] = route.app;
+            lastRoute_["sources"] = route.sources;
+            lastRoute_["provider"] = prefs["provider"];
+            lastRoute_["model"] = prefs["model"];
+            lastRoute_["cleanup"] = prefs["cleanup"];
+        }
+    }
+    screen_.stopped(job->id());
+}
 void Desktop::configureInput() {
     const auto& p = settings_.effective();
     const bool keyboard = needsPasteAccess(p);
@@ -322,21 +372,12 @@ void Desktop::wire() {
         // in either service must not extend the saved microphone recording.
         const bool save = dictation_.state() == State::Stopping && dictation_.mode() != Dictation::Mode::Test;
         audio_.stop(generation, save);
-        if (!save)
-            return;
-        if (!screen_.selecting()) {
-            const auto ids = input_.applicationIds();
-            lastApp_ = ids.value(0);
-            // Automatic Enter always belongs to the original destination.
-            auto* job = dictation_.current();
-            if (job->preferences()["paste"].toBool() && !job->copyOnly() &&
-                settings_.effective()["protectPasteFocus"].toBool() && !job->automaticEnter()) {
-                const auto app = ids.isEmpty() ? QString{} : ids.last();
-                const bool browser = settings_.effective()["featureRules"].toBool() && chromiumApp(app);
-                rememberTarget(job->id(), app, browser ? siteContext(root_) : QJsonObject{});
-            }
+        if (save)
+            finishCapture(dictation_.current());
+        else {
+            recordingTarget_ = {};
+            recordingRules_ = {};
         }
-        screen_.stopped(dictation_.id());
     });
     connect(&audio_, &Capture::formatResult, this, [this](quint64 token, const QJsonObject& result) {
         if (!comparisonId_.isEmpty() && token == comparisonToken_)
@@ -859,8 +900,8 @@ QString Desktop::action(const QString& command) {
         return "Allow microphone access in System Settings.";
 #endif
     clock_.start();
-    const auto apps = command == "test" ? QStringList{} : input_.applicationIds();
-    auto resolved = resolveSettings(settings_.values(), apps);
+    const auto target = command == "test" ? Destination{} : destination(settings_.effective()["featureRules"].toBool());
+    auto resolved = resolveDestination(settings_.values(), target);
     if (!resolved.error.isEmpty())
         return resolved.error;
     auto prefs = resolved.values;
@@ -869,26 +910,10 @@ QString Desktop::action(const QString& command) {
                                                : "Another operation is still in progress.";
     if (command == "test")
         return dictation_.start(prefs, Dictation::Mode::Test);
-    const auto app = apps.isEmpty() ? QString{} : apps.last();
-    lastApp_ = apps.value(0);
-    QString origin = !resolved.app.isEmpty() ? "App rule"
+    lastApp_ = target.apps.value(0);
+    QString origin = resolved.site ? "Site rule" : !resolved.app.isEmpty() ? "App rule"
                      : !prefs["activeProfile"].toString().isEmpty() ? "Profile" : "Defaults";
     bool enter = resolved.enter;
-    const bool rulesEnabled = prefs["featureRules"].toBool();
-    QJsonObject context;
-    if (rulesEnabled && chromiumApp(app)) {
-        context = siteContext(root_);
-        if (!context["token"].toString().isEmpty() && context["rule"].isObject()) {
-            origin="Site rule";
-            if (auto error = applySiteOverride(prefs, enter, context["rule"].toObject());
-                !error.isEmpty())
-                return error;
-        } else {
-            enter = false;
-            if (context["error"].toBool())
-                return "Site rules unavailable. Check the Kol extension.";
-        }
-    }
     if (!prefs["featureCleanup"].toBool())
         prefs["cleanup"] = false;
     selectDelivery(prefs, input_.pasteMode);
@@ -909,15 +934,16 @@ QString Desktop::action(const QString& command) {
                   {"sources", resolved.sources},   {"app", resolved.app},
                   {"provider", prefs["provider"]}, {"model", prefs["model"]},
                   {"cleanup", prefs["cleanup"]},   {"enter", autoEnter}};
+    recordingTarget_ = target;
+    recordingRules_ = settings_.values();
     const auto error = dictation_.start(prefs, mode, autoEnter, resolved.app);
     // Bind delivery to the same tab that supplied the rule. A second request
     // here can capture a different tab while the first frame is starting.
     if (error.isEmpty() && prefs["paste"].toBool() && !dictation_.current()->copyOnly() &&
         (prefs["protectPasteFocus"].toBool() || dictation_.current()->automaticEnter()))
-        rememberTarget(dictation_.id(), app, context);
+        rememberTarget(dictation_.id(), target.app(), target.context);
     if (error.isEmpty() && dictation_.capturing() && dictation_.current()->wantsImage())
-        screen_.prepare(dictation_.id(), prefs,
-                        prefs["screenMode"] == "window" ? input_.windowId() : QByteArray{});
+        screen_.prepare(dictation_.id(), prefs, target.window);
     return error;
 }
 QString Desktop::configure(const QJsonObject& patch) {
@@ -941,7 +967,7 @@ QString Desktop::configure(const QJsonObject& patch) {
     }
     const auto raw = settings_.values();
     const auto before = settings_.effective();
-    const bool routesChanged = patch.contains("appRules") || patch.contains("profiles") ||
+    const bool routesChanged = patch.contains("appRules") || patch.contains("siteRules") || patch.contains("profiles") ||
                                patch.contains("featureRules") || patch.contains("activeProfile") ||
                                patch.contains("delivery");
     if (routesChanged && (dictation_.busy() || input_.busy())) {

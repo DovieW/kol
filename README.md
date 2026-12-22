@@ -275,13 +275,12 @@ generated with FFmpeg's Flite filter and the SLT voice.
 
 ### Screenshot context
 
-**Settings → Cleanup → Allow screenshot context** is **off** by default. Off overrides
-all app rules. With it on, keep **Profile screenshot → Off** to opt in individual
-apps under **Rules**, or pick a default and override it per app. Only
-dictations using cleanup can include a screenshot. Browser rules cannot enable
-capture. A site rule that switches on cleanup or changes the locally selected
-cleanup account or model gets text only. Enabling screenshot context sends
-one image alongside the text; check the provider and what’s on screen first.
+**Settings → Cleanup → Allow screenshot context** is **off** by default. This
+switch applies to every app and site. To opt in individual destinations, turn
+it on, leave **Profile screenshot → Off**, and choose a screenshot mode under
+**Rules → Apps** or **Rules → Sites** in Kol. Cleanup sends the image with
+your text to the selected cleanup provider, which can be a cloud service.
+The browser popup alone cannot enable image capture.
 
 - **Active window** targets the window active at recording start. Kol does
   not substitute the whole screen if this fails.
@@ -292,11 +291,18 @@ one image alongside the text; check the provider and what’s on screen first.
   selection is used, without the pill. Press Esc, right-click or use the
   crossed-out image control on the pill to skip the image, not the audio.
 
-Kol keeps the image in memory, not in the clipboard or history. The cleanup
-provider's own policies apply. If automatic capture fails or isn't ready,
+Kol keeps the image in memory and leaves it out of the clipboard and history.
+The cleanup provider's own policies apply. If automatic capture fails or isn't ready,
 choose **Retry** or continue without the image. A late automatic image won't
 be sent until you choose. A completed manual selection confirms that crop.
 Reprocessing a saved dictation does not recapture the screen.
+
+If you change destinations while recording, Kol drops the original image.
+A new capture requires an explicit **Screenshot** choice on the destination
+rule. For a browser tab, set this on the matching desktop site rule. Inherited
+settings alone don't trigger a new capture. Skipping the first image skips
+the replacement too. If the new capture fails or focus changes during capture,
+cleanup continues with text alone.
 
 Use an image-capable cleanup model. Managed accounts require Desktop Mods
 to report support for that model. Kol won't switch sources. On Plasma
@@ -382,11 +388,10 @@ runs from parent to child. For example, use one Work profile for two apps,
 then assign a different overlay to your editor and turn cleanup off in chat.
 The last matched setup is shown in Rules.
 
-**Inherit** follows the selected profile. **Paste at cursor** pins paste for
-this app even if you later change the default to copy or history only. It
+**Inherit** follows the earlier settings. **Paste at cursor** pins paste for
+this app or site even if you later change the default to copy or history only. It
 still needs system permission and respects focus checks. To stop pasting
-everywhere, clear any pinned paste choices as well. Site rules cannot
-change delivery.
+everywhere, clear any pinned paste choices as well.
 
 To use site rules, install Kol and connect one Chrome or Chromium profile.
 
@@ -396,24 +401,35 @@ To use site rules, install Kol and connect one Chrome or Chromium profile.
    onto the page. If Chrome requires a folder, extract it and choose **Load
    unpacked**. Select the folder containing `manifest.json` and keep it in
    place. The desktop dialog confirms when Chrome connects.
-3. Add a site rule under **Settings → Rules → Sites** or choose **Kol**
-   on the browser toolbar. Use the extension to edit or remove existing rules.
-   The popup follows your desktop colors. If the signed **Browser Mods**
-   storage adapter is available, you can also switch between two separate
-   local rule lists. Switching keeps both lists intact.
+3. Add, edit or remove full site rules under **Settings → Rules → Sites**.
+   The desktop editor offers the same settings as **Apps**, including
+   profiles, overlay, microphone, language, delivery, automatic Enter,
+   transcription, cleanup and screenshot mode.
+4. In Chrome, choose **Kol → Open in Kol** to open the full editor for the
+   displayed address. The popup also has quick overrides for transcription,
+   automatic Enter and cleanup. Older rules saved in Chrome or Browser Mods
+   stay in their original store and remain editable in the popup.
 
 If you already installed the extension or moved Kol, choose **Connect
 browser** and open the extension. You can also register the helper by
 running `kol browser install` from the installed location.
 
-Site rules apply last, from broadest to most specific. They can override
-auto-enter, the transcription provider and model, and cleanup on/off,
-provider, model and instructions. Inherited fields keep the previous value.
-For example, `https://example.com/chat` includes `/chat/room`, not `/chatty`,
-other subdomains, schemes or ports. Queries and fragments don't affect matches.
-Only regular web tabs are supported. The tabs permission lets Kol match locally;
-no page scripts are injected. The helper receives matched overrides and an opaque
-target token, not URLs, titles, page contents or credentials.
+Kol applies app rules, then the selected browser store's quick overrides,
+then desktop site rules. Within each store, a more specific path overrides
+only the settings it supplies. For example, `https://example.com/chat` covers
+`/chat/room` and excludes `/chatty`, other subdomains, schemes and ports.
+Queries and fragments don't affect matches. Only regular web tabs are supported.
+Chrome checks saved addresses locally and returns matching indexes, quick
+overrides and an opaque target token. The current page URL stays in Chrome
+during dictation. **Open in Kol** passes the displayed site or path to Kol.
+
+**When you switch apps or tabs while dictating**, the microphone, recording
+overlay and delivery settings come from where you started. At stop, Kol uses
+the destination’s cleanup instructions and replacements. File transcription
+can use the destination's file model and language before the first upload.
+An existing live transcript is reused without sending the audio again.
+If you move from a file model to a live-only model, Kol finishes with the
+original file model. There is no extra confirmation step.
 
 Auto-enter is opt-in for toggled dictation. It requires confirmed insertion
 and a matching destination. Even with focus checks off, switching destinations

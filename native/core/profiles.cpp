@@ -1,6 +1,8 @@
 #include "profiles.h"
 #include "settings.h"
+#include <QMap>
 #include <QSet>
+#include <QUrl>
 #include <algorithm>
 
 namespace kol {
@@ -95,6 +97,8 @@ QJsonObject named(const QJsonObject& base, const QString& group, const QString& 
     return lookup(base[group].toArray(), id);
 }
 void merge(Resolution& out, const QJsonObject& values, const QString& source) {
+    if (values.contains("screenMode"))
+        out.explicitScreen = false;
     for (auto it = values.begin(); it != values.end(); ++it) {
         out.values.insert(it.key(), it.value());
         out.sources.insert(it.key(), source);
@@ -156,10 +160,10 @@ QString applyProfile(const QJsonObject& base, Resolution& out, QString id) {
     return {};
 }
 QString applyApp(const QJsonObject& base, Resolution& out, QJsonObject rule,
-                 SettingsValidation* checks = nullptr) {
+                 SettingsValidation* checks = nullptr, const QString& source = "App rule") {
     if (rule.contains("profile")) {
         if (!rule["profile"].isString() || rule["profile"].toString().isEmpty())
-            return "Choose a settings profile for the app.";
+            return "Choose a settings profile for this rule.";
         const auto id = rule.take("profile").toString();
         if (auto error = applyProfile(base, out, id); !error.isEmpty())
             return error;
@@ -170,8 +174,12 @@ QString applyApp(const QJsonObject& base, Resolution& out, QJsonObject rule,
             return "Choose a valid automatic Enter action.";
         out.enter = rule.take("autoEnter").toBool();
     }
-    if (auto error = applyValues(base, out, rule, "App rule"); !error.isEmpty())
+    if (auto error = applyValues(base, out, rule, source); !error.isEmpty())
         return error;
+    // A profile may replace an earlier capture choice. Only a rule's own
+    // choice may request a fresh screenshot when the destination changes.
+    if (rule.contains("screenMode"))
+        out.explicitScreen = rule["screenMode"] != "off";
     return checks ? checks->check(out.values) : validateValues(out.values);
 }
 } // namespace
@@ -202,6 +210,62 @@ Resolution resolveSettings(const QJsonObject& base, const QStringList& apps) {
     }
     return out;
 }
+QString sitePattern(const QString& input) {
+    const auto text = input.trimmed();
+    QUrl url(text, QUrl::StrictMode);
+    if (text.size() > 1024 || text.contains('\\') || !url.isValid() ||
+        (url.scheme() != "http" && url.scheme() != "https") || url.host().isEmpty() ||
+        !url.userInfo().isEmpty() || url.hasQuery() || url.hasFragment())
+        return {};
+    if (url.port() == (url.scheme() == "http" ? 80 : 443))
+        url.setPort(-1);
+    auto result = url.toString(QUrl::NormalizePathSegments | QUrl::FullyEncoded);
+    while (result.endsWith('/'))
+        result.chop(1);
+    return result.size() <= 1024 ? result : QString{};
+}
+
+Resolution resolveDestination(const QJsonObject& base, const Destination& target) {
+    auto out = resolveSettings(base, target.apps);
+    if (!out.error.isEmpty() || !base["featureRules"].toBool() || !target.browser)
+        return out;
+    // A generic Chrome rule is not permission to take another screenshot
+    // after a tab change. Only a matching desktop site rule can opt in.
+    out.explicitScreen = false;
+    const auto& context = target.context;
+    if (context["token"].toString().isEmpty() || !context["rule"].isObject()) {
+        out.enter = false;
+        if (context["error"].toBool())
+            out.error = "Site rules unavailable. Check the Kol extension.";
+        return out;
+    }
+    const auto quick = context["rule"].toObject();
+    if (!quick.isEmpty()) {
+        out.error = applySiteOverride(out.values, out.enter, quick);
+        if (!out.error.isEmpty())
+            return out;
+        out.site = true;
+    }
+    // Only locally saved settings may select profiles, devices or screenshots.
+    // The extension matches paths without sharing the active tab's address.
+    const auto matches = context["matches"].toArray();
+    if (matches.isEmpty())
+        return out;
+    QMap<int, QJsonObject> ordered;
+    for (const auto& entry : base["siteRules"].toArray()) {
+        auto rule = entry.toObject();
+        const auto pattern = sitePattern(rule.take("pattern").toString());
+        if (!pattern.isEmpty() && matches.contains(pattern))
+            ordered.insert(pattern.size(), rule);
+    }
+    for (const auto& rule : ordered) {
+        out.site = true;
+        out.error = applyApp(base, out, rule, nullptr, "Site rule");
+        if (!out.error.isEmpty())
+            return out;
+    }
+    return out;
+}
 bool needsPasteAccess(const QJsonObject& effective) {
     if ((effective["paste"].toBool() && effective["plasmaPaste"] != "copy") ||
         effective["delivery"] == "paste")
@@ -213,7 +277,10 @@ bool needsPasteAccess(const QJsonObject& effective) {
         const auto profile = entry.toObject();
         profiles.insert(profile["id"].toString(), profile);
     }
-    for (const auto& entry : effective["appRules"].toArray()) {
+    auto routes = effective["appRules"].toArray();
+    for (const auto& entry : effective["siteRules"].toArray())
+        routes.append(entry);
+    for (const auto& entry : routes) {
         const auto rule = entry.toObject();
         if (rule.contains("delivery")) {
             if (rule["delivery"] == "paste")
@@ -298,19 +365,25 @@ QString SettingsValidation::profiles(const QJsonObject& p) {
         return current.error;
     if (auto error = check(current.values); !error.isEmpty())
         return error;
-    const auto rules = p["appRules"].toArray();
-    if (rules.size() > 100)
-        return "Keep at most 100 app rules.";
-    QSet<QString> apps;
-    for (const auto& item : rules) {
-        auto rule = item.toObject();
-        const auto app = rule.take("app").toString().trimmed().toCaseFolded();
-        if (app.isEmpty() || app.size() > 1024 || apps.contains(app) || rule.isEmpty())
-            return "Each app needs one unique name and at least one override.";
-        apps.insert(app);
-        auto copy = current;
-        if (auto error = applyApp(p, copy, rule, this); !error.isEmpty())
-            return item.toObject()["app"].toString() + " · " + error;
+    for (const bool site : {false, true}) {
+        const auto rules = p[site ? "siteRules" : "appRules"].toArray();
+        if (rules.size() > 100)
+            return site ? "Keep at most 100 site rules." : "Keep at most 100 app rules.";
+        QSet<QString> seen;
+        for (const auto& item : rules) {
+            auto rule = item.toObject();
+            const auto name = rule.take(site ? "pattern" : "app").toString().trimmed();
+            const auto key = site ? sitePattern(name) : name.toCaseFolded();
+            if (site && key.isEmpty())
+                return "Enter an HTTP or HTTPS address without credentials, a query or a fragment.";
+            if (key.isEmpty() || key.size() > 1024 || seen.contains(key) || rule.isEmpty())
+                return site ? "Each site needs a unique address and at least one override."
+                            : "Each app needs one unique name and at least one override.";
+            seen.insert(key);
+            auto copy = current;
+            if (auto error = applyApp(p, copy, rule, this); !error.isEmpty())
+                return name + " · " + error;
+        }
     }
     return {};
 }

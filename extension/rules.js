@@ -47,6 +47,22 @@ export function patternFor(input) {
   if (pattern.length > 1024) throw Error("Use a shorter address.")
   return pattern
 }
+// Return indexes only. The native host already knows the configured paths.
+export function matchDesktop(raw, patterns = []) {
+  const url = new URL(raw)
+  if (!["http:", "https:"].includes(url.protocol)) return []
+  const path = url.origin + url.pathname
+  const indexes = []
+  for (const [index, address] of patterns.entries()) {
+    try {
+      const pattern = patternFor(address)
+      if (path === pattern || path.startsWith(pattern + "/")) indexes.push(index)
+    } catch {
+      // One unsupported address should not disable unrelated rules.
+    }
+  }
+  return indexes
+}
 export function match(raw, rules) {
   const url = new URL(raw)
   if (!["http:", "https:"].includes(url.protocol)) return null

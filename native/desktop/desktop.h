@@ -2,6 +2,7 @@
 #include "audio/capture.h"
 #include "core/dictation_queue.h"
 #include "core/history.h"
+#include "core/profiles.h"
 #include "core/settings.h"
 #include "desktop/overlay.h"
 #include "desktop/runtime.h"
@@ -63,6 +64,11 @@ class Desktop final : public QObject {
     Capture audio_;
     DictationQueue dictation_;
     QHash<QString, std::function<bool()>> targets_;
+    // Only one job owns the microphone at a time. Delivery targets remain per job.
+    Destination recordingTarget_;
+    QJsonObject recordingRules_;
+    Destination destination(bool rules) const;
+    void finishCapture(Dictation* job);
     void rememberTarget(const QString& id, const QString& app, const QJsonObject& site);
     bool windowOpen_ = false;
     bool windowActive_ = false;

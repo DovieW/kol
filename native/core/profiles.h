@@ -11,6 +11,16 @@ struct Resolution {
     QString app;
     QString error;
     bool enter = false;
+    bool site = false;
+    bool explicitScreen = false;
+};
+struct Destination {
+    QStringList apps;
+    QByteArray window;
+    bool browser = false;
+    QJsonObject context;
+    QString app() const { return apps.isEmpty() ? QString{} : apps.last(); }
+    bool operator==(const Destination&) const = default;
 };
 QStringList cleanupKeys();
 QStringList overlayKeys();
@@ -20,6 +30,8 @@ QStringList profileKeys();
 QJsonArray builtInOverlays();
 QJsonObject subset(const QJsonObject& values, const QStringList& keys);
 Resolution resolveSettings(const QJsonObject& settings, const QStringList& appIds = {});
+Resolution resolveDestination(const QJsonObject& settings, const Destination& target);
+QString sitePattern(const QString& input);
 // Keyboard access is shared by all jobs. Each recording still snapshots its
 // own destination, including when two queued jobs have different rules.
 bool needsPasteAccess(const QJsonObject& effective);

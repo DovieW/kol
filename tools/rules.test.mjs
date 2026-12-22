@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { readFileSync } from "node:fs"
-import { writing, models, match, patternFor } from "../extension/rules.js"
+import { writing, models, match, matchDesktop, patternFor } from "../extension/rules.js"
 test("extension ships the same offline rewrite tiers and reasoning levels",()=>{
   assert.deepEqual(writing,JSON.parse(readFileSync(new URL("../src/writing.json",import.meta.url))))
 })
@@ -47,6 +47,26 @@ test("narrower paths inherit unspecified fields and can disable Enter", () => {
       autoEnter: false,
       cleanup: true,
     })
+})
+
+test("desktop patterns return only matching indexes for the active origin and path", () => {
+  const patterns = [
+    "https://EXAMPLE.test:443/",
+    "https://example.test/chat/",
+    "https://example.test/chatty",
+    "https://example.test:9443",
+    "http://example.test",
+    "file:///tmp",
+    "https://example.test/chat/Room",
+  ]
+  assert.deepEqual(matchDesktop("https://example.test/chat/room?token=x#last", patterns), [0, 1])
+  assert.deepEqual(matchDesktop("https://example.test/chat/Room", patterns), [0, 1, 6])
+  assert.deepEqual(matchDesktop("https://example.test/chatty", patterns), [0, 2])
+  assert.deepEqual(matchDesktop("https://example.test:9443/a", patterns), [3])
+  assert.deepEqual(matchDesktop("http://example.test/chat", patterns), [4])
+  assert.deepEqual(matchDesktop("https://example.test.evil/chat", patterns), [])
+  assert.deepEqual(matchDesktop("chrome://extensions", patterns), [])
+  assert.deepEqual(matchDesktop("https://example.test/chat"), [])
 })
 
 test("desktop adds normalized rules to the active browser store without overwriting", async (t) => {

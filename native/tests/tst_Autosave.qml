@@ -9,15 +9,14 @@ Item {
     property var config: ({
         cleanup:true,cleanupPrompt:"First",cleanupProvider:"groq",cleanupModel:"llama-3.3-70b-versatile",
         serviceTier:"default",effort:"auto",screenMode:"off",featureCleanup:true,paste:true,
-        appRules:[{app:"Editor",autoEnter:true},{app:"Mail",autoEnter:false}]
+        appRules:[{app:"Editor",autoEnter:true},{app:"Mail",autoEnter:false}],
+        siteRules:[],screenEnabled:true
     })
     property var status: ({})
     property var input: ({})
     property var models: []
     property var afterSave: null
     property var writes: []
-    property var siteRequest:null
-    function call(command,args,done) { siteRequest={command,args}; done({saved:true}) }
     function save(patch,done,failed) { writes.push({patch,done,failed}) }
     function whenSaved(action) { if (writes.length) afterSave=action; else action() }
     function respond(success) {
@@ -32,10 +31,11 @@ Item {
         }
     }
     CleanupPanel { id:cleanup; host:fixture; width:fixture.width }
-    AppRules { id:rules; host:fixture; width:fixture.width; visible:!cleanup.visible }
+    AppRules { id:editors; host:fixture; width:fixture.width; visible:!cleanup.visible }
     TestCase {
         name:"Autosave"
         when: windowShown
+        readonly property var rules:find(editors,o=>o.objectName==="appEditor")
         function find(item,match) {
             if (match(item)) return item
             for (const child of item.children) {
@@ -46,16 +46,43 @@ Item {
         }
         function test_siteRule() {
             cleanup.visible=false
-            rules.sites=true
-            const address=find(rules,o=>o.objectName==="siteAddress")
-            address.text="https://example.com/work"
-            find(rules,o=>o.objectName==="siteEnter").currentIndex=1
-            const button=find(rules,o=>o instanceof Tap && o.text==="Add site rule")
+            editors.sites=true
+            const site=find(editors,o=>o.objectName==="siteEditor")
+            const address=find(site,o=>o.objectName==="siteAddress")
+            editors.openSite("https://example.com/work")
+            compare(address.text,"https://example.com/work")
+            verify(!editors.dirty)
+            site.delivery="copy"
+            site.language="es"
+            site.micId="desk"
+            site.overlayId="personal"
+            find(site,o=>o.objectName==="siteEnter").currentIndex=1
+            find(site,o=>o.objectName==="siteCleanup").currentIndex=2
+            find(site,o=>o.objectName==="siteScreen").currentIndex=2
+            site.changed()
+            editors.sites=false
+            verify(editors.dirty)
+            verify(!rules.modified)
+            editors.sites=true
+            const button=find(site,o=>o instanceof Tap && o.text==="Add site rule")
             verify(button.enabled)
             button.clicked()
-            compare(fixture.siteRequest,{command:"browser.addRule",args:{pattern:"https://example.com/work",autoEnter:false}})
+            fixture.respond(true)
+            compare(fixture.config.siteRules,[{pattern:"https://example.com/work",autoEnter:false,delivery:"copy",
+                overlayPreset:"",device:"desk",language:"es",cleanup:true,screenMode:"window"}])
             compare(address.text,"")
-            rules.sites=false
+            editors.openSite("https://example.com/work")
+            compare(site.editing,0)
+            compare(site.micId,"desk")
+            compare(find(site,o=>o.objectName==="siteScreen").currentIndex,2)
+            site.delivery="paste"
+            site.changed()
+            editors.flush()
+            fixture.respond(true)
+            compare(fixture.config.siteRules[0].delivery,"paste")
+            verify(!editors.dirty)
+            editors.discard()
+            editors.sites=false
         }
         function test_promptRetry() {
             cleanup.visible=true

@@ -142,19 +142,30 @@ QJsonArray History::withUsage(QJsonArray devices) const {
 QString History::audioPath(const QString& id) const {
     return validId(id) ? root_ + "/audio/" + id + ".wav" : QString();
 }
-bool History::start(const QString& id, const QJsonObject& snapshot, qint64 timestamp) {
-    if (!validId(id))
-        return false;
-    auto stored = snapshot;
-    if (!snapshot["keepText"].toBool()) {
+static QByteArray storedRequest(QJsonObject stored) {
+    if (!stored["keepText"].toBool()) {
         stored.remove("hint");
         stored.remove("cleanupPrompt");
     }
+    return QJsonDocument(stored).toJson(QJsonDocument::Compact);
+}
+bool History::start(const QString& id, const QJsonObject& snapshot, qint64 timestamp) {
+    if (!validId(id))
+        return false;
     return exec("INSERT INTO dictations(id,created,status,request,provider,model,keepText,keepAudio) "
                 "VALUES(?,?,'capturing',?,?,?,?,?)",
-                {id, timestamp, QJsonDocument(stored).toJson(QJsonDocument::Compact),
+                {id, timestamp, storedRequest(snapshot),
                  snapshot["provider"].toString(), snapshot["model"].toString(),
                  snapshot["keepText"].toBool(), snapshot["keepAudio"].toBool()});
+}
+bool History::beginTranscription(const QString& id, qint64 bytes, const QJsonObject& snapshot) {
+    // Commit the actual route and stage together. Recovery must never resume a
+    // file upload using the provider that was selected before the user moved.
+    return bytes > 0 && exec("UPDATE dictations SET status='transcribing',bytes=?,request=?,provider=?,model=? "
+                             "WHERE id=? AND status='capturing' AND keepText=? AND keepAudio=?",
+                             {bytes, storedRequest(snapshot), snapshot["provider"].toString(),
+                              snapshot["model"].toString(), id, snapshot["keepText"].toBool(),
+                              snapshot["keepAudio"].toBool()});
 }
 bool History::transition(const QString& id, const QString& status, qint64 bytes, const QString& error) {
     if (!QStringList{"transcribing", "cleaning", "failed", "interrupted"}.contains(status) || bytes < 0)

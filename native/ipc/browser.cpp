@@ -93,13 +93,56 @@ void checkBrowser(const QString& root, QObject* owner, std::function<void(QJsonO
     timer->start(500);
     socket->connectToServer(path + ".ack");
 }
-static QJsonObject popupTheme(const QString& root) {
-    // Only this small allowlist crosses the native messaging boundary.
+static QJsonObject browserSettings(const QString& root) {
     QFile file(root + "/settings.json");
     if (QFileInfo(file).isSymLink() || !file.open(QIODevice::ReadOnly) || file.size() > 1024 * 1024)
         return {};
-    return subset(QJsonDocument::fromJson(file.readAll()).object(),
-                  {"theme", "colorsLinked", "accentColor", "foregroundColor", "backgroundColor"});
+    return QJsonDocument::fromJson(file.readAll()).object();
+}
+// Only user-entered addresses cross into Chrome. Keep the corresponding
+// devices, profiles, instructions and screenshot choices inside Kol.
+static QJsonArray desktopPatterns(const QJsonObject& settings) {
+    QJsonArray patterns;
+    if (!settings["featureRules"].toBool(true))
+        return patterns;
+    for (const auto& item : settings["siteRules"].toArray()) {
+        const auto pattern = sitePattern(item.toObject()["pattern"].toString());
+        if (!pattern.isEmpty())
+            patterns.append(pattern);
+        if (patterns.size() == 100)
+            break;
+    }
+    return patterns;
+}
+static QJsonObject matchedContext(QJsonObject result, const QJsonArray& patterns) {
+    const auto indexes = result.take("matches").toArray();
+    QJsonArray matches;
+    for (const auto& value : indexes) {
+        const auto index = value.toInt(-1);
+        if (index >= 0 && index < patterns.size() && !matches.contains(patterns.at(index)))
+            matches.append(patterns.at(index));
+    }
+    if (!matches.isEmpty())
+        result["matches"] = matches;
+    return result;
+}
+// Only the popup's explicit "Open in Kol" action supplies an address. Opening
+// the editor never saves a rule or changes the selected browser store.
+static bool openSiteEditor(const QString& root, QString address) {
+    address = sitePattern(address);
+    const auto settings = browserSettings(root);
+    if (address.isEmpty() || !settings["featureRules"].toBool(true))
+        return false;
+    for (const auto& item : settings["siteRules"].toArray()) {
+        const auto saved = item.toObject()["pattern"].toString();
+        if (sitePattern(saved) == address) {
+            address = saved;
+            break;
+        }
+    }
+    bool connected = false;
+    const QJsonObject params{{"page", "siteRules:" + address}};
+    return call(root, {{"action", "show"}, {"params", params}}, connected, 900)["ok"].toBool();
 }
 QString exportExtension(QString downloads) {
     if (downloads.isEmpty())
@@ -183,11 +226,11 @@ QString installBrowser() {
     }
     return {};
 }
-// A connected browser answers fresh requests. No URL, tab title, page contents,
-// transcript or credentials cross this socket. A disconnected host leaves no cached policy.
+// A connected browser answers fresh requests. The active URL stays in Chrome.
+// A disconnected host leaves no cached policy.
 QJsonObject siteContext(const QString& root) {
     QLocalSocket socket;
-    socket.setReadBufferSize(65537);
+    socket.setReadBufferSize(192 * 1024); // Browser response plus 100 configured patterns.
     socket.connectToServer(endpoint(root));
     if (!socket.waitForConnected(50))
         return {};
@@ -198,6 +241,12 @@ QJsonObject siteContext(const QString& root) {
             return {{"error", true}};
     }
     return QJsonDocument::fromJson(socket.readLine()).object();
+}
+static bool sendToBrowser(const QJsonObject& message) {
+    const auto payload = frame(message);
+    const quint32 size = payload.size();
+    return fwrite(&size, 4, 1, stdout) == 1 &&
+           fwrite(payload.constData(), 1, size, stdout) == size && fflush(stdout) == 0;
 }
 int browserHost() {
     if (QCoreApplication::arguments().value(1) != origin)
@@ -253,17 +302,20 @@ int browserHost() {
             client->deleteLater();
         });
         QTimer::singleShot(adding ? 4000 : 500, client, [client] { client->disconnectFromServer(); });
-        auto send = [client, id, adding] {
+        auto send = [client, id, adding, &root, &connectedVersion] {
             QJsonObject request{{"id", id}};
             if (adding) {
                 if (!client->canReadLine()) return;
                 client->disconnect(SIGNAL(readyRead()));
                 request["addRule"] = QJsonDocument::fromJson(client->readLine()).object();
+            } else if (connectedVersion == extensionVersion().toUtf8()) {
+                const auto patterns = desktopPatterns(browserSettings(root));
+                if (!patterns.isEmpty()) {
+                    client->setProperty("patterns", patterns);
+                    request["patterns"] = patterns;
+                }
             }
-            auto msg = frame(request);
-            quint32 length = msg.size();
-            if (fwrite(&length, 4, 1, stdout) != 1 ||
-                fwrite(msg.constData(), 1, length, stdout) != length || fflush(stdout))
+            if (!sendToBrowser(request))
                 client->disconnectFromServer();
         };
         if (adding) QObject::connect(client, &QLocalSocket::readyRead, client, send);
@@ -302,21 +354,28 @@ int browserHost() {
                         }
                         QSaveFile marker(root+"/browser-version");
                         if(marker.open(QIODevice::WriteOnly) && marker.write(v.toUtf8())==v.toUtf8().size()) marker.commit();
-                        const auto payload=frame({{"compatible",v==extensionVersion()}});
-                        quint32 size=payload.size();
-                        if(fwrite(&size,4,1,stdout)==1 && fwrite(payload.constData(),1,size,stdout)==size) fflush(stdout);
+                        sendToBrowser({{"compatible", v == extensionVersion()}});
+                        return;
+                    }
+                    if (msg["op"] == "openSite") {
+                        const auto opened = connectedVersion == extensionVersion().toUtf8() &&
+                                            openSiteEditor(root, msg["pattern"].toString());
+                        sendToBrowser({{"siteOpened", opened}});
                         return;
                     }
                     if (msg["op"] == "catalog") {
-                        const auto payload = frame({{"writing", diskModels()}, {"theme", popupTheme(root)}});
-                        quint32 length = payload.size();
-                        if (fwrite(&length, 4, 1, stdout) == 1 &&
-                            fwrite(payload.constData(), 1, length, stdout) == length)
-                            fflush(stdout);
+                        const auto settings = browserSettings(root);
+                        const auto theme = subset(settings, {"theme", "colorsLinked", "accentColor",
+                                                             "foregroundColor", "backgroundColor"});
+                        QJsonObject catalog{{"writing", diskModels()}, {"theme", theme}};
+                        if (connectedVersion == extensionVersion().toUtf8())
+                            catalog["patterns"] = desktopPatterns(settings);
+                        sendToBrowser(catalog);
                         return;
                     }
                     if (auto* client = waiting.take(msg["id"].toString())) {
-                        client->write(frame(msg["context"].toObject()));
+                        client->write(frame(matchedContext(msg["context"].toObject(),
+                                                           client->property("patterns").toJsonArray())));
                         client->disconnectFromServer();
                     }
                 },

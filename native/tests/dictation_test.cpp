@@ -1,7 +1,9 @@
 #include "core/dictation.h"
 #include "core/dictation_queue.h"
 #include "core/history.h"
+#include "core/profiles.h"
 #include "core/settings.h"
+#include "providers/live.h"
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -74,6 +76,149 @@ struct QueueFixture {
 class DictationTest final : public QObject {
     Q_OBJECT
   private slots:
+    void destinationOnlyChangesPendingWork() {
+        Fixture f;
+        QVERIFY(f.history.open());
+        auto prefs = defaults();
+        prefs["device"] = "desk";
+        prefs["plasmaPaste"] = "standard";
+        prefs["cleanup"] = prefs["screenEnabled"] = true;
+        prefs["screenMode"] = "window";
+        QVERIFY(f.d.start(prefs, Dictation::Mode::Toggle, false, "origin").isEmpty());
+        const auto id = f.d.id();
+        f.d.screenshot("old window");
+        QVERIFY(f.d.hasImage());
+        QVERIFY(f.d.stop().isEmpty());
+        auto next = resolveSettings(prefs);
+        next.app = "Editor";
+        next.enter = true;
+        next.values["paste"] = next.values["keepAudio"] = next.values["keepText"] = false;
+        next.values["device"] = "headset";
+        next.values["provider"] = "groq";
+        next.values["model"] = "whisper-large-v3";
+        next.values["language"] = "de";
+        next.values["cleanupPrompt"] = "Format the notes.";
+        next.values["replacements"] = QJsonArray{QJsonObject{{"from", "coal"}, {"to", "Kol"}}};
+        f.d.retarget(next);
+        QCOMPARE(f.d.preferences()["device"].toString(), "desk");
+        QVERIFY(!f.d.automaticEnter());
+        QVERIFY(!f.d.wantsImage() && !f.d.hasImage());
+        f.audio();
+        QCOMPARE(f.api.sent.size(), 1);
+        QCOMPARE(f.api.sent.first().provider(), "groq");
+        QCOMPARE(f.api.sent.first().model(), "whisper-large-v3");
+        QCOMPARE(f.api.sent.first().request["language"].toString(), "de");
+        const auto row = f.history.get(id);
+        QCOMPARE(row["provider"].toString(), "groq");
+        QCOMPARE(row["model"].toString(), "whisper-large-v3");
+        const auto saved = row["request"].toObject();
+        QCOMPARE(saved["matchedApp"].toString(), "Editor");
+        QVERIFY(saved["keepAudio"].toBool() && saved["keepText"].toBool());
+        f.api.done("raw");
+        QCOMPARE(f.api.sent.size(), 2);
+        QCOMPARE(f.api.sent.last().request["cleanupPrompt"].toString(), "Format the notes.");
+        QVERIFY(f.api.sent.last().image.isEmpty());
+        f.api.done("coal");
+        QCOMPARE(f.insert.size(), 1);
+        QCOMPARE(f.insert.first()[1].toString(), "Kol");
+        QVERIFY(!f.insert.first()[2].toBool());
+    }
+    void liveSpeechSurvivesChangingDestination() {
+        // The invalid test value prevents wallet access and is rejected by
+        // Live::open. Supply a local final result before dispatching events.
+        qputenv("OPENAI_API_KEY", "offline\n");
+        Fixture f;
+        QVERIFY(f.history.open());
+        auto start = defaults();
+        start["model"] = "gpt-live-transcribe";
+        start["language"] = "fr";
+        QVERIFY(f.d.start(start).isEmpty());
+        auto* live = f.d.findChild<Live*>();
+        QVERIFY(live);
+        live->cancel();
+        QVERIFY(f.d.stop().isEmpty());
+        auto target = resolveSettings(defaults());
+        target.values["provider"] = "groq";
+        target.values["model"] = "whisper-large-v3";
+        target.values["cleanup"] = true;
+        target.values["cleanupPrompt"] = "Use the new style.";
+        target.values["vocabulary"] = QJsonArray{QJsonObject{{"word", "Sequoia"}, {"model", ""}}};
+        f.d.retarget(target);
+        f.audio();
+        QCOMPARE(f.d.state(), Dictation::State::Transcribing);
+        QVERIFY(f.api.sent.isEmpty());
+        emit live->finished("live text", {}, false);
+        QCOMPARE(f.api.sent.size(), 1);
+        const auto job = f.api.sent.first();
+        QVERIFY(job.cleanup && job.audio.isEmpty());
+        QCOMPARE(job.input, "live text");
+        QCOMPARE(job.request["model"].toString(), "gpt-live-transcribe");
+        QCOMPARE(job.request["language"].toString(), "fr");
+        QVERIFY(job.request["hint"].toString().isEmpty());
+        QVERIFY(job.request["cleanupPrompt"].toString().contains("Sequoia"));
+        QVERIFY(job.request["cleanupPrompt"].toString().startsWith("Use the new style."));
+        f.api.done("clean");
+        QCOMPARE(f.insert.size(), 1);
+    }
+    void destinationLiveModelCannotStartAfterStop() {
+        Fixture f;
+        QVERIFY(f.history.open());
+        auto start = defaults();
+        start["keepText"] = false;
+        start["cleanup"] = true;
+        QVERIFY(f.d.start(start).isEmpty());
+        QVERIFY(f.d.stop().isEmpty());
+        auto target = resolveSettings(defaults());
+        target.app = "Editor";
+        target.values["model"] = "gpt-live-transcribe";
+        f.d.retarget(target);
+        f.audio();
+        QCOMPARE(f.api.sent.size(), 1);
+        QCOMPARE(f.api.sent.first().model(), "gpt-transcribe");
+        const auto saved = f.history.get(f.d.id())["request"].toObject();
+        QVERIFY(!saved.contains("matchedApp") && !saved.contains("hint") && !saved.contains("cleanupPrompt"));
+        f.api.done("text");
+        QCOMPARE(f.api.sent.size(), 1);
+        QCOMPARE(f.insert.size(), 1);
+    }
+    void explicitDestinationImageOnly() {
+        for (const QString mode : {"replace", "failed", "masterOff", "skipped", "disabled", "unknown"}) {
+            Fixture f;
+            QVERIFY(f.history.open());
+            auto start = defaults();
+            start["cleanup"] = true;
+            start["screenEnabled"] = mode != "masterOff";
+            start["screenMode"] = "window";
+            QVERIFY(f.d.start(start).isEmpty());
+            f.d.screenshot("previous");
+            if (mode == "skipped") f.d.omitScreenshot();
+            if (mode == "disabled") f.d.disableCleanup();
+            QVERIFY(f.d.stop().isEmpty());
+            auto target = resolveSettings(start);
+            target.explicitScreen = true;
+            if (mode == "unknown") target.error = "Unavailable";
+            f.d.retarget(target);
+            QVERIFY(!f.d.hasImage());
+            QCOMPARE(f.d.wantsImage(), mode == "replace" || mode == "failed");
+            f.audio();
+            f.api.done("transcript");
+            if (mode == "disabled") {
+                QCOMPARE(f.insert.size(), 1);
+                QCOMPARE(f.api.sent.size(), 1);
+                continue;
+            }
+            if (f.d.wantsImage()) {
+                QCOMPARE(f.d.state(), Dictation::State::Selecting);
+                if (mode == "replace") f.d.screenshot("destination");
+                else f.d.screenshot({}, "No longer active");
+            }
+            QCOMPARE(f.d.state(), Dictation::State::Cleaning);
+            QCOMPARE(f.api.sent.size(), 2);
+            QCOMPARE(f.api.sent.last().image, mode == "replace" ? QByteArray("destination") : QByteArray{});
+            f.api.done("done");
+            QCOMPARE(f.insert.size(), 1);
+        }
+    }
     void queueOwnership() {
         QueueFixture f;
         QVERIFY(f.history.open());

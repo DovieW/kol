@@ -1,4 +1,4 @@
-import { writing, models, patternFor, match } from "./rules.js"
+import { writing, models, patternFor, match, matchDesktop } from "./rules.js"
 import { load } from "./store.js"
 const $ = (id) => document.getElementById(id)
 function say(text, error = false) {
@@ -13,6 +13,7 @@ for (const item of models)
   $("model").add(new Option((item.provider === "groq" ? "Groq" : "OpenAI") + " · " + item.label, item.id))
 let current = "",
   pageAddress = "",
+  desktopPatterns = [],
   shared = false,
   data
 // Keep drafts in this popup only, keyed by the saved address and store.
@@ -98,6 +99,10 @@ function edit() {
   say(draft ? "Unsaved edits restored." : "")
 }
 function showEffective() {
+  if (pageAddress && matchDesktop(pageAddress, desktopPatterns).length) {
+    $("effective").textContent = "Desktop overrides apply last. Edit them in Kol → Settings → Rules → Sites."
+    return
+  }
   const active = pageAddress ? match(pageAddress, data.rules) : {}
   $("effective").textContent = Object.keys(active).length
     ? [
@@ -201,6 +206,9 @@ async function connect() {
   button.textContent = "Checking…"
   const info = await chrome.runtime.sendMessage("popup").catch(() => null)
   const ready = info?.compatible === true
+  $("desktop").hidden = !ready
+  desktopPatterns = ready ? info.patterns || [] : []
+  if (data) showEffective()
   if (info?.theme) window.syncKolTheme(info.theme)
   if (info?.writing?.length && !drafts.size) {
     writing.splice(0, writing.length, ...info.writing)
@@ -215,6 +223,26 @@ async function connect() {
   button.disabled = false
 }
 $("connect").onclick = connect
+$("openSite").onclick = async () => {
+  if (drafts.size && (drafts.size > 1 || !drafts.has(editing) ||
+      fields.some(id => id !== "pattern" && $(id).value !== baseline[id]))) {
+    say("Save or discard your edits before opening Kol.", true)
+    return
+  }
+  const button = $("openSite")
+  button.disabled = true
+  try {
+    const pattern = patternFor($("pattern").value)
+    const opened = await chrome.runtime.sendMessage({ op: "openSite", pattern }).catch(() => false)
+    if (!opened) say("Start Kol and enable Rules in Settings → Features, then try again.", true)
+    else say("Opened site settings in Kol.")
+  } catch (error) {
+    $("pattern").setAttribute("aria-invalid", "true")
+    say(error.message, true)
+  } finally {
+    button.disabled = false
+  }
+}
 $("source").onchange = () => openStore()
 $("local").onclick = () => {
   $("source").value = "local"

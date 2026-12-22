@@ -24,6 +24,30 @@ QWindow* picker() {
 class ScreenTest final : public QObject {
     Q_OBJECT
   private slots:
+    void retargetChecksBeforeAndAfterGrab() {
+        QList<GrabResult> callbacks;
+        ScreenContext c([&](QObject*, QScreen*, QByteArray, GrabResult cb) {
+            callbacks.append(std::move(cb));
+        });
+        QSignalSpy captured(&c, &ScreenContext::captured);
+        QSignalSpy skipped(&c, &ScreenContext::omitted);
+        c.prepare("job", enabled("window"), "old");
+        QTRY_COMPARE(callbacks.size(), 1);
+        c.cancel("job");
+        bool focused = false;
+        c.prepare("job", enabled("window"), "new", [&] { return focused; });
+        QTRY_COMPARE(skipped.size(), 1);
+        QCOMPARE(callbacks.size(), 1);
+        c.cancel("job");
+        focused = true;
+        c.prepare("job", enabled("window"), "new", [&] { return focused; });
+        QTRY_COMPARE(callbacks.size(), 2);
+        callbacks.first()(screen(), {}); // Previous capture completes late.
+        focused = false;
+        callbacks.last()(screen(), {});
+        QCOMPARE(skipped.size(), 2);
+        QCOMPARE(captured.size(), 0);
+    }
     void fractionalCrop() {
         QCOMPARE(selectedPixels({10, 10, 50, 51}, {100, 100}, {175, 175}), QRect(18, 18, 87, 88));
         QCOMPARE(selectedPixels({60, 61, -50, -51}, {100, 100}, {175, 175}), QRect(18, 18, 87, 88));

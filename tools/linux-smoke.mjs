@@ -1,6 +1,8 @@
 // Run via xvfb-run -a dbus-run-session -- node tools/linux-smoke.mjs build/kol
 // Uses an explicit virtual device, private profile and the no-upload mic test.
-import { spawn, spawnSync, execFileSync } from "node:child_process"
+import { spawn, spawnSync, execFile, execFileSync } from "node:child_process"
+import { promisify } from "node:util"
+import { createServer } from "node:net"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { tmpdir } from "node:os"
@@ -60,8 +62,13 @@ try {
   }
   writeFileSync(join(profile, "settings.json"), JSON.stringify({
     onboarded: true, device: Buffer.from("kol_virtual_input0").toString("base64url"),
-    ...(capture && { sourceChosen:true, openaiSource:"mods", keepAudio:true, keepText:true,
-      warmSeconds:15, preRoll:env.KOL_PREROLL==="1", paste:false, cleanup:false, screenEnabled:false,
+    ...(capture && { sourceChosen:true, openaiSource:"mods", groqSource:"mods", keepAudio:true, keepText:true,
+      warmSeconds:15, preRoll:env.KOL_PREROLL==="1", paste:false, cleanup:false, screenEnabled:true,
+      siteRules:[
+        {pattern:"https://example.test/photo",provider:"groq",model:"whisper-large-v3",
+          cleanup:true,cleanupPrompt:"Photo notes",screenMode:"display"},
+        {pattern:"https://example.test/text",cleanup:true,cleanupPrompt:"Text notes"},
+      ],
       style:env.KOL_PILL || "studio", scale:Number(env.KOL_SIZE || 100) }),
     ...(queue && { sourceChosen:true, openaiSource:"mods", groqSource:"mods", cleanup:true,
       microphones:[1,2].map(i=>({id:Buffer.from("kol_virtual_input"+i).toString("base64url"),
@@ -120,6 +127,47 @@ try {
   if (capture) {
     const { capturePerformance } = await import("./capture-perf.mjs")
     data.capture = await capturePerformance({ env, cli, status, until, processStats, pid:app.pid })
+    // Simulate two tabs in one focused X11 window. The virtual display, audio,
+    // rule bridge and provider all live inside this isolated test.
+    const { DatabaseSync } = await import("node:sqlite")
+    const history = new DatabaseSync(join(profile, "dictations.sqlite3"), { readOnly:true })
+    const x = (...args) => execFileSync("xdotool", args, { env, timeout:3000 }).toString().trim()
+    destination = run("xmessage", ["-title", "Kol test tabs", "Synthetic destination"])
+    let window, tab
+    await until(() => {
+      try { window = x("search", "--onlyvisible", "--name", "^Kol test tabs$"); return !!window }
+      catch { return false }
+    }, "simulated browser")
+    x("set_window", "--class", "Chromium", window, "windowfocus", "--sync", window)
+    const browser = createServer(socket => {
+      socket.end(JSON.stringify({ token:tab, rule:{}, matches:["https://example.test/" + tab] }) + "\n")
+    })
+    await new Promise(resolve => browser.listen(join(profile, "session.sock.web"), resolve))
+    const recording = async op => JSON.parse((await promisify(execFile)(executable,
+      ["recording", op, "--json"], { env, timeout:4500 })).stdout).data
+    try {
+      for (const [from, to] of [["text","photo"], ["photo","text"]]) {
+        tab = from
+        await recording("start")
+        await until(() => status().state === "Recording", "site recording")
+        const id = status().id
+        if (from === "photo") await until(() => status().jobs[0]?.hasImage, "original image")
+        await delay(350)
+        tab = to
+        await recording("stop")
+        // Keep the socket responsive through the focus checks around capture.
+        for (let i = 0; i < 100 && (await recording("status")).state !== "Idle"; ++i) await delay(30)
+        const row = history.prepare("SELECT model,raw,cleaned,request FROM dictations WHERE id=?").get(id)
+        assert.equal(row.model, to === "photo" ? "whisper-large-v3" : "gpt-transcribe")
+        assert.equal(row.raw, "Synthetic dictation")
+        assert.equal(row.cleaned, to === "photo" ? "Photo notes with image" : "Text notes without image")
+        assert.doesNotMatch(Buffer.from(row.request).toString(), /example\.test|iVBORw0KGgo|\/9j\/|"image"/)
+      }
+      data.routing = "new tab transcription and cleanup, explicit image only"
+    } finally {
+      browser.close()
+      history.close()
+    }
   }
   if (process.env.KOL_INTEGRATION) {
     const { DatabaseSync } = await import("node:sqlite")
@@ -203,12 +251,12 @@ try {
       await shot(id,"overlays")
       cli("recording","test")
       await until(()=>status().state==="Recording" && pillVisible(),"live recording pill")
-      click(923,405)
+      click(959,405)
       await until(()=>prefs().visualSmoothness===100,"change smoothness while recording")
       click(944,156)
       x("key","End","Return")
       await until(()=>prefs().overlay==="off" && !pillVisible(),"hide recording pill")
-      click(861,405)
+      click(897,405)
       await until(()=>prefs().visualSmoothness===50,"adjust hidden recording pill")
       assert.ok(!pillVisible())
       click(944,156)

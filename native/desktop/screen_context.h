@@ -16,7 +16,8 @@ class ScreenContext final : public QObject {
     using Grab = std::function<void(QObject*, QScreen*, const QByteArray&, GrabResult)>;
     explicit ScreenContext(Grab grab = grabScreen);
     ~ScreenContext() override;
-    void prepare(const QString& id, const QJsonObject& prefs, const QByteArray& window);
+    void prepare(const QString& id, const QJsonObject& prefs, const QByteArray& window,
+                 std::function<bool()> stillCurrent = {});
     void stopped(const QString& id);
     void retry(const QString& id);
     void cancel(const QString& id);
@@ -35,6 +36,8 @@ class ScreenContext final : public QObject {
         QPointer<QScreen> display;
         QByteArray window;
         Submission submission;
+        std::function<bool()> stillCurrent;
+        quint64 generation;
         bool locating = false;
     };
     void startNext();
@@ -49,6 +52,7 @@ class ScreenContext final : public QObject {
     QObject* operation_ = nullptr;
     QPointer<QWindow> picker_;
     quint64 selectionEpoch_ = 0;
+    quint64 planGeneration_ = 0;
     bool selecting_ = false;
     bool hidden_ = false;
 };

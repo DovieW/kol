@@ -167,7 +167,8 @@ ScreenContext::~ScreenContext() {
     delete picker_.data();
     delete operation_;
 }
-void ScreenContext::prepare(const QString& id, const QJsonObject& prefs, const QByteArray& window) {
+void ScreenContext::prepare(const QString& id, const QJsonObject& prefs, const QByteArray& window,
+                            std::function<bool()> stillCurrent) {
     const QString mode = prefs["screenMode"].toString();
     if (id.isEmpty() || plans_.contains(id) || !prefs["screenEnabled"].toBool() ||
         !prefs["featureCleanup"].toBool() || !prefs["cleanup"].toBool() ||
@@ -176,7 +177,9 @@ void ScreenContext::prepare(const QString& id, const QJsonObject& prefs, const Q
     plans_.insert(id, {mode,
                        {},
                        mode == "window" ? window : QByteArray{},
-                       {true, requestSnapshot(prefs), {}, {}}});
+                       {true, requestSnapshot(prefs), {}, {}},
+                       std::move(stillCurrent),
+                       ++planGeneration_});
     if (mode != "areaAfter")
         retry(id);
 }
@@ -196,9 +199,9 @@ void ScreenContext::retry(const QString& id) {
     // Pin the output at the trigger (at stop for areaAfter). Provider discovery
     // or another selector can take time, during which the pointer may move.
     plan.locating = true;
-    activeDisplay(this, [this, id](QScreen* display) {
+    activeDisplay(this, [this, id, generation = plan.generation](QScreen* display) {
         auto it = plans_.find(id);
-        if (it == plans_.end())
+        if (it == plans_.end() || it->generation != generation)
             return;
         it->display = display;
         it->locating = false;
@@ -259,6 +262,8 @@ void ScreenContext::acquire() {
         const auto plan = plans_.value(active_);
         if (!plan.display)
             return finish({}, "Display disconnected");
+        if (plan.stillCurrent && !plan.stillCurrent())
+            return finish({}, {}, true);
         auto* timeout = new QTimer(op);
         timeout->setSingleShot(true);
         connect(timeout, &QTimer::timeout, op, [this, op] {
@@ -267,10 +272,13 @@ void ScreenContext::acquire() {
         });
         timeout->start(9000);
         grab_(op, plan.display, plan.window,
-              [this, op = QPointer(op), timeout, display = plan.display](QImage image, QString error) {
+              [this, op = QPointer(op), timeout, display = plan.display,
+               current = plan.stillCurrent](QImage image, QString error) {
                   if (!op || operation_ != op || !timeout->isActive())
                       return;
                   timeout->stop(); // Selecting the crop is not subject to a capture timeout.
+                  if (current && !current())
+                      return finish({}, {}, true);
                   if (!error.isEmpty() || image.isNull() || !display)
                       return finish({}, error.isEmpty() ? QString("Screenshot unavailable") : error);
                   if (!selecting_)

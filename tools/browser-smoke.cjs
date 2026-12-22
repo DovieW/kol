@@ -95,6 +95,33 @@ async function run() {
       }
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     }
+    const opened = []
+    const resident = net.createServer((socket) => {
+      let data = ""
+      socket.on("data", (chunk) => {
+        data += chunk
+        if (!data.endsWith("\n")) return
+        opened.push(JSON.parse(data))
+        socket.end('{"ok":true}\n')
+      })
+    })
+    await new Promise(resolve => resident.listen(join(env.KOL_HOME, "session.sock"), resolve))
+    try {
+      await page.locator("#pattern").fill("https://example.test/path?tag=blue#one")
+      await page.locator("#openSite").click()
+      await feedback("without a query or fragment")
+      assert.equal(opened.length, 0)
+      await page.locator("#pattern").fill("https://EXAMPLE.test:443/chat/")
+      await page.locator("#openSite").click()
+      await feedback("Opened site settings")
+      assert.deepEqual(opened, [{ action: "show", params: { page: "siteRules:https://example.test/chat" } }])
+      await page.locator("#enter").selectOption({ index: 2 })
+      await page.locator("#openSite").click()
+      await feedback("Save or discard your edits")
+      assert.equal(opened.length, 1)
+    } finally {
+      resident.close()
+    }
     await page.locator("#pattern").fill("https://example.test/path?tag=blue#one")
     await page.locator("#enter").selectOption({ index: 2 })
     await page.locator("#save").click()
@@ -161,10 +188,24 @@ async function run() {
       assert.deepEqual(await request({ op: "kol.read.v1" }), saved)
     }
     await shot("extension")
+    const home = "https://example.test"
+    // Full site rules are local to Kol. Chrome never needs the profile,
+    // microphone, image policy or cleanup prompt to decide which paths match.
+    setTheme({
+      ...palette,
+      siteRules: [
+        { pattern: home, device: "local-device" },
+        { pattern: address + "/", cleanupPrompt: "local-only", screenMode: "window" },
+        { pattern: "https://other.test", cleanup: false },
+      ],
+    })
     const web = await ctx.newPage()
     await web.route("**/*", (r) => r.fulfill({ contentType: "text/html", body: "<input autofocus>" }))
     await web.goto("https://example.test/chat/room?secret=never")
     const first = await read()
+    assert.deepEqual(first.matches, [home, address])
+    for (const privateField of ["local-device", "local-only", "screenMode", "/room"])
+      assert.ok(!JSON.stringify(first).includes(privateField))
     assert.equal(first.rule?.autoEnter, true)
     assert.equal(first.rule.cleanupPrompt, "Use sentence case.")
     assert.equal(first.rule.cleanupModel, "gpt-6.2-astra")
@@ -175,10 +216,15 @@ async function run() {
     assert.deepEqual(await read(), first)
     await web.goto("https://example.test/chatty")
     const second = await read()
+    assert.deepEqual(second.matches, [home])
     assert.notEqual(first.token, second.token)
     assert.deepEqual(second.rule, {})
     await web.goto("https://example.test/chat/room")
     assert.notEqual(first.token, (await read()).token)
+    setTheme(palette)
+    const removed = await read()
+    assert.ok(!removed.matches)
+    assert.deepEqual(removed.rule, first.rule)
     console.log(
       "Site matching, persistence, native messaging and navigation invalidation passed",
       mods ? "with Browser Mods" : "standalone",

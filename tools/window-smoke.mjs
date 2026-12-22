@@ -46,7 +46,7 @@ const settings = {
   overlayOpacity:100,borderWidth:1,borderOpacity:20,overlayShadow:true,followSystemMotion:false,hoverControls:true,
   visualSmoothness:50,visualSensitivity:100,accentColor:"#48bc78",pillShape:"capsule",statusWords:true,
   statusStages:["Transcribing","Cleaning","Inserting"],recordingColor:"#23aa93,#56d778,#c0ec68",loadingColor:"#ef5468,#ff984d,#ffe064",
-  appRules:[], loadingStyle:"wave", onboarded: false, customProviders:[], timer:true,timerDelaySeconds:15,meter:true,style:"wave", provider:"openai", model:"gpt-transcribe", openaiSource:"mods",groqSource:"local", language:"auto", device:"",
+  appRules:[], siteRules:[], loadingStyle:"wave", onboarded: false, customProviders:[], timer:true,timerDelaySeconds:15,meter:true,style:"wave", provider:"openai", model:"gpt-transcribe", openaiSource:"mods",groqSource:"local", language:"auto", device:"",
   preview:true,autoCatalog:false,effort:"auto",serviceTier:"default",cleanup:false, cleanupProvider:"openai", cleanupModel:"gpt-6-luna", cleanupPrompt:"Correct spelling and punctuation.",
   vocabulary:[],keepAudio:true,keepText:true,audioDays:0,textDays:0,toggle:"F3",send:"F4",hold:"",open:"",pasteLast:"",
   theme:process.env.KOL_TEST_THEME === "dark" ? "dark" : "light",overlay:"bottom",scale:100,reduceMotion:false,paste:true,protectPasteFocus:false,startAtLogin:false
@@ -181,7 +181,7 @@ async function exercisePackage() {
     const [code] = await once(probe, "exit")
     assert.equal(code, 0, "Windows did not paint the installed library on launch")
   }
-  for (const page of ["appRules","meeting","file","history:example-1"]) {
+  for (const page of ["appRules","siteRules:https://example.test/chat","meeting","file","history:example-1"]) {
     send({event:"show",data:page})
     await delay(240)
   }
@@ -355,6 +355,10 @@ async function exerciseWindow() {
   const rule={app:"org.example.Editor",provider:"mods:custom:custom-"+"b".repeat(32),model:"speech-v2",autoEnter:true}
   settings.appRules=[rule]
   send({event:"settings",data:init})
+  send({event:"show",data:"siteRules:https://example.test/chat"})
+  await delay(290)
+  await shot("open-site")
+  await click(468,165)
   send({event:"show",data:"appRules"})
   await delay(200)
   await click(780,165)
@@ -368,6 +372,9 @@ async function exerciseWindow() {
   await until(()=>events.filter(a=>a==="settings.save").length>saves,"autosave existing rule")
   assert.deepEqual(settings.appRules,[{...rule,autoEnter:false}])
   x("windowsize",wid,760,540)
+  send({event:"show",data:"siteRules:https://example.test/chat"})
+  await delay(300)
+  await shot("compact-site")
   // Attaching during an import must show the transfer, not an idle
   // dictation. A transfer stop must leave the record command untouched.
   send({event:"settings",data:{...init,

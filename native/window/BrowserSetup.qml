@@ -96,7 +96,7 @@ Popup {
         Info {
             Layout.fillWidth:true
             visible:!!text
-            text:setup.ready ? "Open Kol from the browser toolbar on a site to customize dictation there." :
+            text:setup.ready ? "Add full site rules here or use the Kol toolbar button in Chrome for quick changes." :
                  setup.mismatch ? "The installed extension uses a different version. Install the latest ZIP from Kol." :
                  setup.file ? "Kol saved the Chrome extension in Downloads. It connects automatically after installation." :
                  setup.stateName==="starting" || setup.error ? "" :

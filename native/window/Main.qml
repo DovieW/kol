@@ -147,12 +147,14 @@ ApplicationWindow {
     readonly property bool retryInEditor: blocked?.issue === "Paste" || blocked?.issue === "Enter"
     property bool accessDismissed:false
     property int settingsPage: 0
+    property var settingsJump: null
     SettingHighlight { id:profileGlow; parent:app.contentItem }
     function highlightProfile() { profileGlow.show(topProfile) }
     function checkMacPaste() { Guide.checkMacPaste(app) }
-    function configurePage(index) {
-        if (view==="settings") { currentPage.setSection(index); return }
+    function configurePage(index,result=null) {
+        if (view==="settings") { currentPage.setSection(index,result); return }
         settingsPage = index
+        settingsJump = result
         switchTo("settings")
     }
     readonly property bool copyOnly: config.plasmaPaste === "copy"
@@ -313,9 +315,10 @@ ApplicationWindow {
         else go()
     }
     function present(page) {
-        if (config.onboarded && config.featureRules && page==="appRules") {
-            if (view==="settings") currentPage.setSection(6)
-            else configurePage(6)
+        if (config.onboarded && config.featureRules && page?.startsWith("siteRules:")) {
+            configurePage(6,{page:6,expand:"sites",anchor:"New site rule",address:page.slice(10)})
+        } else if (config.onboarded && config.featureRules && page==="appRules") {
+            configurePage(6)
         } else switchTo(config.onboarded ? page : "setup")
         bridge.presentLibrary(app)
     }

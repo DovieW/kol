@@ -22,9 +22,12 @@ if (request.op === "status") {
     kind: "openai", name: "Test account", protocol: "responses",
     models: { transcribe: ["gpt-transcribe"], text: ["gpt-6-luna"] },
     configured: true, granted: true, imageInputModels: ["gpt-6-luna"],
+  }, groq: {
+    kind: "groq", name: "Test speech", protocol: "openai",
+    models: { transcribe: ["whisper-large-v3"] }, configured: true, granted: true,
   } } })
 } else if (request.op === "transcribe") {
-  assert.equal(request.model, "gpt-transcribe")
+  assert.equal(request.model, request.provider === "groq" ? "whisper-large-v3" : "gpt-transcribe")
   assert.equal(Buffer.from(request.data.audio, "base64").toString("ascii", 0, 4), "RIFF")
   if (process.env.KOL_TEST_CAPTURE === "1") {
     assert.equal(process.env.KOL_ISOLATED_X11, "1")
@@ -63,6 +66,11 @@ if (request.op === "status") {
       respond({ text: String(index === 6 ? 1 : index) })
     }
   }
+} else if (process.env.KOL_TEST_CAPTURE === "1") {
+  assert.equal(request.op, "text")
+  assert.equal(request.data.input, "Synthetic dictation")
+  const title = request.data.instructions.includes("Photo notes") ? "Photo notes" : "Text notes"
+  respond({ text: title + (request.data.image ? " with image" : " without image") })
 } else {
   assert.equal(request.op, "text")
   assert.equal(request.model, "gpt-6-luna")

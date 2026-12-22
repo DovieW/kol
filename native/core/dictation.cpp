@@ -40,6 +40,7 @@ void Dictation::reset(QString message) {
     image_.clear();
     imageError_.clear();
     imageRequested_ = false;
+    imageSkipped_ = replacementImage_ = false;
     manualImage_ = false;
     retryingImage_ = false;
     issue_ = Issue::None;
@@ -128,6 +129,50 @@ QString Dictation::stop(bool send) {
     emit endCapture(token_);
     return {};
 }
+void Dictation::retarget(const Resolution& destination) {
+    if (state_ != State::Stopping || mode_ == Mode::Test)
+        return;
+
+    // An image belongs to a particular destination, even if both destinations
+    // use the same provider. Never carry it across a change of window or tab.
+    image_.clear();
+    imageError_.clear();
+    imageRequested_ = manualImage_ = replacementImage_ = false;
+    preferences_["screenMode"] = "off";
+    if (!destination.error.isEmpty() || destination.values.isEmpty())
+        return;
+
+    // Only change work that has not started. In particular never re-send live
+    // audio or try to use a streaming-only model for a completed recording.
+    auto next = preferences_;
+    const auto& target = destination.values;
+    auto pending = cleanupKeys() + QStringList{"cleanup", "cleanupProfile", "replacements", "activeProfile"};
+    auto live = [](const QJsonObject& p) {
+        return modelInfo(p["provider"].toString(), p["model"].toString())["live"].toBool();
+    };
+    const bool keepSpeech = live(preferences_) || live(target);
+    if (!keepSpeech)
+        pending << "provider" << "model" << "language" << "vocabulary";
+    for (const auto& key : pending)
+        next.insert(key, target.value(key));
+    if (!next["featureCleanup"].toBool())
+        next["cleanup"] = false;
+    if (!destination.explicitScreen || imageSkipped_ || !next["screenEnabled"].toBool() ||
+        !next["cleanup"].toBool())
+        next["screenMode"] = "off";
+    if (!validateValues(next).isEmpty())
+        return;
+    preferences_ = next;
+    request_ = requestSnapshot(next);
+    // Vocabulary can be scoped to a speech model and is also used to build
+    // cleanup instructions. Retain the original speech hint independently.
+    if (keepSpeech && request_["cleanup"].toBool())
+        request_["cleanupPrompt"] = requestSnapshot(target)["cleanupPrompt"];
+    if (next["keepText"].toBool() && !destination.app.isEmpty())
+        request_["matchedApp"] = destination.app;
+    imageRequested_ = replacementImage_ = next["screenMode"] != "off";
+    manualImage_ = imageRequested_ && next["screenMode"].toString().startsWith("area");
+}
 QString Dictation::cancel() {
     if (!busy())
         return "No active dictation.";
@@ -194,7 +239,7 @@ void Dictation::captured(quint64 token, qint64 bytes, const QString& error) {
         fail(!error.isEmpty() ? error : "Recording interrupted. Check the microphone and local storage.");
         return;
     }
-    if (!history_.transition(id_, "transcribing", bytes)) {
+    if (!history_.beginTranscription(id_, bytes, request_)) {
         fail(storage);
         return;
     }
@@ -319,7 +364,7 @@ void Dictation::finalizeTranscript() {
     clean();
 }
 void Dictation::clean() {
-    if (imageRequested_ && manualImage_ && image_.isEmpty() && imageError_.isEmpty())
+    if (imageRequested_ && (manualImage_ || replacementImage_) && image_.isEmpty() && imageError_.isEmpty())
         return set(State::Selecting);
     if (imageRequested_ && image_.isEmpty())
         return pause(Issue::Screenshot, imageError_.isEmpty() ? "Screenshot not ready" : imageError_);
@@ -435,6 +480,8 @@ void Dictation::pause(Issue issue, const QString& message) {
 void Dictation::screenshot(QByteArray image, const QString& error) {
     if (!imageRequested_ || state_ == State::Cleaning || issue_ == Issue::Cleanup)
         return;
+    if (replacementImage_ && (image.isEmpty() || !error.isEmpty()))
+        return omitScreenshot();
     image_ = std::move(image);
     imageError_ = image_.isEmpty() && error.isEmpty() ? QString("Screenshot unavailable") : error;
     if (state_ == State::Selecting || (issue_ == Issue::Screenshot && retryingImage_)) {
@@ -449,6 +496,7 @@ void Dictation::screenshot(QByteArray image, const QString& error) {
     }
 }
 void Dictation::omitScreenshot() {
+    imageSkipped_ = true;
     if (!imageRequested_)
         return;
     image_.clear();
@@ -470,6 +518,8 @@ void Dictation::omitScreenshot() {
     }
 }
 void Dictation::disableCleanup() {
+    preferences_["featureCleanup"] = false;
+    preferences_["cleanup"] = false;
     if (!request_["cleanup"].toBool())
         return;
     request_["cleanup"] = false;

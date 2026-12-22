@@ -37,6 +37,76 @@ class ProfileTest final : public QObject {
         return p;
     }
   private slots:
+    void localSitesMatchAppsAndOverrideBrowserRules() {
+        auto p = sample();
+        const QString home = "https://example.test", chat = home + "/Chat";
+        p["siteRules"] = QJsonArray{
+            QJsonObject{{"pattern", chat + "/"}, {"profile", prose}, {"device", "desk"},
+                        {"language", "de"}, {"delivery", "paste"}, {"autoEnter", false},
+                        {"screenMode", "window"}},
+            QJsonObject{{"pattern", home}, {"provider", "groq"}, {"model", "whisper-large-v3"},
+                        {"language", "it"}, {"autoEnter", true}}};
+        QCOMPARE(validate(p), QString{});
+        Destination tab{{"editor"}, "window", true,
+                        {{"token", "opaque"}, {"rule", QJsonObject{{"cleanup", false}}},
+                         {"matches", QJsonArray{chat, home, "https://unknown.test"}}}};
+        const auto local = resolveDestination(p, tab);
+        QCOMPARE(local.error, QString{});
+        QVERIFY(local.site);
+        QCOMPARE(local.app, "editor");
+        QCOMPARE(local.values["language"].toString(), "de");
+        QCOMPARE(local.sources["language"].toString(), "Site rule");
+        QCOMPARE(local.values["provider"].toString(), "groq");
+        QCOMPARE(local.values["model"].toString(), "whisper-large-v3");
+        QCOMPARE(local.values["device"].toString(), "desk");
+        QCOMPARE(local.values["delivery"].toString(), "paste");
+        QCOMPARE(local.values["style"].toString(), "fireflies");
+        QCOMPARE(local.values["cleanupPrompt"].toString(), "Edit prose.");
+        QVERIFY(local.values["cleanup"].toBool());
+        QVERIFY(!local.enter);
+        QVERIFY(local.explicitScreen);
+        QVERIFY(!local.values["screenEnabled"].toBool());
+        tab.context["matches"] = QJsonArray{home};
+        const auto parent = resolveDestination(p, tab);
+        QCOMPARE(parent.values["language"].toString(), "it");
+        QVERIFY(parent.enter);
+        QVERIFY(!parent.explicitScreen);
+        QVERIFY(!parent.values["cleanup"].toBool());
+        tab.context.remove("token");
+        const auto disconnected = resolveDestination(p, tab);
+        QVERIFY(!disconnected.site && !disconnected.enter);
+        QCOMPARE(disconnected.values["language"].toString(), "fr");
+        tab.context["token"] = "opaque";
+        p["featureRules"] = false;
+        const auto disabled = resolveDestination(p, tab);
+        QVERIFY(!disabled.site && !disabled.enter);
+        QCOMPARE(disabled.values["language"].toString(), "he");
+    }
+    void desktopSiteValidationAndStorage() {
+        QCOMPARE(sitePattern(" HTTPS://Example.test:443/one/../Chat/// "), "https://example.test/Chat");
+        QCOMPARE(sitePattern("http://example.test:8000/"), "http://example.test:8000");
+        for (const QString address : {"file:///tmp", "localhost", "https://", "https://u:p@example.test",
+                                      "https://example.test?q=1", "https://example.test/#id",
+                                      "https://example.test\\foo"})
+            QVERIFY2(sitePattern(address).isEmpty(), qPrintable(address));
+        QTemporaryDir dir;
+        Settings settings(dir.path());
+        const QJsonObject rule{{"pattern", "https://EXAMPLE.test:443/Chat"}, {"delivery", "paste"}};
+        const QJsonArray rules{rule};
+        QCOMPARE(settings.update({{"siteRules", rules}, {"delivery", "copy"}, {"plasmaPaste", "copy"}}),
+                 QString{});
+        Settings restored(dir.path());
+        QCOMPARE(restored.load(), QString{});
+        QCOMPARE(restored.values()["siteRules"].toArray(), rules);
+        QVERIFY(needsPasteAccess(restored.effective()));
+        auto duplicate = rule;
+        duplicate["pattern"] = "https://example.test/Chat/";
+        QVERIFY(!restored.update({{"siteRules", QJsonArray{rule, duplicate}}}).isEmpty());
+        duplicate["pattern"] = "https://example.test/chat";
+        QCOMPARE(restored.update({{"siteRules", QJsonArray{rule, duplicate}}}), QString{});
+        duplicate["screenEnabled"] = true;
+        QVERIFY(!restored.update({{"siteRules", QJsonArray{duplicate}}}).isEmpty());
+    }
     void loadingOverridesFollowAppPreset() {
         auto p = defaults();
         QCOMPARE(loadingValues(p), p);

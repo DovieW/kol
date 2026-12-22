@@ -17,11 +17,18 @@ open a second microphone.
   readiness. Fallback advances through enabled devices in the same file.
   Warm capture is opt-in and drains idle samples. A separate opt-in retains
   at most half a second of pre-roll in memory.
-- `resolveSettings` layers global preferences, inherited profiles, app
-  profiles and app overrides. Restricted browser fields apply last.
-  Dictation takes a snapshot at start. Permissions, wallet access, shortcuts
-  and retention stay global. Each unique shortcut is registered once and
-  dispatched by capture state.
+- `resolveDestination` starts with global preferences, inherited profiles,
+  app profiles and app overrides. It applies restricted browser overrides
+  and then matching desktop site rules from broad to narrow. The browser
+  receives configured patterns and returns indexes. Full rule values stay
+  in Kol. Permissions, wallet access, shortcuts and retention stay global.
+  Each unique shortcut is registered once and dispatched by capture state.
+- Dictation snapshots its settings at start. Stop signals the capture worker
+  before checking the destination. If it changed, the job updates pending
+  file transcription and cleanup while retaining live speech and the original
+  delivery policy. History commits the final request and transcription stage
+  together. The previous screenshot is discarded. Only an explicit rule can
+  request a replacement, with focus checked before and after capture.
 - The recorder and preview share the raster renderer and time-based
   `IndicatorMotion`. Each surface caches its own backdrop and fixed grid
   cells. Moving dots and strokes reuse a coverage mask and apply the color

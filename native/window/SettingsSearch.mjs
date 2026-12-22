@@ -82,7 +82,7 @@ export function results(text,cfg,mods,platform,portal) {
             add(6,"Cleanup profile","per application preset","Cleanup profile|Cleanup")
             add(6,"Screenshot","context privacy","Screenshot|Cleanup")
         }
-        add(6,"New site rule","website path chrome browser","New site rule","sites")
+        add(6,"New site rule","website path chrome browser site settings profile screenshot microphone overlay delivery transcription cleanup","New site rule","sites")
         add(6,"Browser connection","chrome extension download zip chromium site rules","Browser connection","sites")
     }
     add(4,"Theme","system light dark")

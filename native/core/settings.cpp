@@ -121,6 +121,7 @@ QJsonObject defaults() {
     return {{"version", 1},
             {"onboarded", false},
             {"appRules", QJsonArray{}},
+            {"siteRules", QJsonArray{}},
             {"activeProfile", ""},
             {"profiles", QJsonArray{}},
             {"cleanupProfile", ""},
@@ -244,7 +245,7 @@ QString spellingHint(const QJsonObject& prefs) {
     return words.join(", ");
 }
 QString applySiteOverride(QJsonObject& prefs, bool& enter, QJsonObject rule) {
-    // Site rules may customize text cleanup, but cannot opt into images
+    // Browser-supplied overrides may customize text cleanup, but cannot opt into images
     // or redirect them away from the locally chosen account and model.
     rule.remove("screenMode");
     static const QStringList allowed{"provider", "model", "cleanup", "cleanupModel", "cleanupProvider",
@@ -646,7 +647,7 @@ QString Settings::load() {
         return obj;
     };
     next = migrate(next);
-    for (auto key : {"vocabulary", "appRules"}) {
+    for (auto key : {"vocabulary", "appRules", "siteRules"}) {
         auto list = next[key].toArray();
         for (int i = 0; i < list.size(); ++i)
             if (list.at(i).isObject())

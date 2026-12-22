@@ -6,6 +6,7 @@
 namespace kol {
 class Live;
 class History;
+struct Resolution;
 class Dictation final : public QObject {
     Q_OBJECT
   public:
@@ -36,6 +37,7 @@ class Dictation final : public QObject {
     QString start(const QJsonObject& preferences, Mode mode = Mode::Toggle, bool autoEnter = false,
                   const QString& matchedApp = {});
     QString stop(bool send = false);
+    void retarget(const Resolution& destination);
     QString cancel();
     QString retry(const QString& id);
     static bool reuseSpeech(const QJsonObject& previous, const QJsonObject& current);
@@ -105,6 +107,8 @@ class Dictation final : public QObject {
     bool copyOnly_ = false;
     bool queued_ = false;
     bool imageRequested_ = false;
+    bool imageSkipped_ = false;
+    bool replacementImage_ = false;
     bool manualImage_ = false;
     bool retryingImage_ = false;
     Issue issue_ = Issue::None;

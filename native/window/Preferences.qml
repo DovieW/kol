@@ -17,6 +17,11 @@ Item {
     }
     Component.onCompleted: {
         if ((!cfg.featureRules && section===6) || (!cfg.featureCleanup && section===1)) section=0
+        if (section===6 && host.settingsJump) {
+            const jump=host.settingsJump
+            host.settingsJump=null
+            Qt.callLater(()=>root.reveal(jump))
+        }
         refreshAccess()
     }
     property int accessCheck: 0
@@ -69,7 +74,11 @@ Item {
     function reveal(result) {
         pendingJump=result
         if (!result) return
-        if (result.page===6) (rules.item as AppRules).sites=result.expand==="sites"
+        if (result.page===6) {
+            const panel=rules.item as AppRules
+            panel.sites=result.expand==="sites"
+            if (result.address) panel.openSite(result.address)
+        }
         if (result.expand==="header") { host.highlightProfile(); return }
         if (result.expand.startsWith("overlay")) {
             comparison.active=true
