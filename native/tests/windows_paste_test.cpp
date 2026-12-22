@@ -1,7 +1,10 @@
 // Opt-in only. This test uses the real desktop and clipboard of a disposable
 // Windows runner. The target is a second process so Qt must cross Win32's
 // clipboard boundary, just as it does when pasting into another application.
-#include "platform/insertion.h"
+#include "core/dictation_queue.h"
+#include "core/history.h"
+#include "core/settings.h"
+#include "platform/windows_input.h"
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QImage>
@@ -11,6 +14,15 @@
 #include <windows.h>
 
 namespace {
+// Keep capture and the provider offline. Delivery uses the real queue,
+// foreground window, clipboard and keyboard path.
+class FixtureProvider final : public kol::Provider {
+  public:
+    void start(quint64 token, kol::Submission) override {
+        QTimer::singleShot(0, this, [this, token] { emit completed(token, {"Kol test 123", {}}); });
+    }
+};
+UINT WINAPI rejectInput(UINT, LPINPUT, int) { return 0; }
 constexpr UINT stats = WM_APP + 7;
 constexpr auto sample = L"Kol test 123";
 WNDPROC original = nullptr;
@@ -179,6 +191,92 @@ class WindowsPaste : public QObject {
         insertion.paste(3, "protected", true, true);
         QCOMPARE(insertion.failure(), kol::DesktopInput::Failure::DestinationChanged);
         QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(1));
+    }
+    void automaticDelivery_data() {
+        QTest::addColumn<QString>("scenario");
+        for (const auto* name : {"tray", "behind", "foreground", "switch-during-keyup", "blocked"})
+            QTest::newRow(name) << QString::fromLatin1(name);
+    }
+    void automaticDelivery() {
+        QFETCH(QString, scenario);
+        using Failure = kol::DesktopInput::Failure;
+        using State = kol::Dictation::State;
+        target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
+        QVERIFY(target.waitForStarted());
+        QTRY_VERIFY_WITH_TIMEOUT((window = focusedTarget(target.processId())) != nullptr, 4000);
+        auto* clipboard = QGuiApplication::clipboard();
+        clipboard->setText("original");
+        QTemporaryDir dir;
+        kol::History history(dir.path());
+        QVERIFY(history.open());
+        kol::DictationQueue queue(history, [] { return new FixtureProvider; });
+        kol::Insertion insertion(kol::windowsInput(scenario == "blocked" ? &rejectInput : &SendInput));
+        insertion.mode("standard", false);
+        // Assign the foreground fixture the library role when testing Kol's
+        // own window. Behind simulates an out-of-date activation notification.
+        qint64 library = scenario == "foreground" ? target.processId() : 0;
+        const bool late = scenario == "switch-during-keyup";
+        const bool behind = scenario == "behind";
+        int attempts = 0;
+        connect(&queue, &kol::DictationQueue::insert, &insertion,
+                [&](quint64 token, const QString& text, bool send) {
+            ++attempts;
+            insertion.deliver(token, text, send, queue.front()->automaticEnter(),
+                              [&] { return kol::kolForeground(library, behind); }, {});
+        });
+        connect(&insertion, &kol::Insertion::finished, &queue, &kol::DictationQueue::inserted);
+        QSignalSpy capture(&queue, &kol::DictationQueue::beginCapture);
+        auto prefs = kol::defaults();
+        prefs["plasmaPaste"] = "standard";
+        prefs["paste"] = true;
+        prefs["cleanup"] = false;
+        QVERIFY(queue.start(prefs).isEmpty());
+        QCOMPARE(capture.count(), 1);
+        QVERIFY(queue.stop().isEmpty());
+        kol::WaveWriter writer;
+        QVERIFY(writer.open(capture.first()[2].toString()));
+        QVERIFY(writer.append(QByteArray(8192, 'x')));
+        QVERIFY(writer.finish());
+        INPUT shift{};
+        shift.type = INPUT_KEYBOARD;
+        shift.ki.wVk = VK_SHIFT;
+        bool held = false;
+        auto release = qScopeGuard([&] {
+            if (held) {
+                shift.ki.dwFlags = KEYEVENTF_KEYUP;
+                SendInput(1, &shift, sizeof(INPUT));
+            }
+        });
+        if (late) {
+            QVERIFY(SendInput(1, &shift, sizeof(INPUT)) == 1);
+            held = true;
+        }
+        queue.captured(capture.first()[0].toULongLong(), 8192, {});
+        QTRY_COMPARE_WITH_TIMEOUT(attempts, 1, 1200);
+        if (late) {
+            QVERIFY(insertion.busy());
+            library = target.processId();
+            shift.ki.dwFlags = KEYEVENTF_KEYUP;
+            QVERIFY(SendInput(1, &shift, sizeof(INPUT)) == 1);
+            held = false;
+        }
+        if (library || scenario == "blocked") {
+            QTRY_COMPARE_WITH_TIMEOUT(queue.state(), State::NeedsAttention, 2500);
+            QCOMPARE(insertion.failure(), library ? Failure::KolFocused : Failure::InputBlocked);
+            QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(0));
+            QCOMPARE(clipboard->text(), QString("original"));
+            if (!library) {
+                QVERIFY(queue.resolve(queue.id(), "skip").isEmpty());
+                return;
+            }
+            library = 0;
+            QVERIFY(queue.resolve(queue.id(), "retry").isEmpty());
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(queue.state(), State::Idle, 3000);
+        QCOMPARE(attempts, scenario == "foreground" || late ? 2 : 1);
+        QCOMPARE(received(window), QString::fromWCharArray(sample));
+        QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(1));
+        QCOMPARE(clipboard->text(), QString("original"));
     }
 };
 } // namespace

@@ -536,22 +536,12 @@ void Desktop::wire() {
                     dictation_.inserted(tag, copied ? QString{} : "Unable to copy the dictation.");
                     return;
                 }
-                if (!job->copyOnly() && inKol()) {
-                    events_.append(Code::PasteRefused, int(PasteFailure::KolFocused));
-                    lastPasteFailure_ = "KolFocused";
-                    dictation_.inserted(tag, "Kol has focus. Paste paused.");
-                    return;
-                }
-                bool automatic = job->automaticEnter();
-                input_.mark(send || automatic);
-                input_.contextValid = targets_.value(job->id());
-                if (automatic && !settings_.effective()["protectPasteFocus"].toBool() &&
-                    (!input_.contextValid || !input_.contextValid())) {
-                    automatic = send = false;
-                    notify("Auto-enter skipped because the destination changed.");
-                }
-                input_.paste(tag, text, send, automatic);
+                input_.deliver(tag, text, send, job->automaticEnter(),
+                               [this, copy = job->copyOnly()] { return !copy && inKol(); },
+                               targets_.value(job->id()));
             });
+    connect(&input_, &Insertion::automaticEnterSkipped, this,
+            [this] { notify("Auto-enter skipped because the destination changed."); });
     connect(&dictation_, &DictationQueue::retryEnter, this, [this](const QString& id) {
         if (auto* job = dictation_.find(id))
             job->enterResult(!inKol() && input_.retryEnter());

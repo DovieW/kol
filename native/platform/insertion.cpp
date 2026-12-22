@@ -25,10 +25,27 @@ Insertion::Insertion(std::unique_ptr<DesktopInput> input) : input_(std::move(inp
 void Insertion::mark(bool maySend) {
     cancel();
     contextValid = {};
+    input_->kolFocused = {};
     if (protectFocus_ || maySend)
         input_->mark();
     else
         input_->markFocused();
+}
+void Insertion::deliver(quint64 token, const QString& text, bool send, bool automaticEnter,
+                        std::function<bool()> kolFocused, std::function<bool()> destination) {
+    if (kolFocused && kolFocused()) {
+        failure_ = Failure::KolFocused;
+        emit finished(token, "Kol has focus. Paste paused.");
+        return;
+    }
+    mark(send || automaticEnter);
+    input_->kolFocused = std::move(kolFocused);
+    contextValid = std::move(destination);
+    if (automaticEnter && !protectFocus_ && (!contextValid || !contextValid())) {
+        automaticEnter = send = false;
+        emit automaticEnterSkipped();
+    }
+    paste(token, text, send, automaticEnter);
 }
 void Insertion::enable(bool active, bool revoked) {
     revoked_ = revoked;

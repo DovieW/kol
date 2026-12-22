@@ -44,6 +44,30 @@ class TestInput final : public DesktopInput {
 class InsertionTest final : public QObject {
     Q_OBJECT
   private slots:
+    void automaticDelivery() {
+        auto* platform = new TestInput;
+        Insertion input{std::unique_ptr<DesktopInput>(platform)};
+        input.mode("standard");
+        platform->allowFocused = true;
+        QSignalSpy done(&input, &Insertion::finished);
+        QSignalSpy skipped(&input, &Insertion::automaticEnterSkipped);
+        input.deliver(1, "first", false, false, [] { return true; }, {});
+        QCOMPARE(input.failure(), DesktopInput::Failure::KolFocused);
+        QCOMPARE(platform->focused, 0);
+        QCOMPARE(done.count(), 1);
+        QVERIFY(!input.busy());
+        input.deliver(2, "second", true, true, [] { return false; }, [] { return false; });
+        QCOMPARE(skipped.count(), 1);
+        QCOMPARE(platform->focused, 1);
+        emit platform->pasted(true, {});
+        QCOMPARE(platform->enters, 0);
+        QVERIFY(done.last()[1].toString().isEmpty());
+        input.mode("standard", true);
+        input.deliver(3, "third", false, false, [] { return false; }, [] { return false; });
+        QCOMPARE(input.failure(), DesktopInput::Failure::DestinationChanged);
+        QCOMPARE(platform->focused, 1);
+        QCOMPARE(done.count(), 3);
+    }
     void ordinaryPasteWithoutAccessibleField() {
         auto* platform = new TestInput;
         Insertion input{std::unique_ptr<DesktopInput>(platform)};

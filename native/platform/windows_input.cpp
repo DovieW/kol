@@ -1,4 +1,4 @@
-#include "insertion.h"
+#include "windows_input.h"
 #include <QFileInfo>
 #include "windows_clipboard.h"
 #include <QElapsedTimer>
@@ -64,7 +64,7 @@ ComPtr<IUIAutomationTextRange> selection(IUIAutomationElement* field) {
 }
 class WindowsInput final : public DesktopInput {
   public:
-    WindowsInput() {
+    explicit WindowsInput(decltype(&SendInput) send) : sendInput_(send) {
         initialized_ = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
         CoCreateInstance(CLSID_CUIAutomation8, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&automation_));
         ComPtr<IUIAutomation2> control;
@@ -194,7 +194,7 @@ class WindowsInput final : public DesktopInput {
         swap_ = std::move(offer);
         if (!swap_->current())
             return refuse(Failure::ClipboardChanged);
-        if (kolForeground(0, false))
+        if (kolFocused ? kolFocused() : kolForeground(0, false))
             return refuse(Failure::KolFocused);
         if (!modifiersClear())
             return refuse(Failure::ModifiersHeld);
@@ -202,8 +202,8 @@ class WindowsInput final : public DesktopInput {
             return refuse(Failure::DestinationChanged);
         INPUT combo[] = {stroke(VK_CONTROL, true), stroke('V', true), stroke('V', false),
                          stroke(VK_CONTROL, false)};
-        if (SendInput(4, combo, sizeof(INPUT)) != 4) {
-            SendInput(2, combo + 2, sizeof(INPUT));
+        if (sendInput_(4, combo, sizeof(INPUT)) != 4) {
+            sendInput_(2, combo + 2, sizeof(INPUT));
             return refuse(Failure::InputBlocked);
         }
         QTimer::singleShot(220, this, [this, generation, text, before, verify] {
@@ -250,9 +250,9 @@ class WindowsInput final : public DesktopInput {
         if (!modifiersClear() || !sameTarget())
             return false;
         INPUT send[] = {stroke(VK_RETURN, true), stroke(VK_RETURN, false)};
-        if (SendInput(2, send, sizeof(INPUT)) == 2)
+        if (sendInput_(2, send, sizeof(INPUT)) == 2)
             return true;
-        SendInput(1, send + 1, sizeof(INPUT));
+        sendInput_(1, send + 1, sizeof(INPUT));
         return false;
     }
     void cancel() override {
@@ -261,6 +261,7 @@ class WindowsInput final : public DesktopInput {
     }
 
   private:
+    decltype(&SendInput) sendInput_;
     Failure failure_ = Failure::Unknown;
     QElapsedTimer wait_;
     std::unique_ptr<ClipboardSwap> swap_;
@@ -271,7 +272,10 @@ class WindowsInput final : public DesktopInput {
     ComPtr<IUIAutomationElement> field_;
 };
 } // namespace
+std::unique_ptr<DesktopInput> windowsInput(decltype(&SendInput) send) {
+    return std::make_unique<WindowsInput>(send);
+}
 std::unique_ptr<DesktopInput> platformInput() {
-    return std::make_unique<WindowsInput>();
+    return windowsInput(&SendInput);
 }
 } // namespace kol
