@@ -555,6 +555,8 @@ void Desktop::wire() {
                 const auto reason = input_.failure();
                 const bool copy = input_.pasteMode == "copy";
                 if (!message.isEmpty()) {
+                    if (reason == PasteFailure::ClipboardChanged)
+                        events_.append(Code::ClipboardReplaced, input_.status()["clipboardWaitMs"].toInteger());
                     events_.append(enterOnly ? Code::EnterUnconfirmed :
                                    reason == PasteFailure::InputBlocked ? Code::PasteBlocked :
                                    copy ? Code::CopyFailed : Code::PasteRefused, int(reason));
@@ -568,8 +570,7 @@ void Desktop::wire() {
                     const auto delivery = input_.status();
                     const auto read = delivery["clipboardRead"].toString();
                     if (!copy && !read.isEmpty())
-                        events_.append(read == "target" ? Code::ClipboardRequested :
-                                       read == "changed" ? Code::ClipboardReplaced : Code::ClipboardReaderUnknown,
+                        events_.append(read == "target" ? Code::ClipboardRequested : Code::ClipboardReaderUnknown,
                                        delivery["clipboardWaitMs"].toInteger());
 #endif
                     events_.append(copy ? Code::Copied : Code::PasteSent);

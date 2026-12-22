@@ -448,8 +448,9 @@ Use F3 instead of F4 when you want to review before submitting.
 
 On Windows, ordinary paste waits for the application to read the clipboard
 before restoring its previous contents. If no application requests the text
-within 1.8 seconds, Kol offers recovery. It never sends a second Ctrl+V
-automatically. If Windows cannot identify the first reader, Kol closes the
+within 1.8 seconds or another copy replaces the unread text, Kol offers
+recovery. It never sends a second Ctrl+V automatically. If Windows cannot
+identify the first reader, Kol closes the
 overlay after that read and gives slower apps the rest of the 1.8 seconds
 in the background. A newer copy takes precedence.
 

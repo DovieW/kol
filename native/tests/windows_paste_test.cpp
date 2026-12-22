@@ -282,6 +282,31 @@ class WindowsPaste : public QObject {
             QVERIFY(finished.first()[1].toString().contains("Copy instead"));
         }
     }
+    void replacedBeforeRead() {
+        target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
+        QVERIFY(target.waitForStarted());
+        QTRY_VERIFY_WITH_TIMEOUT((window = focusedTarget(target.processId())) != nullptr, 4000);
+        SendMessageW(window, delayClipboard, WPARAM(-1), 0);
+        auto* clipboard = QGuiApplication::clipboard();
+        clipboard->setText("preserved");
+        kol::Insertion insertion;
+        insertion.mode("standard", false);
+        QSignalSpy finished(&insertion, &kol::Insertion::finished);
+        insertion.deliver(1, "unread", false, false, [] { return false; }, {});
+        clipboard->setText("new copy");
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 2200);
+        QTRY_COMPARE_WITH_TIMEOUT(SendMessageW(window, stats, 0, 0), LRESULT(1), 1000);
+        QCOMPARE(received(window), QString());
+        QCOMPARE(clipboard->text(), QString("new copy"));
+        if (insertion.status()["clipboardRead"] == "unknown") {
+            // Another program read it during the swap. Windows cannot tell
+            // us whether it reached the destination in this case.
+            QCOMPARE(insertion.failure(), kol::DesktopInput::Failure::NoFailure);
+        } else {
+            QCOMPARE(insertion.failure(), kol::DesktopInput::Failure::ClipboardChanged);
+            QVERIFY(finished.first()[1].toString().contains("Copy instead"));
+        }
+    }
     void recoveryAndUserCopy() {
         target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
         QVERIFY(target.waitForStarted());

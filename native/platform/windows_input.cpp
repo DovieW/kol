@@ -165,7 +165,7 @@ class WindowsInput final : public DesktopInput {
             case Failure::InputBlocked: return "Paste was blocked by Windows. Check the destination.";
             case Failure::ModifiersHeld: return "Release the shortcut keys and retry paste.";
             case Failure::ClipboardBusy: return "Another app is using the clipboard. Retry paste.";
-            case Failure::ClipboardChanged: return "Clipboard changed. Paste skipped.";
+            case Failure::ClipboardChanged: return "Clipboard changed before the text was read. Choose Copy instead to paste manually.";
             case Failure::ClipboardUnread: return "The app did not request the text. Choose Copy instead to paste it manually.";
             case Failure::ClipboardProtected: return "Paste paused to preserve a protected clipboard item.";
             case Failure::ClipboardTooLarge: return "The clipboard is too large to preserve. Paste paused.";
@@ -308,10 +308,10 @@ class WindowsInput final : public DesktopInput {
             return;
         }
         // A completed paste must not be offered for retry on a restore failure.
-        if (read_ == "none") {
+        if (read_ == "none" || read_ == "changed") {
             // It could still have been opened while restore waited on the clipboard lock.
             if (!swap_->rendered())
-                return refuse(Failure::ClipboardUnread);
+                return refuse(read_ == "changed" ? Failure::ClipboardChanged : Failure::ClipboardUnread);
             read_ = swap_->requestedByTarget() ? "target" : "unknown";
         }
         if (result != Failure::NoFailure)
