@@ -218,14 +218,16 @@ function Get-KolStartupShortcut([string]$Directory) {
     $folder = [Environment]::GetFolderPath('Startup')
     if (!$folder -or !(Test-Path -LiteralPath $folder)) { return }
     $shell = New-Object -ComObject WScript.Shell
-    $pattern = [regex]::Escape($Directory.Replace('\','/').TrimEnd('/')) + '/kol(?:-desktop)?\.exe\b'
+    $base = $Directory.Replace('\','/').TrimEnd('/')
+    $posix = $base -replace '^([a-z]):/', '/$1/'
+    $pattern = '(?:' + [regex]::Escape($base) + '|' + [regex]::Escape($posix) + ')/kol(?:-desktop)?\.exe\b'
     foreach ($link in Get-ChildItem -LiteralPath $folder -Filter '*.lnk' -File) {
         $shortcut = $shell.CreateShortcut($link.FullName)
         $target = $shortcut.TargetPath.Replace('\','/')
         $argsText = [Environment]::ExpandEnvironmentVariables($shortcut.Arguments).Replace('\','/')
         $direct = $target -match "^$pattern$" -and $argsText -match '^\s*(?:desktop\s+)?--tray\s*$'
         $bash = $target -match '/(?:git-bash|bash)\.exe$' -and
-                $argsText -match $pattern -and $argsText -match '\bdesktop\s+--tray\b'
+                $argsText -match ($pattern + '["'']?\s+(?:desktop\s+)?--tray\b')
         if ($direct -or $bash) { $link }
     }
 }

@@ -251,6 +251,14 @@ void Desktop::setupTray() {
     auto icon = appIcon();
     QApplication::setWindowIcon(icon);
     tray_.setIcon(icon);
+#ifdef Q_OS_WIN
+    // Only slow launches need an acknowledgement. Keep it inside the tray.
+    openingIndicator_.setSingleShot(true);
+    connect(&openingIndicator_, &QTimer::timeout, this, [this] {
+        tray_.setIcon(QIcon(QPixmap::fromImage(iconImage("clock", QColor("#48bc78"), 64))));
+        tray_.setToolTip("Opening Kol…");
+    });
+#endif
     tray_.setToolTip("Kol");
     menu_ = std::make_unique<QMenu>();
     menu_->addAction("Show Kol", this, [this] { show(); });
@@ -349,6 +357,7 @@ void Desktop::wire() {
     connect(&ui_, &QProcess::errorOccurred, this, [this](auto error) {
         if (error != QProcess::FailedToStart || quitting_)
             return;
+        clearOpeningIndicator();
         if (std::exchange(preparing_, false))
             return;
         events_.append(Code::WindowFailed);
@@ -358,6 +367,7 @@ void Desktop::wire() {
         windowActive_ = false;
         if (quitting_)
             return;
+        clearOpeningIndicator();
         if (std::exchange(preparing_, false))
             return;
         if (code || status != QProcess::NormalExit) {
@@ -719,6 +729,15 @@ void Desktop::refreshDevices(bool hardwareChanged) {
         devices_ = history_.withUsage(devices_);
     server_.notify("devices", deviceSnapshot());
 }
+void Desktop::clearOpeningIndicator() {
+#ifdef Q_OS_WIN
+    openingIndicator_.stop();
+    if (tray_.icon().cacheKey() != QApplication::windowIcon().cacheKey()) {
+        tray_.setIcon(QApplication::windowIcon());
+        tray_.setToolTip("Kol");
+    }
+#endif
+}
 void Desktop::prepareWindow() {
 #ifdef Q_OS_WIN
     // Compile the window in its own process while idle. It has no ticket,
@@ -755,6 +774,9 @@ void Desktop::show(const QString& page, const QString& activation) {
         return;
     windowClock_.start();
     events_.append(preparing_ ? Code::WindowPrepared : Code::WindowRequested, 0);
+#ifdef Q_OS_WIN
+    openingIndicator_.start(200);
+#endif
     if (!std::exchange(preparing_, false)) {
         stripCredentials(ui_);
         if (!activation.isEmpty()) {
@@ -1440,7 +1462,10 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
     if (window && cmd == "window.timing" && windowClock_.isValid()) {
         const auto stage = args["stage"].toString();
         if (stage == "attached") events_.append(Code::WindowAttached, windowClock_.elapsed());
-        if (stage == "frame") events_.append(Code::WindowFrame, windowClock_.elapsed());
+        if (stage == "frame") {
+            events_.append(Code::WindowFrame, windowClock_.elapsed());
+            clearOpeningIndicator();
+        }
         if (stage == "responsive") events_.append(Code::WindowResponsive, windowClock_.elapsed());
         if (stage == "input") events_.append(Code::WindowInput, windowClock_.elapsed());
         return;

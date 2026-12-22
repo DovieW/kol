@@ -89,6 +89,8 @@ class Desktop final : public QObject {
     QProcess ui_;
     QElapsedTimer windowClock_;
     bool preparing_ = false;
+    QTimer openingIndicator_;
+    void clearOpeningIndicator();
     void prepareWindow();
     std::unique_ptr<QMenu> menu_;
 #ifdef KOL_KDE_TRAY

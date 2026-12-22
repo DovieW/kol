@@ -222,7 +222,8 @@ class Bridge final : public QObject {
     Q_INVOKABLE void presentLibrary(QWindow* window) {
         if (timings) {
             waitingFrame = waitingInput = true;
-            window->requestUpdate();
+            if (auto* quick = qobject_cast<QQuickWindow*>(window))
+                quick->update(); // Also measure a raise with no scene changes.
         }
 #ifdef Q_OS_MACOS
         presentMacLibrary(window);
