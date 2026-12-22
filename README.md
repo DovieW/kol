@@ -172,7 +172,7 @@ differs from 16 kHz and converts the audio locally.
 
 Expand **Microphone startup** for slow devices.
 
-- Use **Compare settings** to measure first and repeat starts with all options off and with your current settings. Kol reports three-trial medians, stream reuse, actual sample rates and pre-roll separately. The ready sound plays after fresh audio arrives. Run **Compare formats** for three trials each at
+- Under **Microphone startup benchmark**, choose **Run benchmark** to measure first and repeat starts with all options off and with your current settings. Kol reports three-trial medians, stream reuse, actual sample rates and pre-roll separately. The ready sound plays after fresh audio arrives. Run **Compare formats** for three trials each at
   16 kHz and the device's preferred format. Compare saves no audio and
   leaves your preferences alone. Enable the native format if it works better.
 - **Keep microphone warm** keeps the device open for 15 or 30 seconds, or 1, 2, 5, 10 or 30 minutes

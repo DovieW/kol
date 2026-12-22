@@ -18,6 +18,8 @@ Item {
     property var micOptions: ["Automatic"].concat(enabledMics.map(d=>d.name))
     property var micCounts: []
     property var writes: []
+    property var request: ({})
+    function call(action,args) { request={action,args} }
     function save(patch,done) {
         writes.push(()=>{
             config=Object.assign({},config,patch)
@@ -51,6 +53,27 @@ Item {
                 if (result) return result
             }
             return null
+        }
+        function test_benchmarkAndFormatTestAreDistinct() {
+            panel.reveal("startup")
+            const benchmark=findChild(panel,"Microphone startup benchmark")
+            const formats=findChild(panel,"Compare formats")
+            verify(benchmark.visible && formats.visible)
+            const start=find(benchmark,item=>item instanceof Tap && item.text==="Run benchmark")
+            verify(start)
+            start.clicked()
+            compare(fixture.request,{action:"test.formats",args:{startup:true}})
+            fixture.status={busy:true,comparing:true}
+            compare(start.text,"Stop")
+            verify(start.enabled && !formats.visible)
+            start.clicked()
+            compare(fixture.request.action,"test.end")
+            fixture.status={}
+            find(formats,item=>item instanceof Tap && item.text==="Compare").clicked()
+            compare(fixture.request.action,"test.formats")
+            compare(fixture.request.args,undefined)
+            findChild(panel,"Microphone startup").checked=false
+            fixture.formatReport={}
         }
         function test_startupOptions() {
             fixture.formatReport={device:"usb",startup:{micFallback:true},offRate:16000,currentRate:48000,

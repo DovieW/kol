@@ -154,10 +154,10 @@ Panel {
             Toggle { checked: !!form.host.config.nativeInput; onClicked: form.host.save({nativeInput:checked}) }
         }
         Setting {
-            label:"Compare startup"
+            label:"Microphone startup benchmark"
             help:"Compare your settings with all startup options off. Each trial measures fresh audio, then repeats after 150 ms. No audio is saved or sent."
             Tap {
-                text:form.comparing ? "Stop" : "Compare settings"
+                text:form.comparing ? "Stop" : "Run benchmark"
                 glyph:form.comparing ? "stop" : "timer"
                 enabled:form.comparing || !form.host.status.busy
                 onClicked:{
