@@ -222,7 +222,8 @@ Item {
                 visible: root.requesting || root.needsRetry || !!root.entry.error || root.processing
                 color: root.needsRetry ? Theme.red : Theme.warn
                 text: root.requesting ? "Waiting for the provider. Stay here to review the result." :
-                      root.paused ? "Paused. Review the original below or choose a recovery action above." :
+                      root.paused ? (root.entry.raw ? "Paused. Review the original below or choose an action above." :
+                                     "Paused. Play the recording to check the audio. Retry uses the same recording.") :
                       root.processing ? (root.entry.status==="cleaning" ? "Cleaning up…" :
                       root.entry.status==="capturing" ? "Recording…" :
                       "Transcribing with " + Theme.provider(root.entry.provider) + "…") :
@@ -299,7 +300,7 @@ Item {
                             framed: false
                             font.pixelSize: 16
                             readOnly: !root.editing || root.saving
-                            placeholderText: root.entry.keepText ? (root.needsRetry ? "No transcript yet." : "Working…") : "No text saved for this recording."
+                            placeholderText: root.entry.keepText ? (root.paused || root.needsRetry ? "No transcript yet." : "Working…") : "No text saved for this recording."
                             rightPadding: 12
                         }
                     }

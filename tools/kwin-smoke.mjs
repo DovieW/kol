@@ -1,5 +1,5 @@
 // Exercise the *installed* launcher and KWin's restricted interfaces.
-// Use a virtual output, a synthetic client, null microphone and mock provider.
+// Use a virtual output, a synthetic client, synthetic microphone and mock provider.
 // No desktop or session-bus variables are inherited from the caller.
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
@@ -95,7 +95,7 @@ try {
   run("pulseaudio", ["-n", ...(process.env.KOL_PULSE_MODULES ? ["--dl-search-path=" + process.env.KOL_PULSE_MODULES] : []),
     "--daemonize=no", "--exit-idle-time=-1",
     "-L", "module-native-protocol-unix socket=" + join(work, "sound") + " auth-anonymous=1",
-    "-L", "module-null-source source_name=kol_virtual_input0 rate=16000 channels=1 max_latency_msec=10"])
+    "-L", "module-sine-source source_name=kol_virtual_input0 rate=16000 frequency=440"])
   await wait(() => existsSync(join(work, "sound")), "Virtual audio")
   run("kdialog", ["--title", "Synthetic target", "--msgbox", "Example text"])
   const cases = [[2, "display"], [3, "window"]]

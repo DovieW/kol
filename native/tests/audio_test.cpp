@@ -142,6 +142,22 @@ class AudioTest final : public QObject {
         QCOMPARE(bars[2], 0.f);
         QVERIFY(waveform({}, 3).isEmpty());
     }
+    void digitalSilence() {
+        QTemporaryDir dir;
+        WaveWriter writer;
+        QVERIFY(writer.open(dir.filePath("quiet.wav")));
+        QVERIFY(!writer.digitalSilence());
+        QVERIFY(writer.append(QByteArray(BytesPerSecond, 0)));
+        QVERIFY(writer.digitalSilence());
+        QVERIFY(writer.append(QByteArray::fromHex("0100")));
+        QVERIFY(writer.append(QByteArray(BytesPerSecond, 0)));
+        QVERIFY(writer.finish());
+        QVERIFY(!writer.digitalSilence());
+        QVERIFY(writer.open(dir.filePath("silent.wav")));
+        QVERIFY(writer.append(QByteArray(BytesPerSecond, 0)));
+        QVERIFY(writer.finish());
+        QVERIFY(writer.digitalSilence());
+    }
     void persistence() {
         QTemporaryDir dir;
         QString path = dir.filePath("sound.wav");

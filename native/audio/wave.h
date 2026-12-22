@@ -47,12 +47,14 @@ class WaveWriter {
     bool flush();
     bool finish();
     qint64 size() const { return size_; }
+    bool digitalSilence() const { return size_ > 0 && !hasSignal_; }
     qint64 flushed() const { return flushed_; }
 
   private:
     QFile file_;
     qint64 size_ = 0;
     qint64 flushed_ = 0;
+    bool hasSignal_ = false;
 };
 } // namespace kol
 Q_DECLARE_METATYPE(kol::Levels)

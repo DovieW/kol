@@ -136,6 +136,7 @@ bool WaveWriter::open(const QString& path) {
         return false;
     file_.setFileName(path);
     size_ = flushed_ = 0;
+    hasSignal_ = false;
     if (!file_.open(QIODevice::ReadWrite | QIODevice::NewOnly, QFile::ReadOwner | QFile::WriteOwner))
         return false;
     if (finalize(file_, 0))
@@ -149,6 +150,9 @@ bool WaveWriter::append(QByteArrayView pcm) {
         return false;
     if (file_.write(pcm.data(), pcm.size()) != pcm.size())
         return false;
+    // Signed PCM silence is all zero bytes. Stop checking at the first nonzero sample.
+    if (!hasSignal_)
+        hasSignal_ = std::any_of(pcm.begin(), pcm.end(), [](char byte) { return byte != 0; });
     size_ += pcm.size();
     return size_ - flushed_ < BytesPerSecond / 5 || flush();
 }

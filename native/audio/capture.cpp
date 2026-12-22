@@ -244,6 +244,8 @@ class CaptureWorker final : public QObject {
             emit owner_.checkpoint(generation_, writer_.size(), mix_->hasSpeech());
         if (!writer_.finish() && reason.isEmpty())
             reason = writer_.size() ? "Could not finish saving audio." : "No audio received.";
+        if (!mix_ && reason.isEmpty() && writer_.digitalSilence())
+            reason = "The microphone recorded only silence. Check mute or choose another microphone and record again.";
         const int seconds = prefs_["warmSeconds"].toInt();
         if (!mix_ && allowWarm && seconds > 0 && reason.isEmpty() && !first_) {
             preview_.clear();

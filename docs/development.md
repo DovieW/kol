@@ -69,7 +69,7 @@ QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software qmltestrunner -style Basic -
 KOL_TEST_WINDOW=xvfb xvfb-run -a -s "-screen 0 1280x880x24" dbus-run-session -- node tools/window-smoke.mjs build/kol-window
 KOL_INTEGRATION=1 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/kol
 KOL_TEST_QUEUE_EDITOR=build/x11_test KOL_INTEGRATION=1 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/kol
-KOL_SAMPLES=2 KOL_TEST_CAPTURE=1 KOL_TONE=1 KOL_PERF_SECONDS=6 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/kol
+KOL_SAMPLES=2 KOL_TEST_CAPTURE=1 KOL_PERF_SECONDS=6 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/kol
 KOL_SAMPLES=30 KOL_IDLE_SECONDS=300 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/kol
 ```
 
@@ -105,8 +105,8 @@ Never capture personal data as test fixtures.
 ### Performance checks
 
 Use `KOL_TEST_CAPTURE=1` to compare Studio, Quick transcribe and the warm
-and released mic in one run. `KOL_TONE=1` supplies a continuous tone.
-Run another pass with `KOL_PREROLL=1` and no tone to exercise the warm
+and released mic in one run with a synthetic tone.
+Run another pass with `KOL_PREROLL=1` to exercise the warm
 buffer. In the integration run, add `KOL_MEETING_SECONDS=2520` to sample a
 minimized session every five seconds, including the resident, UI and
 loopback helper. Check that the file keeps growing and the memory footprint

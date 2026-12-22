@@ -322,8 +322,10 @@ Item {
                         hoverEnabled:true
                         highlighted:panel.same(panel.selected,record)
                         readonly property string category: record.importedMode==="meeting" ? "Meeting" : ({meeting:"Meeting",voice:"Voice message",file:"File",dictation:"Dictation"})[record.workflow] || record.workflow || "Shared"
-                        readonly property string title:(record.title || "Untitled").replace(/\s+/g," ")
-                        readonly property string stateText: record.status && record.status!=="completed" ? record.status : ""
+                        readonly property bool paused: record.source==="history" && panel.host.blocked?.id===record.id
+                        readonly property string title:record.source==="history" && record.title===record.status && !record.preview ?
+                            "Dictation" : (record.title || "Untitled").replace(/\s+/g," ")
+                        readonly property string stateText: paused ? "Paused" : record.status && record.status!=="completed" ? record.status : ""
                         readonly property string stats: {
                             const bits=[]
                             if (record.seconds>0) bits.push(Theme.duration(record.seconds))

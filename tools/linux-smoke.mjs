@@ -74,7 +74,7 @@ try {
   }))
   sound = run("pulseaudio", ["-n", ...(process.env.KOL_PULSE_MODULES ? ["--dl-search-path="+process.env.KOL_PULSE_MODULES] : []), "--daemonize=no", "--exit-idle-time=-1",
     "-L", "module-native-protocol-unix socket=" + join(work, "sound") + " auth-anonymous=1",
-    ...(capture && env.KOL_TONE === "1"
+    ...(capture
       ? ["-L", "module-null-sink sink_name=kol_signal rate=16000 channels=1",
          "-L", "module-remap-source source_name=kol_virtual_input0 master=kol_signal.monitor",
          "-L", "module-sine sink=kol_signal frequency=440"]
@@ -256,6 +256,15 @@ try {
       assert.deepEqual(cli("history","list"),[])
       assert.doesNotMatch(children(),/kol-window|transcribe/)
       if (queue) {
+        const pulse = (...args) => execFileSync("pactl", ["--server=" + env.PULSE_SERVER,...args], {env}).toString().trim()
+        const list = what => pulse("list","short",what).split("\n").map(line => line.split("\t"))
+        // The meeting uses silence to end a phrase. Supply real samples for
+        // the transcription queue after the meeting and cancellation tests.
+        const silent = list("modules").find(([,name]) => name === "module-null-source")
+        pulse("unload-module",silent[0])
+        pulse("load-module","module-null-sink","sink_name=kol_signal","rate=16000","channels=1")
+        pulse("load-module","module-sine","sink=kol_signal","frequency=440")
+        pulse("load-module","module-remap-source","source_name=kol_virtual_input0","master=kol_signal.monitor")
         await terminate(destination)
         destination = spawn(resolve(queue), ["--editor"], {
           env: { ...env, KOL_TEST_X11: "1" }, stdio: ["ignore", "pipe", "inherit"],
@@ -408,10 +417,8 @@ try {
         assert.equal(entries.length,11)
         assert.deepEqual(cli("history","list","--offset","2","--limit","3"),entries.slice(2,5))
         // Only change the null devices of this test's private PulseAudio server.
-        const pulse = (...args) => execFileSync("pactl", ["--server=" + env.PULSE_SERVER,...args], {env}).toString().trim()
-        const list = what => pulse("list","short",what).split("\n").map(line => line.split("\t"))
         const primary = list("modules").find(([,name,params]) =>
-          name === "module-null-source" && params.includes("source_name=kol_virtual_input0 "))
+          name === "module-remap-source" && params.includes("source_name=kol_virtual_input0 "))
         assert.ok(primary)
         for (const i of [1,2])
           pulse("load-module","module-null-source","source_name=kol_virtual_input"+i,"rate=16000","channels=1","max_latency_msec=10")
