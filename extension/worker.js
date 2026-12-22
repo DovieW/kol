@@ -1,5 +1,5 @@
 import { match } from "./rules.js"
-import { load } from "./store.js"
+import { addSiteRule, load } from "./store.js"
 
 const waiting = new Set()
 let compatible = null
@@ -63,13 +63,13 @@ function connect() {
       reconnectDelay *= 2
     }
   })
-  link.onMessage.addListener(async ({ id, writing, theme, compatible: matchVersion }) => {
+  link.onMessage.addListener(async ({ id, addRule, writing, theme, compatible: matchVersion }) => {
     if (port !== link) return
     if (typeof matchVersion === "boolean") {
       compatible = matchVersion
       reconnectDelay = 300
       await chrome.action.setBadgeText({ text: compatible ? "" : "!" })
-      await chrome.action.setTitle({ title: compatible ? "Kol" : "Update Kol extension in App rules" })
+      await chrome.action.setTitle({ title: compatible ? "Kol" : "Update Kol extension in Rules" })
       return
     }
     if (writing) {
@@ -78,9 +78,9 @@ function connect() {
     }
     let result
     try {
-      result = await context()
-    } catch {
-      result = { error: true }
+      result = addRule ? await addSiteRule(addRule) : await context()
+    } catch (error) {
+      result = { error: addRule ? error.message : true }
     }
     if (link === port) link.postMessage({ id, context: result })
   })

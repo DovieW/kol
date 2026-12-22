@@ -107,3 +107,27 @@ h2 { margin: 0; font-size: 16px }
   .row select { width: 56% }
   .actions { flex-wrap: wrap }
 }
+
+@supports (appearance: base-select) {
+  select, ::picker(select) { appearance: base-select }
+  select { align-items: center; padding-inline: 10px; gap: 6px; white-space: nowrap }
+  select::picker-icon { color: var(--muted); font-size: 11px }
+  select:open { border-color: var(--accent) }
+  ::picker(select) {
+    margin-block: 4px;
+    padding: 4px;
+    max-height: min(260px, 50vh);
+    max-width: calc(100vw - 24px);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    color: var(--ink);
+    background: var(--paper);
+    box-shadow: 0 6px 18px #0003;
+    scrollbar-width: thin;
+    scrollbar-color: var(--muted) transparent;
+  }
+  option { padding: 8px 10px; border-radius: 6px; overflow-wrap: anywhere; cursor: pointer }
+  option::checkmark { display: none }
+  option:checked { color: var(--accent); background: var(--shade); font-weight: 600 }
+  option:hover, option:focus-visible { background: var(--hover); outline-offset: -2px }
+}

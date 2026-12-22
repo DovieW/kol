@@ -193,6 +193,7 @@ QJsonObject defaults() {
             {"pasteRevoked", false},
             {"style", "studio"},
             {"timer", false},
+            {"timerDelaySeconds", 15},
             {"hoverControls", true},
             {"meter", true},
             {"customProviders", QJsonArray{}},
@@ -356,6 +357,8 @@ static QString validateAppearance(const QJsonObject& p) {
     }
     if (!overlayShapes.contains(p["pillShape"].toString()) || !between("visualSensitivity", 50, 250))
         return "Choose a valid overlay shape and visual sensitivity.";
+    if (!between("timerDelaySeconds", 0, 3600))
+        return "Choose a recording timer delay from 0 to 3600 seconds.";
     if (!between("overlaySpeed", 25, 250) || !between("overlayOpacity", 0, 100) ||
         !between("borderOpacity", 0, 100) || !between("borderWidth", 0, 4) ||
         (p["overlayHeight"] != 0 && !between("overlayHeight", 75, 200)))

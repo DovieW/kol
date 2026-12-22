@@ -37,7 +37,8 @@ struct OverlayDesign {
     QRectF controls() const { return QRectF((width - 242) / 2, body().center().y() - 30, 242, 62); }
     OverlayCaption caption(const QString& words) const;
     QString label(const QString& stage, const QString& detail) const;
-    OverlayIndicators indicators(bool recording, bool hasLabel) const;
+    OverlayIndicators indicators(bool recording, bool hasLabel, qint64 durationMs = 0) const;
+    qint64 exampleDuration(bool recording, qint64 elapsed) const;
 };
 struct OverlayScene {
     QString stage, detail, words;

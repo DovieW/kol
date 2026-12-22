@@ -54,6 +54,7 @@ class Shortcuts final : public QObject {
     Bindings desired_;
     QJsonObject assigned_;
     QString error_;
+    bool tapEscape_ = false;
     bool bound_ = false, recording_ = false, editing_ = false, escapeArmed_ = false;
     QMap<QString, QString> down_;
     QSet<QString> suppressed_;

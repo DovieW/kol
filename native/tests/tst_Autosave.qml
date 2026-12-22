@@ -16,6 +16,8 @@ Item {
     property var models: []
     property var afterSave: null
     property var writes: []
+    property var siteRequest:null
+    function call(command,args,done) { siteRequest={command,args}; done({saved:true}) }
     function save(patch,done,failed) { writes.push({patch,done,failed}) }
     function whenSaved(action) { if (writes.length) afterSave=action; else action() }
     function respond(success) {
@@ -41,6 +43,19 @@ Item {
                 if (result) return result
             }
             return null
+        }
+        function test_siteRule() {
+            cleanup.visible=false
+            rules.sites=true
+            const address=find(rules,o=>o.objectName==="siteAddress")
+            address.text="https://example.com/work"
+            find(rules,o=>o.objectName==="siteEnter").currentIndex=1
+            const button=find(rules,o=>o instanceof Tap && o.text==="Add site rule")
+            verify(button.enabled)
+            button.clicked()
+            compare(fixture.siteRequest,{command:"browser.addRule",args:{pattern:"https://example.com/work",autoEnter:false}})
+            compare(address.text,"")
+            rules.sites=false
         }
         function test_promptRetry() {
             cleanup.visible=true

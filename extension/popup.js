@@ -208,8 +208,8 @@ async function connect() {
   }
   $("bridge").hidden = ready
   $("bridge").textContent = ready ? "" : info?.compatible === false
-    ? "Versions differ. Get the latest extension in Kol → Settings → App rules."
-    : "In Kol, open Settings → App rules and choose Connect browser. You can still edit rules here."
+    ? "Versions differ. Get the latest extension in Kol → Settings → Rules → Sites."
+    : "In Kol, open Settings → Rules → Sites and choose Connect browser. You can still edit rules here."
   button.classList.toggle("ready", ready)
   button.textContent = ready ? "Connected" : "Check again"
   button.disabled = false

@@ -194,6 +194,23 @@ class ShortcutTest final : public QObject {
         emit platform->key("toggle", true);
         QCOMPARE(pressed.last().first().toString(), "start");
     }
+    void escapeBindings() {
+        auto* platform = new FakeShortcuts;
+        Shortcuts keys{std::unique_ptr<ShortcutBackend>(platform)};
+        QSignalSpy pressed(&keys, &Shortcuts::pressed);
+        auto prefs = defaults();
+        prefs["shortcutBindings"] = QJsonObject{{"cancel", QJsonArray{"Esc", "Ctrl+Esc"}}};
+        QCOMPARE(keys.update(prefs), QString{});
+        QCOMPARE(platform->requested.size(), 1);
+        QCOMPARE(platform->requested["discard"], QKeySequence("Ctrl+Esc"));
+        keys.recording(true);
+        emit platform->key("cancel", true);
+        emit platform->key("discard", true);
+        QCOMPARE(pressed.count(), 2);
+        QCOMPARE(pressed.last().first().toString(), "cancel");
+        prefs["shortcutBindings"] = QJsonObject{{"open", QJsonArray{"Esc"}}};
+        QVERIFY(!validateShortcuts(prefs).isEmpty());
+    }
     void holdAndEscape() {
         auto* platform = new FakeShortcuts;
         Shortcuts s{std::unique_ptr<ShortcutBackend>(platform)};

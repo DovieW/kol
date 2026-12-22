@@ -39,6 +39,34 @@ bool extensionMismatch() {
     QFile marker(dataRoot()+"/browser-version");
     return marker.open(QIODevice::ReadOnly) && marker.read(64)!=extensionVersion().toUtf8();
 }
+// Only a user-entered rule is sent. The browser retains its collection and active URL.
+void addSiteRule(const QString& root, QObject* owner, const QJsonObject& rule, std::function<void(QJsonObject)> reply) {
+    const auto path = socketPath(root);
+    const auto data = frame(rule);
+    if (path.isEmpty() || data.size() > 32768)
+        return reply({{"error", "Check the site address and rule length."}});
+    auto* socket = new QLocalSocket(owner);
+    socket->setReadBufferSize(4096);
+    auto* timer = new QTimer(socket);
+    const auto finish = [socket, timer, reply] {
+        timer->stop();
+        socket->disconnect(socket);
+        socket->deleteLater();
+        auto result = socket->canReadLine() ? QJsonDocument::fromJson(socket->readLine()).object() : QJsonObject{};
+        if (!result["saved"].toBool() && result["error"].toString().isEmpty())
+            result = {{"error", "Could not confirm the save. Check the Kol extension and its version in Chrome."}};
+        reply(result);
+    };
+    QObject::connect(socket, &QLocalSocket::connected, socket, [socket, data] { socket->write(data); });
+    QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, finish] {
+        if (socket->canReadLine()) finish();
+    });
+    QObject::connect(socket, &QLocalSocket::errorOccurred, socket, finish);
+    timer->setSingleShot(true);
+    QObject::connect(timer, &QTimer::timeout, socket, finish);
+    timer->start(4500);
+    socket->connectToServer(path + ".add");
+}
 // A version file can outlive a browser. Ask the live helper instead, without
 // triggering a site lookup or waiting on the recording thread.
 void checkBrowser(const QString& root, QObject* owner, std::function<void(QJsonObject)> reply) {
@@ -76,7 +104,8 @@ static QJsonObject popupTheme(const QString& root) {
 QString exportExtension(QString downloads) {
     if (downloads.isEmpty())
         downloads = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
-    if (downloads.isEmpty() || !QDir().mkpath(downloads) || extensionVersion().isEmpty())
+    const auto version = extensionVersion();
+    if (downloads.isEmpty() || !QDir().mkpath(downloads) || version.isEmpty())
         return {};
     QFile resource(":/kol-chrome.zip");
     if (!resource.open(QIODevice::ReadOnly))
@@ -92,7 +121,7 @@ QString exportExtension(QString downloads) {
     zip.close();
     for (int i = 0; i < 1000; ++i) {
         const QString suffix = i ? QString(" (%1)").arg(i) : QString{};
-        const auto path = downloads + "/kol-chrome" + suffix + ".zip";
+        const auto path = downloads + "/kol-chrome-" + version + suffix + ".zip";
         if (QFileInfo::exists(path) || QFileInfo(path).isSymLink())
             continue;
         // Renaming a finished temporary file never overwrites an existing download.
@@ -204,24 +233,49 @@ int browserHost() {
             socket->disconnectFromServer();
         }
     });
-    QObject::connect(&server, &QLocalServer::newConnection, &server, [&] {
-        while (auto* client = server.nextPendingConnection()) {
-            if (waiting.size() >= 8) {
-                client->deleteLater();
-                continue;
+    QLocalServer additions;
+    additions.setSocketOptions(QLocalServer::UserAccessOption);
+    const auto addPath = socketPath(root) + ".add";
+#ifndef Q_OS_WIN
+    if (!QFileInfo(addPath).isSymLink() && !QFileInfo(addPath).isFile())
+        QLocalServer::removeServer(addPath);
+#endif
+    additions.listen(addPath);
+    auto forward = [&](QLocalSocket* client, bool adding) {
+        if (waiting.size() >= 8 || (adding && connectedVersion != extensionVersion().toUtf8())) {
+            client->deleteLater();
+            return;
+        }
+        const auto id = newId();
+        waiting.insert(id, client);
+        QObject::connect(client, &QLocalSocket::disconnected, &server, [&, client, id] {
+            waiting.remove(id);
+            client->deleteLater();
+        });
+        QTimer::singleShot(adding ? 4000 : 500, client, [client] { client->disconnectFromServer(); });
+        auto send = [client, id, adding] {
+            QJsonObject request{{"id", id}};
+            if (adding) {
+                if (!client->canReadLine()) return;
+                client->disconnect(SIGNAL(readyRead()));
+                request["addRule"] = QJsonDocument::fromJson(client->readLine()).object();
             }
-            const auto id = newId();
-            waiting.insert(id, client);
-            QObject::connect(client, &QLocalSocket::disconnected, &server, [&, client, id] {
-                waiting.remove(id);
-                client->deleteLater();
-            });
-            QTimer::singleShot(500, client, [client] { client->disconnectFromServer(); });
-            auto msg = frame({{"id", id}});
+            auto msg = frame(request);
             quint32 length = msg.size();
             if (fwrite(&length, 4, 1, stdout) != 1 ||
                 fwrite(msg.constData(), 1, length, stdout) != length || fflush(stdout))
                 client->disconnectFromServer();
+        };
+        if (adding) QObject::connect(client, &QLocalSocket::readyRead, client, send);
+        if (!adding || client->canReadLine()) send();
+    };
+    QObject::connect(&server, &QLocalServer::newConnection, &server, [&] {
+        while (auto* client = server.nextPendingConnection()) forward(client, false);
+    });
+    QObject::connect(&additions, &QLocalServer::newConnection, &server, [&] {
+        while (auto* client = additions.nextPendingConnection()) {
+            client->setReadBufferSize(32768);
+            forward(client, true);
         }
     });
     dictationModels(); // initialize the embedded catalog in the headless host

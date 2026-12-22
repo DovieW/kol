@@ -793,7 +793,7 @@ void Overlay::paint(QPainter& p) const {
     scene.words = text_;
     scene.scrollBack = scrollBack_;
     scene.ms = clock_.elapsed();
-    scene.duration = demo_ ? 60000 + (recording() ? scene.ms : 0) : sample_.milliseconds();
+    scene.duration = demo_ ? design_.exampleDuration(recording(), scene.ms) : sample_.milliseconds();
     scene.audio = motion_.frame();
     scene.controls = inside_ && (hoverControls_ || imageAction_) && status_ != Dictation::State::Cancelling;
     scene.imageAction = imageAction_;

@@ -141,7 +141,13 @@ Panel {
                                     if (!listening) return
                                     event.accepted=true
                                     if (event.isAutoRepeat) return
-                                    if (event.key===Qt.Key_Escape) { listening=false; return }
+                                    if (event.key===Qt.Key_Escape && event.modifiers===Qt.NoModifier) {
+                                        if (row.key!=="cancel") { listening=false; return }
+                                        if (panel.portal) {
+                                            panel.host.flash("Wayland would reserve Escape in every app. Use Ctrl+Escape or another combination.")
+                                            return
+                                        }
+                                    }
                                     accept(panel.host.bridge.shortcut(event.key,event.modifiers))
                                 }
                             }
@@ -169,7 +175,8 @@ Panel {
     Info { visible: !!panel.host.keys.error; color: Theme.warn; text: panel.host.keys.error || ""; Layout.fillWidth: true }
     Info {
         Layout.fillWidth: true
-        text: panel.portal ? "Wayland controls global shortcuts. You can also cancel in Kol or on the recording overlay." : "Hold Escape for 0.6 seconds during recording to cancel."
+        text: panel.portal ? "Wayland controls global shortcuts. You can also cancel in Kol or on the recording overlay." : panel.bindings.cancel?.includes("Esc") ?
+              "Press Escape during recording to cancel." : "Hold Escape for 0.6 seconds during recording to cancel."
     }
     Tap { visible: panel.portal && !panel.setup; objectName:text; text: "System shortcuts"; onClicked: panel.host.call("shortcuts.configure") }
     Setting {

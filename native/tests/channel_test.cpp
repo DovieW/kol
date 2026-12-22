@@ -27,11 +27,14 @@ class ChannelTest final : public QObject {
     void extensionDownload() {
         QTemporaryDir downloads;
         QVERIFY(downloads.isValid());
+        QFile manifest(":/extension/manifest.json");
+        QVERIFY(manifest.open(QIODevice::ReadOnly));
+        const auto name = "kol-chrome-" + QJsonDocument::fromJson(manifest.readAll()).object()["version"].toString();
         const auto first = exportExtension(downloads.path());
-        QCOMPARE(QFileInfo(first).fileName(), QString("kol-chrome.zip"));
+        QCOMPARE(QFileInfo(first).fileName(), name + ".zip");
         QVERIFY(QFileInfo(first).isFile());
         const auto second = exportExtension(downloads.path());
-        QCOMPARE(QFileInfo(second).fileName(), QString("kol-chrome (1).zip"));
+        QCOMPARE(QFileInfo(second).fileName(), name + " (1).zip");
         QProcess unzip;
         unzip.start(KOL_CMAKE, {"-E", "tar", "tf", first});
         QVERIFY(unzip.waitForFinished());

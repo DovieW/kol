@@ -79,6 +79,22 @@ Item {
             compare(panel.stage,"Recording")
             compare(panel.config.statusStages,["Recording"])
         }
+        function test_timerDelay() {
+            const gear=find(panel.contentItem,o=>o.objectName==="timerDelayButton")
+            gear.clicked()
+            const dialog=findChild(panel,"timerDelayDialog")
+            tryCompare(dialog,"opened",true)
+            const field=find(dialog.contentItem,o=>o.objectName==="delaySeconds")
+            compare(field.text,"15")
+            const save=find(dialog.contentItem,o=>o instanceof Tap && o.text==="Save")
+            field.text="3601"
+            verify(!save.enabled)
+            field.text="0"
+            save.clicked()
+            compare(panel.config.timerDelaySeconds,0)
+            panel.selectPhase(false)
+            verify(!gear.visible)
+        }
         function test_compactFooter() {
             fixture.config=Object.assign({},fixture.config,{preview:true})
             const done=find(panel.contentItem,o=>o instanceof Tap && o.text==="Done")
@@ -187,6 +203,11 @@ Item {
             verify(row.visible)
             verify(heading.visible)
             find(row,o=>o.objectName==="reset-borderWidth").clicked()
+            verify(row.visible)
+            verify(heading.visible)
+            panel.close()
+            panel.open()
+            tryCompare(panel,"opened",true)
             verify(!row.visible)
             verify(!heading.visible)
         }

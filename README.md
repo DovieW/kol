@@ -125,7 +125,7 @@ Use the folder icon on a saved recording to show it in Explorer, Finder or
 your file manager, or open it in the default player.
 
 **Settings → Features** lets you hide Files, YouTube, Meetings, Shared
-transcripts, Cleanup and App rules independently. Saved items and terminal
+transcripts, Cleanup and Rules independently. Saved items and terminal
 features stay available. To locate an option, type into **Find a setting**
 and select a result to jump to the highlighted control. Settings save
 automatically. You can enable the Dictate button in **Appearance**.
@@ -238,7 +238,10 @@ creates an editable copy. Existing installations keep their previous choices.
   you change a shared setting. Use the reset arrow beside that setting to
   follow recording again, or **Relink** for all shared settings. The loading
   style, motion, color, spinner, timer and meter stay independent.
-  App rules can select a complete preset for a particular app.
+  Rules can select a complete preset for a particular app.
+- **Recording time** shows elapsed time after 15 seconds. Use the gear
+  beside the switch to set a delay from 0 to 3,600 seconds. Zero shows
+  the timer immediately. **Show recorded length** in Loading is separate.
 - **Smoothness** defaults to 50% for distinct syllables and a soft falloff.
   At 0% the motion tracks the input directly. **Animation speed** controls
   moving patterns. Neither affects the recorded sound.
@@ -274,7 +277,7 @@ generated with FFmpeg's Flite filter and the SLT voice.
 
 **Settings → Cleanup → Allow screenshot context** is **off** by default. Off overrides
 all app rules. With it on, keep **Profile screenshot → Off** to opt in individual
-apps under **App rules**, or pick a default and override it per app. Only
+apps under **Rules**, or pick a default and override it per app. Only
 dictations using cleanup can include a screenshot. Browser rules cannot enable
 capture. A site rule that switches on cleanup or changes the locally selected
 cleanup account or model gets text only. Enabling screenshot context sends
@@ -367,7 +370,7 @@ screenshot switch always takes precedence.
 
 ### App and site rules
 
-Dictate once in the destination app. In **Settings → App rules**, choose
+Dictate once in the destination app. In **Settings → Rules**, choose
 **Use last app** or enter its application ID (KDE), window class (X11), or
 executable path (Windows) or bundle ID (macOS). Process names are supported
 as a fallback. Matching ignores case. On macOS, enable Accessibility first.
@@ -377,7 +380,7 @@ Kol starts with global settings, applies the toolbar profile and its parents,
 then layers on the app’s profile and individual app overrides. Each chain
 runs from parent to child. For example, use one Work profile for two apps,
 then assign a different overlay to your editor and turn cleanup off in chat.
-The last matched setup is shown in App rules.
+The last matched setup is shown in Rules.
 
 **Inherit** follows the selected profile. **Paste at cursor** pins paste for
 this app even if you later change the default to copy or history only. It
@@ -387,13 +390,14 @@ change delivery.
 
 To use site rules, install Kol and connect one Chrome or Chromium profile.
 
-1. Choose **Settings → App rules → Download extension ZIP**. Kol registers
-   the local helper for your user account and reveals `kol-chrome.zip`.
+1. Choose **Settings → Rules → Sites → Download extension ZIP**. Kol registers
+   the local helper for your user account and reveals `kol-chrome-<version>.zip`.
 2. Open `chrome://extensions`, turn on **Developer mode** and drag the ZIP
    onto the page. If Chrome requires a folder, extract it and choose **Load
    unpacked**. Select the folder containing `manifest.json` and keep it in
    place. The desktop dialog confirms when Chrome connects.
-3. Open a site and choose **Kol** on the browser toolbar to save a rule.
+3. Add a site rule under **Settings → Rules → Sites** or choose **Kol**
+   on the browser toolbar. Use the extension to edit or remove existing rules.
    The popup follows your desktop colors. If the signed **Browser Mods**
    storage adapter is available, you can also switch between two separate
    local rule lists. Switching keeps both lists intact.

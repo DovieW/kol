@@ -48,3 +48,34 @@ test("narrower paths inherit unspecified fields and can disable Enter", () => {
       cleanup: true,
     })
 })
+
+test("desktop adds normalized rules to the active browser store without overwriting", async (t) => {
+  const { addSiteRule } = await import("../extension/store.js")
+  const storage = { shared: false }
+  const shared = { revision: 0, rules: [] }
+  const oldChrome = globalThis.chrome
+  const oldLocks = Object.getOwnPropertyDescriptor(navigator, "locks")
+  t.after(() => {
+    if (oldChrome) globalThis.chrome = oldChrome
+    else delete globalThis.chrome
+    if (oldLocks) Object.defineProperty(navigator, "locks", oldLocks)
+    else delete navigator.locks
+  })
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request: (_, fn) => fn() } })
+  globalThis.chrome = {
+    storage: { local: { get: async () => storage, set: async (data) => Object.assign(storage, data) } },
+    runtime: { sendMessage: async (_, update) => {
+      if (update.rules) Object.assign(shared, { rules: update.rules, revision: update.revision + 1 })
+      return shared
+    } },
+  }
+  const pattern = "https://example.test/chat"
+  await addSiteRule({ pattern: pattern + "/", autoEnter: false })
+  await assert.rejects(addSiteRule({ pattern, autoEnter: true }), /Already saved/)
+  await assert.rejects(addSiteRule({ pattern, model: "missing" }), /supported/)
+  await assert.rejects(addSiteRule({ pattern, delivery: "paste" }), /override/)
+  storage.shared = true
+  assert.deepEqual(await addSiteRule({ pattern, cleanup: true }), { saved: true, shared: true })
+  assert.deepEqual(shared.rules, [{ pattern, cleanup: true }])
+  assert.deepEqual(storage.collection.rules, [{ pattern, autoEnter: false }])
+})

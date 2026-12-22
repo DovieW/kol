@@ -69,6 +69,7 @@ Item {
     function reveal(result) {
         pendingJump=result
         if (!result) return
+        if (result.page===6) (rules.item as AppRules).sites=result.expand==="sites"
         if (result.expand==="header") { host.highlightProfile(); return }
         if (result.expand.startsWith("overlay")) {
             comparison.active=true
@@ -102,7 +103,7 @@ Item {
         }
         if (dirty) host.ask("Discard edits", "Leave without saving your changes?", () => {
             if (section===1) (cleanup.item as CleanupPanel).discard()
-            if (section===6) (rules.item as AppRules).edit(-1)
+            if (section===6) (rules.item as AppRules).discard()
             go()
         }, true)
         else go()
@@ -218,7 +219,7 @@ Item {
                                 ["featureMeetings","Meetings","Record a meeting, take notes and follow live captions."],
                                 ["featureShared","Shared transcripts","Show transcripts from other apps and profiles."],
                                 ["featureCleanup","Cleanup","Let a second model edit transcripts. Also enables screenshot options."],
-                                ["featureRules","App rules","Customize dictation for apps and websites."]
+                                ["featureRules","Rules","Customize dictation for apps and websites."]
                             ]
                             delegate:Setting {
                                 id:feature

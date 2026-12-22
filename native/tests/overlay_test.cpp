@@ -304,6 +304,18 @@ class OverlayTest final : public QObject {
             }
         }
     }
+    void timerDelay() {
+        auto prefs = defaults();
+        prefs["timer"] = prefs["loadingTimer"] = true;
+        const OverlayDesign design(prefs);
+        QVERIFY(!design.indicators(true, false, 14999).timer);
+        QVERIFY(design.indicators(true, false, 15000).timer);
+        QVERIFY(design.indicators(false, false, 900).timer);
+        prefs["timerDelaySeconds"] = 0;
+        QVERIFY(OverlayDesign(prefs).indicators(true, false, 0).timer);
+        prefs["timerDelaySeconds"] = 3601;
+        QVERIFY(!validate(prefs).isEmpty());
+    }
     void staticLoading() {
         auto prefs = defaults();
         prefs["hoverControls"] = false;

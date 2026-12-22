@@ -17,7 +17,7 @@ Item {
     property var pending: null
     signal shortcutCaptured(string combo)
     readonly property var bridge: QtObject {
-        function shortcut(key,mods) { return key===Qt.Key_W ? "Ctrl+W" : "" }
+        function shortcut(key,mods) { return key===Qt.Key_Escape ? (mods & Qt.ControlModifier ? "Ctrl+Esc" : "Esc") : key===Qt.Key_W ? "Ctrl+W" : "" }
     }
     function call(cmd,args) { if (cmd==="shortcuts.editing") editing=args.active }
     function save(patch) { config=Object.assign({},config,patch) }
@@ -59,6 +59,14 @@ Item {
             compare(scroll.contentItem.contentY,0)
             keyClick(Qt.Key_Escape)
             tryVerify(()=>fixture.interrupted)
+        }
+        function test_escapeForCancel() {
+            listen("cancel",0)
+            keyClick(Qt.Key_Escape,Qt.ControlModifier)
+            compare(fixture.config.shortcutBindings.cancel,["Ctrl+Esc"])
+            listen("cancel",1)
+            keyClick(Qt.Key_Escape)
+            compare(fixture.config.shortcutBindings.cancel,["Ctrl+Esc","Esc"])
         }
         function test_reassignAcrossStates() {
             listen("send",1)

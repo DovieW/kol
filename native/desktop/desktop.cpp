@@ -90,7 +90,7 @@ QString Desktop::start(bool trayOnly) {
     wire();
     setupTray();
     if (settings_.effective()["featureRules"].toBool() && extensionMismatch()) {
-        notice_="Update the Kol extension in Settings → App rules. The last connected version does not match this build.";
+        notice_="Update the Kol extension in Settings → Rules → Sites. The last connected version does not match this build.";
         notify(notice_);
     }
     if (settings_.effective()["autoCatalog"].toBool())
@@ -1335,8 +1335,18 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         }
         return;
     }
+    if (cmd == "browser.addRule") {
+        addSiteRule(root_, this, args, [reply](const QJsonObject& result) { reply(ok(result)); });
+        return;
+    }
     if (cmd == "browser.status") {
-        checkBrowser(root_, this, [reply](const QJsonObject& status) { reply(ok(status)); });
+        checkBrowser(root_, this, [this, reply](const QJsonObject& status) {
+            if (status["compatible"].toBool() && notice_.startsWith("Update the Kol extension")) {
+                notice_.clear();
+                server_.notify("status", this->status());
+            }
+            reply(ok(status));
+        });
         return;
     }
     if (cmd == "browser.install") {

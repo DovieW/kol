@@ -31,7 +31,7 @@ Panel {
     Setting {
         label: "Cleanup profile"
         help: panel.cfg.cleanupProfile ? "Edits apply wherever this profile is used." :
-              "The selected profile is the default for new dictations. Override it in App rules."
+              "The selected profile is the default for new dictations. Override it in Rules."
         ProfilePicker { host:panel.host; group:"cleanupProfiles" }
     }
     Setting {
@@ -95,7 +95,7 @@ Panel {
     }
     Setting {
         label:"Profile screenshot"
-        help:!panel.cfg.screenEnabled ? "Off for all profiles until screenshot context is allowed." : panel.cfg.screenMode==="off" ? "Only apps you opt in under App rules." :
+        help:!panel.cfg.screenEnabled ? "Off for all profiles until screenshot context is allowed." : panel.cfg.screenMode==="off" ? "Only apps you opt in under Rules." :
              panel.cfg.screenMode==="display" ? "Includes everything visible on this display, including Kol." :
              panel.cfg.screenMode==="window" ? "The app window active at recording start." :
              "Drag to select. Esc skips the screenshot. Kol’s overlay is excluded."

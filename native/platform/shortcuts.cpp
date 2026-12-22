@@ -64,10 +64,11 @@ QString validateShortcuts(const QJsonObject& prefs) {
             const auto sequence = QKeySequence::fromString(value, QKeySequence::PortableText);
             const auto text = canonical(value);
             if (value.size() > 80 || sequence.count() != 1 || text.isEmpty() ||
-                sequence[0].key() == Qt::Key_unknown || sequence[0].key() == Qt::Key_Escape ||
+                sequence[0].key() == Qt::Key_unknown ||
                 (sequence[0].keyboardModifiers() == Qt::NoModifier &&
+                 !(it.key() == "cancel" && sequence[0].key() == Qt::Key_Escape) &&
                  (sequence[0].key() < Qt::Key_F1 || sequence[0].key() > Qt::Key_F35)))
-                return "Use a function key or a key with a modifier. Escape is reserved for cancelling.";
+                return "Use a function key or a key with a modifier. Plain Escape is only for Cancel dictation.";
             if ((start && idle.contains(text)) || (stop && recording.contains(text)))
                 return QStringLiteral(
                            "%1 is already used %2. Choose another shortcut or move the existing one.")
@@ -90,6 +91,9 @@ Bindings shortcutsFor(const QJsonObject& prefs) {
             continue;
         for (const auto& value : configured[action].toArray()) {
             const auto combo = canonical(value.toString());
+            // Plain Escape is grabbed only while recording, never across the desktop.
+            if (combo == "Esc")
+                continue;
             if (!order.contains(combo))
                 order.append(combo);
             (recordingActions.contains(action) ? recording : idle)[combo] = action;
@@ -182,7 +186,10 @@ Shortcuts::Shortcuts(std::unique_ptr<ShortcutBackend> platform) : platform_(std:
         if (down)
             paste_.stop();
         if (action == "cancel") {
-            if (!down)
+            if (tapEscape_) {
+                if (down && escapeArmed_)
+                    emit pressed("cancel");
+            } else if (!down)
                 escape_.stop();
             else if (escapeArmed_ && !escape_.isActive())
                 escape_.start();
@@ -248,8 +255,11 @@ QString Shortcuts::update(const QJsonObject& preferences) {
     if (const auto issue = validateShortcuts(preferences); !issue.isEmpty())
         return issue;
     const auto keys = shortcutsFor(preferences);
-    if (bound_ && keys == desired_)
+    const bool tapEscape = shortcutActions(preferences)["cancel"].toArray().contains("Esc");
+    if (bound_ && keys == desired_) {
+        tapEscape_ = tapEscape;
         return {};
+    }
     const bool changing = bound_;
     const auto previous = desired_;
     if (changing) {
@@ -274,6 +284,7 @@ QString Shortcuts::update(const QJsonObject& preferences) {
             }
         }
     }
+    tapEscape_ = tapEscape;
     return {};
 }
 void Shortcuts::recording(bool active, bool allowEscape) {

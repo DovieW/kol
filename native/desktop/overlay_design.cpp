@@ -241,8 +241,12 @@ QString OverlayDesign::label(const QString& stage, const QString& detail) const 
         {"Inserting", "Pasting…"},        {"Copy", "Copying…"},         {"Cancelling", "Cancelling…"}};
     return labels.value(key);
 }
-OverlayIndicators OverlayDesign::indicators(bool recording, bool hasLabel) const {
-    const bool timer = values[recording ? "timer" : "loadingTimer"].toBool();
+qint64 OverlayDesign::exampleDuration(bool recording, qint64 elapsed) const {
+    return recording ? qMax(60, values["timerDelaySeconds"].toInt(15)) * 1000LL + elapsed : 60000;
+}
+OverlayIndicators OverlayDesign::indicators(bool recording, bool hasLabel, qint64 durationMs) const {
+    const bool timer = recording ? values["timer"].toBool() && durationMs >= values["timerDelaySeconds"].toInt(15) * 1000LL
+                                 : values["loadingTimer"].toBool();
     const bool meter = values[recording ? "meter" : "loadingMeter"].toBool(true);
     const bool marker = values[recording ? "recordingDot" : "loadingSpinner"].toBool() ||
                         (!meter && !timer && !hasLabel);
@@ -399,7 +403,7 @@ void drawContents(QPainter& p, const OverlayDesign& design, const OverlayScene& 
         p.drawText(rect, Qt::AlignCenter, label);
         return;
     }
-    const auto [timer, meter, marker] = design.indicators(playing, !label.isEmpty());
+    const auto [timer, meter, marker] = design.indicators(playing, !label.isEmpty(), scene.duration);
     const auto sec = scene.duration / 1000;
     const auto time = timer ? QString("%1:%2").arg(sec / 60).arg(sec % 60, 2, 10, QLatin1Char('0'))
                             : QString{};

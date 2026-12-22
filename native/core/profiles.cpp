@@ -27,7 +27,7 @@ QStringList overlayKeys() {
         QStringList{
             "style",          "loadingStyle",   "meter",         "loadingMeter",    "visualSmoothness",
             "recordingColor", "loadingColor",   "recordingLoop", "loadingReactive", "loadingOverrides",
-            "recordingDot",   "loadingSpinner", "timer",         "loadingTimer"};
+            "recordingDot",   "loadingSpinner", "timer", "timerDelaySeconds", "loadingTimer"};
     return keys;
 }
 QJsonObject loadingValues(const QJsonObject& values) {

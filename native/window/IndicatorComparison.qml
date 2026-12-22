@@ -16,7 +16,7 @@ Popup {
     readonly property var statusNames: ["Recording","Finishing audio","Preparing file","Connecting","Uploading","Transcribing","Receiving text","Cleaning up","Waiting in queue","Copying","Pasting","Cancelling"]
     property var changes: ({})
     readonly property var initial: Object.assign({pillShape:"capsule",visualSensitivity:100,visualSmoothness:50,hoverControls:true,
-        loadingStyle:"studio",meter:true,timer:false,style:"studio",scale:100,overlayHeight:0,overlaySpeed:100,
+        loadingStyle:"studio",meter:true,timer:false,timerDelaySeconds:15,style:"studio",scale:100,overlayHeight:0,overlaySpeed:100,
         overlay:"bottom",overlayShadow:true,recordingLoop:false,loadingReactive:false,loadingMeter:true,
         loadingTimer:false,recordingDot:false,loadingSpinner:false,loadingOverrides:{},reduceMotion:false,
         followSystemMotion:false,preview:false,statusWords:false,overlayBackground:"",overlayBorder:"",overlayForeground:"",
@@ -129,11 +129,25 @@ Popup {
             panel.notice=error
         })
     }
+    // Keep edited rows in place even when a reset removes the override.
+    property var retained: ({})
+    function advancedRow(key) {
+        return advanced || changed(key) || !!retained[(showRecording ? "r" : "l")+key]
+    }
+    function retain(keys) {
+        const prefix=showRecording ? "r" : "l"
+        const added=keys.filter(key=>!retained[prefix+key])
+        if (!added.length) return
+        const next=Object.assign({},retained)
+        for (const key of added) next[prefix+key]=true
+        retained=next
+    }
     function write(patch) {
         changes=Object.assign({},changes,patch)
         if (!liveAdjustment || !autosave.running) autosave.restart()
     }
     function save(patch) {
+        retain(Object.keys(patch))
         if (showRecording) {
             write(patch)
             return
@@ -154,6 +168,7 @@ Popup {
         return pinned(key) || JSON.stringify(config[key])!==JSON.stringify(initial[key])
     }
     function resetKeys(keys) {
+        retain(keys)
         const edit={}
         for (const key of keys) {
             if (!showRecording && sharedKeys.includes(key)) {
@@ -165,6 +180,7 @@ Popup {
     }
     function restore() {
         flushColors()
+        retain(Object.keys(initial).filter(key=>changed(key)))
         write(host.overlayInitial)
         selectPhase(true)
     }
@@ -224,12 +240,55 @@ Popup {
         onTriggered:if (panel.visible) presetGlow.jump(panel.contentItem,"overlayPreset")
     }
     onAboutToShow: {
+        retained={}
         if (!retry) { changes={}; notice="" }
         play("Recording")
         ms=0; gallery=false; advanced=false; choosingStages=false
         options.contentItem.contentY=0
     }
-    onAboutToHide: { flush(); if(external) example(false) }
+    Popup {
+        id:timerDialog
+        objectName:"timerDelayDialog"
+        parent:Overlay.overlay
+        anchors.centerIn:parent
+        modal:true; focus:true; padding:18
+        width:Math.min(330,parent.width-24)
+        background:Rectangle { color:Theme.paper; radius:14; border.color:Theme.line }
+        onAboutToShow:delayField.text=String(panel.base.timerDelaySeconds)
+        onOpened:{ delayField.forceActiveFocus(); delayField.selectAll() }
+        function applyDelay() {
+            if (!delayField.acceptableInput) return
+            panel.save({timerDelaySeconds:Number(delayField.text)})
+            close()
+        }
+        contentItem:ColumnLayout {
+            spacing:12
+            Type { text:"Recording time"; strong:true; size:17 }
+            RowLayout {
+                Type { text:"Show after"; Layout.fillWidth:true }
+                Field {
+                    id:delayField
+                    objectName:"delaySeconds"
+                    Accessible.name:"Delay in seconds"
+                    Layout.preferredWidth:80
+                    validator:RegularExpressionValidator { regularExpression:/[0-9]{1,4}/ }
+                    onAccepted:if (saveDelay.enabled) timerDialog.applyDelay()
+                }
+                Type { text:"seconds" }
+            }
+            Info { text:"Use 0 to show immediately. Maximum 3,600 seconds."; Layout.fillWidth:true }
+            RowLayout {
+                Layout.alignment:Qt.AlignRight
+                Tap { text:"Cancel"; onClicked:timerDialog.close() }
+                Tap {
+                    id:saveDelay; text:"Save"; kind:"primary"
+                    enabled:delayField.acceptableInput && Number(delayField.text)<=3600
+                    onClicked:timerDialog.applyDelay()
+                }
+            }
+        }
+    }
+    onAboutToHide: { timerDialog.close(); flush(); if(external) example(false) }
     onClosed:{
         request++
         localLevels=[]
@@ -611,7 +670,7 @@ Popup {
                         visible:!!panel.overrideCount
                         compact:true; glyph:"link"; text:"Relink"
                         tip:"Restore shared settings. Keep the loading style, motion, color and indicators."
-                        onClicked:panel.write({loadingOverrides:{}})
+                        onClicked:{panel.retain(Object.keys(panel.overrides)); panel.write({loadingOverrides:{}})}
                     }
                 }
                 FocusScroll {
@@ -671,14 +730,27 @@ Popup {
                             key:"overlaySpeed"; label:"Animation speed"; low:25; high:250
                             help:panel.showRecording && !panel.config.recordingLoop ? "Voice levels stay in real time." : ""
                         }
-                        SwitchSetting { key:panel.showRecording?"timer":"loadingTimer"; label:panel.showRecording?"Recording time":"Show recorded length" }
+                        Setting {
+                            label:panel.showRecording?"Recording time":"Show recorded length"
+                            Tap {
+                                visible:panel.showRecording
+                                objectName:"timerDelayButton"
+                                glyph:"settings"; compact:true; kind:"quiet"
+                                tip:panel.base.timerDelaySeconds ? "Show after "+panel.base.timerDelaySeconds+" seconds" : "Show immediately"
+                                onClicked:timerDialog.open()
+                            }
+                            Toggle {
+                                checked:panel.showRecording ? !!panel.config.timer : !!panel.config.loadingTimer
+                                onClicked:panel.save(panel.showRecording ? {timer:checked} : {loadingTimer:checked})
+                            }
+                        }
                         SwitchSetting { key:panel.showRecording?"recordingDot":"loadingSpinner"; label:panel.showRecording?"Recording dot":"Loading spinner" }
                         AdvancedButton { id:more; visible:panel.advanced }
                         RowLayout {
                             objectName:"customizedOverlay"
                             visible:!panel.advanced && extra.hasRows
                             Layout.fillWidth:true
-                            Type { text:"Customized"; size:12; strong:true; color:Theme.muted }
+                            Type { text:"Advanced"; size:12; strong:true; color:Theme.muted }
                             Rectangle { Layout.fillWidth:true; implicitHeight:1; color:Theme.line }
                         }
                         ColumnLayout {
@@ -691,7 +763,7 @@ Popup {
                                 return false
                             }
                             Setting {
-                                visible:panel.advanced || panel.changed("statusWords") || panel.changed("statusStages")
+                                visible:panel.advancedRow("statusWords") || panel.advancedRow("statusStages")
                                 label:"Show status words"
                                 help:!panel.config.statusWords ? "Choose which stages to show." :
                                     panel.config.statusStages.length===1 ? "1 stage selected" : panel.config.statusStages.length+" stages selected"
@@ -705,35 +777,35 @@ Popup {
                             }
                             ColorSetting {
                                 id:backgroundColor; host:panel; key:"overlayBackground"; label:"Background"
-                                visible:panel.advanced || panel.changed(key)
+                                visible:panel.advancedRow(key)
                                 Follow { fields:["overlayBackground"] }
                             }
-                            Adjustment { key:"overlayOpacity"; label:"Background opacity"; visible:panel.advanced || panel.changed(key) }
+                            Adjustment { key:"overlayOpacity"; label:"Background opacity"; visible:panel.advancedRow(key) }
                             ColorSetting {
                                 id:foregroundColor; host:panel; key:"overlayForeground"; label:"Status text"
-                                visible:panel.advanced || panel.changed(key)
+                                visible:panel.advancedRow(key)
                                 Follow { fields:["overlayForeground"] }
                             }
                             ColorSetting {
                                 id:borderColor; host:panel; key:"overlayBorder"; label:"Border color"
-                                visible:panel.advanced || panel.changed(key)
+                                visible:panel.advancedRow(key)
                                 Follow { fields:["overlayBorder"] }
                             }
-                            Adjustment { key:"borderWidth"; label:"Border width"; high:4; step:1; unit:" px"; visible:panel.advanced || panel.changed(key) }
-                            Adjustment { key:"borderOpacity"; label:"Border opacity"; visible:panel.advanced || panel.changed(key) }
-                            SwitchSetting { key:"overlayShadow"; label:"Shadow"; visible:panel.advanced || panel.changed(key) }
-                            Adjustment { key:"visualSensitivity"; label:"Visual sensitivity"; low:50; high:250; visible:panel.advanced || panel.changed(key) }
+                            Adjustment { key:"borderWidth"; label:"Border width"; high:4; step:1; unit:" px"; visible:panel.advancedRow(key) }
+                            Adjustment { key:"borderOpacity"; label:"Border opacity"; visible:panel.advancedRow(key) }
+                            SwitchSetting { key:"overlayShadow"; label:"Shadow"; visible:panel.advancedRow(key) }
+                            Adjustment { key:"visualSensitivity"; label:"Visual sensitivity"; low:50; high:250; visible:panel.advancedRow(key) }
                             SwitchSetting {
                                 key:panel.showRecording?"meter":"loadingMeter"; label:panel.showRecording?"Audio activity":"Loading animation"
-                                visible:panel.advanced || panel.changed(key)
+                                visible:panel.advancedRow(key)
                             }
-                            SwitchSetting { key:"hoverControls"; label:"Show controls on hover"; visible:panel.advanced || panel.changed(key) }
+                            SwitchSetting { key:"hoverControls"; label:"Show controls on hover"; visible:panel.advancedRow(key) }
                             SwitchSetting {
-                                key:"preview"; label:"Show dictated words"; visible:panel.advanced || panel.changed(key)
+                                key:"preview"; label:"Show dictated words"; visible:panel.advancedRow(key)
                                 help:"Scroll over the text to review live words when available."
                             }
                             Setting {
-                                visible:panel.advanced || panel.changed("reduceMotion") || panel.changed("followSystemMotion")
+                                visible:panel.advancedRow("reduceMotion") || panel.advancedRow("followSystemMotion")
                                 label:"Motion"
                                 help:"Reduced motion keeps audio levels active and stops decorative movement."
                                 Choice { implicitWidth:156; model:["Always animate","Follow system","Reduced"]
@@ -742,7 +814,7 @@ Popup {
                                 Follow { fields:["followSystemMotion","reduceMotion"] }
                             }
                         }
-                        AdvancedButton { visible:!panel.advanced }
+                        AdvancedButton { visible:!panel.advanced; text:extra.hasRows ? "Show all advanced settings" : "Advanced" }
                     }
                 }
             }

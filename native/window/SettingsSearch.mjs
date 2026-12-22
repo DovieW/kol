@@ -2,7 +2,7 @@
 // a device or fetches account data. Anchor names refer to visible controls.
 export const tabs = [
     [0,"Dictation","mic"],[1,"Cleanup","cleanup"],[7,"AI providers","provider"],
-    [3,"Shortcuts","keyboard"],[6,"App rules","rules"],[4,"Appearance","appearance"],
+    [3,"Shortcuts","keyboard"],[6,"Rules","rules"],[4,"Appearance","appearance"],
     [2,"Features","features"],[5,"Data & privacy","lock"]
 ]
 
@@ -68,21 +68,22 @@ export function results(text,cfg,mods,platform,portal) {
     if(platform==="linux") add(3,"Keyboard & clipboard","permissions paste","Keyboard & clipboard|After dictation")
     if(platform==="osx") add(3,"Accessibility","permissions paste","Accessibility|After dictation")
     for(const [name,keywords] of [["Files","file transcription video"],["YouTube","links videos playlists captions"],
-        ["Meetings","live captions computer audio draft"],["Shared transcripts","external transcripts"],["Cleanup","enable rewrite"],["App rules","enable websites"]])
+        ["Meetings","live captions computer audio draft"],["Shared transcripts","external transcripts"],["Cleanup","enable rewrite"],["Rules","enable websites"]])
         add(2,name,keywords)
     if(cfg.featureMeetings) {
         add(2,"Show when minimized","meeting toolbar mini controls")
         add(2,"Meeting control position","floating window location")
     }
     if(cfg.featureRules) {
-        add(6,"App rules","application new match website")
+        add(6,"Rules","app rules application new match website site rules")
         for(const name of ["Settings profile","Overlay preset","Delivery","Auto-enter","Microphone","Language hint","Transcription"])
             add(6,name,"per application override"+(name==="Delivery"?" force paste pin clipboard history":""))
         if (cfg.featureCleanup) {
             add(6,"Cleanup profile","per application preset","Cleanup profile|Cleanup")
             add(6,"Screenshot","context privacy","Screenshot|Cleanup")
         }
-        add(6,"Browser connection","chrome extension download zip chromium site rules")
+        add(6,"New site rule","website path chrome browser","New site rule","sites")
+        add(6,"Browser connection","chrome extension download zip chromium site rules","Browser connection","sites")
     }
     add(4,"Theme","system light dark")
     add(4,"Show Dictate button","record header toolbar")
@@ -96,7 +97,7 @@ export function results(text,cfg,mods,platform,portal) {
     add(4,"Overlay presets","style match loading recording pop out preview","", "overlay")
     for(const [name,hints,anchor] of [["Position","move hide off location"],["Shape","rounded square capsule pill"],
         ["Overlay size","width height scale split","Overlay size|Width"],["Recording color","gradient"],["Loading color","gradient"],
-        ["Smoothness","jitter smoothing response"],["Animation speed","recording motion"],["Recording time","timer clock"],
+        ["Smoothness","jitter smoothing response"],["Animation speed","recording motion"],["Recording time","timer clock delay seconds"],
         ["Recording dot","indicator"],["Recording motion","microphone loop"],["Loading motion","reactive loop"],
         ["Loading spinner","indicator"],["Loading time","timer clock","Show recorded length"],
         ["Loading speed","animation processing","Animation speed"]])

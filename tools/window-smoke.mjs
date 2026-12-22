@@ -46,14 +46,14 @@ const settings = {
   overlayOpacity:100,borderWidth:1,borderOpacity:20,overlayShadow:true,followSystemMotion:false,hoverControls:true,
   visualSmoothness:50,visualSensitivity:100,accentColor:"#48bc78",pillShape:"capsule",statusWords:true,
   statusStages:["Transcribing","Cleaning","Inserting"],recordingColor:"#23aa93,#56d778,#c0ec68",loadingColor:"#ef5468,#ff984d,#ffe064",
-  appRules:[], loadingStyle:"wave", onboarded: false, customProviders:[], timer:true,meter:true,style:"wave", provider:"openai", model:"gpt-transcribe", openaiSource:"mods",groqSource:"local", language:"auto", device:"",
+  appRules:[], loadingStyle:"wave", onboarded: false, customProviders:[], timer:true,timerDelaySeconds:15,meter:true,style:"wave", provider:"openai", model:"gpt-transcribe", openaiSource:"mods",groqSource:"local", language:"auto", device:"",
   preview:true,autoCatalog:false,effort:"auto",serviceTier:"default",cleanup:false, cleanupProvider:"openai", cleanupModel:"gpt-6-luna", cleanupPrompt:"Correct spelling and punctuation.",
   vocabulary:[],keepAudio:true,keepText:true,audioDays:0,textDays:0,toggle:"F3",send:"F4",hold:"",open:"",pasteLast:"",
   theme:process.env.KOL_TEST_THEME === "dark" ? "dark" : "light",overlay:"bottom",scale:100,reduceMotion:false,paste:true,protectPasteFocus:false,startAtLogin:false
 }
 const models = JSON.parse(readFileSync("src/catalog.json")).filter(m=>["groq","openai"].includes(m.provider) && !m.diarization)
 const loadingKeys = "overlay pillShape scale preview hoverControls statusWords visualSensitivity statusStages overlayShadow reduceMotion followSystemMotion overlayHeight overlaySpeed overlayBackground overlayBorder overlayForeground overlayOpacity borderOpacity borderWidth".split(" ")
-const overlayKeys = loadingKeys.concat("style loadingStyle meter loadingMeter visualSmoothness recordingColor loadingColor recordingLoop loadingReactive loadingOverrides recordingDot loadingSpinner timer loadingTimer".split(" "))
+const overlayKeys = loadingKeys.concat("style loadingStyle meter loadingMeter visualSmoothness recordingColor loadingColor recordingLoop loadingReactive loadingOverrides recordingDot loadingSpinner timer timerDelaySeconds loadingTimer".split(" "))
 const init = {modsInstalled:true,overlayKeys,loadingKeys,
   overlayInitial:{...Object.fromEntries(overlayKeys.map(key=>[key,settings[key]])),preview:false,timer:false,statusWords:false},
   overlayDefaults:[{id:"studio",name:"Studio"},{id:"orbit",name:"Orbit"},{id:"minimal",name:"Minimal"}],
@@ -357,9 +357,13 @@ async function exerciseWindow() {
   send({event:"settings",data:init})
   send({event:"show",data:"appRules"})
   await delay(200)
-  await click(767,222)
+  await click(780,165)
+  await shot("site-rules")
+  await click(468,165)
+  await shot("edit-rule")
+  await click(767,276)
   const saves=events.filter(a=>a==="settings.save").length
-  await click(860,563)
+  await click(860,617)
   x("key","Up","Return")
   await until(()=>events.filter(a=>a==="settings.save").length>saves,"autosave existing rule")
   assert.deepEqual(settings.appRules,[{...rule,autoEnter:false}])

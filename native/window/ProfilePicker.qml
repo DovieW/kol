@@ -154,7 +154,7 @@ RowLayout {
                         Layout.fillWidth:true
                         text:picker.general ?
                             "Profiles inherit dictation, cleanup and overlay settings. Changes here apply to new recordings. Keys, permissions, shortcuts and privacy stay global." :
-                            picker.creating ? "Start with the current settings. You can select this " + picker.noun + " in App rules." :
+                            picker.creating ? "Start with the current settings. You can select this " + picker.noun + " in Rules." :
                             "Editing this " + picker.noun + " updates every profile and app that uses it."
                     }
                     Field {

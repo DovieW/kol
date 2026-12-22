@@ -84,7 +84,7 @@ Popup {
                 size:19; strong:true; Layout.fillWidth:true
                 text:setup.ready ? "Browser connected" : setup.mismatch ? "Update the extension" :
                      setup.stateName==="starting" ? "Preparing the connection" :
-                     setup.active ? "Waiting for Chrome or Chromium" : "Browser not connected"
+                     setup.file && setup.active ? "Install the Kol extension" : setup.active ? "Waiting for Chrome or Chromium" : "Browser not connected"
             }
         }
         Info {
@@ -98,7 +98,7 @@ Popup {
             visible:!!text
             text:setup.ready ? "Open Kol from the browser toolbar on a site to customize dictation there." :
                  setup.mismatch ? "The installed extension uses a different version. Install the latest ZIP from Kol." :
-                 setup.file ? setup.file+" is in Downloads." :
+                 setup.file ? "Kol saved the Chrome extension in Downloads. It connects automatically after installation." :
                  setup.stateName==="starting" || setup.error ? "" :
                  "Open Chrome or Chromium and select Kol in the Extensions menu. The extension connects automatically."
         }
@@ -115,7 +115,10 @@ Popup {
                 }
             }
             Type { text:"2.  Turn on Developer mode."; strong:true }
-            Type { text:"3.  Drag the ZIP onto that page."; strong:true }
+            Type {
+                Layout.fillWidth:true; wrapMode:Text.Wrap; strong:true
+                text:"3.  Drag "+setup.file+" from Downloads onto the Extensions page."
+            }
             Info {
                 Layout.fillWidth:true
                 text:"If your browser needs a folder, extract the ZIP, choose Load unpacked and select the folder containing manifest.json. Keep the folder in place."
