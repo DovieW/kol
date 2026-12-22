@@ -129,7 +129,7 @@ Item {
             if (panel.reloadPending) { panel.reloadPending=false; updateList.restart() }
         }
         function load(state) {
-            if (panel.detached || token!==panel.version) return
+            if (!panel || panel.detached || token!==panel.version) return
             const results={}
             const needed=Pages.requests(keys,state)
             function merge() {
@@ -143,7 +143,7 @@ Item {
             }
             if (!needed.length) { merge(); return }
             function receive(id,items) {
-                if (panel.detached || token!==panel.version) return
+                if (!panel || panel.detached || token!==panel.version) return
                 // Native replies are QVariantLists, which are array-like in Qt.
                 if (typeof items?.length!=="number") { incomplete=true; items=[] }
                 results[id]=Array.from(items)
