@@ -37,19 +37,28 @@ Item {
     TestCase {
         name:"ShortcutCapture"
         when:windowShown
-        function listen(action,index) {
-            const button=findChild(section,"capture-"+action+"-"+index)
+        function init() {
+            fixture.config={paste:true,toggle:"F3",send:"F4",protectPasteFocus:false}
+            fixture.pending=null
+            fixture.interrupted=false
+        }
+        function listen(action) {
+            const palette=findChild(section,"addShortcut")
+            const selected=section.item.presets.findIndex(p=>p[0]===section.item.labels[action])
+            verify(selected>=0)
+            palette.currentIndex=selected
+            const button=findChild(section,"capture-new")
             verify(!!button)
             button.clicked()
             tryVerify(()=>button.activeFocus && fixture.editing)
         }
         function test_captureOwnsKeys() {
-            listen("quick",0)
+            listen("quick")
             keyClick(Qt.Key_Escape)
             tryVerify(()=>!fixture.editing)
             verify(!fixture.interrupted)
             verify(!fixture.config.shortcutBindings)
-            listen("quick",0)
+            listen("quick")
             keyClick(Qt.Key_W,Qt.ControlModifier)
             tryVerify(()=>!fixture.editing)
             verify(!fixture.interrupted)
@@ -61,15 +70,53 @@ Item {
             tryVerify(()=>fixture.interrupted)
         }
         function test_escapeForCancel() {
-            listen("cancel",0)
+            listen("cancel")
             keyClick(Qt.Key_Escape,Qt.ControlModifier)
             compare(fixture.config.shortcutBindings.cancel,["Ctrl+Esc"])
-            listen("cancel",1)
+            listen("cancel")
             keyClick(Qt.Key_Escape)
             compare(fixture.config.shortcutBindings.cancel,["Ctrl+Esc","Esc"])
         }
+        function test_startThenSend() {
+            compare(section.item.shortcuts.length,2)
+            const palette=findChild(section,"addShortcut")
+            palette.currentIndex=1
+            findChild(section,"capture-new").clicked()
+            fixture.shortcutCaptured("F8")
+            compare(section.item.bindings.start,["F3","F8"])
+            compare(section.item.bindings.send,["F4","F8"])
+            compare(section.item.shortcuts.length,3)
+            const button=findChild(section,"capture-F8")
+            button.clicked()
+            fixture.shortcutCaptured("F9")
+            compare(section.item.bindings.start,["F3","F9"])
+            compare(section.item.bindings.send,["F4","F9"])
+        }
+        function test_editRecordingOnly() {
+            const picker=findChild(section,"shortcut-stop")
+            picker.forceActiveFocus()
+            keyClick(Qt.Key_Down)
+            tryVerify(()=>section.item.bindings.stop.length===0)
+            compare(section.item.bindings.start,["F3"])
+            compare(section.item.bindings.stop,[])
+            compare(section.item.bindings.send,["F4","F3"])
+            compare(section.item.shortcuts.length,2)
+            section.item.saveRow("F3","","","")
+            compare(section.item.bindings.start,[])
+            compare(section.item.bindings.send,["F4"])
+        }
+        function test_mergeAndSearch() {
+            compare(section.item.reveal("quick"),"addShortcut")
+            compare(section.item.preset[1],"quick")
+            listen("quick")
+            fixture.shortcutCaptured("F4")
+            compare(section.item.bindings.quick,["F4"])
+            compare(section.item.bindings.send,["F4"])
+            verify(!fixture.pending)
+            compare(section.item.reveal("quick"),"shortcut-quick")
+        }
         function test_reassignAcrossStates() {
-            listen("send",1)
+            listen("send")
             fixture.shortcutCaptured("F3")
             verify(!fixture.editing)
             verify(!!fixture.pending)

@@ -96,7 +96,9 @@ Item {
         onTriggered: {
             const item=root.pendingJump
             if (!item || item.page!==root.section) return
-            marker.jump(column,item.anchor)
+            const anchor=item.anchor.startsWith("shortcut-") ?
+                (shortcuts.item as ShortcutsPanel).reveal(item.anchor.slice(9)) : item.anchor
+            marker.jump(column,anchor)
         }
     }
     function setSection(next,result=null) {
@@ -180,7 +182,7 @@ Item {
                             }
                         }
                     }
-                    Section { page: root.setup ? 0 : 3; sourceComponent: Component { ShortcutsPanel { host: root.host; setup: root.setup } } }
+                    Section { id: shortcuts; page: root.setup ? 0 : 3; sourceComponent: Component { ShortcutsPanel { host: root.host; setup: root.setup } } }
                     Loader { id:providers; Layout.fillWidth:true; active:root.section===7; visible:active; sourceComponent:Component { ProviderPanel { host:root.host; access:root.providerAccess } } }
                     Section { id: cleanup; page: 1; sourceComponent: Component { CleanupPanel { onManage:root.setSection(7); host: root.host } } }
                     Panel {

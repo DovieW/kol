@@ -75,3 +75,34 @@ export function checkMacPaste(app) {
                 () => app.call("paste.grant"))
     })
 }
+
+// The desktop stores action lists to preserve the order of alternate keys.
+// The editor groups them by key, with one action per state.
+export const idle = ["start","quick","hold","pasteLast"]
+export const recording = ["stop","send","cancel"]
+export function rows(map) {
+    const result=new Map()
+    for (const key of [...idle,...recording,"open"]) {
+        for (const combo of map[key] || []) {
+            if (!result.has(combo)) result.set(combo,{combo,idle:"",recording:""})
+            const row=result.get(combo)
+            if (key==="open") row.idle=row.recording="open"
+            else row[idle.includes(key)?"idle":"recording"]=key
+        }
+    }
+    return Array.from(result.values())
+}
+
+// Replace a row atomically so a changed key never loses its second action.
+export function replaceRow(map,oldKey,combo,before,after) {
+    const next={}
+    for (const key of [...idle,...recording,"open"]) {
+        const list=map[key] || []
+        const index=list.indexOf(oldKey)
+        const keep=combo && (key===before || key===after)
+        const keys=list.filter(value=>value!==oldKey && (value!==combo || keep))
+        if (keep && !keys.includes(combo)) keys.splice(index<0 ? keys.length : index,0,combo)
+        next[key]=keys
+    }
+    return next
+}

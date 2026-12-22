@@ -45,13 +45,13 @@ replace the URL and model aliases, then enter your virtual key when prompted.
 This imports compatible Kolboo data once and disables Kolboo at sign-in.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.2/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.3/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey
 ```
 
 To update and restart Kol without changing providers, importing data or touching Kolboo, run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.2/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.3/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
 ```
 
 The script version is pinned. Both commands check for the latest stable app.
@@ -65,7 +65,7 @@ entry and all three executables. The AppImage bundles Qt but relies on modern
 system media and desktop libraries.
 
 ```sh
-sudo apt install ./kol-4.2.2-linux-x86_64.deb
+sudo apt install ./kol-4.2.3-linux-x86_64.deb
 kol desktop
 ```
 
@@ -183,11 +183,15 @@ Expand **Microphone startup** for slow devices.
 
 ### Recording shortcuts
 
-In **Settings → Shortcuts**, add up to eight combinations per action.
-A single key can have separate jobs while idle and while recording.
-For example, add F3 to **Stop and send**, then confirm moving it from
-**Stop dictation**. F3 will still start dictation. Assign a separate key
-to **Stop dictation** to finish without requesting Enter. **Quick transcribe**
+In **Settings → Shortcuts**, choose **Start, then stop and send**, click
+**Add shortcut** and press a key combination. Press it once to start and
+again to stop, paste and press Enter. Copy and history modes skip Enter.
+
+Each key has one row. To use your existing F3 key, leave **While idle** on
+**Start dictation** and change **While recording** to **Stop and send**.
+Choose **No action** to clear just one state or use the trash button to
+remove the whole row. You can assign up to eight keys to each action.
+**Open Kol** applies in both states. **Quick transcribe**
 uses the same stop actions, provider, rules, cleanup and delivery preferences.
 Use a function key or combine a modifier with a letter, number, arrow or
 navigation key. Kol shows the system assignment once the shortcut is active.
