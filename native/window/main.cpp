@@ -9,8 +9,6 @@
 #include <QClipboard>
 #ifdef KOL_KDE_TRAY
 #include <KWindowSystem>
-#include <QWindow>
-#include <QPointer>
 #endif
 #include "window/scroll_filter.h"
 #include <QDir>
@@ -19,6 +17,7 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QKeySequence>
+#include <QPointer>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQuickWindow>
@@ -59,10 +58,10 @@ QVariantList peaks(const QString& path) {
 class Bridge final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool systemDark READ systemDark NOTIFY schemeChanged)
+    Q_PROPERTY(qreal windowScale READ windowScale NOTIFY windowScaleChanged)
   public:
-#ifdef KOL_KDE_TRAY
     QPointer<QWindow> window;
-#endif
+    qreal windowScale() const { return window ? window->devicePixelRatio() : 0; }
     ScrollFilter scroll;
     LibraryMonitor library;
     IndicatorPreview* preview = nullptr; // Owned by the QML engine.
@@ -80,6 +79,12 @@ class Bridge final : public QObject {
             request(0, "window.timing", {{"stage", stage}});
     }
     bool eventFilter(QObject* obj, QEvent* event) override {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+        // On Windows an in-place scaling change can leave the attached
+        // Screen property unchanged even as Qt resizes the image requests.
+        if (event->type() == QEvent::DevicePixelRatioChange && obj == window)
+            QTimer::singleShot(0, this, &Bridge::windowScaleChanged);
+#endif
         if (waitingInput && (event->type() == QEvent::KeyPress ||
                              event->type() == QEvent::MouseButtonPress ||
                              event->type() == QEvent::TouchBegin)) {
@@ -237,6 +242,7 @@ class Bridge final : public QObject {
     void message(const QVariantMap& packet);
     void waveformReady(const QString& url, const QVariantList& bars);
     void schemeChanged();
+    void windowScaleChanged();
 
   private:
     QLocalSocket socket_;
@@ -272,9 +278,10 @@ int main(int argc, char** argv) {
         auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
         if (!window)
             return false;
-#ifdef KOL_KDE_TRAY
         bridge.window = window;
-#endif
+        QObject::connect(window, &QWindow::screenChanged, &bridge, &Bridge::windowScaleChanged,
+                         Qt::QueuedConnection);
+        emit bridge.windowScaleChanged();
         QObject::connect(window, &QQuickWindow::frameSwapped, &bridge, [&bridge] {
             if (!std::exchange(bridge.waitingFrame, false))
                 return;

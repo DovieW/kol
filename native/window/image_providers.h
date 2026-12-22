@@ -80,7 +80,12 @@ class IndicatorPreview final : public QQuickImageProvider {
             // The request already includes display scaling. Match the live
             // transform without deriving it from the shorter rounded side.
             const auto dpr = parts.value(7, "1").toDouble();
-            const auto factor = design.scale * dpr * parts.value(8, "1").toDouble();
+            const auto scale = design.scale * parts.value(8, "1").toDouble();
+            auto factor = scale * dpr;
+            // Qt can request the new pixel size before QML gets the new
+            // window scale. Fit even that first frame inside the new buffer.
+            if (!requested.isEmpty() && requested != (logical * scale).toSize() * dpr)
+                factor = qMin(requested.width() / logical.width(), requested.height() / logical.height());
             QImage image(requested.isEmpty() ? (logical * factor).toSize() : requested,
                          QImage::Format_ARGB32_Premultiplied);
             image.fill(Qt::transparent);

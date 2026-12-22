@@ -204,6 +204,26 @@ class SettingsWindowTest : public QObject {
         }
     }
 #endif
+    void changingPreviewScale() {
+        kol::IndicatorPreview renderer;
+        auto config = kol::defaults();
+        config["style"] = "peaks";
+        config["scale"] = 100;
+        config["pillShape"] = "capsule";
+        config["overlayShadow"] = false;
+        renderer.configure(config.toVariantMap(), {}, false);
+        for (const auto& dpr : {1.25, 1.5}) {
+            const auto pixels = QSize(242, 62) * dpr;
+            const auto stale = dpr == 1.25 ? "1.5" : "1.25";
+            const auto frame = renderer.requestImage(
+                QString("frame/Recording/100/1/normal/1/0/%1/1").arg(stale), nullptr, pixels);
+            QCOMPARE(frame.size(), pixels);
+            // The rounded right edge stays visible with a transparent margin.
+            const int middle = pixels.height() / 2;
+            QVERIFY(frame.pixelColor(pixels.width() - 16, middle).alpha() > 0);
+            QCOMPARE(frame.pixelColor(pixels.width() - 1, middle).alpha(), 0);
+        }
+    }
     void pixels() {
         TestBridge bridge;
         QQmlApplicationEngine engine;

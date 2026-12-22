@@ -7,6 +7,7 @@ Item {
     width: 960
     height: 700
     property bool active: false
+    property var bridge: ({})
     property var status: ({})
     property var overlayInitial: ({statusStages:["Transcribing","Inserting"],loadingOverrides:{},
         overlaySpeed:100,scale:100,overlayHeight:0,loadingSpinner:false,loadingTimer:false})
@@ -36,8 +37,18 @@ Item {
         }
         function cleanup() {
             fixture.active=false
+            fixture.bridge={}
             panel.close()
             tryCompare(panel,"visible",false)
+        }
+        function test_liveScaleChange() {
+            const frame=findChild(panel,"overlayFrame")
+            for (const scale of [1.5,1.25,1.5]) {
+                fixture.bridge={windowScale:scale}
+                tryCompare(frame,"ratio",scale)
+                verify(frame.framePath.endsWith("/"+scale+"/"+frame.fit))
+                compare(Math.round(frame.width*scale),Math.round(frame.sourceSize.width*scale))
+            }
         }
         function test_previewHover_data() {
             return [{tag:"animated",reduced:false},{tag:"reduced motion",reduced:true}]

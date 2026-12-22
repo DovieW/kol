@@ -423,7 +423,7 @@ Popup {
     // parent column starts on a half pixel.
     component RasterPreview: Image {
         required property size logicalSize
-        readonly property real ratio: Screen.devicePixelRatio || 1
+        readonly property real ratio: panel.host.bridge?.windowScale || Screen.devicePixelRatio || 1
         readonly property point origin: {
             let left=0, top=0
             for (let node=parent; node; node=node.parent) {
