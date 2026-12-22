@@ -1,0 +1,117 @@
+# Run only on a disposable machine. Exercise the shipped CLI and unmodified
+# PowerShell bootstrap with a synthetic wallet entry and a real Inno install.
+$ErrorActionPreference = 'Stop'
+if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP -or $env:OS -ne 'Windows_NT') {
+    throw 'This check requires a fresh GitHub-hosted Windows runner.'
+}
+$manifest = Get-Content package.json -Raw | ConvertFrom-Json
+$filename = "kol-$($manifest.version)-windows-x64.exe"
+$asset = (Resolve-Path "dist\$filename").Path
+$hash = (Get-FileHash -LiteralPath $asset).Hash
+$bootstrap = [scriptblock]::Create((Get-Content -Raw install.ps1))
+$installPath = Join-Path $env:LOCALAPPDATA 'Programs\Kol'
+$cli = Join-Path $installPath 'kol.exe'
+$old = Join-Path $env:APPDATA 'com.kolboo.app'
+$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$env:KOL_HOME = Join-Path $env:RUNNER_TEMP ('Managed Kol ' + [guid]::NewGuid().ToString('N'))
+$settings = Join-Path $env:KOL_HOME 'settings.json'
+$env:TRANSCRIBE_STATE_DIR = Join-Path $env:KOL_HOME 'workbench'
+if (!(Test-Path $run)) { $null = New-Item -Path $run }
+if ((Test-Path $installPath) -or (Test-Path $old) -or (Get-ItemProperty $run).Kolboo -or
+    (Get-ItemProperty $run).KolbooOther -or (Get-ItemProperty $run).Kol) {
+    throw 'Existing user installation. Refusing the managed setup test.'
+}
+$fixture = [guid]::NewGuid().ToString('N')
+$flags = @{Gateway="https://$fixture.example.invalid/v1"; Speech='team-voice'; TextModel='team-text'
+           Organization='Team A'; Name='Team Gateway'; Cleanup='On'; WaitSeconds=0; Json=$true}
+$login = '"C:\Program Files\Kolboo\Kolboo.exe" '
+$testKey = 'fixture-' + [guid]::NewGuid().ToString('N')
+$downloaded = [Collections.Generic.List[string]]::new()
+# Exercise the latest-release code path without fetching a public build.
+function Invoke-RestMethod {
+    param([string]$Uri,[switch]$UseBasicParsing,[int]$TimeoutSec)
+    if ($Uri -ne 'https://github.com/DovieW/kol/releases/latest/download/SHA256SUMS') { throw 'Unexpected metadata URL' }
+    return "$hash  $filename`n$hash  install.ps1`n"
+}
+function Invoke-WebRequest {
+    param([string]$Uri,[switch]$UseBasicParsing,[int]$TimeoutSec,[string]$OutFile)
+    if ($Uri -ne "https://github.com/DovieW/kol/releases/download/v$($manifest.version)/$filename") {
+        throw 'Unexpected installer URL'
+    }
+    $downloaded.Add($Uri)
+    Copy-Item -LiteralPath $asset -Destination $OutFile
+}
+$providerId = $null
+try {
+    $null = New-Item -ItemType Directory $old
+    Set-Content -LiteralPath (Join-Path $old 'settings.json') -Encoding ASCII -Value @'
+{"theme":"dark","stt_language":"yi","stt_vocabulary":{"entries":[{"term":"Hello"}]},
+ "custom_providers":[{"id":"custom_old","name":"Old","base_url":"https://old.invalid","stt_models":["old-voice"]}],
+ "openai_api_key":"old-secret-never-import","stt_provider":"groq","stt_model":"whisper-large-v3","stt_use_managed_inference":false}
+'@
+    Set-Content -LiteralPath (Join-Path $old 'history.json') -Encoding ASCII -Value @'
+{"entries":[{"id":"1","text":"Fixture message","timestamp":"2025-06-01T12:34:56Z"}]}
+'@
+    Set-ItemProperty -Path $run -Name Kolboo -Value $login
+    Set-ItemProperty -Path $run -Name KolbooOther -Value 'untouched'
+    $raw = & $bootstrap @flags -Key $testKey
+    $result = $raw | ConvertFrom-Json
+    if (!$result.installed -or !$result.setup.keySaved -or $result.setup.entries -ne 1 -or !$result.setup.kolbooDisabled -or
+        !$result.setup.restarted -or !($result.setup.pid -gt 0) -or $downloaded.Count -ne 1) { throw 'Incomplete initial install' }
+    $first = $result.setup.pid
+    $config = Get-Content -Raw -LiteralPath $settings
+    $prefs = $config | ConvertFrom-Json
+    $providerId = $prefs.provider
+    if ($config.Contains($testKey) -or $config.Contains('old-secret-never-import') -or $raw.Contains($testKey) -or
+        $raw.Contains('Fixture message') -or $config.Contains('old.invalid')) { throw 'Unexpected data in settings or report' }
+    if (!$prefs.onboarded -or $prefs.language -ne 'yi' -or $prefs.theme -ne 'dark' -or !$prefs.startAtLogin -or
+        $prefs.customProviders.Count -ne 1 -or $prefs.customProviders[0].litellm.identity -ne 'username' -or
+        $prefs.customProviders[0].litellm.organization -ne 'Team A' -or $prefs.customProviders[0].name -ne 'Team Gateway' -or
+        $prefs.model -ne 'team-voice' -or !$prefs.cleanup -or $prefs.cleanupModel -ne 'team-text' -or
+        $providerId -ne $prefs.cleanupProvider) { throw 'Gateway settings did not win over imported preferences' }
+    $startup = Get-ItemProperty $run
+    if ($startup.Kolboo -or $startup.KolbooOther -ne 'untouched' -or
+        $startup.Kol -ne ('"' + (Join-Path $installPath 'kol-desktop.exe') + '" desktop --tray')) { throw 'Unexpected login registration' }
+
+    # Reject a corrupt package before touching the running desktop or registration.
+    Set-ItemProperty -Path $run -Name Kolboo -Value $login
+    $bad = $false
+    try { & $bootstrap @flags -Installer $asset -Sha256 ('0' * 64) }
+    catch { if ($_.Exception.Message -notmatch 'checksum') { throw }; $bad = $true }
+    if (!$bad -or !(Get-Process -Id $first) -or !(Get-ItemProperty $run).Kolboo) { throw 'Checksum mismatch had side effects' }
+
+    # No key supplied. Requires an actual read-back from Windows Credential Manager.
+    $again = & $bootstrap @flags | ConvertFrom-Json
+    if ($again.installed -or $downloaded.Count -ne 1 -or $again.setup.changed -or $again.setup.import -or
+        !$again.setup.restarted -or $again.setup.pid -eq $first -or (Get-ItemProperty $run).Kolboo) { throw 'Repeat changed settings or failed to restart' }
+    if ((Get-Content -Raw -LiteralPath $settings) -cne $config) { throw 'Repeat overwrote preferences' }
+    $null = Get-Process -Id $again.setup.pid
+    # Exercise the normal upgrade and key rotation paths even with an identical version.
+    $upgrade = & $bootstrap @flags -Installer $asset -Sha256 $hash -Key ($testKey+'v2') | ConvertFrom-Json
+    if (!$upgrade.installed -or !$upgrade.setup.keySaved -or !$upgrade.setup.restarted -or $upgrade.setup.pid -eq $again.setup.pid) {
+        throw 'Pinned upgrade did not restart or rotate its key'
+    }
+    $rows = & $cli history list --json | ConvertFrom-Json
+    if ($rows.data.Count -ne 1) { throw 'Repeated migration duplicated entries' }
+    Set-ItemProperty -Path $run -Name Kolboo -Value $login
+    $kept = & $bootstrap -KeepKolboo -Import None -Startup Off -Json | ConvertFrom-Json
+    if (!(Get-ItemProperty $run).Kolboo -or (Get-ItemProperty $run).Kol -or $kept.setup.startAtLogin) {
+        throw 'Explicit startup overrides were ignored'
+    }
+    Write-Host 'Managed Windows installation, credentials, repeat, upgrade and startup overrides passed.'
+} finally {
+    if (Test-Path -LiteralPath $cli) {
+        & $cli setup --stop --json | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Could not stop test Kol' }
+    }
+    if ($providerId -match '^custom-[0-9a-f]{32}$') {
+        & cmdkey.exe "/delete:transcribe-cli/$providerId" | Out-Null
+    }
+    Remove-ItemProperty -Path $run -Name Kolboo,KolbooOther -ErrorAction SilentlyContinue
+    $unins = Join-Path $installPath 'unins000.exe'
+    if (Test-Path $unins) {
+        $p = Start-Process -FilePath $unins -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+        if ($p.ExitCode -ne 0) { throw 'Could not remove test installation' }
+    }
+    Remove-Item -Recurse -Force -LiteralPath $old,$env:KOL_HOME -ErrorAction SilentlyContinue
+}

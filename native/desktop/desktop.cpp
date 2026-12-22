@@ -1092,6 +1092,20 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         reply(ok(status()));
         return;
     }
+    if (cmd == "setup.status" || cmd == "setup.stop") {
+        const bool stop = cmd == "setup.stop";
+        if (stop && (recordingMeeting() || dictation_.busy() || importing_ || walletBusy_ ||
+                     workbench_.busy() || input_.busy() || screen_.selecting()))
+            return reply(problem("Kol is busy. Finish recording or processing before updating."));
+        reply(ok(QJsonObject{{"version", KOL_VERSION}, {"pid", QCoreApplication::applicationPid()},
+                            {"windowOpen", windowOpen_}, {"onboarded", settings_.values()["onboarded"]},
+                            {"shortcutError", keys_.status()["error"]}}));
+        // Use the tray's normal Quit path. An open window flushes pending edits
+        // and can decline to close while work is outstanding.
+        if (stop)
+            quit();
+        return;
+    }
     if (cmd == "show") {
         show(args["page"].toString());
         reply(ok());

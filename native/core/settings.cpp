@@ -121,6 +121,7 @@ QString defaultPasteMode() {
 QJsonObject defaults() {
     return {{"version", 1},
             {"onboarded", false},
+            {"setupImports", QJsonArray{}},
             {"appRules", QJsonArray{}},
             {"siteRules", QJsonArray{}},
             {"activeProfile", ""},
@@ -396,6 +397,12 @@ QString SettingsValidation::check(const QJsonObject& p) {
     }
     if (spec.size() != p.size() || p["version"] != 1)
         return "Settings format not supported.";
+    if (p["setupImports"] != previous_.value("setupImports")) {
+        QSet<QString> allowed{"settings", "history", "audio", "gateway"};
+        for (const auto& group : p["setupImports"].toArray())
+            if (!allowed.remove(group.toString()))
+                return "Invalid setup import state.";
+    }
     if (!QStringList{"standard", "simple", "copy"}.contains(p["plasmaPaste"].toString()))
         return "Choose a valid paste mode.";
     const bool sameProviders = p["customProviders"] == previous_.value("customProviders");

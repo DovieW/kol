@@ -32,9 +32,10 @@ jobs:
           version=$(node -p 'require("./package.json").version')
           test "v$version" = "$GITHUB_REF_NAME"
           extension_version=$(node -p 'require("./extension/manifest.json").version')
+          cp install.ps1 dist/
           cd dist
           artifacts=("kol-$version-linux-x86_64.deb" "kol-$version-linux-x86_64.AppImage"
-            "kol-$version-windows-x64.exe" "kol-$version-macos-arm64.dmg" transcribe-linux-x64 "kol-chrome-$extension_version.zip")
+            "kol-$version-windows-x64.exe" install.ps1 "kol-$version-macos-arm64.dmg" transcribe-linux-x64 "kol-chrome-$extension_version.zip")
           sha256sum "${artifacts[@]}" > SHA256SUMS
           sha256sum transcribe-linux-x64 > transcribe-linux-x64.sha256
           gh release create "$GITHUB_REF_NAME" "${artifacts[@]}" SHA256SUMS transcribe-linux-x64.sha256 \

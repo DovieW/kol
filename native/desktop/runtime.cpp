@@ -32,8 +32,9 @@ void stripCredentials(QProcess& child) {
 }
 QString loginItem(bool enable) {
     const auto error = "Could not change Start at Login.";
-    const auto executable = QCoreApplication::applicationFilePath();
 #ifdef Q_OS_WIN
+    // The setup CLI and the tray must register the same windowed executable.
+    const auto executable = sibling("kol-desktop");
     QSettings startup("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
                       QSettings::NativeFormat);
     if (enable)
@@ -44,6 +45,7 @@ QString loginItem(bool enable) {
     if (startup.status() != QSettings::NoError)
         return error;
 #else
+    const auto executable = QCoreApplication::applicationFilePath();
 #ifdef Q_OS_MACOS
     const auto dir = QDir::homePath() + "/Library/LaunchAgents";
     const auto path = dir + "/app.kol.dictation.plist";

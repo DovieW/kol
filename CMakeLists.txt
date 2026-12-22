@@ -31,6 +31,7 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Network WebSockets Sql
 add_library(kol_core STATIC
   native/catalog.qrc
   native/core/settings.cpp
+  native/core/setup.cpp
   native/core/profiles.cpp
   native/core/import.cpp
   native/core/kolboo_store.cpp
@@ -135,8 +136,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(kol_desktop PRIVATE LayerShellQt::Interface)
   endif()
 endif()
-add_executable(kol native/main.cpp)
+add_executable(kol native/main.cpp native/desktop/setup.cpp)
 target_link_libraries(kol PRIVATE kol_desktop)
+if("$ENV{GITHUB_SHA}" MATCHES "^[0-9a-f]+$")
+  target_compile_definitions(kol PRIVATE KOL_REVISION="$ENV{GITHUB_SHA}")
+endif()
+if(WIN32)
+  target_sources(kol PRIVATE native/platform/windows_setup.cpp)
+  target_link_libraries(kol PRIVATE rstrtmgr)
+endif()
 add_custom_target(stage-terminal
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/dist/transcribe${CMAKE_EXECUTABLE_SUFFIX}" "$<TARGET_FILE_DIR:kol>/transcribe${CMAKE_EXECUTABLE_SUFFIX}"
   DEPENDS kol)
@@ -213,6 +221,7 @@ if(BUILD_TESTING)
   kol_test(meeting_test)
   kol_test(profile_test)
   kol_test(import_test)
+  kol_test(setup_test)
   kol_test(provider_test)
   kol_test(dictation_test)
   kol_test(shortcut_test)

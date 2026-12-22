@@ -127,8 +127,8 @@ KolbooProviders::KolbooProviders(const QJsonObject& old, const QJsonObject& curr
                                  {"name", item["name"]},
                                  {"base", item["base"]},
                                  {"update", exists && existing.value(id) != item},
-                                 {"speech", item["speechModels"].toArray().size()},
-                                 {"text", item["textModels"].toArray().size()}},
+                                 {"speech", item.value("speechModels").toArray().size()},
+                                 {"text", item.value("textModels").toArray().size()}},
                      item});
     }
 }

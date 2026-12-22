@@ -1,6 +1,9 @@
 #include "core/import.h"
 #include "core/kolboo_store.h"
 #include "desktop/desktop.h"
+#ifndef KOL_GUI
+#include "desktop/setup.h"
+#endif
 #include "ipc/browser.h"
 #include "providers/mods.h"
 #include <QApplication>
@@ -35,6 +38,7 @@ constexpr auto help = R"(Kol — dictation and transcription
                                  with --apply --confirm PREVIEW_TOKEN.
   kol import --restore [--apply]   Return moved audio and keep both histories
   kol diagnostics                  Export content-free events to stdout
+  kol setup --help                 Preview or apply a managed desktop setup
   kol providers status             Check Desktop Mods access for dictation
   kol schema                       Describe available actions as JSON
   kol browser install              Register Chrome / Chromium site rules
@@ -51,6 +55,9 @@ QJsonObject schema() {
         {"version", 1},
         {"product", "kol"},
         {"build", KOL_VERSION},
+#ifdef KOL_REVISION
+        {"revision", KOL_REVISION},
+#endif
         {"desktop", QJsonArray{"desktop",
                                "dictate",
                                "recording start",
@@ -70,6 +77,7 @@ QJsonObject schema() {
                                "history show",
                                "history retry",
                                "diagnostics",
+                               "setup",
                                "providers status",
                                "import",
                                "browser install"}},
@@ -232,6 +240,17 @@ int terminal(QStringList args) {
         std::cout << "kol " << KOL_VERSION << '\n';
         return 0;
     }
+#ifndef KOL_GUI
+    if (command == "setup") {
+        args.removeFirst();
+        const bool json = args.removeAll("--json") > 0;
+        if (args == QStringList{"--help"} || args == QStringList{"-h"}) {
+            std::cout << setupHelp;
+            return 0;
+        }
+        return report(runSetup(dataRoot(), desktopProgram(), args), json);
+    }
+#endif
     if (!QStringList{"recording", "dictate", "history", "diagnostics", "providers", "import"}.contains(
             command)) {
         if (command == "workbench")

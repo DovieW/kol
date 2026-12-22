@@ -1,0 +1,30 @@
+#pragma once
+#include <QJsonObject>
+#include <QStringList>
+namespace kol {
+inline constexpr char setupHelp[] = R"(kol setup [options] [--apply] [--json]
+Preview by default. Applying requires an idle Kol. Use --restart to quit
+safely, apply, then launch the installed desktop and verify its response.
+
+  --gateway URL       Use this direct provider instead of importing providers
+  --key-stdin         Read a gateway key from standard input (apply only)
+  --name LABEL        Display name for the gateway
+  --speech MODEL      Speech model alias (default gpt-transcribe)
+  --text MODEL        Cleanup model alias. Omit to disable cleanup with a gateway
+  --cleanup MODE      keep, on or off
+  --organization NAME LiteLLM organization alias (default classic customer)
+  --customer-id ID    Override the system username
+  --no-identity       Omit LiteLLM identity headers
+  --import MODE       auto (once), all, settings, history or none
+  --from DIR          Kolboo data folder (default this user's local folder)
+  --no-audio          Skip recording files
+  --providers MODE    auto, import, keep or gateway. Provider keys stay in Kolboo
+  --disable-kolboo    Close idle Kolboo and disable its Windows login entry
+                      after a verified restart. Requires --restart when applying
+  --wait-seconds N    Allow time to quit Kolboo manually if needed (0-3600)
+  --start-at-login MODE  keep, on or off (Windows)
+  --restart           Start a fresh desktop after applying settings
+  --stop              Quit an idle Kol for an upgrade, used alone
+)";
+QJsonObject runSetup(const QString& root, const QString& desktop, const QStringList& args);
+} // namespace kol

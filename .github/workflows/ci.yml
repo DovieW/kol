@@ -131,6 +131,10 @@ jobs:
         env:
           KOL_IMPORT_SAMPLES: '1000'
         run: ./tools/test-installer-windows.ps1
+      - name: Exercise the managed rollout with Windows PowerShell 5.1
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
+        shell: powershell
+        run: ./tools/test-setup-windows.ps1
       - name: Package Kol site rules
         if: runner.os == 'Linux'
         run: |

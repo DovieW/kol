@@ -1,0 +1,264 @@
+# Kol for Windows. See docs/windows-setup.md. Compatible with Windows PowerShell 5.1.
+[CmdletBinding()]
+param(
+    [string]$Gateway,
+    [Alias('ApiKey')][string]$Key,
+    [switch]$PromptKey,
+    [string]$Name,
+    [string]$Speech,
+    [Alias('Text')][string]$TextModel,
+    [Alias('Org')][string]$Organization,
+    [string]$CustomerId,
+    [switch]$NoIdentity,
+    [ValidateSet('Keep','On','Off')][string]$Cleanup = 'Keep',
+    [ValidateSet('Auto','Import','Keep','Gateway')][string]$Providers = 'Auto',
+    [ValidateSet('Auto','All','Settings','History','None')][string]$Import = 'Auto',
+    [string]$From,
+    [switch]$NoAudio,
+    [switch]$KeepKolboo,
+    [ValidateSet('Auto','On','Off','Keep')][string]$Startup = 'Auto',
+    [ValidateRange(0,3600)][int]$WaitSeconds = 300,
+    [switch]$Preview,
+    [string]$Installer,
+    [string]$Sha256,
+    [switch]$Json
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+# Native error details are returned in Kol's JSON response, including on exit 1.
+$PSNativeCommandUseErrorActionPreference = $false
+
+function Write-KolProgress([string]$Message) {
+    if (!$Json) { Write-Host $Message }
+}
+
+function Get-KolPreview {
+    # Only successful pushes from the upstream default branch qualify. The
+    # anonymous download relay supplies bytes, never the trusted checksum.
+    $api = 'https://api.github.com/repos/DovieW/kol/actions'
+    $runs = Invoke-RestMethod -UseBasicParsing -TimeoutSec 45 -Uri "$api/workflows/ci.yml/runs?branch=master&event=push&status=success&per_page=1"
+    $run = $runs.workflow_runs[0]
+    if ($run.head_repository.full_name -ne 'DovieW/kol' -or $run.head_branch -cne 'master' -or
+        $run.event -ne 'push' -or $run.conclusion -ne 'success' -or $run.path -cne '.github/workflows/ci.yml' -or
+        $run.head_sha -cnotmatch '^[0-9a-f]{40}$' -or $run.id -notmatch '^\d+$') {
+        throw 'Cannot verify the latest passing Kol build.'
+    }
+    $builds = Invoke-RestMethod -UseBasicParsing -TimeoutSec 45 -Uri "$api/runs/$($run.id)/artifacts"
+    $archives = @($builds.artifacts | Where-Object { $_.name -ceq 'kol-windows-2025' -and !$_.expired })
+    if ($archives.Count -ne 1 -or $archives[0].digest -cnotmatch '^sha256:([a-f0-9]{64})$') {
+        throw 'No verified Windows preview is available from this run.'
+    }
+    $hash = $Matches[1]
+    $manifest = Invoke-RestMethod -UseBasicParsing -TimeoutSec 45 -Uri "https://raw.githubusercontent.com/DovieW/kol/$($run.head_sha)/package.json"
+    if ($manifest.version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid Kol preview version.' }
+    return @{ Version = [version]$manifest.version; Hash = $hash; Revision = $run.head_sha; SupportsSetup = $true
+              Location = "https://nightly.link/DovieW/kol/actions/runs/$($run.id)/kol-windows-2025.zip" }
+}
+
+function Get-KolPackage {
+    if ($Preview) {
+        if ($Installer -or $Sha256) { throw 'Choose -Preview or -Installer, not both.' }
+        return Get-KolPreview
+    }
+    if ($Installer) {
+        if ($Sha256 -notmatch '\A[0-9a-fA-F]{64}\z') { throw 'Supply the trusted SHA-256 with -Installer.' }
+        $location = $Installer
+        if ($location -match '^https://') { $leaf = ([uri]$location).Segments[-1] }
+        else { $leaf = [IO.Path]::GetFileName((Get-Item -LiteralPath $location).FullName) }
+        if ($leaf -cnotmatch '^kol-(\d+\.\d+\.\d+)-windows-x64\.exe$') {
+            throw 'Use the original kol-X.Y.Z-windows-x64.exe filename.'
+        }
+        return @{ Version = [version]$Matches[1]; Hash = $Sha256; Location = $location }
+    }
+    if ($Sha256) { throw 'Supply -Installer with -Sha256.' }
+    $releases = 'https://github.com/DovieW/kol/releases'
+    $checks = Invoke-RestMethod -Uri "$releases/latest/download/SHA256SUMS" -UseBasicParsing -TimeoutSec 60
+    if ($checks -is [byte[]]) { $checks = [Text.Encoding]::UTF8.GetString($checks) }
+    $entries = [regex]::Matches([string]$checks, '(?m)^([0-9a-fA-F]{64}) +\*?(kol-(\d+\.\d+\.\d+)-windows-x64\.exe)\r?$')
+    if ($entries.Count -ne 1) { throw 'No unique Kol Windows installer in the latest release checksums.' }
+    $entry = $entries[0].Groups
+    # Resolve the version once so a release switch cannot mix the checksum and installer.
+    return @{ Version = [version]$entry[3].Value; Hash = $entry[1].Value
+              Location = "$releases/download/v$($entry[3].Value)/$($entry[2].Value)"
+              SupportsSetup = ([string]$checks -cmatch '(?m)^[0-9a-fA-F]{64} +\*?install\.ps1\r?$') }
+}
+
+function Get-KolInstalled {
+    # Inno remembers a custom per-user install directory across upgrades.
+    $uninstall = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\app.kol.dictation_is1'
+    $dir = (Get-ItemProperty -LiteralPath $uninstall -ErrorAction SilentlyContinue).InstallLocation
+    if (!$dir) { $dir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\Kol' }
+    $cli = Join-Path $dir 'kol.exe'
+    if (!(Test-Path -LiteralPath $cli -PathType Leaf)) { return }
+    $versionText = & $cli --version
+    if ($LASTEXITCODE -ne 0 -or $versionText -cnotmatch '^kol (\d+\.\d+\.\d+)$') {
+        throw 'Cannot identify the installed Kol version. Repair the installation first.'
+    }
+    $version = [version]$Matches[1]
+    $schema = & $cli schema | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $schema.product -ne 'kol') { throw 'Could not verify the Kol CLI.' }
+    return @{ Path = $cli; Version = $version; Supported = $schema.desktop -contains 'setup'; Revision = $schema.revision }
+}
+
+function Invoke-KolCommand([string]$Path, [string[]]$Options, [string]$InputKey) {
+    if ($InputKey) {
+        # Never add the key to a child process command line, file, log or environment.
+        $response = $InputKey | & $Path @Options --key-stdin --json
+    } else {
+        $response = & $Path @Options --json
+    }
+    $exitCode = $LASTEXITCODE
+    if (!$response) { throw 'Kol did not return a result.' }
+    $result = $response | ConvertFrom-Json
+    if ($exitCode -ne 0 -or !$result.ok) {
+        if ($result.error) { throw $result.error }
+        throw 'Kol did not complete setup.'
+    }
+    return $result.data
+}
+
+function Save-KolInstaller($Package, [string]$Directory) {
+    $exe = Join-Path $Directory 'setup.exe'
+    $download = if ($Package.Revision) { Join-Path $Directory 'build.zip' } else { $exe }
+    if ($Package.Location -match '^https://') {
+        Write-KolProgress "Downloading Kol $($Package.Version)..."
+        Invoke-WebRequest -UseBasicParsing -Uri $Package.Location -OutFile $download -TimeoutSec 600
+    } else {
+        Copy-Item -LiteralPath $Package.Location -Destination $download
+    }
+    if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $Package.Hash) {
+        throw 'The Kol installer checksum does not match. Installation cancelled.'
+    }
+    if ($Package.Revision) {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $archive = [IO.Compression.ZipFile]::OpenRead($download)
+        try {
+            $entry = $archive.GetEntry("kol-$($Package.Version)-windows-x64.exe")
+            if (!$entry) { throw 'Missing Windows installer in the preview archive.' }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $exe)
+        } finally { $archive.Dispose() }
+    }
+    return $exe
+}
+
+function Install-KolPackage($Package, $Installed) {
+    $scratch = Join-Path ([IO.Path]::GetTempPath()) ('kol-' + [guid]::NewGuid().ToString('N'))
+    $null = New-Item -ItemType Directory -Path $scratch
+    $stopped = $false
+    try {
+        $exe = Save-KolInstaller $Package $scratch
+        $flags = '/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NORESTARTAPPLICATIONS /NOFORCECLOSEAPPLICATIONS'
+        if ($Installed) {
+            if ($Installed.Supported) {
+                $stopped = (Invoke-KolCommand $Installed.Path @('setup','--stop')).running
+            } else {
+                $status = Invoke-KolCommand $Installed.Path @('recording','status')
+                if ($status.busy -or $status.recording -or $status.meetingRecording -or $status.importing) {
+                    throw 'Kol is busy. Finish the active work before upgrading.'
+                }
+                # Legacy versions lack setup.stop. Let Inno request normal app closure.
+            }
+        }
+        Write-KolProgress "Installing Kol $($Package.Version) for this user..."
+        $process = Start-Process -FilePath $exe -ArgumentList $flags -PassThru -Wait
+        if ($process.ExitCode -ne 0) { throw "Kol installer exited with $($process.ExitCode)." }
+        $current = Get-KolInstalled
+        if (!$current.Supported -or $current.Version -ne $Package.Version -or
+            ($Package.Revision -and $Package.Revision -ne $current.Revision)) {
+            throw 'The installed CLI does not match this setup package.'
+        }
+        return $current
+    } catch {
+        if ($stopped -and (Test-Path -LiteralPath $Installed.Path)) {
+            Start-Process -FilePath $Installed.Path -ArgumentList 'desktop --tray' -WindowStyle Hidden
+        }
+        throw
+    } finally {
+        Remove-Item -LiteralPath $scratch -Force -Recurse -ErrorAction SilentlyContinue
+    }
+}
+
+if ($env:OS -ne 'Windows_NT' -or ![Environment]::Is64BitOperatingSystem) {
+    throw 'Run Kol setup on Windows x64, as the person who will use Kol.'
+}
+if ([Security.Principal.WindowsIdentity]::GetCurrent().IsSystem) { throw 'Run as the target user, not SYSTEM.' }
+if ($PSBoundParameters.ContainsKey('Key') -and (!$Key -or $PromptKey)) { throw 'Specify a nonempty -Key or use -PromptKey.' }
+if (!$Gateway -and ($Key -or $PromptKey -or $Speech -or $TextModel -or $Organization -or $Name -or $CustomerId -or $NoIdentity -or $Providers -eq 'Gateway')) {
+    throw 'Specify -Gateway with gateway options.'
+}
+if ($Gateway) {
+    if ($Providers -notin 'Auto','Gateway') { throw 'Omit -Providers when specifying -Gateway.' }
+    if ($NoIdentity -and ($Organization -or $CustomerId)) { throw 'Remove -NoIdentity to specify a customer.' }
+    if ($Cleanup -eq 'On' -and !$TextModel) { throw 'Supply -TextModel to enable gateway cleanup.' }
+    $uri = $Gateway -as [uri]
+    if (!$uri.IsAbsoluteUri -or !$uri.Host -or $uri.Query -or $uri.Fragment -or $uri.UserInfo -or
+        ($uri.Scheme -ne 'https' -and !($uri.Scheme -eq 'http' -and $uri.IsLoopback))) {
+        throw 'Supply an HTTPS gateway base URL with no embedded credentials, query or fragment.'
+    }
+}
+if ($PromptKey) {
+    $secret = Read-Host 'Gateway virtual key' -AsSecureString
+    try { $Key = [Net.NetworkCredential]::new('', $secret).Password }
+    finally { $secret.Dispose() }
+    if (!$Key) { throw 'No gateway key supplied.' }
+}
+if ($Key -and $Key -cnotmatch '\A[!-~]{1,2048}\z') { throw 'Invalid gateway key format.' }
+
+$mutex = [Threading.Mutex]::new($false, 'Local\app.kol.dictation.setup')
+$locked = $false
+try {
+    try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
+    if (!$locked) { throw 'Kol setup is already running.' }
+    $installed = Get-KolInstalled
+    $package = Get-KolPackage
+    $fresh = !$installed
+    $upgrade = $fresh -or $installed.Version -lt $package.Version -or
+        ($installed.Version -eq $package.Version -and (!$installed.Supported -or $Installer -or
+            ($package.Revision -and $package.Revision -ne $installed.Revision)))
+    if ($upgrade) {
+        if (!$Installer -and !$package.SupportsSetup) {
+            throw 'The latest public release predates managed setup. Use the verified preview installer until the next release.'
+        }
+        $installed = Install-KolPackage $package $installed
+    } elseif (!$installed.Supported) {
+        throw 'The installed version is newer but does not support managed setup. No downgrade was attempted.'
+    }
+    if ($Startup -eq 'Auto') { $Startup = if ($fresh) { 'On' } else { 'Keep' } }
+    $options = @('setup','--apply','--restart','--import',$Import.ToLowerInvariant(),
+                 '--providers',$Providers.ToLowerInvariant(),'--start-at-login',$Startup.ToLowerInvariant(),
+                 '--cleanup',$Cleanup.ToLowerInvariant())
+    if (!$KeepKolboo) { $options += @('--disable-kolboo','--wait-seconds',[string]$WaitSeconds) }
+    if ($NoAudio) { $options += '--no-audio' }
+    if ($NoIdentity) { $options += '--no-identity' }
+    foreach ($item in @{
+        '--gateway'=$Gateway; '--name'=$Name; '--speech'=$Speech; '--text'=$TextModel
+        '--organization'=$Organization; '--customer-id'=$CustomerId; '--from'=$From
+    }.GetEnumerator()) {
+        if ($item.Value) { $options += @($item.Key,$item.Value) }
+    }
+    Write-KolProgress 'Checking Kolboo, applying settings and starting Kol...'
+    $report = Invoke-KolCommand $installed.Path $options $Key
+    if (!$report.restarted -or (!$KeepKolboo -and !$report.kolbooDisabled)) { throw 'Kol could not confirm setup.' }
+    if ($Json) {
+        [ordered]@{version=$installed.Version.ToString(); installed=$upgrade; setup=$report} | ConvertTo-Json -Depth 5 -Compress
+    } else {
+        if ($report.import) {
+            Write-KolProgress ("Imported {0} history items, {1} recordings and {2} spelling hints." -f
+                [int]$report.entries,[int]$report.audioFiles,[int]$report.words)
+            if ($report.skipped -or $report.unsupported -or $report.unsupportedAudio -or $report.missingAudio -or
+                $report.invalidNames -or $report.expired -or $report.unsupportedProviders) {
+                Write-Warning 'Some source items were unavailable or skipped. Originals remain in Kolboo. Review Import in Settings > Data & privacy.'
+            }
+        }
+        if ($report.gateway) { Write-KolProgress 'AI gateway configured.' }
+        if ($report.kolbooDisabled) { Write-KolProgress 'Kolboo is closed and its sign-in entry is disabled.' }
+        if ($report.shortcutError) { Write-Warning $report.shortcutError }
+        Write-KolProgress "Kol $($installed.Version) is running."
+        if (!$report.onboarded) { Write-KolProgress 'Finish choosing a provider in the Kol window.' }
+    }
+} finally {
+    $Key = $null
+    if ($locked) { $mutex.ReleaseMutex() }
+    $mutex.Dispose()
+}
