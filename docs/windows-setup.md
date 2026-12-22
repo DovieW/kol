@@ -7,10 +7,12 @@ their own PC. Rerun it to update, restart and check startup settings.
 
 ## Automatic updates on Windows
 
-Upgrade Kol 4.1.0 once using the command below. Starting in 4.2.3, **Settings → Appearance → Automatic updates** is on by default. Close
-the main window and leave Kol running in the tray. Kol first checks five
-minutes after startup. If the window is open or Kol is busy, it tries again
-in 15 minutes. After a check, the next one is due in 24 hours or after a restart.
+If you have Kol 4.1.0 or earlier, run the [update command](#update-an-existing-installation)
+once. Since 4.2.0, **Settings → Appearance → Automatic updates** is on by
+default. Close the main window and leave Kol running in the tray. Kol first
+checks five minutes after startup. If the window is open or Kol is busy, it
+tries again in 15 minutes. After a check, the next one is due in 24 hours
+or after a restart.
 
 Kol uses the bundled PowerShell helper and the system network settings to
 read the latest stable release checksums from GitHub. It only downloads
@@ -32,25 +34,29 @@ Setup remembers your choice for restarts, even with sign-in disabled.
 To choose interactively before launch, run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.3/install.ps1))) -Startup On -StartupMethod Prompt
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.4/install.ps1))) -Startup On -StartupMethod Prompt
 ```
 
 For a workstation that needs Git Bash, install Git for Windows first and run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.3/install.ps1))) -Startup On -StartupMethod GitBash
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.4/install.ps1))) -Startup On -StartupMethod GitBash
 ```
 
 To switch back to direct launch, run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.3/install.ps1))) -Startup On -StartupMethod Native
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.4/install.ps1))) -Startup On -StartupMethod Native
 ```
 
 These flags also work with the gateway command. Change the saved choice in
 **Settings → Appearance → Launch and update method**. Setup, sign-in,
 automatic update checks and the restart after installation all use that
-choice. Omit `-StartupMethod` on later runs to keep it.
+choice in 4.2.4. Omit `-StartupMethod` on later runs to keep your choice.
+
+If you upgrade automatically from 4.2.2, that version starts the update
+through PowerShell directly. Once 4.2.4 is running, future checks use your
+saved launch method.
 
 With `GitBash`, Git for Windows starts a login shell without a terminal
 window. That shell launches Kol or the installed PowerShell update helper.
@@ -77,7 +83,7 @@ To keep the current providers, network proxy and startup preferences and skip
 all Kolboo actions, finish active work and run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.3/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.4/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
 ```
 
 If Kol is already current, the script skips the download of the installer
@@ -88,7 +94,7 @@ and still restarts Kol. A previously open window reopens.
 Replace the example URL and model aliases. This also works on the current version.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.3/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey -Name 'Work' -Import None -NetworkProxy Keep -KeepKolboo
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.4/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey -Name 'Work' -Import None -NetworkProxy Keep -KeepKolboo
 ```
 
 A different base URL adds and selects a provider. The same URL updates the
@@ -105,7 +111,7 @@ Use a restricted LiteLLM **virtual key** with access only to the models people
 need. Never distribute your gateway's management key.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.3/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -Key 'YOUR_VIRTUAL_KEY'
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.4/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -Key 'YOUR_VIRTUAL_KEY'
 ```
 
 - **Classic customer budgets** use the Windows username. For organization
@@ -121,7 +127,7 @@ need. Never distribute your gateway's management key.
   the saved key in Windows Credential Manager. Omit the key on subsequent
   runs with the same gateway URL, or supply a new one to rotate it.
 - **Distribution** — Review [install.ps1](../install.ps1) before running it.
-  The URL fixes the setup script at version 4.2.3. Each run still checks
+  The URL fixes the setup script at version 4.2.4. Each run still checks
   for the latest stable Kol release.
 
 ## Choose a build
@@ -132,7 +138,7 @@ refuses a downgrade. The Windows installer is unsigned. Downloads receive
 no gateway key.
 
 To pin a package, add
-`-Installer 'C:\Deploy\kol-4.2.3-windows-x64.exe' -Sha256 '…'`
+`-Installer 'C:\Deploy\kol-4.2.4-windows-x64.exe' -Sha256 '…'`
 using the original filename and its trusted 64-digit SHA-256. An HTTPS
 installer URL also works. A pin reinstalls even at the same version.
 
@@ -179,7 +185,7 @@ If a step fails, correct the reported problem and rerun the command.
 To migrate without configuring a team gateway, use the shorter command.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.3/install.ps1)))
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.4/install.ps1)))
 ```
 
 This imports compatible provider definitions and model selections. Existing

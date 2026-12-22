@@ -45,16 +45,18 @@ replace the URL and model aliases, then enter your virtual key when prompted.
 This imports compatible Kolboo data once and disables Kolboo at sign-in.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.3/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.4/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey
 ```
 
 To update and restart Kol without changing providers, importing data or touching Kolboo, run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.3/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.4/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
 ```
 
 The script version is pinned. Both commands check for the latest stable app.
+Kol 4.2.0 and later can also [update while idle in the tray](docs/windows-setup.md#automatic-updates-on-windows).
+Choose Native or Git Bash under **Settings → Appearance → Launch and update method**.
 See [Windows setup](docs/windows-setup.md) for unattended deployment and
 [LiteLLM budgets](docs/litellm.md#reuse-one-setup-across-computers) for per-user tracking.
 
@@ -65,7 +67,7 @@ entry and all three executables. The AppImage bundles Qt but relies on modern
 system media and desktop libraries.
 
 ```sh
-sudo apt install ./kol-4.2.3-linux-x86_64.deb
+sudo apt install ./kol-4.2.4-linux-x86_64.deb
 kol desktop
 ```
 
@@ -172,9 +174,14 @@ differs from 16 kHz and converts the audio locally.
 
 Expand **Microphone startup** for slow devices.
 
-- Under **Microphone startup benchmark**, choose **Run benchmark** to measure first and repeat starts with all options off and with your current settings. Kol reports three-trial medians, stream reuse, actual sample rates and pre-roll separately. The ready sound plays after fresh audio arrives. Run **Compare formats** for three trials each at
-  16 kHz and the device's preferred format. Compare saves no audio and
-  leaves your preferences alone. Enable the native format if it works better.
+- Choose **Run benchmark** under **Microphone startup benchmark**. Kol compares
+  your settings with all startup options off. It shows the median time to
+  fresh audio over three trials for a first dictation and a repeat start.
+  It reports stream reuse, sample rates and pre-roll separately. If every
+  option is already off, Kol explains why the configurations match.
+- **Compare formats** runs three trials each at 16 kHz and the microphone’s
+  preferred format when both are available. Neither comparison saves or sends
+  audio, adds a history entry or changes your settings.
 - **Keep microphone warm** keeps the device open for 15 or 30 seconds, or 1, 2, 5, 10 or 30 minutes
   after a dictation. Click **Mic warm** to release it early. By default Kol
   discards incoming audio while warm. **Include the last half second** keeps

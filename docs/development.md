@@ -168,7 +168,8 @@ and assembles a draft release for review.
   with synthetic Kolboo data and a disposable Windows credential. It covers
   an initial install, a repeat run, checksum failure, key rotation, startup
   overrides and an active versus idle Kolboo fixture. Keep both installer
-  tests off everyday Windows accounts.
+  tests off everyday Windows accounts. See the [Windows desktop checks](windows-verification.md)
+  for the installed application, input, scaling and launch tests.
 - macOS arm64: use Xcode command-line tools, Ninja, Qt and macdeployqt,
   then `bash tools/package-macos.sh`. The disk image contains Kol.app.
   The console executable inside the bundle is `Contents/MacOS/kol-cli`;
