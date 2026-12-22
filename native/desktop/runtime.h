@@ -68,7 +68,10 @@ class Events {
         PasteSent,
         Copied,
         CopyFailed,
-        ClipboardRestoreFailed
+        ClipboardRestoreFailed,
+        ClipboardRequested,
+        ClipboardReaderUnknown,
+        ClipboardReplaced
     };
     Q_ENUM(Code)
     void append(Code code, qint64 metric = -1) { append({{code, metric}}); }

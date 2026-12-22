@@ -300,13 +300,8 @@ void Desktop::setupTray() {
     cancel_ = menu_->addAction("Cancel", this, [this] { action("cancel"); });
     menu_->addSeparator();
     menu_->addAction("Copy last text", this, [this] {
-        checkRetention();
-        const auto text = history_.lastText();
-        if (text.isEmpty()) {
-            notify("No saved text yet.");
-            return;
-        }
-        QApplication::clipboard()->setText(text);
+        if (const auto issue = action("copy-last"); !issue.isEmpty())
+            notify(issue);
     });
     meetingAction_ = menu_->addAction("New meeting…", this, [this] { show("meeting"); });
     file_ = menu_->addAction("Transcribe a file…", this, [this] { show("file"); });
@@ -569,6 +564,14 @@ void Desktop::wire() {
                 } else {
                     if (reason == PasteFailure::ClipboardRestore)
                         events_.append(Code::ClipboardRestoreFailed);
+#ifdef Q_OS_WIN
+                    const auto delivery = input_.status();
+                    const auto read = delivery["clipboardRead"].toString();
+                    if (!copy && !read.isEmpty())
+                        events_.append(read == "target" ? Code::ClipboardRequested :
+                                       read == "changed" ? Code::ClipboardReplaced : Code::ClipboardReaderUnknown,
+                                       delivery["clipboardWaitMs"].toInteger());
+#endif
                     events_.append(copy ? Code::Copied : Code::PasteSent);
                 }
                 if (tag == lastPaste) {
@@ -993,6 +996,17 @@ QString Desktop::action(const QString& command, Dictation::Mode testMode) {
     if (command == "cool") {
         audio_.cool();
         return {};
+    }
+    if (command == "copy-last") {
+        if (input_.busy())
+            return "Finish pasting before copying the last text.";
+        checkRetention();
+        const auto text = history_.lastText();
+        if (text.isEmpty())
+            return "No saved text yet.";
+        auto* clipboard = QApplication::clipboard();
+        clipboard->setText(text);
+        return clipboard->text() == text ? QString{} : "Unable to copy the dictation.";
     }
     if (recordingMeeting())
         return "Pause or finish the meeting first. Dictation shortcuts do not control meetings.";

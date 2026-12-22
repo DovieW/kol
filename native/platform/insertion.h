@@ -15,7 +15,7 @@ class DesktopInput : public QObject {
         Unknown = -1, NoFailure, KolFocused, AccessRevoked, InvalidRequest, DestinationChanged,
         ClipboardBusy, ClipboardProtected, ClipboardUnsupported, ClipboardTooLarge,
         ClipboardRead, ClipboardWrite, ClipboardChanged, ModifiersHeld, InputBlocked,
-        EnterUnconfirmed, ClipboardRestore
+        EnterUnconfirmed, ClipboardRestore, ClipboardUnread
     };
     Q_ENUM(Failure)
     // Recheck after waiting for shortcut release or clipboard access. The

@@ -5,6 +5,7 @@
 #include "core/history.h"
 #include "core/settings.h"
 #include "platform/windows_input.h"
+#include "platform/shortcuts.h"
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QImage>
@@ -24,6 +25,8 @@ class FixtureProvider final : public kol::Provider {
 };
 UINT WINAPI rejectInput(UINT, LPINPUT, int) { return 0; }
 constexpr UINT stats = WM_APP + 7;
+constexpr UINT delayClipboard = WM_APP + 8;
+int readDelay = 0;
 constexpr auto sample = L"Kol test 123";
 WNDPROC original = nullptr;
 int pastes = 0, enters = 0;
@@ -31,12 +34,21 @@ bool terminal = false;
 LRESULT CALLBACK receive(HWND window, UINT message, WPARAM key, LPARAM data) {
     if (message == stats)
         return pastes + 100 * enters;
+    if (message == delayClipboard) {
+        readDelay = int(key);
+        SetWindowTextW(window, L"");
+        return 0;
+    }
     if (message == WM_KEYDOWN && key == VK_RETURN)
         ++enters;
     if (message == WM_KEYDOWN && key == 'V' && (GetKeyState(VK_CONTROL) & 0x8000)) {
         ++pastes;
         if (terminal) {
             // No edit control, UI Automation provider, text range or readback.
+            if (readDelay < 0)
+                return 0;
+            if (readDelay)
+                Sleep(DWORD(readDelay));
             if (OpenClipboard(window)) {
                 auto handle = GetClipboardData(CF_UNICODETEXT);
                 if (auto* text = static_cast<wchar_t*>(GlobalLock(handle))) {
@@ -156,6 +168,75 @@ class WindowsPaste : public QObject {
             QCOMPARE(clipboard->image().convertToFormat(QImage::Format_RGB32), picture);
         else
             QCOMPARE(clipboard->text(), QString("prior text"));
+    }
+    void repeatedF3Delivery() {
+        target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
+        QVERIFY(target.waitForStarted());
+        QTRY_VERIFY_WITH_TIMEOUT((window = focusedTarget(target.processId())) != nullptr, 4000);
+        kol::Shortcuts keys;
+        auto prefs = kol::defaults();
+        prefs["shortcutBindings"] = QJsonObject{{"start", QJsonArray{"F3"}}, {"stop", QJsonArray{"F3"}}};
+        QCOMPARE(keys.update(prefs), QString());
+        QSignalSpy pressed(&keys, &kol::Shortcuts::pressed);
+        kol::Insertion insertion;
+        insertion.mode("standard", false);
+        QSignalSpy finished(&insertion, &kol::Insertion::finished);
+        auto* clipboard = QGuiApplication::clipboard();
+        INPUT keysF3[2]{};
+        for (auto& input : keysF3) {
+            input.type = INPUT_KEYBOARD;
+            input.ki.wVk = VK_F3;
+        }
+        keysF3[1].ki.dwFlags = KEYEVENTF_KEYUP;
+        int count = 0;
+        for (int delay : {0, 440, 75, 940, 350}) {
+            QVERIFY(window == focusedTarget(target.processId()));
+            SendMessageW(window, delayClipboard, delay, 0);
+            clipboard->setText("previous");
+            for (const auto* action : {"start", "stop"}) {
+                QCOMPARE(SendInput(2, keysF3, sizeof(INPUT)), UINT(2));
+                QTRY_COMPARE_WITH_TIMEOUT(pressed.size(), 1, 1500);
+                QCOMPARE(pressed.takeFirst().first().toString(), QString::fromLatin1(action));
+                keys.recording(QString::fromLatin1(action) == "start");
+            }
+            const auto text = QString("Fixture %1").arg(++count);
+            insertion.deliver(count, text, false, false, [] { return false; }, {});
+            if (delay == 940) {
+                // An unrelated reader must not shorten the target's window.
+                QTest::qWait(90);
+                QCOMPARE(clipboard->text(), text);
+            }
+            QTRY_COMPARE_WITH_TIMEOUT(finished.count(), count, 3200);
+            QCOMPARE(finished.last()[1].toString(), QString());
+            QCOMPARE(received(window), text);
+            QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(count));
+            QCOMPARE(clipboard->text(), QString("previous"));
+            QVERIFY(insertion.status()["clipboardWaitMs"].toInteger() >= delay);
+            qInfo() << "F3 target delay" << delay << "ms" << insertion.status();
+        }
+    }
+    void unreadIsRecoverable() {
+        target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
+        QVERIFY(target.waitForStarted());
+        QTRY_VERIFY_WITH_TIMEOUT((window = focusedTarget(target.processId())) != nullptr, 4000);
+        SendMessageW(window, delayClipboard, WPARAM(-1), 0);
+        auto* clipboard = QGuiApplication::clipboard();
+        clipboard->setText("preserved");
+        kol::Insertion insertion;
+        insertion.mode("standard", false);
+        QSignalSpy finished(&insertion, &kol::Insertion::finished);
+        insertion.deliver(1, "ignored", false, false, [] { return false; }, {});
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 3200);
+        QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(1));
+        QCOMPARE(received(window), QString());
+        QCOMPARE(clipboard->text(), QString("preserved"));
+        if (insertion.status()["clipboardRead"] == "unknown") {
+            // A monitor already materialized the data. Windows only reports the first read.
+            QVERIFY(insertion.status()["clipboardWaitMs"].toInteger() >= 1800);
+        } else {
+            QCOMPARE(insertion.failure(), kol::DesktopInput::Failure::ClipboardUnread);
+            QVERIFY(finished.first()[1].toString().contains("Copy instead"));
+        }
     }
     void recoveryAndUserCopy() {
         target.start(QCoreApplication::applicationFilePath(), {"--terminal"});

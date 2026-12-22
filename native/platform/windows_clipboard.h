@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <ole2.h>
 #include <cstring>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -35,10 +36,48 @@ class ClipboardSwap final {
             return true;
         }
     };
-    HWND owner_ = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    HWND owner_ = nullptr;
     DWORD sequence_ = 0;
     bool active_ = false;
     std::vector<Format> formats_;
+    // Ordinary Ctrl+V is asynchronous. Windows asks this message-only owner
+    // for CF_UNICODETEXT on the first read. A clipboard manager can also
+    // request it, so only a read by the destination shortens the grace period.
+    std::optional<Format> pending_;
+    DWORD destination_ = 0;
+    bool rendered_ = false, requestedByTarget_ = false;
+
+    static LRESULT CALLBACK receive(HWND window, UINT message, WPARAM key, LPARAM data) {
+        if (message == WM_NCCREATE)
+            SetWindowLongPtrW(window, GWLP_USERDATA,
+                reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(data)->lpCreateParams));
+        auto* self = reinterpret_cast<ClipboardSwap*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+        if (!self)
+            return DefWindowProcW(window, message, key, data);
+        if (message == WM_RENDERFORMAT && key == CF_UNICODETEXT && self->pending_) {
+            // The reader holds the clipboard open for this message.
+            DWORD pid = 0;
+            if (const HWND reader = GetOpenClipboardWindow())
+                GetWindowThreadProcessId(reader, &pid);
+            if (self->pending_->publish()) {
+                self->rendered_ = true;
+                self->requestedByTarget_ = pid && pid == self->destination_;
+                self->pending_.reset();
+            }
+            return 0;
+        }
+        if (message == WM_RENDERALLFORMATS && self->pending_ && OpenClipboard(window)) {
+            if (GetClipboardOwner() == window)
+                self->pending_->publish();
+            CloseClipboard();
+            return 0;
+        }
+        if (message == WM_DESTROYCLIPBOARD) {
+            self->active_ = false;
+            self->pending_.reset();
+        }
+        return DefWindowProcW(window, message, key, data);
+    }
 
     Failure save() {
         formats_.clear();
@@ -117,7 +156,18 @@ class ClipboardSwap final {
     }
 
   public:
-    ClipboardSwap() = default;
+    ClipboardSwap() {
+        static const ATOM atom = [] {
+            WNDCLASSW wc{};
+            wc.hInstance = GetModuleHandleW(nullptr);
+            wc.lpfnWndProc = receive;
+            wc.lpszClassName = L"Kol.ClipboardSwap";
+            return RegisterClassW(&wc);
+        }();
+        if (atom)
+            owner_ = CreateWindowExW(0, L"Kol.ClipboardSwap", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr,
+                                     GetModuleHandleW(nullptr), this);
+    }
     ClipboardSwap(const ClipboardSwap&) = delete;
     ClipboardSwap& operator=(const ClipboardSwap&) = delete;
     ~ClipboardSwap() {
@@ -125,7 +175,7 @@ class ClipboardSwap final {
         if (owner_)
             DestroyWindow(owner_);
     }
-    Failure offer(const QString& text) {
+    Failure offer(const QString& text, bool delayed) {
         if (!owner_ || active_)
             return Failure::ClipboardWrite;
         const auto bytes = size_t(text.size() + 1) * sizeof(wchar_t);
@@ -142,7 +192,12 @@ class ClipboardSwap final {
             return reason;
         if (!EmptyClipboard())
             return Failure::ClipboardWrite;
-        if (!unicode.publish()) {
+        if (delayed) {
+            pending_.emplace(std::move(unicode));
+            SetClipboardData(CF_UNICODETEXT, nullptr);
+        }
+        if (delayed ? !IsClipboardFormatAvailable(CF_UNICODETEXT) : !unicode.publish()) {
+            pending_.reset();
             publishSaved();
             return Failure::ClipboardWrite;
         }
@@ -154,8 +209,14 @@ class ClipboardSwap final {
         active_ = true;
         return Failure::NoFailure;
     }
+    void expectRead(DWORD pid) { destination_ = pid; }
+    bool rendered() const { return rendered_; }
+    bool requestedByTarget() const { return requestedByTarget_; }
     bool current() const {
-        return active_ && GetClipboardOwner() == owner_ && GetClipboardSequenceNumber() == sequence_;
+        // Rendering advances the sequence number. This private HWND is unique
+        // to one offer and loses ownership on a subsequent user copy.
+        return active_ && GetClipboardOwner() == owner_ &&
+               (rendered_ || GetClipboardSequenceNumber() == sequence_);
     }
     Failure restore() {
         if (!active_)

@@ -140,7 +140,7 @@ class WindowsInput final : public DesktopInput {
     }
     Failure failure() const override { return failure_; }
     QJsonObject status() const override {
-        return {{"backend", "Windows"}, {"ready", true},
+        return {{"backend", "Windows"}, {"ready", true}, {"clipboardRead", read_}, {"clipboardWaitMs", elapsed_},
                 {"lastResult", QString::fromLatin1(QMetaEnum::fromType<Failure>().valueToKey(int(failure_)))}};
     }
     bool pasteFocused(const QString& text) override {
@@ -159,6 +159,7 @@ class WindowsInput final : public DesktopInput {
             case Failure::ModifiersHeld: return "Release the shortcut keys and retry paste.";
             case Failure::ClipboardBusy: return "Another app is using the clipboard. Retry paste.";
             case Failure::ClipboardChanged: return "Clipboard changed. Paste skipped.";
+            case Failure::ClipboardUnread: return "The app did not request the text. Choose Copy instead to paste it manually.";
             case Failure::ClipboardProtected: return "Paste paused to preserve a protected clipboard item.";
             case Failure::ClipboardTooLarge: return "The clipboard is too large to preserve. Paste paused.";
             default: return "Could not preserve the clipboard. Paste paused.";
@@ -168,6 +169,8 @@ class WindowsInput final : public DesktopInput {
     }
     void deliver(const QString& text, bool verify, bool requireTarget) {
         failure_ = Failure::NoFailure;
+        read_.clear();
+        elapsed_ = 0;
         wait_.start();
         prepare(text, verify, requireTarget);
     }
@@ -177,7 +180,7 @@ class WindowsInput final : public DesktopInput {
             return refuse(Failure::DestinationChanged);
         auto before = verify ? selection(field_.Get()) : ComPtr<IUIAutomationTextRange>{};
         auto offer = std::make_unique<ClipboardSwap>();
-        const auto reason = modifiersClear() ? offer->offer(text) : Failure::ModifiersHeld;
+        const auto reason = modifiersClear() ? offer->offer(text, !requireTarget) : Failure::ModifiersHeld;
         // Wait for key-up or a temporary clipboard lock *before* changing the
         // clipboard. Once any keystroke is sent, never replay the shortcut.
         if ((reason == Failure::ModifiersHeld || reason == Failure::ClipboardBusy) && wait_.elapsed() < 500) {
@@ -200,11 +203,22 @@ class WindowsInput final : public DesktopInput {
             return refuse(Failure::ModifiersHeld);
         if (requireTarget && !sameTarget())
             return refuse(Failure::DestinationChanged);
+        if (!requireTarget) {
+            DWORD pid = 0;
+            if (const auto window = GetForegroundWindow())
+                GetWindowThreadProcessId(window, &pid);
+            swap_->expectRead(pid);
+        }
         INPUT combo[] = {stroke(VK_CONTROL, true), stroke('V', true), stroke('V', false),
                          stroke(VK_CONTROL, false)};
         if (sendInput_(4, combo, sizeof(INPUT)) != 4) {
             sendInput_(2, combo + 2, sizeof(INPUT));
             return refuse(Failure::InputBlocked);
+        }
+        if (!requireTarget) {
+            wait_.restart();
+            waitForRead(generation);
+            return;
         }
         QTimer::singleShot(220, this, [this, generation, text, before, verify] {
             if (generation != generation_)
@@ -231,6 +245,21 @@ class WindowsInput final : public DesktopInput {
             finish(confirmed, 0);
         });
     }
+    void waitForRead(quint64 generation) {
+        QTimer::singleShot(40, this, [this, generation] {
+            if (generation != generation_)
+                return;
+            const bool target = swap_->requestedByTarget();
+            const bool current = swap_->current();
+            elapsed_ = wait_.elapsed();
+            // Keep the previous minimum for ordinary editors. A busy terminal,
+            // an anonymous reader or an early clipboard manager needs longer.
+            if (current && elapsed_ < (target ? 220 : 1800))
+                return waitForRead(generation);
+            read_ = target ? "target" : swap_->rendered() ? "unknown" : current ? "none" : "changed";
+            finish(true, 0);
+        });
+    }
     void finish(bool confirmed, int retries) {
         const auto result = swap_->restore();
         if (result == Failure::ClipboardBusy && retries < 20) {
@@ -241,6 +270,12 @@ class WindowsInput final : public DesktopInput {
             return;
         }
         // A completed paste must not be offered for retry on a restore failure.
+        if (read_ == "none") {
+            // It could still have been opened while restore waited on the clipboard lock.
+            if (!swap_->rendered())
+                return refuse(Failure::ClipboardUnread);
+            read_ = swap_->requestedByTarget() ? "target" : "unknown";
+        }
         if (result != Failure::NoFailure)
             failure_ = Failure::ClipboardRestore;
         cancel();
@@ -264,6 +299,8 @@ class WindowsInput final : public DesktopInput {
     decltype(&SendInput) sendInput_;
     Failure failure_ = Failure::Unknown;
     QElapsedTimer wait_;
+    qint64 elapsed_ = 0;
+    QString read_;
     std::unique_ptr<ClipboardSwap> swap_;
     Target target_;
     bool initialized_ = false;
