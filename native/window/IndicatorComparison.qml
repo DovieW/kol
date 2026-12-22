@@ -389,7 +389,7 @@ Popup {
         leadingActions:Actions { fields:[adjustment.key]; title:adjustment.label; fallbackFocus:slider }
         Tap {
             visible:adjustment.key==="scale"
-            glyph:panel.config.overlayHeight?"unlink":"link"
+            glyph:panel.config.overlayHeight?"maximize-2":"expand"
             tip:panel.config.overlayHeight?"Link width and height":"Adjust width and height separately"
             kind:"active"; compact:true
             onClicked:panel.save({overlayHeight:panel.config.overlayHeight?0:panel.config.scale})
@@ -730,7 +730,7 @@ Popup {
                         Adjustment {
                             key:"scale"; label:panel.config.overlayHeight?"Width":"Overlay size"; low:75; high:200
                             help:Math.round(242*panel.config.scale/100)+" × "+Math.round(62*(panel.config.overlayHeight || panel.config.scale)/100)+" px"
-                                +(panel.config.overlayHeight?"":" · linked")
+                                +(panel.config.overlayHeight?"":" · proportional")
                         }
                         Adjustment { key:"overlayHeight"; visible:!!panel.config.overlayHeight; label:"Height"; low:75; high:200 }
                         ColorSetting { id:recordingColor; visible:panel.showRecording; host:panel; key:"recordingColor"; label:"Recording color" }

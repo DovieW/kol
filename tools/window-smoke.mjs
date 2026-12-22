@@ -223,11 +223,11 @@ async function exerciseWindow() {
     if (name === "appearance") {
       await click(841,400)
       await shot("styles")
-      await click(959,405)
+      await click(959,449)
       await until(()=>settings.visualSmoothness===100,"smoothest simulated preview")
       x("key","Left")
       await until(()=>settings.visualSmoothness===95,"smoothness keyboard step")
-      await click(834,405)
+      await click(839,449)
       await until(()=>settings.visualSmoothness===0,"raw recording preview")
       await click(165,398) // Open the style gallery only when editing.
       await click(370,274) // Local levels remain available inside the gallery.
@@ -236,20 +236,22 @@ async function exerciseWindow() {
       await click(208,520) // Sine wave
       await click(880,102) // Loading
       await click(200,573) // Pulsing dots
-      await click(948,449)
+      await shot("loading-links")
+      await click(782,460) // Unlink animation speed.
+      await click(948,460)
       await until(()=>settings.loadingOverrides.overlaySpeed>100,"custom loading speed")
       assert.equal(settings.overlaySpeed,100)
       await shot("style-gallery")
       await click(620,106)
-      await click(935,306)
+      await click(935,350)
       await shot("palette")
-      await click(842,594) // Mix colors.
-      await click(983,424) // Remove one stop from Forest.
+      await click(842,639) // Mix colors.
+      await click(983,468) // Remove one stop from Forest.
       await shot("custom")
-      await click(982,359)
+      await click(982,403)
       await click(877,106)
-      await click(940,351)
-      await click(950,538) // Aurora
+      await click(940,362)
+      await click(950,539) // Aurora
       await click(1004,50) // Close immediately. Pending changes must be saved.
       await until(()=>settings.style === "sine" && settings.loadingStyle === "dots"
         && settings.recordingColor?.split(",").length===2
