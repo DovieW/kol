@@ -87,3 +87,64 @@ func TestResponseLimit(t *testing.T) {
 		t.Fatal("a client cannot accept a response above 64 KiB")
 	}
 }
+
+func TestProvision(t *testing.T) {
+	env := example()
+	get := func(k string) string { return env[k] }
+	env["KOL_GATEWAY_KEY"] = "example-virtual-key"
+	for _, token := range []string{"", "short", strings.Repeat(" ", 32)} {
+		env["KOL_CONFIG_TOKEN"] = token
+		if _, err := load(get); err == nil {
+			t.Fatal("accepted invalid token")
+		}
+	}
+	token := strings.Repeat("t", 40)
+	env["KOL_CONFIG_TOKEN"] = token
+	for _, key := range []string{"", "bad\nkey", token, strings.Repeat("x", 2049)} {
+		env["KOL_GATEWAY_KEY"] = key
+		if _, err := load(get); err == nil {
+			t.Fatal("accepted invalid key")
+		}
+	}
+	for _, key := range []string{"virtual-1", "virtual-2"} {
+		env["KOL_GATEWAY_KEY"] = key
+		c, err := load(get)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := handler(c)
+		for _, tc := range []struct {
+			wantKey bool
+			auth    string
+			status  int
+			want    string
+		}{
+			{false, "", 200, ""}, {false, token, 200, ""}, {true, "", 403, ""}, {true, "wrong", 403, ""}, {true, token, 200, key},
+		} {
+			r := httptest.NewRequest("GET", "/v1/config", nil)
+			if tc.wantKey {
+				r.Header.Set("X-Kol-Managed-Key", "1")
+			}
+			if tc.auth != "" {
+				r.Header.Set("Authorization", "Bearer "+tc.auth)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != tc.status || strings.Contains(w.Body.String(), token) || w.Header().Get("Cache-Control") != "no-store" {
+				t.Fatal("invalid provisioning response")
+			}
+			if w.Code == 200 {
+				var doc map[string]any
+				if json.Unmarshal(w.Body.Bytes(), &doc) != nil || doc["name"] != "Design" {
+					t.Fatal("missing settings")
+				}
+				got, _ := doc["gatewayKey"].(string)
+				if got != tc.want {
+					t.Fatal("wrong credential visibility")
+				}
+			} else if w.Body.Len() != 0 {
+				t.Fatal("unexpected error body")
+			}
+		}
+	}
+}

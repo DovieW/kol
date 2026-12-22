@@ -183,7 +183,13 @@ ColumnLayout {
                 endpoint: row.modelData.base || ""
                 config: row.modelData.litellm || null
             }
+            Info {
+                visible: !!row.modelData.work?.managedKey && !!row.modelData.work?.sync
+                Layout.fillWidth: true
+                text: "Your organization supplies the API key. Pause sync to use your own key."
+            }
             KeySetup {
+                visible: !row.modelData.work?.managedKey || !row.modelData.work?.sync
                 id: setup
                 host:root.host
                 provider:row.key
@@ -263,10 +269,12 @@ ColumnLayout {
             onClicked: {
                 const url = configUrl.text.trim()
                 root.host.ask("Trust this organization?",
-                    url + " can change the gateway that receives your work key and dictation when you use this provider. Connecting keeps your current model selections.",
-                    () => root.host.call("organization.connect", {url}, () => {
+                    url + " can supply an API key and change the gateway that receives your work key and dictation when you use this provider. Connecting keeps your current model selections.",
+                    () => root.host.call("organization.connect", {url}, result => {
                         configUrl.clear()
-                        root.host.flash("Work provider added. Save its API key, then choose Use defaults or pick a model.")
+                        root.host.flash(result?.managedKey
+                            ? "Work key saved. Choose Use defaults or pick a model."
+                            : "Work provider added. Save its API key, then choose Use defaults or pick a model.")
                     }))
             }
         }

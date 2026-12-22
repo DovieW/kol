@@ -8,8 +8,8 @@ safely, apply, then launch the installed desktop and verify its response.
 
   --gateway URL       Use this direct provider instead of importing providers
   --config-url URL    Follow a trusted organization's gateway and default models
-                      Fetches public settings even during preview. Replaces --gateway
-  --key-stdin         Read a gateway key from standard input (apply only)
+                      Preview checks for a managed key without saving it. Replaces --gateway
+  --key-stdin         Read a gateway key on apply. Omit for a managed key
   --name LABEL        Display name for the gateway
   --speech MODEL      Speech model alias (default gpt-transcribe)
   --text MODEL        Cleanup model alias. Omit to disable cleanup with a gateway

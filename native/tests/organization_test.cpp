@@ -196,22 +196,49 @@ class OrganizationTest final : public QObject {
             QVERIFY(patch.isEmpty());
         }
     }
+    void managedIdentity() {
+        QTemporaryDir dir;
+        SetupOptions o;
+        SetupPlan plan;
+        QCOMPARE(parseSetup({"--config-url", url, "--organization", "staff", "--import", "none"}, o),
+                 QString());
+        o.organizationConfig = example();
+        o.managedKey = true;
+        QCOMPARE(planSetup(dir.path(), defaults(), o, plan), QString());
+        auto row = workProvider(plan.settings);
+        QVERIFY(row["work"].toObject()["managedKey"].toBool());
+        QCOMPARE(row["litellm"].toObject()["identity"].toString(), QString("username"));
+        QCOMPARE(row["litellm"].toObject()["organization"].toString(), QString("staff"));
+        QJsonObject patch;
+        QVERIFY(!organizationPatch(plan.settings, url, newer(), false, patch).isEmpty());
+        QVERIFY(patch.isEmpty());
+        QCOMPARE(organizationPatch(plan.settings, url, newer(), false, patch, true), QString());
+        QCOMPARE(workProvider(patch)["litellm"], row["litellm"]);
+        QVERIFY(!QJsonDocument(plan.settings).toJson().contains("gatewayKey"));
+    }
     void httpContract() {
         QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
         const auto source = organizationUrl("http://127.0.0.1:" + QString::number(server.serverPort()));
         const auto valid = QJsonDocument(example()).toJson(QJsonDocument::Compact);
+        auto provisioned = example();
+        provisioned["gatewayKey"] = "fake-example-key";
+        const auto managed = QJsonDocument(provisioned).toJson(QJsonDocument::Compact);
+        provisioned["gatewayKey"] = "bad\nkey";
+        const auto malformed = QJsonDocument(provisioned).toJson(QJsonDocument::Compact);
         const QByteArray header = "HTTP/1.1 200 OK\r\nContent-Type: application/json; "
                                   "charset=utf-8\r\nConnection: close\r\n\r\n";
-        for (const auto& packet :
-             QList<QByteArray>{header + valid, header + "{", header + QByteArray(66000, ' ') + valid,
-                               "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n" + valid,
-                               "HTTP/1.1 302 Found\r\nLocation: /other\r\n\r\n"}) {
+        for (const auto& packet : QList<QByteArray>{
+                 header + valid, header + managed, header + malformed, "HTTP/1.1 403 Forbidden\r\n\r\n",
+                 header + "{", header + QByteArray(66000, ' ') + valid,
+                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n" + valid,
+                 "HTTP/1.1 302 Found\r\nLocation: /other\r\n\r\n"}) {
             bool finished = false;
             QString issue;
             QJsonObject body;
-            fetchOrganization(this, source, [&](QString error, QJsonObject doc) {
+            fetchOrganization(this, source, [&](QString error, QJsonObject doc, QByteArray key) {
+                QCOMPARE(key, packet == header + managed ? QByteArray("fake-example-key") : QByteArray());
                 issue = error;
                 body = doc;
                 finished = true;
@@ -221,12 +248,13 @@ class OrganizationTest final : public QObject {
             QTRY_VERIFY(client->canReadLine());
             const auto request = client->readAll().toLower();
             QVERIFY(request.startsWith("get /v1/config "));
+            QVERIFY(request.contains("x-kol-managed-key: 1"));
             QVERIFY(!request.contains("authorization:"));
             QVERIFY(!request.contains("cookie:"));
             client->write(packet);
             client->disconnectFromHost();
             QTRY_VERIFY(finished);
-            QCOMPARE(issue.isEmpty(), packet == header + valid);
+            QCOMPARE(issue.isEmpty(), packet == header + valid || packet == header + managed);
             QCOMPARE(body, issue.isEmpty() ? example() : QJsonObject{});
             QVERIFY(!server.hasPendingConnections());
         }

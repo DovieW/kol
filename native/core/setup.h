@@ -4,10 +4,11 @@
 #include <QStringList>
 
 namespace kol {
-// Non-secret settings only. Credentials travel separately on stdin.
+// Non-secret settings only. Credentials travel separately.
 struct SetupOptions {
     QString folder, gateway, name, speech, text, organization, customer, configUrl;
     QJsonObject organizationConfig;
+    bool managedKey = false;
     QString startupMethod = "keep";
     QString proxy = "auto", bypass;
     QString providers = "auto", migration = "auto", cleanup = "keep", startup = "keep";

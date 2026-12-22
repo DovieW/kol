@@ -206,17 +206,24 @@ QJsonObject runSetup(const QString& root, const QString& desktop, const QStringL
         configureNetworkProxy(proxy);
         QEventLoop loop;
         QString issue;
-        fetchOrganization(&loop, o.configUrl, [&](const QString& error, const QJsonObject& document) {
-            issue = error;
-            o.organizationConfig = document;
-            loop.quit();
-        });
+        fetchOrganization(&loop, o.configUrl,
+                          [&](const QString& error, const QJsonObject& document, QByteArray supplied) {
+                              issue = error;
+                              o.organizationConfig = document;
+                              o.managedKey = !supplied.isEmpty();
+                              if (o.managedKey && o.keyStdin)
+                                  issue = "Your organization supplies the gateway key. Omit --key-stdin.";
+                              else if (o.managedKey && o.apply)
+                                  key = std::move(supplied);
+                              loop.quit();
+                          });
         if (issue.isEmpty() && o.organizationConfig.isEmpty())
             loop.exec();
         if (!issue.isEmpty())
             return problem(issue);
         QJsonObject patch;
-        if (auto error = organizationPatch(settings.values(), o.configUrl, o.organizationConfig, true, patch);
+        if (auto error = organizationPatch(settings.values(), o.configUrl, o.organizationConfig, true,
+                                           patch, o.managedKey);
             !error.isEmpty())
             return problem(error);
     }

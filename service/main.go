@@ -1,8 +1,8 @@
-// Kol's organization service distributes public defaults only.
-// It never receives gateway credentials or proxies inference requests.
+// Kol distributes defaults and optionally provisions a work key behind an authenticated proxy.
 package main
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"log"
@@ -19,11 +19,12 @@ import (
 )
 
 type config struct {
-	Version int      `json:"version"`
-	Name    string   `json:"name"`
-	Gateway string   `json:"gateway"`
-	Speech  []string `json:"speech"`
-	Cleanup []string `json:"cleanup"`
+	gatewayKey, token string
+	Version           int      `json:"version"`
+	Name              string   `json:"name"`
+	Gateway           string   `json:"gateway"`
+	Speech            []string `json:"speech"`
+	Cleanup           []string `json:"cleanup"`
 }
 
 var alias = regexp.MustCompile(`^[\p{L}\p{N}_.+@:/ -]{1,200}$`)
@@ -74,22 +75,48 @@ func load(getenv func(string) string) (config, error) {
 	if err != nil {
 		return config{}, errors.New("KOL_CLEANUP_MODEL must be blank or list up to 64 unique model IDs")
 	}
-	if body, err := json.Marshal(c); err != nil || len(body) > 64*1024 {
+	c.gatewayKey, c.token = getenv("KOL_GATEWAY_KEY"), getenv("KOL_CONFIG_TOKEN")
+	if c.gatewayKey != "" || c.token != "" {
+		if !regexp.MustCompile(`^[!-~]+$`).MatchString(c.gatewayKey) || len(c.gatewayKey) > 2048 {
+			return config{}, errors.New("set KOL_GATEWAY_KEY to a printable key of at most 2048 bytes")
+		}
+		if len(c.token) < 32 || len(c.token) > 256 || !regexp.MustCompile(`^[A-Za-z0-9_-]+$`).MatchString(c.token) || c.token == c.gatewayKey {
+			return config{}, errors.New("set a separate KOL_CONFIG_TOKEN of 32–256 URL-safe characters")
+		}
+	}
+	if body, err := json.Marshal(c.provision()); err != nil || len(body) > 64*1024 {
 		return config{}, errors.New("shorten the model lists to keep the response within 64 KiB")
 	}
 	return c, nil
 }
 
+func (c config) provision() any {
+	return struct {
+		config
+		Key string `json:"gatewayKey,omitempty"`
+	}{c, c.gatewayKey}
+}
+
 func handler(c config) http.Handler {
 	body, _ := json.Marshal(c)
+	private, _ := json.Marshal(c.provision())
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("GET /v1/config", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /v1/config", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Vary", "Authorization, X-Kol-Managed-Key")
+		if c.gatewayKey != "" && r.Header.Get("X-Kol-Managed-Key") == "1" {
+			if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+c.token)) != 1 {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			w.Write(private)
+			return
+		}
 		w.Write(body)
 	})
 	return mux

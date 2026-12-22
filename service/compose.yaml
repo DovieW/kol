@@ -9,6 +9,8 @@ services:
       KOL_GATEWAY_URL: ${KOL_GATEWAY_URL:?Set KOL_GATEWAY_URL in .env}
       KOL_SPEECH_MODEL: ${KOL_SPEECH_MODEL:?Set KOL_SPEECH_MODEL in .env}
       KOL_CLEANUP_MODEL: ${KOL_CLEANUP_MODEL:-}
+      KOL_GATEWAY_KEY: ${KOL_GATEWAY_KEY:-}
+      KOL_CONFIG_TOKEN: ${KOL_CONFIG_TOKEN:-}
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]

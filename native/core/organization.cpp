@@ -103,8 +103,10 @@ QString validateWorkProvider(const QJsonObject& row) {
     const auto name = row["name"].toString();
     if (std::any_of(name.cbegin(), name.cend(),
                     [](QChar ch) { return ch.category() == QChar::Other_Control; }) ||
-        id.isEmpty() || id != row["id"] || row["source"] != "local" || work.size() != 4 ||
-        !work["sync"].isBool() || !work["speechPinned"].isBool() || !work["textPinned"].isBool() ||
+        id.isEmpty() || id != row["id"] || row["source"] != "local" ||
+        work.size() != 4 + int(work.contains("managedKey")) ||
+        (work.contains("managedKey") && !work["managedKey"].toBool()) || !work["sync"].isBool() ||
+        !work["speechPinned"].isBool() || !work["textPinned"].isBool() ||
         row["speech"].toString().isEmpty() || !validUrl(row["base"].toString()) ||
         (QUrl(url).scheme() == "https" && QUrl(row["base"].toString()).scheme() != "https"))
         return "Check the work provider and its organization URL.";
@@ -161,7 +163,7 @@ void rememberWorkChoices(const QJsonObject& settings, QJsonObject& edits) {
 }
 
 QString organizationPatch(const QJsonObject& settings, const QString& url, const QJsonObject& document,
-                          bool selectNew, QJsonObject& patch) {
+                          bool selectNew, QJsonObject& patch, bool managedKey) {
     patch = {};
     const auto id = workProviderId(url);
     const auto name = document["name"].toString();
@@ -180,9 +182,16 @@ QString organizationPatch(const QJsonObject& settings, const QString& url, const
             {"text", ""},
             {"work",
              QJsonObject{{"url", url}, {"sync", true}, {"speechPinned", false}, {"textPinned", false}}}};
+    if (row["work"].toObject()["managedKey"].toBool() && !managedKey &&
+        row["base"] != document["gateway"])
+        return "The new gateway is missing its organization key. Check with your administrator.";
     row["base"] = document["gateway"];
     row["name"] = name;
     auto work = row["work"].toObject();
+    if (managedKey)
+        work["managedKey"] = true;
+    else
+        work.remove("managedKey");
     work["sync"] = true;
     row["work"] = work;
     auto next = settings;
@@ -225,11 +234,12 @@ QString organizationPatch(const QJsonObject& settings, const QString& url, const
 
 void fetchOrganization(QObject* owner, const QString& url, OrganizationReply done) {
     if (workProviderId(url).isEmpty())
-        return done("Enter an HTTPS organization URL without credentials, query or fragment.", {});
+        return done("Enter an HTTPS organization URL without credentials, query or fragment.", {}, {});
     // This request is independent of provider traffic and carries no user identity.
     auto* network = new QNetworkAccessManager(owner);
     QNetworkRequest request{QUrl(url)};
     request.setRawHeader("Accept", "application/json");
+    request.setRawHeader("X-Kol-Managed-Key", "1");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
     request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
@@ -248,16 +258,28 @@ void fetchOrganization(QObject* owner, const QString& url, OrganizationReply don
     });
     QObject::connect(reply, &QNetworkReply::finished, owner, [network, reply, done = std::move(done)] {
         network->deleteLater();
+        if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 403)
+            return done(
+                "Organization access denied. Check your work network or contact your administrator.", {},
+                {});
         if (reply->error() != QNetworkReply::NoError ||
             reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200)
-            return done("Could not load organization settings. Check the URL and connection.", {});
+            return done("Could not load organization settings. Check the URL and connection.", {}, {});
         const auto type = reply->header(QNetworkRequest::ContentTypeHeader).toString().section(';', 0, 0);
         if (reply->bytesAvailable() > limit || type.trimmed().toLower() != "application/json")
-            return done("The organization returned an unexpected response.", {});
+            return done("The organization returned an unexpected response.", {}, {});
         const auto body = QJsonDocument::fromJson(reply->readAll());
         if (!body.isObject())
-            return done("The organization returned invalid JSON.", {});
-        done({}, body.object());
+            return done("The organization returned invalid JSON.", {}, {});
+        auto doc = body.object();
+        QByteArray key;
+        if (doc.contains("gatewayKey")) {
+            key = doc.take("gatewayKey").toString().toUtf8();
+            if (key.isEmpty() || key.size() > 2048 ||
+                std::any_of(key.begin(), key.end(), [](char c) { return c < '!' || c > '~'; }))
+                return done("The organization returned an invalid gateway key.", {}, {});
+        }
+        done({}, doc, key);
     });
 }
 } // namespace kol

@@ -397,6 +397,7 @@ try {
     try { $report = Invoke-KolCommand $installed.Path $options $Key }
     catch {
         Resume-Kol $installed $installed.Previous
+        if ($_.Exception.Message -match 'Omit --key-stdin') { throw 'Your organization supplies the gateway key. Omit -Key and -PromptKey.' }
         if ($_.Exception.Message -match 'Use --key-stdin') { throw 'Use -Key or -PromptKey to save a key for this gateway.' }
         throw
     }

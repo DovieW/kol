@@ -13,13 +13,13 @@ QJsonObject workProvider(const QJsonObject& settings);
 QString validateWorkProvider(const QJsonObject& row);
 bool validWorkEdit(const QJsonObject& settings, const QJsonObject& edits);
 
-using OrganizationReply = std::function<void(QString error, QJsonObject document)>;
+using OrganizationReply = std::function<void(QString error, QJsonObject document, QByteArray gatewayKey)>;
 void fetchOrganization(QObject* owner, const QString& url, OrganizationReply done);
 
 // Build a patch against the latest local settings, never the snapshot at fetch time.
 // Only initial CLI enrollment selects the work provider automatically.
 QString organizationPatch(const QJsonObject& settings, const QString& url, const QJsonObject& document,
-                          bool selectNew, QJsonObject& patch);
+                          bool selectNew, QJsonObject& patch, bool managedKey = false);
 QJsonObject workDefaults(const QJsonObject& row);
 void rememberWorkChoices(const QJsonObject& settings, QJsonObject& edits);
 } // namespace kol

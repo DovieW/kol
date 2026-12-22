@@ -348,6 +348,22 @@ try {
         $prefs.provider -ne $workId -or ($prefs.customProviders | Where-Object id -eq $workId).base -ne $config.gateway) {
         throw 'Gateway move lost the managed provider or key'
     }
+    $config['gatewayKey'] = $testKey + 'managed'
+    $config | ConvertTo-Json -Compress | Set-Content -Encoding Ascii $configFile
+    $provision = & $bootstrap @workOptions | ConvertFrom-Json
+    $prefs = Get-Content -Raw $settings | ConvertFrom-Json
+    $work = $prefs.customProviders | Where-Object id -eq $workId
+    if (!$provision.setup.managedKey -or !$provision.setup.restarted -or !$work.work.managedKey -or
+        $work.litellm.organization -ne 'staff' -or $work.litellm.identity -ne 'username' -or
+        (Get-Content -Raw $settings).Contains($testKey) -or ($provision | ConvertTo-Json -Depth 8).Contains($testKey)) {
+        throw 'Managed key enrollment failed'
+    }
+    $config['gatewayKey'] = $testKey + 'rotated'
+    $config | ConvertTo-Json -Compress | Set-Content -Encoding Ascii $configFile
+    $sync = & $cli organization refresh --json | ConvertFrom-Json
+    if (!$sync.ok -or !$sync.data.managedKey -or (Get-Content -Raw $settings).Contains($testKey)) {
+        throw 'Managed key refresh failed'
+    }
     Write-Host 'Managed Windows installation, credentials, repeat, upgrade and startup overrides passed.'
 } finally {
     if ($service) { Remove-Job -Job $service -Force }

@@ -9,6 +9,8 @@ url="http://127.0.0.1:$port"
 project="kol-config-test-$$"
 compose=(docker compose --project-name "$project" --file service/compose.yaml --env-file "$temp/.env")
 pid=
+proxy=
+unset KOL_GATEWAY_KEY KOL_CONFIG_TOKEN
 stop_tray() {
     if [[ -n "$pid" ]]; then
         kill -TERM "$pid" 2>/dev/null || true
@@ -17,6 +19,7 @@ stop_tray() {
     fi
 }
 cleanup() {
+    if [[ -n "$proxy" ]]; then kill "$proxy" || true; fi
     stop_tray
     "${compose[@]}" down --rmi local >/dev/null 2>&1 || true
     rm -rf -- "$temp"
@@ -39,6 +42,9 @@ prefs="$temp/data/settings.json"
 echo '{"autoCatalog":false,"autoUpdate":false,"featureRules":false,"paste":false,"startAtLogin":false}' > "$prefs"
 config() {
     printf 'KOL_ORG_NAME=Test\nKOL_GATEWAY_URL=https://%s.invalid/v1\nKOL_SPEECH_MODEL=%s,fast\nKOL_CLEANUP_MODEL=clean\nKOL_CONFIG_PORT=%s\n' "$1" "$1" "$port" > "$temp/.env"
+    if [[ -n "${2:-}" ]]; then
+        printf 'KOL_GATEWAY_KEY=%s\nKOL_CONFIG_TOKEN=1234567890abcdefghijklmnopqrstuvwxyz\n' "$2" >> "$temp/.env"
+    fi
     "${compose[@]}" up -d --build --wait --wait-timeout 60
 }
 config first
@@ -68,4 +74,49 @@ jq -e '.ok==false' "$temp/failure"
 "${client[@]}" organization status --json | jq -e '.data.error!="" and .data.checkedAt>0'
 cmp "$prefs" "$temp/last"
 stop_tray
-echo "Kol enrollment, automatic and manual refresh and offline fallback passed."
+# A loopback stand-in for the deployment's authenticated proxy.
+python3 - "$port" "$temp" <<'PROXY' &
+import http.client, http.server, pathlib, sys
+directory = pathlib.Path(sys.argv[2])
+class Proxy(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        upstream = http.client.HTTPConnection("127.0.0.1", int(sys.argv[1]))
+        headers = {"X-Kol-Managed-Key": self.headers.get("X-Kol-Managed-Key", "")}
+        if not (directory / "deny").exists():
+            headers["Authorization"] = "Bearer 1234567890abcdefghijklmnopqrstuvwxyz"
+        upstream.request("GET", self.path, headers=headers)
+        reply = upstream.getresponse()
+        self.send_response(reply.status)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(reply.read())
+        upstream.close()
+server = http.server.HTTPServer(("127.0.0.1", 0), Proxy)
+(directory / "port").write_text(str(server.server_port))
+server.serve_forever()
+PROXY
+proxy=$!
+config fourth fixture-managed-a
+url="http://127.0.0.1:$(cat "$temp/port")"
+echo '{"autoCatalog":false,"autoUpdate":false,"featureRules":false,"paste":false,"startAtLogin":false}' > "$prefs"
+rm "$temp/data/test-key"
+setup=(setup --config-url "$url" --import none --network-proxy direct --organization staff --json)
+"${client[@]}" "${setup[@]}" > "$temp/preview"
+jq -e '.ok and .data.managedKey' "$temp/preview"
+test ! -f "$temp/data/test-key"
+"${client[@]}" "${setup[@]}" --apply > "$temp/apply"
+jq -e '.ok and .data.keySaved' "$temp/apply"
+jq -e '.key=="fixture-managed-a"' "$temp/data/test-key"
+"${client[@]}" desktop --tray >"$temp/log" 2>&1 &
+pid=$!
+config fourth fixture-managed-b
+"${client[@]}" organization refresh --json > "$temp/refresh"
+jq -e '.ok and .data.managedKey' "$temp/refresh"
+jq -e '.key=="fixture-managed-b"' "$temp/data/test-key"
+jq -e '.customProviders[0].litellm == {"identity":"username","organization":"staff"}' "$prefs"
+touch "$temp/deny"
+if "${client[@]}" organization refresh --json > "$temp/failure"; then exit 1; fi
+jq -e '.key=="fixture-managed-b"' "$temp/data/test-key"
+if grep -q fixture-managed "$prefs" "$temp"/{log,preview,apply,refresh,failure}; then exit 1; fi
+stop_tray
+echo "Kol enrollment, key rotation, authenticated refresh and offline fallback passed."

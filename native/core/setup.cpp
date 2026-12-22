@@ -163,7 +163,8 @@ QString installWorkProvider(const SetupOptions& o, SetupPlan& plan) {
     auto& next = plan.settings;
     const bool first = workProvider(next).isEmpty();
     QJsonObject patch;
-    if (auto error = organizationPatch(next, o.configUrl, o.organizationConfig, true, patch);
+    if (auto error =
+            organizationPatch(next, o.configUrl, o.organizationConfig, true, patch, o.managedKey);
         !error.isEmpty())
         return error;
     auto providers = patch["customProviders"].toArray();
@@ -197,6 +198,7 @@ QString installWorkProvider(const SetupOptions& o, SetupPlan& plan) {
         next["cleanup"] = o.cleanup == "on";
     plan.summary["gateway"] = true;
     plan.summary["organizationSync"] = true;
+    plan.summary["managedKey"] = o.managedKey;
     return {};
 }
 
