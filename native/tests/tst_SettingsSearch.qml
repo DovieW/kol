@@ -27,6 +27,8 @@ Item {
             compare(run("jitter")[0].anchor,"Smoothness")
             compare(run("mic startup")[0].expand,"startup")
             compare(run("echo api")[0].anchor,"provider-custom-one")
+            compare(run("light llm")[0].anchor,"litellm-")
+            compare(run("customer budget")[0].page,7)
             compare(run("overlay opacity").length,2)
             compare(run("chrome").length,0)
             compare(run("desktop mods").length,0)

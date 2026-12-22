@@ -5,6 +5,7 @@
 #include "ipc/browser.h"
 #include "core/profiles.h"
 #include "providers/wallet.h"
+#include "providers/litellm.h"
 #include "providers/mods.h"
 #include <QApplication>
 #ifdef KOL_KDE_TRAY
@@ -36,7 +37,8 @@ QJsonObject checked(const QString& error) {
 }
 } // namespace
 Desktop::Desktop(const QString& root)
-    : settings_(root), history_(root), events_(root), dictation_(history_), root_(root) {
+    : settings_(root), history_(root), events_(root),
+      dictation_(history_, [this] { return new Provider(&settings_); }), root_(root) {
 }
 Desktop::~Desktop() {
     quitting_ = true;
@@ -1193,7 +1195,7 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         }
         prefs["cleanup"]=true;
         testingProvider_=true;
-        auto* task=new Provider(this);
+        auto* task = new Provider(&settings_, this);
         connect(task,&Provider::completed,this,[this,task,reply](quint64,const Outcome& result){
             testingProvider_=false;
             task->deleteLater();
@@ -1240,6 +1242,8 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         reply(problem("Unknown command."));
         return;
     }
+    if (cmd == "provider.username")
+        return reply(ok(liteLLMUsername()));
     if (cmd == "provider.add") {
         auto rows = settings_.effective()["customProviders"].toArray();
         auto item = args;
@@ -1286,7 +1290,7 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
             return;
         }
         testingProvider_ = true;
-        auto* test = new Provider(this);
+        auto* test = new Provider(&settings_, this);
         connect(test, &Provider::completed, this, [this, test, reply](quint64, const Outcome& result) {
             testingProvider_ = false;
             test->deleteLater();

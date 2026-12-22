@@ -19,7 +19,9 @@ enum class ProviderFailure {
     BridgeInterrupted,
     ConnectionLost,
     ServerError,
-    InvalidResponse
+    InvalidResponse,
+    BudgetExceeded,
+    BudgetIdentity
 };
 Q_ENUM_NS(ProviderFailure)
 inline bool unconfirmed(ProviderFailure failure) {

@@ -2,6 +2,7 @@
 #include "profiles.h"
 #include "appearance.h"
 #include "platform/shortcuts.h"
+#include "providers/litellm.h"
 #include <QCryptographicHash>
 #include <QUrl>
 #include <QDir>
@@ -288,7 +289,15 @@ QString validateCustomProvider(const QJsonObject& c) {
     const auto voice=c["speech"].toString(), rewrite=c["text"].toString();
     if (id.isEmpty() || id != c["id"].toString())
         return "Use an HTTPS or loopback base URL without embedded credentials, a query or a fragment.";
-    if (c.size()!=6+int(c.contains("imageInput"))+int(c.contains("speechModels"))+int(c.contains("textModels")) ||
+    if (c.contains("litellm")) {
+        if (c["source"] != "local")
+            return "Configure LiteLLM budgets on a direct custom provider.";
+        if (const auto issue = validateLiteLLM(c["litellm"].toObject()); !issue.isEmpty())
+            return issue;
+    }
+    const int optional = int(c.contains("imageInput")) + int(c.contains("speechModels")) +
+                         int(c.contains("textModels")) + int(c.contains("litellm"));
+    if (c.size() != 6 + optional ||
         !c["speech"].isString() || !c["text"].isString() || name.trimmed().isEmpty() || name.size()>100 ||
         name.contains('\n') || name.contains('\r') || (c["source"]!="local" && c["source"]!="mods") ||
         (!voice.isEmpty() && c["source"]=="mods") ||

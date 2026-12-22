@@ -22,7 +22,7 @@ bool Desktop::ensureMeetings() {
     if (!store->open() || !store->recover())
         return false;
     meetings_ = std::move(store);
-    meeting_ = std::make_unique<MeetingSession>(*meetings_);
+    meeting_ = std::make_unique<MeetingSession>(*meetings_, &settings_);
     connect(meeting_.get(), &MeetingSession::changed, this, [this] {
         const auto state = meeting_->status();
         const bool active = state["transcription"].toObject()["active"].toBool();

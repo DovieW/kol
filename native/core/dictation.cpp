@@ -35,7 +35,7 @@ void Dictation::reset(QString message) {
     live_ = nullptr;
     liveError_.clear();
     retriedSpeech_ = false;
-    speechFailure_ = ProviderFailure::None;
+    providerFailure_ = ProviderFailure::None;
     ++token_;
     const auto finished = id_;
     id_.clear();
@@ -106,8 +106,8 @@ void Dictation::startLive() {
             return;
         live_ = nullptr;
         if (!error.isEmpty()) {
-            speechFailure_ = ProviderFailure::Live;
-            emit transcriptionFailed(speechFailure_);
+            providerFailure_ = ProviderFailure::Live;
+            emit transcriptionFailed(providerFailure_);
         }
         if (state_ != State::Transcribing) {
             liveError_ = error;
@@ -374,6 +374,7 @@ void Dictation::clean() {
         return set(State::Selecting);
     if (imageRequested_ && image_.isEmpty())
         return pause(Issue::Screenshot, imageError_.isEmpty() ? "Screenshot not ready" : imageError_);
+    providerFailure_ = ProviderFailure::None;
     set(State::Cleaning);
     provider_.start(++token_, {true, request_, {}, parts_.join("\n"), image_});
 }
@@ -398,9 +399,11 @@ void Dictation::result(quint64 token, const Outcome& response) {
     if (token != token_)
         return;
     if (state_ == State::Cleaning) {
-        if (queued_ && (!response.error.isEmpty() || response.text.trimmed().isEmpty()))
+        if (queued_ && (!response.error.isEmpty() || response.text.trimmed().isEmpty())) {
+            providerFailure_ = response.failure;
             return pause(Issue::Cleanup,
                          response.error.isEmpty() ? "Empty cleanup result." : response.error);
+        }
         complete(response.text,
                  response.error.isEmpty() ? QString() : "Cleanup failed. " + response.error);
         return;
@@ -410,7 +413,7 @@ void Dictation::result(quint64 token, const Outcome& response) {
     if (!response.error.isEmpty() || response.text.isEmpty()) {
         const auto reason =
             response.failure == ProviderFailure::None ? ProviderFailure::Other : response.failure;
-        speechFailure_ = reason;
+        providerFailure_ = reason;
         emit transcriptionFailed(reason);
         const auto message = response.error.isEmpty() ? "Empty result." : response.error;
         const bool unanswered = response.uncertain();

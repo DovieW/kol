@@ -10,7 +10,7 @@ namespace kol {
 class MeetingSession final : public QObject {
     Q_OBJECT
   public:
-    explicit MeetingSession(MeetingStore& store);
+    explicit MeetingSession(MeetingStore& store, const Settings* settings = nullptr);
     ~MeetingSession() override;
     QString start(const QString& id, const QJsonObject& prefs, bool computer, bool captions);
     QString pause(bool finish = false);

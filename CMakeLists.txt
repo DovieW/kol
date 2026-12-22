@@ -45,6 +45,7 @@ add_library(kol_core STATIC
   native/core/dictation.cpp
   native/core/dictation_queue.cpp
   native/providers/failure.h
+  native/providers/litellm.cpp
   native/providers/wallet.cpp
   native/providers/kolboo_wallet.cpp
   native/providers/mods.cpp

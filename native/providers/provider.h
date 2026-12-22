@@ -6,6 +6,7 @@
 
 namespace kol {
 class ModsRequest;
+class Settings;
 struct Submission {
     bool cleanup = false;
     QJsonObject request;
@@ -32,7 +33,7 @@ Outcome parseResult(const Submission& job, int status, const QByteArray& data);
 class Provider : public QObject {
     Q_OBJECT
   public:
-    explicit Provider(QObject* parent = nullptr);
+    explicit Provider(const Settings* settings = nullptr, QObject* parent = nullptr);
     ~Provider() override;
     virtual void start(quint64 token, Submission job);
     virtual void cancel();
@@ -47,6 +48,7 @@ class Provider : public QObject {
   private:
     void submit(quint64 token, const Submission& job, const QByteArray& key);
     void finish(quint64 token, const Outcome& outcome);
+    const Settings* settings_;
     quint64 token_ = 0;
     QPointer<QNetworkReply> reply_;
     QNetworkAccessManager* network_ = nullptr;

@@ -233,6 +233,19 @@ entry. Granted Desktop Mods v2 accounts appear directly in Dictation and
 Cleanup for the tasks they support. Files & YouTube discovers its own grants
 and stores its own selections. Legacy v1 imported endpoints are cleanup-only.
 
+### LiteLLM budgets
+
+In **Settings → AI providers**, add your gateway as an OpenAI-compatible
+provider or open an existing one. Choose **LiteLLM budgets → Set up**.
+Use **Customer** for an existing customer ID, or **Organization member**
+for a separate allowance per person in a LiteLLM customer organization.
+**System username** shows the ID Kol will send. **Custom ID** lets you use
+one stable ID across different logins. Sharing is off by default.
+
+Set the limits in LiteLLM and give Kol a virtual key. The
+[rollout guide](docs/litellm.md) covers automatic enrollment, a reusable
+settings file and how to check that the gateway is counting spend.
+
 ### Recording overlay
 Open **Settings → Appearance → Style overlay**. Choose **Studio**, **Orbit**
 or **Minimal**, or choose **New overlay preset** in the preset menu. Changing a built-in preset

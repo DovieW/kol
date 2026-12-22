@@ -27,7 +27,13 @@ constexpr QPointF finishCenter(161, 30);
 QString stageName(Dictation::State state) {
     return QString::fromLatin1(QMetaEnum::fromType<Dictation::State>().valueToKey(int(state)));
 }
-QString speechProblem(const QString& failure) {
+QString providerProblem(const QString& failure, bool cleanup) {
+    if (failure == "BudgetExceeded")
+        return "Budget reached";
+    if (failure == "BudgetIdentity")
+        return "Check LiteLLM ID";
+    if (cleanup)
+        return "Cleanup failed";
     static const QHash<QString, QString> titles{{"NoSpeech", "No speech"},
                                                 {"ConnectionFailed", "Can't connect"},
                                                 {"RateLimited", "Rate limited"},
@@ -338,7 +344,7 @@ void Overlay::queue(const QJsonArray& jobs, Dictation::State current, const QStr
         }
         if (i == 0 && state == "NeedsAttention") {
             issue_ = job["issue"].toString();
-            speechProblem_ = speechProblem(job["failure"].toString());
+            providerProblem_ = providerProblem(job["failure"].toString(), issue_ == "Cleanup");
             lateImage_ = issue_ == "Screenshot" && job["hasImage"].toBool();
             blockedId_ = id;
         } else if (!active) {
@@ -401,10 +407,9 @@ void Overlay::paintQueue(QPainter& p) const {
                               : issue_ == "Copy"       ? "Copy failed"
                               : issue_ == "Clipboard"  ? "Next copy ready"
                               : issue_ == "Paste"      ? "Check paste"
-                              : issue_ == "Cleanup"    ? "Cleanup failed"
                               : lateImage_             ? "Image ready"
                               : issue_ == "Screenshot" ? "Screenshot"
-                                                       : speechProblem_;
+                                                       : providerProblem_;
         p.drawText(QRectF(14, 4, 120, 38), Qt::AlignVCenter, title);
         const auto action = [&](int button, int left, int width, const QString& label) {
             p.setPen(Qt::NoPen);

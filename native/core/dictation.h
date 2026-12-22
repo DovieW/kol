@@ -50,8 +50,9 @@ class Dictation final : public QObject {
     const QJsonObject& preferences() const { return preferences_; }
     bool copyOnly() const { return copyOnly_; }
     Issue issue() const { return issue_; }
-    ProviderFailure speechFailure() const {
-        return issue_ == Issue::Transcription ? speechFailure_ : ProviderFailure::None;
+    ProviderFailure providerFailure() const {
+        return issue_ == Issue::Transcription || issue_ == Issue::Cleanup ? providerFailure_
+                                                                         : ProviderFailure::None;
     }
     QString detail() const { return state_ == State::Inserting && copyOnly_ ? "Copy" : detail_; }
     QString message() const { return notice_; }
@@ -119,7 +120,7 @@ class Dictation final : public QObject {
     bool manualImage_ = false;
     bool retryingImage_ = false;
     Issue issue_ = Issue::None;
-    ProviderFailure speechFailure_ = ProviderFailure::None;
+    ProviderFailure providerFailure_ = ProviderFailure::None;
     QByteArray image_;
     QString imageError_, delivery_;
 };

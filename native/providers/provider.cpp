@@ -1,4 +1,5 @@
 #include "provider.h"
+#include "litellm.h"
 #include "mods.h"
 #include "audio/wave.h"
 #include "core/settings.h"
@@ -22,6 +23,14 @@ Outcome failure(const QString& message, ProviderFailure reason = ProviderFailure
 }
 const QString unknown =
     "No confirmed result. The provider may have charged for this request. Check before retrying.";
+bool budgetExceeded(const QJsonObject& error) {
+    if (error["type"] == "budget_exceeded" || error["code"] == "budget_exceeded" ||
+        error["litellm_error_type"] == "budget_exceeded")
+        return true;
+    // Older LiteLLM versions returned an auth error with this prefix.
+    const auto message = error["message"].toString();
+    return message.startsWith("ExceededBudget:") || message.startsWith("BudgetExceededError:");
+}
 } // namespace
 Submission sampleSubmission(const QJsonObject& settings, const QString& provider, const QString& model) {
     // Never forward vocabulary, cleanup instructions, recorded audio or clipboard contents.
@@ -170,11 +179,21 @@ QJsonObject Submission::parameters() const {
     return params;
 }
 Outcome parseResult(const Submission& job, int status, const QByteArray& data) {
+    const auto json = data.size() <= maxResponse ? QJsonDocument::fromJson(data).object() : QJsonObject{};
+    if (status >= 400) {
+        const auto error = json["error"].toObject();
+        if (budgetExceeded(error) || budgetExceeded(json["detail"].toObject()) || budgetExceeded(json))
+            return failure("Spending limit reached. Check the gateway budget before retrying.",
+                           ProviderFailure::BudgetExceeded);
+        if (status == 403 && error["message"].toString().startsWith("Missing required customer header"))
+            return failure("The gateway requires a customer ID. Check LiteLLM budgets in AI providers.",
+                           ProviderFailure::BudgetIdentity);
+    }
     if (status == 401 || status == 403)
         return failure("Access denied. Check the API key and model access in Settings.",
                        ProviderFailure::AccessDenied);
     if (status == 429) {
-        const auto error = QJsonDocument::fromJson(data).object()["error"].toObject();
+        const auto error = json["error"].toObject();
         if (error["code"] == "insufficient_quota" || error["type"] == "insufficient_quota")
             return failure("Provider quota exhausted. Check the account before retrying.");
         return failure("Provider rate or quota limit reached. Check the account before retrying.",
@@ -190,7 +209,6 @@ Outcome parseResult(const Submission& job, int status, const QByteArray& data) {
         return failure(QString("Request rejected (HTTP %1). Check the model and settings.").arg(status));
     if (data.size() > maxResponse)
         return failure(unknown, ProviderFailure::InvalidResponse);
-    const auto json = QJsonDocument::fromJson(data).object();
     if ((json.contains("status") && json["status"] != "completed") ||
         (json.contains("error") && !json["error"].isNull()))
         return failure(unknown, ProviderFailure::Unconfirmed);
@@ -227,7 +245,7 @@ Outcome parseResult(const Submission& job, int status, const QByteArray& data) {
                        job.cleanup ? ProviderFailure::Other : ProviderFailure::NoSpeech);
     return {text.trimmed(), {}};
 }
-Provider::Provider(QObject* parent) : QObject(parent) {
+Provider::Provider(const Settings* settings, QObject* parent) : QObject(parent), settings_(settings) {
 }
 Provider::~Provider() {
     cancel();
@@ -338,6 +356,29 @@ void Provider::submit(quint64 token, const Submission& job, const QByteArray& ke
     const QString path =
         job.cleanup ? (openai ? "responses" : "chat/completions") : "audio/transcriptions";
     QNetworkRequest request(QUrl(origin + path));
+    if (job.provider().startsWith("custom-")) {
+        // Look up the active policy at dispatch, including for older recordings.
+        // Never derive identity headers from imported history or rule overrides.
+        QJsonObject provider;
+        if (settings_) {
+            for (const auto& entry : settings_->effective()["customProviders"].toArray()) {
+                const auto row = entry.toObject();
+                if (row["id"] == job.provider() && row["source"] == "local" &&
+                    row["base"] == job.request[job.provider() + "Base"]) {
+                    provider = row;
+                    break;
+                }
+            }
+        }
+        if (provider.isEmpty())
+            return finish(token, failure("This provider is no longer configured. Check AI providers.",
+                                         ProviderFailure::Unavailable));
+        if (provider.contains("litellm")) {
+            const auto issue = applyLiteLLM(request, provider["litellm"].toObject());
+            if (!issue.isEmpty())
+                return finish(token, failure(issue, ProviderFailure::BudgetIdentity));
+        }
+    }
     request.setRawHeader("Authorization", "Bearer " + key);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);

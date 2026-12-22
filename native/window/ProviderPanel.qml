@@ -6,7 +6,8 @@ ColumnLayout {
     required property var host
     readonly property var cfg: host.config
     property var access: ({})
-    readonly property bool dirty:!!(name.text || base.text || speech.text || rewrite.text)
+    property var draftBudget: null
+    readonly property bool dirty:!!(name.text || base.text || speech.text || rewrite.text || draftBudget)
     property var fileAccess:null
     property bool checkedFiles:false
     Component.onDestruction: if (checkedFiles && host) host.call("workbench.detach")
@@ -17,9 +18,33 @@ ColumnLayout {
     function add(row) {
         host.call("provider.add",row,data=>{
             host.setSnapshot(data)
-            if(row.source==="local") { name.text=base.text=speech.text=rewrite.text=""; images.checked=false }
+            if(row.source==="local") {
+                name.text=base.text=speech.text=rewrite.text=""
+                images.checked=false
+                draftBudget=null
+            }
             host.flash("Saved. Select this provider in Dictation or Cleanup.")
         })
+    }
+    LiteLLMBudget {
+        id: budget
+        host: root.host
+        onDraftChanged: config => root.draftBudget = config
+    }
+    component BudgetSetting: Setting {
+        id: link
+        property string providerId: ""
+        required property string endpoint
+        required property var config
+        objectName: "litellm-"+providerId
+        label: "LiteLLM budgets"
+        help: !config ? "Send a customer ID to a LiteLLM gateway."
+            : (config.organization ? config.organization+" · " : "Customer · ")
+              + (config.identity==="username" ? "System username" : config.id)
+        Tap {
+            text: link.config ? "Edit…" : "Set up…"
+            onClicked: budget.edit(link.providerId, link.endpoint, link.config)
+        }
     }
     Panel {
         visible: Theme.modsInstalled
@@ -110,6 +135,12 @@ ColumnLayout {
                 }
             }
             Info { visible:!!row.modelData.base; Layout.fillWidth:true; text:row.modelData.base || "" }
+            BudgetSetting {
+                visible: row.modelData.source==="local" && !!row.modelData.base
+                providerId: row.key
+                endpoint: row.modelData.base || ""
+                config: row.modelData.litellm || null
+            }
             KeySetup {
                 id: setup
                 host:root.host
@@ -183,12 +214,17 @@ ColumnLayout {
             help:"Only enable this if the cleanup model supports images. Screenshot sharing is controlled separately in Cleanup."
             Toggle { id:images; checked:false }
         }
+        BudgetSetting {
+            endpoint: base.text.trim()
+            config: root.draftBudget
+        }
         Tap {
             text:"Add provider"
             enabled:!!name.text.trim() && !!base.text.trim() && !!(speech.text.trim() || rewrite.text.trim())
             onClicked:{
                 const item={source:"local",name:name.text.trim(),base:base.text.trim().replace(/\/+$/,""),speech:speech.text.trim(),text:rewrite.text.trim()}
                 if (item.text && images.checked && root.cfg.featureCleanup) item.imageInput=true
+                if (root.draftBudget) item.litellm=root.draftBudget
                 root.add(item)
             }
         }

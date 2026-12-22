@@ -75,7 +75,10 @@ ColumnLayout {
         visible: !root.external
         glyph: root.overview ? "" : Theme.providerIcon(root.provider)
         label: root.overview ? "API key" : Theme.provider(root.provider) + " API key"
-        help: root.waiting ? "Checking system wallet…" : root.feedback || "Reuse an existing key or save a new one."
+        help: root.waiting ? "Checking system wallet…" : root.feedback
+            || (Theme.custom.some(p=>p.id===root.provider && p.litellm)
+                ? "Use a LiteLLM virtual key. Keep the admin key on the server."
+                : "Reuse an existing key or save a new one.")
         active: !root.waiting
         Tap {
             text: "Check existing"; compact: true

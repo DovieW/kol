@@ -350,7 +350,8 @@ class DictationTest final : public QObject {
     }
     void noAutomaticResubmission() {
         for (const auto failure : {ProviderFailure::NoSpeech, ProviderFailure::AccessDenied,
-                                   ProviderFailure::Unavailable, ProviderFailure::Rejected}) {
+                                   ProviderFailure::Unavailable, ProviderFailure::Rejected,
+                                   ProviderFailure::BudgetExceeded, ProviderFailure::BudgetIdentity}) {
             QueueFixture f;
             QVERIFY(f.history.open());
             f.record();
@@ -375,6 +376,11 @@ class DictationTest final : public QObject {
         f.providers.last()->done("original");
         f.providers.last()->fail(ProviderFailure::RateLimited);
         QCOMPARE(f.q.status().last().toObject()["issue"], "Cleanup");
+        f.record(prefs);
+        f.providers.last()->done("another original");
+        f.providers.last()->fail(ProviderFailure::BudgetExceeded);
+        QCOMPARE(f.q.status().last().toObject()["issue"], "Cleanup");
+        QCOMPARE(f.q.status().last().toObject()["failure"], "BudgetExceeded");
     }
     void cancellationAndOptOutStopPendingRetries() {
         QueueFixture f;

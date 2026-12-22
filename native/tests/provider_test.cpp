@@ -4,6 +4,7 @@
 #include <QWebSocketServer>
 #include "providers/wallet.h"
 #include "providers/provider.h"
+#include "providers/litellm.h"
 #include "audio/wave.h"
 #include "core/settings.h"
 #include <QtTest>
@@ -69,6 +70,7 @@ class Transport : public QNetworkAccessManager {
 };
 class TestProvider : public Provider {
   public:
+    using Provider::Provider;
     Transport http;
     QNetworkAccessManager* transport() override { return &http; }
 };
@@ -195,12 +197,150 @@ class ProviderTest final : public QObject {
         QCOMPARE(p.http.count, 0);
         qunsetenv("DESKTOP_MODS_BIN");
     }
+    void liteLLMValidation() {
+        const QString base = "https://gateway.example/v1";
+        QJsonObject entry{{"id", customId(base)}, {"base", base}, {"source", "local"},
+                          {"name", "Gateway"},    {"speech", ""}, {"text", "small"}};
+        QCOMPARE(validateCustomProvider(entry), QString{});
+        const QJsonObject automatic{{"identity", "username"}};
+        entry["litellm"] = automatic;
+        QCOMPARE(validateCustomProvider(entry), QString{});
+        for (const auto& invalid :
+             QJsonArray{QJsonValue::Null, true, "username", QJsonObject{},
+                        QJsonObject{{"identity", "hostname"}}, QJsonObject{{"identity", "custom"}},
+                        QJsonObject{{"identity", "username"}, {"id", "cached"}},
+                        QJsonObject{{"identity", "username"}, {"organization", ""}},
+                        QJsonObject{{"identity", "username"}, {"organization", "A\nB"}},
+                        QJsonObject{{"identity", "custom"}, {"id", "a\r\nx-extra: b"}},
+                        QJsonObject{{"identity", "custom"}, {"id", "  "}},
+                        QJsonObject{{"identity", "custom"}, {"id", QString(257, 'a')}},
+                        QJsonObject{{"identity", "custom"}, {"id", "קול"}},
+                        QJsonObject{{"identity", "custom"}, {"id", "ok"}, {"key", "extra"}}}) {
+            entry["litellm"] = invalid;
+            QVERIFY(!validateCustomProvider(entry).isEmpty());
+        }
+        entry["source"] = "mods";
+        entry["litellm"] = automatic;
+        QVERIFY(!validateCustomProvider(entry).isEmpty());
+        entry.remove("litellm");
+        QCOMPARE(validateCustomProvider(entry), QString{});
+    }
+    void liteLLMBudgets() {
+        QTemporaryDir dir;
+        Settings settings(dir.path());
+        const QString base = "https://gateway.example/v1";
+        const auto id = customId(base);
+        const auto key = environmentKey(id).toLatin1();
+        qputenv(key.constData(), "offline-gateway");
+        const QJsonObject automatic{{"identity", "username"}};
+        QJsonObject row{{"id", id},
+                        {"base", base},
+                        {"source", "local"},
+                        {"name", "Gateway"},
+                        {"speech", "whisper-1"},
+                        {"text", "small"},
+                        {"litellm", automatic}};
+        QCOMPARE(settings.update({{"customProviders", QJsonArray{row}},
+                                  {"provider", id},
+                                  {"model", "whisper-1"},
+                                  {"cleanup", true},
+                                  {"cleanupProvider", id},
+                                  {"cleanupModel", "small"}}),
+                 QString{});
+        Settings active(dir.path());
+        QCOMPARE(active.load(), QString{});
+        const auto sample = sampleSubmission(active.effective(), id, "whisper-1");
+        auto speech = example();
+        speech.request = requestSnapshot(active.effective());
+        QCOMPARE(active.effective()["customProviders"].toArray().first().toObject()["litellm"].toObject(),
+                 automatic);
+        QVERIFY(!QJsonDocument(speech.request).toJson().contains("litellm"));
+        TestProvider p(&active);
+        QSignalSpy results(&p, &Provider::completed);
+        const auto customer = "x-litellm-customer-id";
+        const auto org = "x-litellm-customer-org-alias";
+        const auto member = "x-litellm-customer-member-id";
+        p.start(1, sample);
+        QTRY_VERIFY(p.http.count || !results.isEmpty());
+        if (liteLLMUsername().isEmpty()) {
+            QCOMPARE(p.http.count, 0);
+            QVERIFY(results.last()[1].value<Outcome>().error.contains("custom LiteLLM ID"));
+        } else {
+            QCOMPARE(p.http.count, 1);
+            QCOMPARE(p.http.last.rawHeader(customer), liteLLMUsername().toLatin1());
+            QVERIFY(!p.http.last.hasRawHeader(org) && !p.http.last.hasRawHeader(member));
+            QCOMPARE(p.http.last.rawHeader("Authorization"), "Bearer offline-gateway");
+            p.http.reply->respond(200, R"({"text":"Hello"})");
+        }
+        const auto first = p.http.count;
+        // A retry uses the current policy, including when the history entry is older.
+        row["litellm"] =
+            QJsonObject{{"identity", "custom"}, {"id", "person-123"}, {"organization", "Lab"}};
+        QCOMPARE(active.update({{"customProviders", QJsonArray{row}}}), QString{});
+        p.start(2, speech);
+        QTRY_COMPARE(p.http.count, first + 1);
+        QCOMPARE(p.http.last.url(), QUrl(base + "/audio/transcriptions"));
+        QCOMPARE(p.http.last.rawHeader(member), "person-123");
+        QCOMPARE(p.http.last.rawHeader(org), "Lab");
+        QVERIFY(!p.http.last.hasRawHeader(customer));
+        QVERIFY(!p.http.body.contains("person-123"));
+        p.http.reply->respond(200, R"({"text":"Test"})");
+        const auto saved = requestSnapshot(active.effective());
+        QVERIFY(!QJsonDocument(saved).toJson().contains("person-123"));
+        const Submission cleanup{true, saved, {}, "Test"};
+        p.start(3, cleanup);
+        QTRY_COMPARE(p.http.count, first + 2);
+        QCOMPARE(p.http.last.url(), QUrl(base + "/chat/completions"));
+        QCOMPARE(p.http.last.rawHeader(member), "person-123");
+        QCOMPARE(p.http.last.rawHeader(org), "Lab");
+        QVERIFY(!p.http.last.hasRawHeader(customer));
+        QVERIFY(!p.http.body.contains("person-123"));
+        p.http.reply->respond(422, R"({"error":{"type":"budget_exceeded","message":"private"}})");
+        QCOMPARE(results.last()[1].value<Outcome>().failure, ProviderFailure::BudgetExceeded);
+        QVERIFY(!results.last()[1].value<Outcome>().error.contains("private"));
+        p.start(4, example());
+        QTRY_COMPARE(p.http.count, first + 3);
+        QVERIFY(!p.http.last.hasRawHeader(customer) && !p.http.last.hasRawHeader(member) &&
+                !p.http.last.hasRawHeader(org));
+        p.http.reply->respond(200, R"({"text":"Other"})");
+        row.remove("litellm");
+        QCOMPARE(active.update({{"customProviders", QJsonArray{row}}}), QString{});
+        p.start(5, cleanup);
+        QTRY_COMPARE(p.http.count, first + 4);
+        QVERIFY(!p.http.last.hasRawHeader(customer) && !p.http.last.hasRawHeader(member) &&
+                !p.http.last.hasRawHeader(org));
+        p.http.reply->respond(200,
+                              R"({"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]})");
+        QCOMPARE(active.update({{"customProviders", QJsonArray{}},
+                                {"provider", "openai"},
+                                {"model", "gpt-transcribe"},
+                                {"cleanupProvider", "openai"},
+                                {"cleanupModel", "gpt-6-luna"}}),
+                 QString{});
+        p.start(6, speech);
+        QTRY_COMPARE(results.count(), 6);
+        QCOMPARE(p.http.count, first + 4);
+        QCOMPARE(results.last()[1].value<Outcome>().failure, ProviderFailure::Unavailable);
+        qunsetenv(key.constData());
+    }
     void faultClassification() {
         const auto job = example();
         QCOMPARE(parseResult(job, 429, "{}").failure, ProviderFailure::RateLimited);
         QCOMPARE(parseResult(job, 429, R"({"error":{"code":"insufficient_quota"}})").failure,
                  ProviderFailure::Rejected);
         QCOMPARE(parseResult(job, 403, "{}").failure, ProviderFailure::AccessDenied);
+        QCOMPARE(
+            parseResult(
+                job, 403,
+                R"({"error":{"message":"Missing required customer header x-litellm-customer-member-id"}})")
+                .failure,
+            ProviderFailure::BudgetIdentity);
+        QCOMPARE(parseResult(job, 429, R"({"error":{"type":"budget_exceeded"}})").failure,
+                 ProviderFailure::BudgetExceeded);
+        QCOMPARE(parseResult(job, 422, R"({"detail":{"litellm_error_type":"budget_exceeded"}})").failure,
+                 ProviderFailure::BudgetExceeded);
+        QCOMPARE(parseResult(job, 401, R"({"error":{"message":"ExceededBudget: private"}})").failure,
+                 ProviderFailure::BudgetExceeded);
         QCOMPARE(parseResult(job, 200, R"({"text":""})").failure, ProviderFailure::NoSpeech);
         QCOMPARE(parseResult(job, 500, "{}").failure, ProviderFailure::ServerError);
         TestProvider provider;

@@ -55,7 +55,7 @@ QJsonArray DictationQueue::status() const {
             {"active", job == current()},
             {"state", QMetaEnum::fromType<State>().valueToKey(int(job->state()))},
             {"issue", QMetaEnum::fromType<Dictation::Issue>().valueToKey(int(job->issue()))},
-            {"failure", QMetaEnum::fromType<ProviderFailure>().valueToKey(int(job->speechFailure()))},
+            {"failure", QMetaEnum::fromType<ProviderFailure>().valueToKey(int(job->providerFailure()))},
             {"message", job->message()},
             {"detail", job->detail()},
             {"wantsImage", job->wantsImage()},

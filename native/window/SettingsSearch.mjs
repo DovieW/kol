@@ -56,6 +56,11 @@ export function results(text,cfg,mods,platform,portal) {
     for(const item of [{id:"openai",name:"OpenAI"},{id:"groq",name:"Groq"}].concat(cfg.customProviders || []))
         add(7,item.name,"access key api token test transcription credentials "+(item.id.startsWith("custom-")?"custom":""),"provider-"+item.id)
     add(7,"Custom provider","add openai compatible endpoint url api key","Add OpenAI-compatible provider")
+    const budgetHints="lite llm light llm gateway customer member organization id username spending limit"
+    for (const item of cfg.customProviders || [])
+        if (item.source==="local")
+            add(7,"LiteLLM budgets · "+item.name,budgetHints,"litellm-"+item.id)
+    add(7,"LiteLLM budgets",budgetHints,"litellm-")
     if(mods) add(7,"Desktop Mods","shared keys file permissions","Desktop Mods","mods")
     add(7,"Model catalog","update refresh import json")
     add(7,"Check on launch","models metadata auto catalog")

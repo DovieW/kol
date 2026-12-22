@@ -26,6 +26,7 @@
     <file>Info.qml</file>
     <file>KeySetup.qml</file>
     <file>ProviderPanel.qml</file>
+    <file>LiteLLMBudget.qml</file>
     <file>Main.qml</file>
     <file>MeetingMini.qml</file>
     <file>MeetingSetup.qml</file>

@@ -16,7 +16,8 @@ double level(int peak) {
     return std::log1p(double(peak) / 192.0) / std::log1p(32768. / 192.);
 }
 } // namespace
-MeetingSession::MeetingSession(MeetingStore& store) : store_(store), tx_(store_, provider_) {
+MeetingSession::MeetingSession(MeetingStore& store, const Settings* settings)
+    : store_(store), provider_(settings), tx_(store_, provider_) {
     connect(&tx_, &MeetingTranscription::changed, this, &MeetingSession::changed);
     connect(&tx_, &MeetingTranscription::line, this, &MeetingSession::line);
     connect(&tx_, &MeetingTranscription::preview, this, &MeetingSession::preview);
