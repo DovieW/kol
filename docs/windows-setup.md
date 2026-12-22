@@ -7,16 +7,16 @@ their own PC. Rerun it to update, restart and check startup settings.
 
 ## Roll out your AI gateway
 
-Replace the URL, model aliases, organization and virtual key in this example.
+Replace the URL, model aliases and virtual key in this example.
 Use a restricted LiteLLM **virtual key** with access only to the models people
 need. Never distribute your gateway's management key.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/master/install.ps1))) -Preview -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -Org 'staff' -Key 'YOUR_VIRTUAL_KEY'
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.1.0/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -Key 'YOUR_VIRTUAL_KEY'
 ```
 
-- **Classic customer budgets** use the Windows username. Omit `-Org`. For
-  organization members, supply the exact organization alias. See
+- **Classic customer budgets** use the Windows username. For organization
+  members, add `-Org 'staff'` using the exact organization alias. See
   [LiteLLM budgets](litellm.md) for enforcement and accounting caveats.
 - **Speech only** needs just `-Gateway`, `-Speech` and a key. Omitting the
   text model switches cleanup off. With a text model, omit `-Cleanup On`
@@ -28,24 +28,27 @@ need. Never distribute your gateway's management key.
   the saved key in Windows Credential Manager. Omit the key on subsequent
   runs with the same gateway URL, or supply a new one to rotate it.
 - **Distribution** — Review [install.ps1](../install.ps1) before running it.
-  For a fixed copy of the script, replace `master` in the URL with a reviewed
-  full commit ID. The package can still update independently.
+  The URL fixes the setup script at version 4.1.0. Each run still checks
+  for the latest stable Kol release.
 
-`-Preview` picks the latest successful push to `master` from Kol's CI
+## Choose a build
+
+By default, setup downloads the latest stable Windows installer. It verifies
+the installer against the release's `SHA256SUMS` before stopping Kol and
+refuses a downgrade. The Windows installer is unsigned. Downloads receive
+no gateway key.
+
+To pin a package, add
+`-Installer 'C:\Deploy\kol-4.1.0-windows-x64.exe' -Sha256 '…'`
+using the original filename and its trusted 64-digit SHA-256. An HTTPS
+installer URL also works. A pin reinstalls even at the same version.
+
+For development builds, `-Preview` picks the latest successful push to
+`master` from Kol's CI
 workflow. It retrieves the public Windows archive through
 [nightly.link](https://nightly.link/), verifies it against the SHA-256
 [digest from GitHub](https://docs.github.com/en/rest/actions/artifacts),
-then checks the installed build revision. Downloads receive no gateway key.
-The Windows installer is unsigned.
-
-The original 4.0.0 release predates managed setup. Use `-Preview` until a
-release includes `install.ps1`. Thereafter, omit `-Preview` for the latest
-release. Setup verifies the installer against the release's `SHA256SUMS`
-before stopping Kol. It refuses a downgrade. To pin a package, replace
-`-Preview` with `-Installer 'C:\Deploy\kol-4.0.0-windows-x64.exe' -Sha256 '…'`
-using a setup-capable build, its original filename and its trusted 64-digit
-SHA-256. An HTTPS installer URL also works. A pin reinstalls even at the
-same version.
+then checks the installed build revision.
 
 ## What changes
 
@@ -83,7 +86,7 @@ If a step fails, correct the reported problem and rerun the command.
 To migrate without configuring a team gateway, use the shorter command.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/master/install.ps1))) -Preview
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.1.0/install.ps1)))
 ```
 
 This imports compatible provider definitions and model selections. Existing

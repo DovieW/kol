@@ -102,12 +102,20 @@ try {
 '@
     Set-ItemProperty -Path $run -Name Kolboo -Value $login
     Set-ItemProperty -Path $run -Name KolbooOther -Value 'untouched'
-    Write-Host 'Installing a verified preview with a disposable gateway key'
-    $raw = & $bootstrap @flags -Preview -Key $testKey
+    # Exercise the public default on a release tag and the preview archive on branches.
+    $channel = @{}
+    $expected = "https://github.com/DovieW/kol/releases/download/v$($repoManifest.version)/$filename"
+    if ($env:GITHUB_REF_TYPE -eq 'branch') {
+        $channel.Preview = $true
+        $expected = 'https://nightly.link/DovieW/kol/actions/runs/123/kol-windows-2025.zip'
+    }
+    Write-Host "Testing Windows installation from $expected with a disposable gateway key"
+    $raw = & $bootstrap @flags @channel -Key $testKey
     $result = $raw | ConvertFrom-Json
     if (!$result.installed -or $result.revision -ne $revision -or !$result.setup.keySaved -or
         $result.setup.entries -ne 1 -or !$result.setup.kolbooDisabled -or
-        !$result.setup.restarted -or !($result.setup.pid -gt 0) -or $downloaded.Count -ne 1) { throw 'Incomplete initial install' }
+        !$result.setup.restarted -or !($result.setup.pid -gt 0) -or $downloaded.Count -ne 1 -or
+        $downloaded[0] -cne $expected) { throw 'Incomplete initial install or incorrect distribution channel' }
     $first = $result.setup.pid
     $config = Get-Content -Raw -LiteralPath $settings
     $prefs = $config | ConvertFrom-Json
@@ -133,7 +141,7 @@ try {
 
     # No key supplied. Requires an actual read-back from Windows Credential Manager.
     Write-Host 'Checking a repeat run with the stored key'
-    $again = & $bootstrap @flags -Preview | ConvertFrom-Json
+    $again = & $bootstrap @flags @channel | ConvertFrom-Json
     if ($again.installed -or $downloaded.Count -ne 1 -or $again.setup.changed -or $again.setup.import -or
         !$again.setup.restarted -or $again.setup.pid -eq $first -or (Get-ItemProperty $run).Kolboo) { throw 'Repeat changed settings or failed to restart' }
     if ((Get-Content -Raw -LiteralPath $settings) -cne $config) { throw 'Repeat overwrote preferences' }
