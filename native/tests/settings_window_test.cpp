@@ -101,6 +101,14 @@ QQuickItem* scrollParent(QQuickItem* child) {
 QPoint center(QQuickItem* item) {
     return item->mapToScene(item->boundingRect().center()).toPoint();
 }
+// The runner's small monitor has only 375 usable logical pixels at 2x.
+// Scroll the actual page to the control before sending pointer events.
+void reveal(QQuickItem* page, QQuickItem* button) {
+    const qreal bottom = button->mapToItem(page, button->boundingRect().bottomLeft()).y();
+    if (bottom > page->height())
+        page->setProperty("contentY", page->property("contentY").toReal() + bottom - page->height() + 5);
+    QTest::qWait(60);
+}
 
 // Capture the page position during scene graph synchronization (GUI thread
 // blocked). Record it only once Qt swaps that frame. This is not a measurement
@@ -218,7 +226,11 @@ class SettingsWindowTest : public QObject {
         QVERIFY(prefs->setProperty("section", 4));
         QTRY_VERIFY(find("Style overlay"));
         QTest::qWait(120);
-        QTest::mouseClick(window, Qt::LeftButton, {}, center(find("Style overlay")));
+        auto* style = find("Style overlay");
+        auto* page = scrollParent(style);
+        QVERIFY(page);
+        reveal(page, style);
+        QTest::mouseClick(window, Qt::LeftButton, {}, center(style));
         QTRY_VERIFY(find("overlayFrame"));
         QTest::mouseMove(window, QPoint(3, 3));
         QTest::qWait(350);
@@ -245,7 +257,9 @@ class SettingsWindowTest : public QObject {
             QVERIFY(qAbs(bounds.x() - qRound(bounds.x())) < .01);
             QVERIFY(qAbs(bounds.y() - qRound(bounds.y())) < .01);
             save(name + "-source", image);
-            save(name + "-shown", screenshot.copy(bounds.toAlignedRect()));
+            const QRect pixels(bounds.topLeft().toPoint(), image.size());
+            QVERIFY(screenshot.rect().contains(pixels));
+            save(name + "-shown", screenshot.copy(pixels));
         };
         auto* frame = find("overlayFrame");
         check("frame-idle", frame);
@@ -324,12 +338,6 @@ class SettingsWindowTest : public QObject {
         auto click = [window](QQuickItem* button) {
             QTest::mouseClick(window, Qt::LeftButton, {}, center(button));
             QTest::qWait(120);
-        };
-        auto reveal = [](QQuickItem* page, QQuickItem* button) {
-            const qreal bottom = button->mapToItem(page, button->boundingRect().bottomLeft()).y();
-            if (bottom > page->height())
-                page->setProperty("contentY", page->property("contentY").toReal() + bottom - page->height() + 5);
-            QTest::qWait(60);
         };
         reveal(dictation, startup);
         click(startup);
