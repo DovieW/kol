@@ -104,6 +104,12 @@ try {
   for (let i = 0; i < Number(process.env.KOL_SAMPLES || 5); i++) {
     assert.equal(cli("recording", "test").test, true)
     await until(() => status().state === "Recording", "first frame")
+    if (i === 0) {
+      const stop = spawnSync(executable, ["setup", "--stop", "--json"], { env, timeout: 4500 })
+      assert.equal(stop.status, 1)
+      assert.match(JSON.parse(stop.stdout).error, /Kol is busy/)
+      assert.equal(status().state, "Recording", "Setup interrupted an active recording")
+    }
     assert.equal(cli("recording", "stop").busy, true)
     await until(() => status().state === "Idle", "mic test completion")
     assert.deepEqual(cli("history", "list"), [])

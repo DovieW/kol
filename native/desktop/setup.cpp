@@ -47,14 +47,8 @@ QJsonObject stopForSetup(const QString& root) {
 }
 
 QString launch(const QString& root, const QString& desktop, bool show, QJsonObject& report) {
-    QProcess child;
-    child.setProgram(desktop);
-    child.setArguments(show ? QStringList{"desktop"} : QStringList{"desktop", "--tray"});
-    child.setStandardInputFile(QProcess::nullDevice());
-    child.setStandardOutputFile(QProcess::nullDevice());
-    child.setStandardErrorFile(QProcess::nullDevice());
     qint64 pid = 0;
-    if (!child.startDetached(&pid))
+    if (!launchDesktop(desktop, show ? QStringList{"desktop"} : QStringList{"desktop", "--tray"}, &pid))
         return "Cannot start the installed Kol desktop.";
     QElapsedTimer timeout;
     timeout.start();

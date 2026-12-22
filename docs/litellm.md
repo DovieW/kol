@@ -88,6 +88,13 @@ terminal use their own connections.
 
 ## Reuse one setup across computers
 
+On Windows, use [one PowerShell command](windows-setup.md) for new and
+existing installations. Supply `-Gateway`, `-Speech` and optionally `-TextModel`.
+Add `-Org` for an organization member. Kol can use the signed-in account
+name on each machine without a separate settings file.
+
+### Starter file for other platforms
+
 For a fresh install, edit the first four values and run this once with Node.js
 on the administrator's machine. It generates a starter file with no key or
 personal ID. Kol derives the provider ID from the exact base URL, which must

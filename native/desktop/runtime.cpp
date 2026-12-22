@@ -12,6 +12,9 @@
 #include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 namespace kol {
 QString sibling(const QString& name) {
@@ -20,6 +23,25 @@ QString sibling(const QString& name) {
     path += ".exe";
 #endif
     return path;
+}
+bool launchDesktop(const QString& program, const QStringList& arguments, qint64* pid) {
+    QProcess child;
+    child.setProgram(program);
+    child.setArguments(arguments);
+#ifdef Q_OS_WIN
+    // Redirection alone still inherits the CLI's pipe handles on Windows.
+    // PowerShell would then wait for the tray to exit to finish reading JSON.
+    child.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) {
+        args->inheritHandles = false;
+        args->startupInfo->dwFlags &= ~STARTF_USESTDHANDLES;
+        args->flags |= CREATE_NO_WINDOW;
+    });
+#else
+    child.setStandardInputFile(QProcess::nullDevice());
+    child.setStandardOutputFile(QProcess::nullDevice());
+    child.setStandardErrorFile(QProcess::nullDevice());
+#endif
+    return child.startDetached(pid);
 }
 void stripCredentials(QProcess& child) {
     auto env = QProcessEnvironment::systemEnvironment();

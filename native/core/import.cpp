@@ -101,6 +101,31 @@ QString preferences(const QJsonObject& old, const QJsonObject& current, const QJ
         return !options.contains("providers") || options["providers"].toObject().contains(id);
     };
     if (options["settings"].toBool()) {
+        if (options["desktopPreferences"].toBool()) {
+            // Only map preferences that Kol can express. Never infer permission
+            // to submit text, capture a screen, or change retention settings.
+            for (const auto& [legacy, field] : {
+                     std::pair{"sound_enabled", "readySound"},
+                     std::pair{"output_smart_paste_protection", "protectPasteFocus"},
+                     std::pair{"overlay_show_detailed_loading", "statusWords"}})
+                if (old[legacy].isBool())
+                    next[field] = old[legacy];
+            const auto output = old["output_mode"];
+            if (output == "clipboard" || output == "paste" || output == "paste_and_clipboard") {
+                next["paste"] = true;
+                next["plasmaPaste"] = output == "clipboard" ? "copy" : defaultPasteMode();
+            }
+            static const QHash<QString, QString> positions{
+                {"top-left", "topLeft"}, {"top-center", "top"}, {"top-right", "topRight"},
+                {"bottom-left", "bottomLeft"}, {"bottom-center", "bottom"}, {"bottom-right", "bottomRight"}};
+            const auto position = old["widget_position"].toString();
+            if (old["overlay_mode"] == "never")
+                next["overlay"] = "off";
+            else if (positions.contains(position))
+                next["overlay"] = positions.value(position);
+            if (options["cleanupChoice"].toBool() && old["rewrite_llm_enabled"].isBool())
+                next["cleanup"] = old["rewrite_llm_enabled"];
+        }
         if (options["networkProxy"].toBool() && old.contains("proxy_settings")) {
             QJsonObject proxy;
             bool skippedTrust = false;

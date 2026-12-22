@@ -53,6 +53,7 @@ function Get-KolPreview {
     }
     $hash = $Matches[1]
     $manifest = Invoke-RestMethod -UseBasicParsing -TimeoutSec 45 -Uri "https://raw.githubusercontent.com/DovieW/kol/$($run.head_sha)/package.json"
+    if ($manifest -is [string]) { $manifest = $manifest | ConvertFrom-Json }
     if ($manifest.version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid Kol preview version.' }
     return @{ Version = [version]$manifest.version; Hash = $hash; Revision = $run.head_sha; SupportsSetup = $true
               Location = "https://nightly.link/DovieW/kol/actions/runs/$($run.id)/kol-windows-2025.zip" }
@@ -273,7 +274,8 @@ try {
     }
     if (!$report.restarted -or (!$KeepKolboo -and !$report.kolbooDisabled)) { throw 'Kol could not confirm setup.' }
     if ($Json) {
-        [ordered]@{version=$installed.Version.ToString(); installed=$upgrade; setup=$report} | ConvertTo-Json -Depth 5 -Compress
+        [ordered]@{version=$installed.Version.ToString(); revision=$installed.Revision
+                   installed=$upgrade; setup=$report} | ConvertTo-Json -Depth 5 -Compress
     } else {
         if ($report.import) {
             Write-KolProgress ("Imported {0} history items, {1} recordings and {2} spelling hints." -f
@@ -287,7 +289,9 @@ try {
         if ($report.skippedTrust) { Write-Warning 'Kol uses system certificate trust. Install any required trusted certificates in Windows.' }
         if ($report.kolbooDisabled) { Write-KolProgress 'Kolboo is closed and its sign-in entry is disabled.' }
         if ($report.shortcutError) { Write-Warning $report.shortcutError }
-        Write-KolProgress "Kol $($installed.Version) is running."
+        $label = $installed.Version.ToString()
+        if ($installed.Revision -match '^[0-9a-f]{40}$') { $label += " ($($installed.Revision.Substring(0,7)))" }
+        Write-KolProgress "Kol $label is running."
         if (!$report.onboarded) { Write-KolProgress 'Finish choosing a provider in the Kol window.' }
     }
 } finally {

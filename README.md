@@ -27,6 +27,8 @@ Verify the file against `SHA256SUMS` before installing.
 
 - **Windows x64** — Quit Kol from the tray before upgrading. Run the per-user
   installer and open Kol from Start. Allow microphone access for desktop apps.
+  For a team rollout, [one PowerShell command](docs/windows-setup.md) can
+  install or update Kol, bring over Kolboo data and select a LiteLLM gateway.
 - **Mac with Apple silicon** — Open the DMG, drag Kol to Applications and start
   it there. Allow Microphone and Accessibility access for dictation and paste.
   Use the Globe/Fn key if your keyboard assigns media controls to F3 and F4.
@@ -48,8 +50,8 @@ kol desktop
 Alternatively mark the AppImage executable and launch it directly. With no
 arguments it opens the desktop. Pass `workbench` to open the terminal UI.
 For local development, Windows and macOS build instructions, and platform
-test status, see [building and testing](docs/development.md). Updates are
-manual. The old standalone installer only installs the terminal workbench.
+test status, see [building and testing](docs/development.md). The old
+standalone installer only installs the terminal workbench.
 
 1. Quit any app using the same global shortcuts, including Kolboo. Pick a
    provider and model. The default is OpenAI `gpt-transcribe` with automatic
@@ -466,6 +468,10 @@ with automatic Enter suppressed. If the helper reports a rule error, reconnect
 or change storage before dictating. File jobs and retries do not use live rules.
 
 ### Moving from Kolboo
+
+On Windows, [managed setup](docs/windows-setup.md) can copy compatible data
+and disable Kolboo at sign-in. For interactive choices, including which
+provider keys to transfer, follow the steps below.
 
 Close Kolboo. Open **Import from Kolboo → Choose items** during first setup
 or in **Settings → Data & privacy**. Select your Kolboo folder if needed.

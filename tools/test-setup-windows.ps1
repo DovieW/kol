@@ -105,7 +105,8 @@ try {
     Write-Host 'Installing a verified preview with a disposable gateway key'
     $raw = & $bootstrap @flags -Preview -Key $testKey
     $result = $raw | ConvertFrom-Json
-    if (!$result.installed -or !$result.setup.keySaved -or $result.setup.entries -ne 1 -or !$result.setup.kolbooDisabled -or
+    if (!$result.installed -or $result.revision -ne $revision -or !$result.setup.keySaved -or
+        $result.setup.entries -ne 1 -or !$result.setup.kolbooDisabled -or
         !$result.setup.restarted -or !($result.setup.pid -gt 0) -or $downloaded.Count -ne 1) { throw 'Incomplete initial install' }
     $first = $result.setup.pid
     $config = Get-Content -Raw -LiteralPath $settings

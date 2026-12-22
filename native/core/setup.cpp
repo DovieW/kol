@@ -241,6 +241,8 @@ QString planSetup(const QString& root, const QJsonObject& current, const SetupOp
     if (hasPrefs && (prefs || providers)) {
         if (prefs) {
             sel["settings"] = true;
+            sel["desktopPreferences"] = true;
+            sel["cleanupChoice"] = providers || !o.gateway.isEmpty();
             sel["networkProxy"] = o.proxy == "auto";
             sel["shortcuts"] = true;
             sel["words"] = true;
@@ -298,6 +300,8 @@ QString planSetup(const QString& root, const QJsonObject& current, const SetupOp
         next["onboarded"] = true;
     } else if (o.cleanup != "keep")
         next["cleanup"] = o.cleanup == "on";
+    if (o.cleanup == "on")
+        next["featureCleanup"] = true;
     if (o.startup != "keep")
         next["startAtLogin"] = o.startup == "on";
     next["setupImports"] = completed;

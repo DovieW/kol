@@ -188,13 +188,7 @@ QJsonObject dispatch(const QString& root, const QString& command, const QJsonObj
     }
     if (command != "show" && command != "history.retry" && command != "history.retryCurrent" && action != "start" && action != "test" && action != "quick" && action != "toggle")
         return result;
-    QProcess child;
-    child.setProgram(desktopProgram());
-    child.setArguments({"desktop", "--tray"});
-    child.setStandardInputFile(QProcess::nullDevice());
-    child.setStandardOutputFile(QProcess::nullDevice());
-    child.setStandardErrorFile(QProcess::nullDevice());
-    if (!child.startDetached())
+    if (!launchDesktop(desktopProgram(), {"desktop", "--tray"}))
         return problem("Cannot start Kol desktop.");
     // Only retry the connection, not an action that might already have run.
     for (int retry = 0; retry < 40 && !connected; ++retry) {
@@ -393,7 +387,7 @@ int main(int argc, char** argv) {
 #elif defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     if (gui) {
         QCoreApplication app(argc, argv);
-        if (!QProcess::startDetached(desktopProgram(), app.arguments().mid(1)))
+        if (!kol::launchDesktop(desktopProgram(), app.arguments().mid(1)))
             return report(problem("Cannot start Kol desktop. Check the installation."), false);
         return 0;
     }

@@ -15,6 +15,9 @@ void save(QString path, QByteArray data) {
 }
 const QByteArray oldSettings = R"({
     "stt_language":"he","theme":"dark","stt_vocabulary":{"entries":[{"term":"Aword"}]},
+    "output_mode":"clipboard","output_hit_enter":true,"output_smart_paste_protection":true,
+    "widget_position":"top-right","overlay_show_detailed_loading":true,
+    "sound_enabled":true,"rewrite_llm_enabled":true,
     "custom_providers":[{"id":"custom_old","name":"Old","base_url":"https://old.example/v1","stt_models":["model-A"]}],
     "model_selection_transcription":{"provider_id":"custom_old","model_id":"model-A","source":"byok"},
     "model_selection_rewrite":{"provider_id":"openai","model_id":"gpt-6-luna","source":"byok"},
@@ -79,6 +82,12 @@ class SetupTest final : public QObject {
         QCOMPARE(p.settings["language"], "he");
         QCOMPARE(p.settings["toggle"], "F7");
         QCOMPARE(p.settings["theme"], "dark");
+        QCOMPARE(p.settings["plasmaPaste"], "copy");
+        QCOMPARE(p.settings["protectPasteFocus"], true);
+        QCOMPARE(p.settings["overlay"], "topRight");
+        QCOMPARE(p.settings["statusWords"], true);
+        QCOMPARE(p.settings["readySound"], true);
+        QVERIFY(!p.settings.contains("output_hit_enter"));
         QCOMPARE(p.summary["words"], 1);
         QCOMPARE(p.summary["entries"], 1);
         QCOMPARE(p.settings["provider"], customId(gateway));
@@ -123,12 +132,14 @@ class SetupTest final : public QObject {
         QVERIFY2(error.isEmpty(), qPrintable(error));
         QCOMPARE(p.settings["provider"], customId("https://old.example/v1"));
         QCOMPARE(p.summary["addedProviders"], 1);
+        QCOMPARE(p.settings["cleanup"], true);
         QCOMPARE(p.settings["onboarded"], false);
         QVERIFY(!QJsonDocument(p.settings).toJson().contains("never-transfer"));
         QVERIFY(copySetupHistory(to.path(), defaults(), p).isEmpty());
         o.providers = "keep";
         QVERIFY(planSetup(to.path(), defaults(), o, p).isEmpty());
         QCOMPARE(p.settings["provider"], defaults()["provider"]);
+        QCOMPARE(p.settings["cleanup"], defaults()["cleanup"]);
         QCOMPARE(p.settings["customProviders"].toArray().size(), 0);
         QCOMPARE(p.settings["theme"], "dark");
         o.migration = "none";

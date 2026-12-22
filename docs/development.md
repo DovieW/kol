@@ -164,7 +164,11 @@ and assembles a draft release for review.
   On a fresh hosted runner `tools/test-installer-windows.ps1` installs Kol,
   checks that the synthetic library paints without a resize, opens the
   actual window from the tray, checks the CLI, upgrades and uninstalls.
-  Keep this installer test off everyday Windows accounts.
+  `tools/test-setup-windows.ps1` also runs the PowerShell 5.1 setup command
+  with synthetic Kolboo data and a disposable Windows credential. It covers
+  an initial install, a repeat run, checksum failure, key rotation, startup
+  overrides and an active versus idle Kolboo fixture. Keep both installer
+  tests off everyday Windows accounts.
 - macOS arm64: use Xcode command-line tools, Ninja, Qt and macdeployqt,
   then `bash tools/package-macos.sh`. The disk image contains Kol.app.
   The console executable inside the bundle is `Contents/MacOS/kol-cli`;

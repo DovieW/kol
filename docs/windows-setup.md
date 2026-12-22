@@ -1,0 +1,142 @@
+# Set up Kol on Windows
+
+Run the command once in **Windows PowerShell 5.1 or PowerShell 7** as the
+person who will use Kol. It installs for that user on Windows x64 without
+requiring administrator privileges. Each person runs the same command on
+their own PC. Rerun it to update, restart and check startup settings.
+
+## Roll out your AI gateway
+
+Replace the URL, model aliases, organization and virtual key in this example.
+Use a restricted LiteLLM **virtual key** with access only to the models people
+need. Never distribute your gateway's management key.
+
+```powershell
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/master/install.ps1))) -Preview -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -Org 'staff' -Key 'YOUR_VIRTUAL_KEY'
+```
+
+- **Classic customer budgets** use the Windows username. Omit `-Org`. For
+  organization members, supply the exact organization alias. See
+  [LiteLLM budgets](litellm.md) for enforcement and accounting caveats.
+- **Speech only** needs just `-Gateway`, `-Speech` and a key. Omitting the
+  text model switches cleanup off. With a text model, omit `-Cleanup On`
+  to preserve the current cleanup choice.
+- **Key handling** — Anyone with the command can use the key. The command
+  may persist in chat, [PowerShell history](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_history)
+  or management logs. Use `-PromptKey` in place of `-Key '…'` to enter it
+  privately. Both paths pass the key to Kol on standard input. Kol checks
+  the saved key in Windows Credential Manager. Omit the key on subsequent
+  runs with the same gateway URL, or supply a new one to rotate it.
+- **Distribution** — Review [install.ps1](../install.ps1) before running it.
+  For a fixed copy of the script, replace `master` in the URL with a reviewed
+  full commit ID. The package can still update independently.
+
+`-Preview` picks the latest successful push to `master` from Kol's CI
+workflow. It retrieves the public Windows archive through
+[nightly.link](https://nightly.link/), verifies it against the SHA-256
+[digest from GitHub](https://docs.github.com/en/rest/actions/artifacts),
+then checks the installed build revision. Downloads receive no gateway key.
+The Windows installer is unsigned.
+
+The original 4.0.0 release predates managed setup. Use `-Preview` until a
+release includes `install.ps1`. Thereafter, omit `-Preview` for the latest
+release. Setup verifies the installer against the release's `SHA256SUMS`
+before stopping Kol. It refuses a downgrade. To pin a package, replace
+`-Preview` with `-Installer 'C:\Deploy\kol-4.0.0-windows-x64.exe' -Sha256 '…'`
+using a setup-capable build, its original filename and its trusted 64-digit
+SHA-256. An HTTPS installer URL also works. A pin reinstalls even at the
+same version.
+
+## What changes
+
+1. Setup finds the current user's installation, checks for an update and
+   installs only if needed. Finish any active work in Kol before updating.
+2. Kol checks for Kolboo under `%APPDATA%\com.kolboo.app`. If the running
+   Kolboo reports that it is idle, Kol asks Windows to close it normally.
+   While it records or if its state cannot be verified, setup waits up to
+   five minutes. You can finish recording and choose **Quit** from Kolboo's
+   tray menu. Setup never force-quits Kolboo.
+3. On the first migration Kol copies compatible preferences, shortcuts,
+   spelling hints, transcripts, corrections and recordings. These preferences
+   include language, theme, paste or copy mode, paste protection, ready sound,
+   overlay position, detailed status and cleanup. Kol honors
+   existing Kol history retention settings and leaves the originals in
+   Kolboo. It remembers completed imports, so another run skips them and
+   preserves later preference edits.
+4. With `-Gateway`, Kol skips Kolboo's providers and keys. It sets the given
+   models for dictation and cleanup and updates existing provider overrides
+   in profiles, app rules and site rules. Other Kol providers and keys stay
+   available. Files, YouTube and the terminal workbench have separate provider
+   settings. A shared key and a username are useful for tracking usage.
+   Enforce access and budget limits at your gateway.
+5. Kol restarts and confirms that the new process loaded its settings.
+   A previously open window reopens. A fresh gateway setup starts in the
+   tray. Once Kol responds, setup removes Kolboo's per-user sign-in entry.
+   It leaves the app installed so you can recover its original data.
+
+Setup makes no paid test requests. To check the actual alias, key and
+budget, try one short dictation and [verify accounting](litellm.md#verify-accounting).
+If a step fails, correct the reported problem and rerun the command.
+
+## Other rollout choices
+
+To migrate without configuring a team gateway, use the shorter command.
+
+```powershell
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/master/install.ps1))) -Preview
+```
+
+This imports compatible provider definitions and model selections. Existing
+Kol keys stay in place. For a fresh installation, finish provider setup in
+the window. To move old wallet keys, use the explicit key choices under
+[Import from Kolboo](../README.md#moving-from-kolboo).
+
+| Option | Behavior |
+| --- | --- |
+| `-Import Auto` | Import each available category once. This is the default. |
+| `-Import All`, `Settings`, `History`, `None` | Reapply a selection, or skip migration. Reapplying settings may overwrite edits. A history import skips duplicate entries. |
+| `-From 'D:\Kolboo backup'` | Choose the source folder, including `settings.json` or `history.json`. Use an explicit import mode to revisit a completed category. |
+| `-NoAudio` | Skip audio for this run. |
+| `-Providers Keep` or `Import` | Keep Kol's providers or request a provider import. A gateway chooses its own policy, so omit this flag with `-Gateway`. |
+| `-KeepKolboo` | Leave the running Kolboo process and its login entry alone. Shortcuts may conflict. |
+| `-WaitSeconds 0` | Return immediately if Kolboo needs you to quit it. The maximum wait is 3600 seconds. |
+| `-Startup On`, `Off`, `Keep` | Change or preserve Kol's own start-at-login setting. The default enables login on new installs and preserves it on upgrades. |
+| `-Name 'Team gateway'` | Change the gateway's display name. |
+| `-Speech 'alias'`, `-TextModel 'alias'` | Use your gateway's model IDs. Speech defaults to `gpt-transcribe`. `-Text` is shorthand for `-TextModel`. |
+| `-Cleanup Keep`, `On`, `Off` | Preserve or set cleanup. Enabling gateway cleanup requires a text model. |
+| `-CustomerId 'ID'` | Supply a stable customer or member ID instead of the username. |
+| `-NoIdentity` | Use a compatible gateway without sending LiteLLM customer headers. |
+| `-Json` | Return the version, build revision, install and restart results, migration counts and flags. No transcript text or keys are included. |
+
+### Network proxy
+
+The AI gateway and a network proxy are independent. `-NetworkProxy Auto`
+imports Kolboo's proxy when migrating preferences. Use `Keep` to leave
+Kol's network settings alone, `System` for Windows settings or `Direct` to
+turn the proxy off. For a manual proxy, append these options to the command.
+
+```powershell
+-NetworkProxy 'http://proxy.example:8080' -ProxyBypass 'localhost,127.0.0.1,.internal.example,10.0.0.0/8'
+```
+
+Manual HTTP and SOCKS5 proxies accept hostnames, IP addresses and CIDR
+ranges in the bypass list. If Kolboo uses proxy credentials, configure the
+Windows proxy and choose `-NetworkProxy System`. Kol leaves certificate
+verification on and uses system trust. It does not import private proxy
+passwords or custom trust certificates. The proxy applies to Kol's native
+network connections after it starts. PowerShell uses its own network
+settings to download the script and installer.
+
+### Inspect a plan locally
+
+The installed CLI previews changes by default. This command reads the
+current user's data without importing, contacting a provider or closing
+either app.
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Kol\kol.exe" setup --gateway 'https://gateway.example/v1' --speech team-voice --disable-kolboo --json
+```
+
+Use `kol.exe setup --help` for all native flags. Only `--apply` writes setup
+changes. `--restart` asks an idle instance to quit and verifies the replacement.
+`--key-stdin` reads one printable ASCII key on standard input.
