@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "OverlayLinks.mjs" as Links
 
 Popup {
     id: panel
@@ -11,6 +12,8 @@ Popup {
     readonly property var names: ["Studio bars","Waveform","Sine wave","Pulsing dots","Level meter","Dotted line","Ribbon","Echo","Fireflies","Oscilloscope","Prism",
         "Heartbeat","Waterfall","Radial bars","Constellation","Twin peaks","Comet trails","Fountain","Ripples","Braid","Needle meter"]
     readonly property var positions: ["topLeft","top","topRight","left","right","bottomLeft","bottom","bottomRight","off"]
+    readonly property var positionNames: ["Top left","Top center","Top right","Middle left","Middle right","Bottom left","Bottom center","Bottom right","Off"]
+    readonly property var shapeNames: ["Capsule","Rounded","Square","Squircle","Beveled","Asymmetric","Ticket","Audio contour"]
     readonly property var shapes: ["capsule","rounded","square","squircle","bevel","asymmetric","ticket","contour"]
     readonly property var statusIds: ["Recording","Stopping","Copying","Connecting","Uploading","Transcribing","Receiving","Cleaning","Waiting","Copy","Inserting","Cancelling"]
     readonly property var statusNames: ["Recording","Finishing audio","Preparing file","Connecting","Uploading","Transcribing","Receiving text","Cleaning up","Waiting in queue","Copying","Pasting","Cancelling"]
@@ -20,7 +23,8 @@ Popup {
         overlay:"bottom",overlayShadow:true,recordingLoop:false,loadingReactive:false,loadingMeter:true,
         loadingTimer:false,recordingDot:false,loadingSpinner:false,loadingOverrides:{},reduceMotion:false,
         followSystemMotion:false,preview:false,statusWords:false,overlayBackground:"",overlayBorder:"",overlayForeground:"",
-        linkOverlayStyle:false,linkOverlayColor:false,recordingColor:"",loadingColor:"",
+        linkOverlayStyle:false,linkOverlayColor:false,linkOverlayMotion:false,linkOverlayMeter:true,
+        linkOverlayTimer:true,linkOverlayIndicator:true,recordingColor:"",loadingColor:"",
         overlayOpacity:100,borderOpacity:20,borderWidth:1,statusStages:["Transcribing","Cleaning","Inserting"]},host.overlayInitial)
     readonly property var base: Object.assign({},initial,host.config,changes)
     readonly property var overrides: base.loadingOverrides
@@ -28,10 +32,16 @@ Popup {
     readonly property var config: showRecording ? base : loading
     readonly property bool previewRecording: stage==="Recording" || stage==="Starting"
     readonly property var previewConfig: previewRecording ? base : loading
-    readonly property var sharedKeys:host.profileData?.loadingKeys || []
-    readonly property var surfaceKeys:["overlayBackground","overlayBorder"]
+    readonly property var links: Links.selection(base)
+    readonly property int linkedCount: Links.choices.filter(f=>links[f.key]).length
+    function focusLinkButton() { linkButton.forceActiveFocus() }
+    function colorName(key,value) {
+        if (!value) return key==="recordingColor" ? "App accent" : "Automatic"
+        const palette=key==="recordingColor" ? recordingColor : backgroundColor
+        return palette.solids.concat(palette.gradients).find(p=>p[1]===value)?.[0] || value.split(",").join(" · ")
+    }
     readonly property real sliderWidth:settingsColumn.width<424 ? 114 : 126
-    readonly property real rowControls:98+6+sliderWidth+48
+    readonly property real rowControls:64+6+sliderWidth+48
     readonly property var enabledStages:statusIds.filter(id=>id!=="Recording" && config.statusStages.includes(id))
     readonly property bool reduced: previewConfig.followSystemMotion ? !!host.systemReducedMotion : !!previewConfig.reduceMotion
     property bool gallery:false
@@ -154,10 +164,7 @@ Popup {
         if (!liveAdjustment || !autosave.running) autosave.restart()
     }
     function save(patch) {
-        if (base.linkOverlayStyle && (patch.style!==undefined || patch.loadingStyle!==undefined))
-            patch.style=patch.loadingStyle=patch.style ?? patch.loadingStyle
-        if (base.linkOverlayColor && (patch.recordingColor!==undefined || patch.loadingColor!==undefined))
-            patch.recordingColor=patch.loadingColor=patch.recordingColor ?? patch.loadingColor
+        Links.mirror(base,patch)
         retain(Object.keys(patch))
         if (showRecording) {
             write(patch)
@@ -165,9 +172,8 @@ Popup {
         }
         const edit={}
         for (const key of Object.keys(patch)) {
-            const pair=key==="statusWords" || key==="statusStages" ? ["statusWords","statusStages"] :
-                       key==="followSystemMotion" || key==="reduceMotion" ? ["followSystemMotion","reduceMotion"] : [key]
-            if (pair.some(field=>pinned(field))) {
+            if (pinned(key) || (key==="reduceMotion" || key==="followSystemMotion") &&
+                (pinned("reduceMotion") || pinned("followSystemMotion"))) {
                 if (!edit.loadingOverrides) edit.loadingOverrides=Object.assign({},overrides)
                 edit.loadingOverrides[key]=patch[key]
             } else edit[key]=patch[key]
@@ -184,33 +190,6 @@ Popup {
         const patch={}
         for (const key of keys) patch[key]=key==="overlayHeight" ? 100 : initial[key]
         save(patch)
-    }
-    function toggleLink(keys) {
-        if (keys[0]==="recordingColor" || keys[0]==="loadingColor") {
-            if (base.linkOverlayColor) write({linkOverlayColor:false})
-            else linkDialog.choose("color")
-            return
-        }
-        if (keys.some(key=>overrides[key]!==undefined)) {
-            linkShared(keys,showRecording)
-            return
-        }
-        flushColors()
-        retain(keys)
-        const next=Object.assign({},overrides)
-        for (const key of keys) next[key]=base[key]
-        write({loadingOverrides:next})
-    }
-    function linkShared(keys,keepRecording) {
-        flushColors()
-        retain(keys.filter(key=>overrides[key]!==undefined))
-        const next=Object.assign({},overrides)
-        const edit={loadingOverrides:next}
-        for (const key of keys) {
-            if (!keepRecording && next[key]!==undefined) edit[key]=next[key]
-            delete next[key]
-        }
-        write(edit)
     }
     function restore() {
         flushColors()
@@ -280,68 +259,35 @@ Popup {
         ms=0; gallery=false; advanced=false; choosingStages=false
         options.contentItem.contentY=0
     }
+    OverlayLinks { id:linkDialog; panel:panel }
     Popup {
-        id:linkDialog
-        objectName:"overlayLinkDialog"
+        id:copyDialog
+        objectName:"overlayCopyDialog"
         parent:Overlay.overlay
         anchors.centerIn:parent
         modal:true; focus:true; padding:18
         width:Math.min(400,parent.width-24)
         background:Rectangle { color:Theme.paper; radius:14; border.color:Theme.line }
-        readonly property var scopes:["surface","style","color","shared"]
-        property bool copyOnce:false
-        readonly property string scope:copyOnce?"copy":scopes[groupChoice.currentIndex]
-        function choose(group) {
-            panel.flushColors()
-            copyOnce=group==="copy"
-            groupChoice.currentIndex=Math.max(0,scopes.indexOf(group))
-            open()
-        }
-        function apply(keepRecording) {
-            const chosen=panel.base
-            if (scope==="copy") panel.match(!keepRecording)
-            else if (scope==="style") {
-                const style=keepRecording ? chosen.style : chosen.loadingStyle
-                panel.write({linkOverlayStyle:true,style,loadingStyle:style})
-            } else if (scope==="color") {
-                const color=keepRecording ? chosen.recordingColor : chosen.loadingColor
-                panel.write({linkOverlayColor:true,recordingColor:color,loadingColor:color})
-            } else panel.linkShared(scope==="surface"?panel.surfaceKeys:panel.sharedKeys,keepRecording)
-            close()
-        }
         contentItem:ColumnLayout {
             spacing:12
             RowLayout {
                 Layout.fillWidth:true
-                Type { text:linkDialog.copyOnce?"Copy style and motion once":"Link Recording and Loading"; size:17; strong:true; Layout.fillWidth:true }
-                Tap { compact:true; glyph:"close"; tip:"Cancel"; kind:"quiet"; onClicked:linkDialog.close() }
-            }
-            Choice {
-                id:groupChoice
-                objectName:"linkScope"; Accessible.name:"Settings to link"
-                visible:!linkDialog.copyOnce
-                Layout.fillWidth:true
-                model:["Background and border colors","Animation style","Animation color","All shared settings"]
+                Type { text:"Copy style and motion once"; size:17; strong:true; Layout.fillWidth:true }
+                Tap { compact:true; glyph:"close"; tip:"Cancel"; kind:"quiet"; onClicked:copyDialog.close() }
             }
             Info {
                 Layout.fillWidth:true
-                text:linkDialog.copyOnce ? "Replace the other animation and its motion. Existing links and colors stay as they are." :
-                    linkDialog.scope==="style" ? "Choose one style for both. Editing either style will update both. Motion and color stay as they are." :
-                    linkDialog.scope==="color" ? "Use the same animation color on both tabs. Editing either color will update both." :
-                    linkDialog.scope==="surface" ? "Keep both background and border colors in sync. Width, opacity and animations stay as they are." :
-                    "Link position, shape, size, speed and all shared advanced settings. Style and color links stay as they are. Each tab keeps its motion, timer and indicators."
+                text:"Replace the other animation and its motion. Existing links and colors stay as they are."
             }
             Repeater {
                 model:["Recording","Loading"]
                 delegate:Tap {
                     required property int index
                     required property string modelData
-                    objectName:"keep"+modelData
+                    objectName:"copyFrom"+modelData
                     Layout.fillWidth:true
-                    readonly property string styleName:panel.names[panel.styles.indexOf(index ? panel.base.loadingStyle : panel.base.style)] || ""
-                    text:linkDialog.copyOnce ? "Copy "+modelData+" to "+(index?"Recording":"Loading") :
-                        "Keep "+modelData+(linkDialog.scope==="style"?" · "+styleName:"")
-                    onClicked:linkDialog.apply(index===0)
+                    text:"Copy "+modelData+" to "+(index?"Recording":"Loading")
+                    onClicked:{ panel.match(index===1); copyDialog.close() }
                 }
             }
         }
@@ -388,7 +334,7 @@ Popup {
             }
         }
     }
-    onAboutToHide: { preview.clearHover(); linkDialog.close(); timerDialog.close(); flush(); if(external) example(false) }
+    onAboutToHide: { preview.clearHover(); linkDialog.close(); copyDialog.close(); timerDialog.close(); flush(); if(external) example(false) }
     onClosed:{
         request++
         localLevels=[]
@@ -461,23 +407,8 @@ Popup {
         required property var fields
         required property string title
         property Item fallbackFocus:panel.contentItem
-        implicitWidth:98; implicitHeight:30
-        readonly property bool colorPair:fields[0]==="recordingColor" || fields[0]==="loadingColor"
-        readonly property bool separate:colorPair ? !panel.base.linkOverlayColor :
-            fields.some(key=>panel.overrides[key]!==undefined)
+        implicitWidth:64; implicitHeight:30
         Tap {
-            id:linkAction
-            objectName:"link-"+actions.fields[0]
-            visible:actions.colorPair || panel.sharedKeys.includes(actions.fields[0])
-            glyph:actions.separate?"unlink":"link"
-            compact:true; kind:actions.separate?"quiet":"active"
-            tip:actions.title+(actions.separate ? (actions.colorPair ? " · Link colors…" :
-                " · Link both using "+(panel.showRecording?"Recording":"Loading")) :
-                " · Edits affect both. Unlink to edit separately.")
-            onClicked:panel.toggleLink(actions.fields)
-        }
-        Tap {
-            x:34
             objectName:"resize-"+actions.fields[0]
             visible:actions.fields[0]==="scale"
             glyph:panel.config.overlayHeight?"maximize-2":"expand"
@@ -486,16 +417,14 @@ Popup {
             onClicked:panel.save({overlayHeight:panel.config.overlayHeight?0:panel.config.scale})
         }
         Tap {
-            x:68
+            x:34
             objectName:"reset-"+actions.fields[0]
             compact:true; glyph:"rotate-ccw"; kind:"quiet"
             visible:actions.fields.some(key=>key==="overlayHeight" ? panel.config[key]!==100 :
                 JSON.stringify(panel.config[key])!==JSON.stringify(panel.initial[key]))
             tip:"Reset "+actions.title.toLowerCase()
             onClicked:{
-                if (linkAction.visible)
-                    linkAction.forceActiveFocus()
-                else actions.fallbackFocus.forceActiveFocus()
+                actions.fallbackFocus.forceActiveFocus()
                 panel.resetKeys(actions.fields)
             }
         }
@@ -628,7 +557,7 @@ Popup {
                         property bool controls:false
                         property real fade:preview.controls ? 1 : 0
                         readonly property bool canHover:visible && panel.opened && panel.host.active &&
-                            panel.previewConfig.hoverControls && !timerDialog.visible && !linkDialog.visible
+                            panel.previewConfig.hoverControls && !timerDialog.visible && !linkDialog.visible && !copyDialog.visible
                         readonly property bool overBody:preview.canHover && hover.hovered
                         function clearHover() {
                             hoverDelay.stop()
@@ -740,25 +669,16 @@ Popup {
                 }
                 RowLayout {
                     visible:!panel.gallery && !panel.choosingStages
-                    Tap {
-                        objectName:"linkStyles"; compact:true; Layout.fillWidth:true
-                        kind:panel.base.linkOverlayStyle ? "active" : "normal"
-                        glyph:panel.base.linkOverlayStyle ? "unlink" : "link"
-                        text:panel.base.linkOverlayStyle ? "Unlink styles" : "Link styles…"
-                        onClicked:if (panel.base.linkOverlayStyle) panel.write({linkOverlayStyle:false})
-                                  else linkDialog.choose("style")
+                    Info {
+                        Layout.fillWidth:true
+                        text:panel.base.linkOverlayStyle ? "Styles are linked." : "Select a card to browse styles."
                     }
                     Tap {
                         objectName:"copyStyles"; compact:true; kind:"quiet"; glyph:"copy"
-                        text:"Copy once…"; Layout.fillWidth:true
+                        text:"Copy once…"
                         tip:"Copy style and motion once"
-                        onClicked:linkDialog.choose("copy")
+                        onClicked:{ panel.flushColors(); copyDialog.open() }
                     }
-                }
-                Info {
-                    visible:!panel.gallery && !panel.compactView && !panel.choosingStages; Layout.fillWidth:true
-                    text:panel.base.linkOverlayStyle ? "Styles are linked. Select either card to change both." :
-                        "Select a card to browse styles. Link styles to keep both in sync."
                 }
                 Item { visible:!panel.gallery || panel.choosingStages; Layout.fillHeight:true }
                 RowLayout {
@@ -832,12 +752,12 @@ Popup {
                     Layout.minimumHeight:32
                     Info {
                         Layout.fillWidth:true
-                        text:"Linked settings affect both. Link here to keep "+(panel.showRecording?"Recording.":"Loading.")
+                        text:panel.linkedCount+" of "+Links.choices.length+" settings linked"
                     }
                     Tap {
-                        objectName:"linkSettings"
+                        id:linkButton; objectName:"linkSettings"
                         compact:true; glyph:"link"; text:"Link settings…"
-                        onClicked:linkDialog.choose("surface")
+                        onClicked:linkDialog.open()
                     }
                 }
                 FocusScroll {
@@ -851,7 +771,7 @@ Popup {
                             label:"Position"
                             Choice {
                                 implicitWidth:162
-                                model:["Top left","Top center","Top right","Middle left","Middle right","Bottom left","Bottom center","Bottom right","Off"]
+                                model:panel.positionNames
                                 currentIndex:panel.positions.indexOf(panel.config.overlay)
                                 onActivated:i=>{
                                     panel.save({overlay:panel.positions[i]})
@@ -864,7 +784,7 @@ Popup {
                             label:"Shape"
                             Choice {
                                 implicitWidth:162
-                                model:["Capsule","Rounded","Square","Squircle","Beveled","Asymmetric","Ticket","Audio contour"]
+                                model:panel.shapeNames
                                 currentIndex:panel.shapes.indexOf(panel.config.pillShape)
                                 onActivated:i=>panel.save({pillShape:panel.shapes[i]})
                             }
@@ -894,8 +814,10 @@ Popup {
                             }
                         }
                         Adjustment {
-                            key:"visualSmoothness"; label:"Smoothness"; visible:panel.showRecording
-                            active:!panel.config.recordingLoop && !!panel.config.meter
+                            key:"visualSmoothness"; label:"Smoothness"
+                            active:panel.showRecording ? !panel.config.recordingLoop && !!panel.config.meter :
+                                !!panel.config.loadingReactive && !!panel.config.loadingMeter
+                            help:panel.showRecording || active ? "" : "Applies to the simulated audio pattern."
                         }
                         Adjustment {
                             key:"overlaySpeed"; label:"Animation speed"; low:25; high:250

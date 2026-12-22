@@ -66,12 +66,21 @@ Leave **Pop out** active while changing Windows scaling from 150% to
 after each change. For a mixed-DPI setup, also move the open window
 between displays and recheck the live overlay on each display.
 
-Use **Link settings** to keep Loading’s background and border colors.
-Check that the two styles and their border widths can still differ. Use
-**Link styles**, choose a side, edit from the other tab, reopen the editor
-and check the setting again. Unlinking should preserve the displayed value.
-**Copy once** should leave independent styles independent. Check the chain,
-resize and reset columns on both tabs, including rows with hidden buttons.
+During an actual recording, run `kol recording status --json` from a
+second terminal. At 150%, check `data.overlayDisplay` for `dpi` 144,
+`perMonitorV2` true and matching `framePixels` and `windowPixels`.
+Both device pixel ratios should be 1.5 at this scale. Compare the live
+window with the preview. A forced Qt scale factor only tests raster sizing.
+
+Open **Link settings**. On a fresh profile, all rows except style,
+animation color and motion source should be checked. **Timer delay**
+explains why it applies only while recording. Clear all, apply, and give
+Loading different values. Reopen the picker, select just **Layout**, keep
+Loading, then apply. Verify the other settings stay separate. Edit from
+Recording, restart and unlink just Shape. The displayed values should stay
+the same until the next edit. Repeat with individual advanced settings,
+all settings and the opposite source. Check that **Copy once** preserves
+the existing links, and the resize and reset columns align on both tabs.
 
 ## Microphone startup
 
@@ -90,6 +99,11 @@ the resident process and a private virtual microphone.
   text and a 4K bitmap, key release, blocked input, a foreground Kol
   window, recovery and the next dictation. Count a paste only when the
   target receives the expected text exactly once.
+- Repeat F3 start and stop with a terminal that reads immediately, after
+  440 ms and after 940 ms. Read the clipboard from a second process first
+  in one case. Check that a newer user copy survives, a missing read offers
+  recovery and **Copy last text** copies the last saved result without
+  sending Ctrl+V. The timing diagnostics should contain no clipboard data.
 - In an installed build, use a local test provider and Windows Terminal
   with a text prompt that never executes input. Test tray only, Settings
   behind the terminal and Kol in front. Ordinary dictation should insert

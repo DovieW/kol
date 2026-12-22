@@ -186,6 +186,10 @@ QJsonObject defaults() {
             {"loadingOverrides", QJsonObject{}},
             {"linkOverlayStyle", false},
             {"linkOverlayColor", false},
+            {"linkOverlayMotion", false},
+            {"linkOverlayMeter", true},
+            {"linkOverlayTimer", true},
+            {"linkOverlayIndicator", true},
             {"followSystemMotion", false},
             {"colorsLinked", true},
             {"backgroundColor", ""},
@@ -653,7 +657,35 @@ QString Settings::load() {
     if (!json.isObject())
         return "Invalid settings file. Fix or restore it before using Kol.";
     auto next = defaults();
-    const auto saved = json.object();
+    auto saved = json.object();
+    // Older versions saved these choices independently. A partial preset may
+    // deliberately override only one side, leaving the other inherited.
+    auto preservePairs = [](QJsonObject values) {
+        const auto keep = [&](const char* flag, const char* recording, const char* loading) {
+            if (!values.contains(flag) && values.value(recording) != values.value(loading))
+                values[flag] = false;
+        };
+        keep("linkOverlayMeter", "meter", "loadingMeter");
+        keep("linkOverlayTimer", "timer", "loadingTimer");
+        keep("linkOverlayIndicator", "recordingDot", "loadingSpinner");
+        return values;
+    };
+    if (!saved.contains("linkOverlayTimer")) {
+        saved = preservePairs(saved);
+        for (auto group : {"profiles", "overlayPresets"}) {
+            if (!saved.value(group).isArray())
+                continue;
+            auto rows = saved[group].toArray();
+            for (qsizetype i = 0; i < rows.size(); ++i) {
+                auto row = rows.at(i).toObject();
+                if (!row["values"].isObject())
+                    continue;
+                row["values"] = preservePairs(row["values"].toObject());
+                rows.replace(i, row);
+            }
+            saved[group] = rows;
+        }
+    }
     // Earlier profiles could omit preferences that matched the old defaults.
     // Empty colors mean "follow accent", not "choose a new preset".
     next["theme"] = "system";

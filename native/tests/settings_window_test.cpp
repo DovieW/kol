@@ -4,6 +4,7 @@
 #include "desktop/overlay.h"
 #include "window/image_providers.h"
 #include "window/scroll_filter.h"
+#include <QJSValue>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QScopeGuard>
@@ -296,6 +297,37 @@ class SettingsWindowTest : public QObject {
             QTest::mouseMove(window, QPoint(3, 3));
             QTRY_COMPARE(frame->property("fade").toDouble(), 0.);
         }
+        // Walk the actual rows, including read-only phase-specific options.
+        // A newly added preference needs a visible row or an explicit mapping.
+        auto* links = find("linkSettings");
+        QVERIFY(links);
+        QTest::mouseClick(window, Qt::LeftButton, {}, center(links));
+        QTRY_VERIFY(find("link-overlay"));
+        QTest::qWait(150);
+        save("links", window->grabWindow());
+        QStringList represented{"loadingOverrides"}; // Container, never a user choice.
+        const auto visit = [&](auto&& self, QQuickItem* item) -> void {
+            if (!item->isVisible())
+                return;
+            if (item->objectName().startsWith("link-")) {
+                auto keys = item->property("storedKeys").value<QJSValue>().toVariant().toStringList();
+                if (keys.isEmpty())
+                    keys = item->property("storedKeys").toStringList();
+                QVERIFY2(!keys.isEmpty(), qPrintable(item->objectName()));
+                represented.append(keys);
+            }
+            for (auto* child : item->childItems())
+                self(self, child);
+        };
+        visit(visit, window->contentItem());
+        auto expected = kol::overlayKeys();
+        expected.sort();
+        represented.sort();
+        QCOMPARE(represented, expected);
+        for (const auto& key : kol::loadingKeys())
+            QVERIFY2(represented.contains(key), qPrintable(key));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!find("link-overlay"));
         auto config = kol::defaults();
         config["style"] = "peaks";
         config["loadingStyle"] = "comets";
@@ -333,6 +365,7 @@ class SettingsWindowTest : public QObject {
         QTest::qWait(430);
         save("live-loading", live.lastFrame());
         live.state(kol::Dictation::State::Idle);
+        QTRY_VERIFY(!live.isVisible());
     }
     void wheel() {
         TestBridge bridge;

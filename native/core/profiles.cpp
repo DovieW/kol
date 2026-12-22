@@ -13,7 +13,7 @@ QStringList cleanupKeys() {
     return keys;
 }
 // Loading inherits these fields until a preset explicitly overrides them.
-// The style, color, movement, indicator and activity controls start independent.
+// Fields with different names on each side are paired by editSettings below.
 QStringList loadingKeys() {
     static const QStringList keys{"overlay",           "pillShape",          "scale",
                                   "preview",           "hoverControls",      "statusWords",
@@ -21,17 +21,18 @@ QStringList loadingKeys() {
                                   "reduceMotion",      "followSystemMotion", "overlayHeight",
                                   "overlaySpeed",      "overlayBackground",  "overlayBorder",
                                   "overlayForeground", "overlayOpacity",     "borderOpacity",
-                                  "borderWidth"};
+                                  "borderWidth",       "visualSmoothness"};
     return keys;
 }
 QStringList overlayKeys() {
     static const QStringList keys =
         loadingKeys() +
         QStringList{
-            "style",          "loadingStyle",   "meter",         "loadingMeter",    "visualSmoothness",
+            "style",          "loadingStyle",   "meter",         "loadingMeter",
             "recordingColor", "loadingColor",   "recordingLoop", "loadingReactive", "loadingOverrides",
             "recordingDot",   "loadingSpinner", "timer", "timerDelaySeconds", "loadingTimer",
-            "linkOverlayStyle", "linkOverlayColor"};
+            "linkOverlayStyle", "linkOverlayColor", "linkOverlayMotion",
+            "linkOverlayMeter", "linkOverlayTimer", "linkOverlayIndicator"};
     return keys;
 }
 QJsonObject loadingValues(const QJsonObject& values) {
@@ -404,18 +405,27 @@ QString editSettings(const QJsonObject& raw, QJsonObject& patch) {
     const auto current = resolveSettings(raw).values;
     // Keep a complete value on each side. Unlinking then changes only the
     // switch, so the first frame after an unlink is identical on both tabs.
-    const auto sync = [&](const QString& link, const QString& recording, const QString& loading) {
+    const auto sync = [&](const QString& link, const QString& recording, const QString& loading,
+                          bool inverted = false) {
         if (patch.contains("overlayPreset") || !patch.value(link).toBool(current[link].toBool()))
             return;
+        auto counterpart = [inverted](QJsonValue value) {
+            return inverted ? QJsonValue(!value.toBool()) : value;
+        };
         if (patch.contains(recording))
-            patch[loading] = patch.value(recording);
+            patch[loading] = counterpart(patch.value(recording));
         else if (patch.contains(loading))
-            patch[recording] = patch.value(loading);
+            patch[recording] = counterpart(patch.value(loading));
         else if (patch.contains(link))
-            patch[loading] = current[recording];
+            patch[loading] = counterpart(current[recording]);
     };
     sync("linkOverlayStyle", "style", "loadingStyle");
     sync("linkOverlayColor", "recordingColor", "loadingColor");
+    // A recording loop corresponds to a non-reactive loading animation.
+    sync("linkOverlayMotion", "recordingLoop", "loadingReactive", true);
+    sync("linkOverlayMeter", "meter", "loadingMeter");
+    sync("linkOverlayTimer", "timer", "loadingTimer");
+    sync("linkOverlayIndicator", "recordingDot", "loadingSpinner");
     // A selected preset is shared. Editing one of the bundled examples makes
     // a private copy on the first change, leaving the examples restorable.
     for (const bool overlay : {false, true}) {

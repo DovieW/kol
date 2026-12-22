@@ -138,6 +138,51 @@ class ProfileTest final : public QObject {
             QVERIFY(!validate(bad).isEmpty());
         }
     }
+    void linkedOverlayPairsAndLegacySettings() {
+        QTemporaryDir dir;
+        Settings settings(dir.path());
+        auto change = [&](QJsonObject edit) {
+            auto error = editSettings(settings.values(), edit);
+            return error.isEmpty() ? settings.update(edit) : error;
+        };
+        QCOMPARE(change({{"timer", true}, {"loadingSpinner", true}, {"meter", false}}), QString{});
+        QVERIFY(settings.effective()["loadingTimer"].toBool());
+        QVERIFY(settings.effective()["recordingDot"].toBool());
+        QVERIFY(!settings.effective()["loadingMeter"].toBool());
+        QCOMPARE(change({{"linkOverlayMotion", true}, {"loadingReactive", true}}), QString{});
+        QVERIFY(!settings.effective()["recordingLoop"].toBool());
+        QCOMPARE(change({{"recordingLoop", true}}), QString{});
+        QVERIFY(!settings.effective()["loadingReactive"].toBool());
+        QCOMPARE(change({{"linkOverlayTimer", false}, {"loadingTimer", false}}), QString{});
+        Settings restored(dir.path());
+        QCOMPARE(restored.load(), QString{});
+        QCOMPARE(restored.effective(), settings.effective());
+
+        auto old = sample();
+        for (const auto* name : {"linkOverlayMeter", "linkOverlayTimer", "linkOverlayIndicator",
+                                 "linkOverlayMotion"})
+            old.remove(name);
+        old["meter"] = false;
+        old["overlayPresets"] = QJsonArray{QJsonObject{
+            {"id", newId()}, {"name", "Quiet"}, {"values", QJsonObject{{"loadingSpinner", true}}}}};
+        QFile file(dir.filePath("settings.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write(QJsonDocument(old).toJson()) > 0);
+        file.close();
+        QCOMPARE(restored.load(), QString{});
+        QVERIFY(!restored.values()["linkOverlayMeter"].toBool());
+        QVERIFY(restored.values()["loadingMeter"].toBool());
+        QVERIFY(restored.values()["linkOverlayTimer"].toBool());
+        QVERIFY(!restored.effective()["linkOverlayTimer"].toBool());
+        QVERIFY(restored.effective()["timer"].toBool());
+        const auto preset = restored.values()["overlayPresets"].toArray().first().toObject()["values"].toObject();
+        QCOMPARE(preset.value("linkOverlayIndicator"), QJsonValue(false));
+        QVERIFY(preset["loadingSpinner"].toBool());
+        QCOMPARE(restored.update({{"scale", 110}}), QString{});
+        const auto saved = restored.values();
+        QCOMPARE(restored.load(), QString{});
+        QCOMPARE(restored.values(), saved);
+    }
     void optionalStyleAndColorLinksBelongToOnePreset() {
         QTemporaryDir dir;
         Settings settings(dir.path());

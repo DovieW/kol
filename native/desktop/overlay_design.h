@@ -16,7 +16,7 @@ QPoint overlayOrigin(const QRect& area, const QSize& window, const QString& posi
 void positionOverlay(QWindow* window, const QString& position, int margin, const QString& scope);
 Levels simulatedLevels(qint64 ms, const QJsonArray& peaks = {});
 QJsonArray previewLevels(int environment);
-IndicatorFrame loopingLevels(qint64 ms);
+IndicatorFrame loopingLevels(qint64 ms, int smoothness = 35);
 struct OverlayCaption {
     QRectF pill;
     qreal overflow = 0;

@@ -40,7 +40,7 @@ for (const key of Object.keys(env)) if (key.endsWith("_API_KEY") || key.startsWi
 const settings = {
   featureMeetings:true, featureFiles:true, featureYouTube:true, featureShared:true, featureCleanup:true, featureRules:true,
   screenEnabled:false, screenMode:"off", showDictate:false, micFallback:true, microphones:[], allowQueue:true,
-  activeProfile:"",profiles:[],cleanupProfiles:[],overlayPresets:[],overlayHeight:0,overlaySpeed:100,linkOverlayStyle:false,linkOverlayColor:false,
+  activeProfile:"",profiles:[],cleanupProfiles:[],overlayPresets:[],overlayHeight:0,overlaySpeed:100,linkOverlayStyle:false,linkOverlayColor:false,linkOverlayMotion:false,linkOverlayTimer:true,linkOverlayMeter:true,linkOverlayIndicator:true,
   loadingOverrides:{},loadingSpinner:false,loadingMeter:true,loadingTimer:false,recordingLoop:false,
   loadingReactive:false,recordingDot:false,overlayBackground:"",overlayBorder:"",overlayForeground:"",
   overlayOpacity:100,borderWidth:1,borderOpacity:20,overlayShadow:true,followSystemMotion:false,hoverControls:true,
@@ -52,8 +52,8 @@ const settings = {
   theme:process.env.KOL_TEST_THEME === "dark" ? "dark" : "light",overlay:"bottom",scale:100,reduceMotion:false,paste:true,protectPasteFocus:false,startAtLogin:false
 }
 const models = JSON.parse(readFileSync("src/catalog.json")).filter(m=>["groq","openai"].includes(m.provider) && !m.diarization)
-const loadingKeys = "overlay pillShape scale preview hoverControls statusWords visualSensitivity statusStages overlayShadow reduceMotion followSystemMotion overlayHeight overlaySpeed overlayBackground overlayBorder overlayForeground overlayOpacity borderOpacity borderWidth".split(" ")
-const overlayKeys = loadingKeys.concat("style loadingStyle meter loadingMeter visualSmoothness recordingColor loadingColor recordingLoop loadingReactive linkOverlayStyle linkOverlayColor loadingOverrides recordingDot loadingSpinner timer timerDelaySeconds loadingTimer".split(" "))
+const loadingKeys = "overlay pillShape scale preview hoverControls statusWords visualSensitivity statusStages overlayShadow reduceMotion followSystemMotion overlayHeight overlaySpeed overlayBackground overlayBorder overlayForeground overlayOpacity borderOpacity borderWidth visualSmoothness".split(" ")
+const overlayKeys = loadingKeys.concat("style loadingStyle meter loadingMeter recordingColor loadingColor recordingLoop loadingReactive linkOverlayStyle linkOverlayColor linkOverlayMotion linkOverlayMeter linkOverlayIndicator linkOverlayTimer loadingOverrides recordingDot loadingSpinner timer timerDelaySeconds loadingTimer".split(" "))
 const init = {modsInstalled:true,overlayKeys,loadingKeys,
   overlayInitial:{...Object.fromEntries(overlayKeys.map(key=>[key,settings[key]])),preview:false,timer:false,statusWords:false},
   overlayDefaults:[{id:"studio",name:"Studio"},{id:"orbit",name:"Orbit"},{id:"minimal",name:"Minimal"}],

@@ -1,4 +1,5 @@
 #include "core/appearance.h"
+#include "core/profiles.h"
 #include "desktop/overlay.h"
 #include "desktop/icons.h"
 #include "core/settings.h"
@@ -331,6 +332,18 @@ class OverlayTest final : public QObject {
                 QVERIFY(render("studio") != render("wave"));
             }
         }
+    }
+    void loadingSmoothness() {
+        auto prefs = defaults();
+        prefs["loadingOverrides"] = QJsonObject{{"visualSmoothness", 95}};
+        QCOMPARE(validate(prefs), QString{});
+        const int smoothing = loadingValues(prefs)["visualSmoothness"].toInt();
+        QCOMPARE(smoothing, 95);
+        QCOMPARE(prefs["visualSmoothness"].toInt(), 35);
+        QVERIFY(loopingLevels(300, smoothing).bars != loopingLevels(300, 0).bars);
+        QCOMPARE(loopingLevels(300, smoothing).bars, loopingLevels(3300, smoothing).bars);
+        prefs["loadingOverrides"] = QJsonObject{{"visualSmoothness", 110}};
+        QVERIFY(!validate(prefs).isEmpty());
     }
     void timerDelay() {
         auto prefs = defaults();

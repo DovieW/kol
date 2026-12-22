@@ -154,13 +154,19 @@ Levels simulatedLevels(qint64 ms, const QJsonArray& peaks) {
     }
     return result;
 }
-IndicatorFrame loopingLevels(qint64 ms) {
+IndicatorFrame loopingLevels(qint64 ms, int smoothness) {
     IndicatorFrame out;
+    // Smooth the simulated signal over up to 600 ms of its three-second
+    // cycle. Sampling by phase keeps previews and the live overlay identical
+    // regardless of how often they repaint or which thumbnail drew first.
+    constexpr double turn = 6.283185307179586;
+    const auto step = turn * smoothness / 1000.;
+    const auto sample = [](double t) {
+        return .12 + .68 * std::pow(.5 + .5 * std::cos(t), 2) + .2 * std::pow(std::sin(t * 2), 2);
+    };
     for (int i = 0; i < 28; ++i) {
-        const double t = 6.283185307179586 * (i / 28. - (ms % 3000) / 3000.);
-        const float level =
-            float(.12 + .68 * std::pow(.5 + .5 * std::cos(t), 2) + .2 * std::pow(std::sin(t * 2), 2));
-        out.bars.append(level);
+        const double t = turn * (i / 28. - (ms % 3000) / 3000.);
+        out.bars.append(float(.25 * sample(t) + .5 * sample(t + step) + .25 * sample(t + 2 * step)));
     }
     out.peak = out.amplitude = out.bars.first();
     return out;
@@ -459,7 +465,7 @@ void drawContents(QPainter& p, const OverlayDesign& design, const OverlayScene& 
         IndicatorFrame simulated;
         const IndicatorFrame* audio = playing ? &scene.audio : nullptr;
         if (!playing && v["loadingReactive"].toBool()) {
-            simulated = loopingLevels(elapsed);
+            simulated = loopingLevels(elapsed, v["visualSmoothness"].toInt(35));
             audio = &simulated;
         }
         drawIndicator(p, style, {0, -12.5, visualWidth, 25}, elapsed, audio,

@@ -308,24 +308,28 @@ creates an editable copy. Existing installations keep their previous choices.
 ![Recording and loading styles, preview and motion controls](assets/recording-overlay.png)
 
 - Choose **Recording** or **Loading** to edit that part of the preset.
-  Select a card to browse 21 styles. **Link styles** keeps the two styles
-  in sync. **Copy once** copies the style and motion without changing any links.
+  Select a card to browse 21 styles. **Copy once** copies the style and
+  motion without changing any links.
   Recording follows the microphone by default. For spinning Fireflies
   while speaking, try Orbit or choose **Loading loop** for recording motion.
-- Linked settings change both Recording and Loading. Select the chain beside
-  a setting to edit it independently. Link it again on the tab whose value
-  you want to keep. The reset arrow restores the default without changing
-  the link. **Link settings** lets you keep either tab’s background and
-  border colors, animation style, animation color or all shared settings.
-  Style and animation color links are optional and saved per preset.
-  Motion, indicators, timers and meters stay independent.
-  Rules can select a complete preset for a particular app.
+- **Link settings** shows both values for every setting. New presets share
+  all compatible settings except the animation style, animation color and
+  motion source. Uncheck a row to edit the two values independently. Both
+  keep their current value. To link rows again, check them, choose which
+  tab’s values to keep, review the changes and select **Apply**. You can
+  also select a group or the whole list. Each preset remembers its links.
+  For example, uncheck **Shape** to give Loading its own outline while
+  keeping the position, width and height in sync. The reset arrow restores
+  a default without changing the link.
 - **Recording time** shows elapsed time after 15 seconds. Use the gear
   beside the switch to set a delay from 0 to 3,600 seconds. Zero shows
-  the timer immediately. **Show recorded length** in Loading is separate.
+  the timer immediately. The linked Loading switch shows the final length
+  as soon as recording ends. Only Recording uses the delay.
 - **Smoothness** defaults to 35% for distinct syllables and a soft falloff.
   At 0% the motion tracks the input directly. **Animation speed** controls
-  moving patterns. Neither affects the recorded sound.
+  moving patterns. When motion sources are linked, microphone levels map
+  to simulated levels during Loading and a loop maps to a loop. Smoothness
+  also applies to simulated levels. Neither setting affects recorded sound.
 - Choose one of eight positions or Off and one of eight shapes. Unlink
   **Overlay size** to set width and height separately. A percentage above
   the preview indicates when the editor has scaled it to fit.
@@ -428,6 +432,9 @@ Shortcuts**. F3 and F4 both stop a toggled recording. Copy and save modes
 never send Enter. History-only mode requires text retention. In copy mode,
 paste each queued result before choosing **Copy next**. The **Paste last
 text** shortcut is available in paste mode.
+For manual recovery, choose **Copy last text** in Kol’s tray menu or run
+`kol recording copy-last`. Both copy the last saved transcript without
+typing into the active app. This requires saved text.
 **Check focus before pasting** is off by default. Turn it on to stop delivery
 if the app or supported browser context changes before paste or Enter. It may
 not distinguish panes in one terminal. Clipboard history can retain text.
@@ -437,6 +444,12 @@ user socket and Klipper can handle paste (Ctrl+Shift+V in terminals, Ctrl+V
 elsewhere); otherwise Kol uses desktop permissions. Old saved delivery modes
 are respected. A sent keystroke does not prove a particular app accepted it.
 Use F3 instead of F4 when you want to review before submitting.
+
+On Windows, ordinary paste waits for the application to read the clipboard
+before restoring its previous contents. If no application requests the text
+within 1.8 seconds, Kol offers recovery. It never sends a second Ctrl+V
+automatically. When another program reads the clipboard first, Kol gives
+the target the full wait period. A newer copy takes precedence.
 
 ### Profiles
 

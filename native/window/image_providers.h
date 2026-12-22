@@ -103,7 +103,7 @@ class IndicatorPreview final : public QQuickImageProvider {
         if (recording)
             frame = recordingFrame(ms);
         else if (reactive)
-            frame = loopingLevels(elapsed);
+            frame = loopingLevels(elapsed, prefs["visualSmoothness"].toInt(35));
         const auto pixels = requested.isEmpty() ? QSize(146, 32) : requested;
         const auto factor = qMin(pixels.width() / 146., pixels.height() / 32.);
         QImage image(pixels, QImage::Format_ARGB32_Premultiplied);
