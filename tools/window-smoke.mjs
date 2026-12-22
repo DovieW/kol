@@ -221,13 +221,13 @@ async function exerciseWindow() {
     await click(86,217+i*44)
     await shot(name)
     if (name === "appearance") {
-      await click(841,400)
+      await click(841,391)
       await shot("styles")
-      await click(959,449)
+      await click(959,442)
       await until(()=>settings.visualSmoothness===100,"smoothest simulated preview")
       x("key","Left")
       await until(()=>settings.visualSmoothness===95,"smoothness keyboard step")
-      await click(839,449)
+      await click(839,442)
       await until(()=>settings.visualSmoothness===0,"raw recording preview")
       await click(165,398) // Open the style gallery only when editing.
       await click(370,274) // Local levels remain available inside the gallery.
@@ -244,8 +244,11 @@ async function exerciseWindow() {
       await click(831,665) // Apply.
       await until(()=>settings.loadingOverrides.overlaySpeed===100,"unlink speed without changing its value")
       assert.deepEqual(settings.loadingOverrides,{overlaySpeed:100})
-      await click(948,526)
-      await until(()=>settings.loadingOverrides.overlaySpeed>100,"custom loading speed")
+      // Smoothness help can wrap onto a second line. Focus the motion
+      // picker, close it and tab past the inactive slider to Animation speed.
+      await click(945,400)
+      x("key","Escape","Tab","Right")
+      await until(()=>settings.loadingOverrides.overlaySpeed===105,"custom loading speed")
       assert.equal(settings.overlaySpeed,100)
       await shot("style-gallery")
       await click(620,106)
@@ -256,14 +259,14 @@ async function exerciseWindow() {
       await shot("custom")
       await click(982,403)
       await click(877,106)
-      await click(940,362)
-      await click(950,539) // Aurora
+      await click(940,348)
+      await click(950,530) // Aurora
       await click(1004,50) // Close immediately. Pending changes must be saved.
       await until(()=>settings.style === "sine" && settings.loadingStyle === "dots"
         && settings.recordingColor?.split(",").length===2
         && settings.loadingColor === "#77d9eb,#58a6ff,#aa9aff","independent overlay autosaves")
       assert.equal(settings.visualSmoothness,0)
-      await click(841,400)
+      await click(841,391)
       await click(73,669)
       await shot("reset")
       await click(692,401) // Confirm Reset overlay in the centered dialog.
@@ -375,7 +378,7 @@ async function exerciseWindow() {
   await shot("edit-rule")
   await click(767,276)
   const saves=events.filter(a=>a==="settings.save").length
-  await click(860,617)
+  await click(860,604)
   x("key","Up","Return")
   await until(()=>events.filter(a=>a==="settings.save").length>saves,"autosave existing rule")
   assert.deepEqual(settings.appRules,[{...rule,autoEnter:false}])
