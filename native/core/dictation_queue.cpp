@@ -161,7 +161,7 @@ void DictationQueue::blockDelivery(bool blocked) {
         advance();
 }
 QString DictationQueue::start(const QJsonObject& prefs, Mode mode, bool send, const QString& matchedApp) {
-    return begin(true, mode != Mode::Test && prefs["allowQueue"].toBool(true),
+    return begin(true, !Dictation::testing(mode) && prefs["allowQueue"].toBool(true),
                  [&](Dictation* job) { return job->start(prefs, mode, send, matchedApp); });
 }
 QString DictationQueue::stop(bool send) {

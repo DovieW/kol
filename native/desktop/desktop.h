@@ -42,7 +42,7 @@ class Desktop final : public QObject {
     void publish();
     void updatePill();
     void quit();
-    QString action(const QString& command);
+    QString action(const QString& command, Dictation::Mode testMode = Dictation::Mode::Test);
     QString resolveJob(const QString& id, const QString& action);
     QString configure(const QJsonObject& patch);
     QJsonObject status() const;
@@ -103,7 +103,7 @@ class Desktop final : public QObject {
     QElapsedTimer clock_;
     qint64 lastTimerSecond_ = -1;
     bool warm_ = false;
-    bool quickStart_ = false, compareStart_ = false, compareOptions_ = false;
+    bool quickStart_ = false;
     QString comparisonId_;
     quint64 comparisonToken_ = 0;
     QSet<QString> quietJobs_;

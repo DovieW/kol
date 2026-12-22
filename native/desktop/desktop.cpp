@@ -367,7 +367,7 @@ void Desktop::wire() {
         windowOpen_ = false;
         windowActive_ = false;
         keys_.setEditing(false);
-        if (dictation_.mode() == Dictation::Mode::Test && dictation_.capturing())
+        if (dictation_.testing() && dictation_.capturing())
             dictation_.stop();
     });
     connect(&ui_, &QProcess::started, this, [this] {
@@ -401,8 +401,8 @@ void Desktop::wire() {
             [this](quint64 token, const QString&, const QString& path) {
                 auto* job = dictation_.current();
                 auto prefs = job->preferences();
-                if (job->mode() == Dictation::Mode::Test) {
-                    if (compareOptions_) {
+                if (Dictation::testing(job->mode())) {
+                    if (job->mode() == Dictation::Mode::StartupBenchmark) {
                         QJsonObject options;
                         for (const auto* key : {"warmSeconds", "preRoll", "nativeInput", "readySound"})
                             options[key] = prefs[key];
@@ -415,7 +415,7 @@ void Desktop::wire() {
                     quietJobs_.insert(job->id());
                     prefs["skipWaveform"] = true;
                 }
-                if (compareStart_ && job->mode() == Dictation::Mode::Test) {
+                if (Dictation::comparing(job->mode())) {
                     comparisonId_ = job->id();
                     comparisonToken_ = token;
                     quietJobs_.insert(comparisonId_);
@@ -450,7 +450,7 @@ void Desktop::wire() {
     connect(&dictation_, &DictationQueue::endCapture, this, [this](quint64 generation) {
         // Hand off Stop before querying accessibility or the browser. Delays
         // in either service must not extend the saved microphone recording.
-        const bool save = dictation_.state() == State::Stopping && dictation_.mode() != Dictation::Mode::Test;
+        const bool save = dictation_.state() == State::Stopping && !dictation_.testing();
         audio_.stop(generation, save);
         if (save)
             finishCapture(dictation_.current());
@@ -487,7 +487,7 @@ void Desktop::wire() {
         // A fallback device also emits ready. Count its use, but preserve the
         // original time to first audio and sound the optional cue only once.
         const auto* job = dictation_.current();
-        const bool test = job->mode() == Dictation::Mode::Test;
+        const bool test = Dictation::testing(job->mode());
         if (!test)
             noteMicrophoneUse(id);
         if (job->state() != State::Starting)
@@ -513,7 +513,7 @@ void Desktop::wire() {
         // Only the mic test has a meter in the library window. The live pill
         // uses the original in-process signal, regardless of window activity.
         const auto ms = sample.milliseconds();
-        const auto testing = dictation_.mode() == Dictation::Mode::Test;
+        const auto testing = dictation_.testing();
         if (!testing && ms / 1000 == lastTimerSecond_)
             return;
         lastTimerSecond_ = ms / 1000;
@@ -903,7 +903,7 @@ QJsonObject Desktop::status() const {
 #ifdef Q_OS_WIN
             {"updateError", updateError_},
 #endif
-            {"test", dictation_.mode() == Dictation::Mode::Test},
+            {"test", dictation_.testing()},
             {"comparing", !comparisonId_.isEmpty()},
             {"lastApp", lastApp_},
             {"pasteMode", settings_.effective()["plasmaPaste"]},
@@ -971,7 +971,7 @@ QString Desktop::resolveJob(const QString& id, const QString& action) {
     }
     return dictation_.resolve(id, action);
 }
-QString Desktop::action(const QString& command) {
+QString Desktop::action(const QString& command, Dictation::Mode testMode) {
     if (quitting_)
         return "Kol is waiting for active requests before quitting.";
     if (importing_ && command != "open")
@@ -1045,11 +1045,8 @@ QString Desktop::action(const QString& command) {
     if (!dictation_.canStart(command != "test" && prefs["allowQueue"].toBool()))
         return dictation_.status().size() >= 5 ? "Five dictations pending"
                                                : "Another operation is still in progress.";
-    if (command == "test") {
-        if (compareStart_)
-            prefs["timedComparison"] = true;
-        return dictation_.start(prefs, Dictation::Mode::Test);
-    }
+    if (command == "test")
+        return dictation_.start(prefs, testMode);
     lastApp_ = target.apps.value(0);
     QString origin = resolved.site ? "Site rule" : !resolved.app.isEmpty() ? "App rule"
                      : !prefs["activeProfile"].toString().isEmpty() ? "Profile" : "Defaults";
@@ -1268,9 +1265,8 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         return;
     }
     if (window && cmd == "test.formats") {
-        QScopedValueRollback comparing(compareStart_, true);
-        QScopedValueRollback options(compareOptions_, args["startup"].toBool());
-        reply(checked(action("test")));
+        reply(checked(action("test", args["startup"].toBool() ? Dictation::Mode::StartupBenchmark
+                                                             : Dictation::Mode::CompareFormats)));
         return;
     }
     if (cmd == "record") {
@@ -1535,7 +1531,7 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         return;
     }
     if (cmd == "test.end") {
-        if (dictation_.mode() == Dictation::Mode::Test && dictation_.capturing())
+        if (dictation_.testing() && dictation_.capturing())
             dictation_.stop();
         reply(ok());
         return;

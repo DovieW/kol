@@ -23,6 +23,7 @@ class DictationQueue final : public QObject {
     Dictation* find(const QString& id) const;
     State state() const { return busy() ? current()->state() : State::Idle; }
     Mode mode() const { return busy() ? current()->mode() : Mode::Toggle; }
+    bool testing() const { return Dictation::testing(mode()); }
     QString id() const { return busy() ? current()->id() : QString(); }
     QJsonArray status() const;
     QString quitReason() const;

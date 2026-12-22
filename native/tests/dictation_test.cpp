@@ -724,6 +724,39 @@ class DictationTest final : public QObject {
         QCOMPARE(f.history.lastText(), "ready");
         QVERIFY(!f.history.lastLevels().isEmpty());
     }
+    void microphoneComparisons() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        auto prefs = defaults();
+        prefs["paste"] = false;
+        prefs["keepText"] = false;
+        prefs["warmSeconds"] = 15;
+        prefs["preRoll"] = true;
+        prefs["screenEnabled"] = true;
+        prefs["cleanup"] = true;
+        for (const auto mode : {Dictation::Mode::StartupBenchmark, Dictation::Mode::CompareFormats}) {
+            for (const bool stop : {false, true}) {
+                QCOMPARE(f.q.start(prefs, mode), QString{});
+                QVERIFY(f.q.testing());
+                QVERIFY(!f.q.canStart(true));
+                QCOMPARE(f.q.mode(), mode);
+                QCOMPARE(f.q.current()->preferences(), prefs);
+                QVERIFY(!f.q.current()->wantsImage());
+                QVERIFY(f.capture.last()[2].toString().isEmpty());
+                QVERIFY(f.history.page().isEmpty());
+                if (stop)
+                    QCOMPARE(f.q.cancel(), QString{});
+                f.q.captured(f.capture.last()[0].toULongLong(), 0, {});
+                QCOMPARE(f.q.state(), Dictation::State::Idle);
+                QVERIFY(f.history.page().isEmpty());
+                QVERIFY(f.providers.last()->sent.isEmpty());
+                QVERIFY(f.insert.isEmpty());
+            }
+        }
+        // Unknown fields must still be rejected by the settings validator.
+        prefs["timedComparison"] = true;
+        QVERIFY(!f.q.start(prefs, Dictation::Mode::Test).isEmpty());
+    }
     void microphoneTestEndsWithoutAnUpload() {
         Fixture f;
         QVERIFY(f.history.open());

@@ -63,39 +63,42 @@ QString Dictation::start(const QJsonObject& prefs, Mode mode, bool autoEnter, co
         return active;
     if (const auto problem = validateValues(prefs); !problem.isEmpty())
         return problem;
-    if (mode != Mode::Test && !prefs["paste"].toBool() && !prefs["keepText"].toBool())
+    const bool test = testing(mode);
+    if (!test && !prefs["paste"].toBool() && !prefs["keepText"].toBool())
         return "History-only dictation requires Save text. Enable it or choose paste or copy in "
                "Shortcuts.";
     auto snapshot = requestSnapshot(prefs);
-    if (mode!=Mode::Test && prefs["keepText"].toBool() && !matchedApp.isEmpty())
+    if (!test && prefs["keepText"].toBool() && !matchedApp.isEmpty())
         snapshot["matchedApp"]=matchedApp;
-    if (mode == Mode::Test)
+    if (test)
         snapshot["keepAudio"] = snapshot["keepText"] = false;
     const auto key = newId();
-    if (!history_.start(key, snapshot, QDateTime::currentMSecsSinceEpoch()))
+    // The comparison worker times fresh buffers in memory. Give it neither a
+    // history row nor an audio path, even while trials are still running.
+    if (!comparing(mode) && !history_.start(key, snapshot, QDateTime::currentMSecsSinceEpoch()))
         return storage;
     id_ = key;
     mode_ = mode;
     request_ = snapshot;
     preferences_ = prefs;
-    imageRequested_ = mode != Mode::Test && snapshot["cleanup"].toBool() &&
+    imageRequested_ = !test && snapshot["cleanup"].toBool() &&
                       prefs["screenEnabled"].toBool() && prefs["screenMode"] != "off";
     manualImage_ = imageRequested_ && prefs["screenMode"].toString().startsWith("area");
-    paste_ = prefs["paste"].toBool() && mode != Mode::Test;
+    paste_ = prefs["paste"].toBool() && !test;
     copyOnly_ = paste_ && prefs["plasmaPaste"] == "copy";
     automaticEnter_ = send_ = autoEnter && paste_ && !copyOnly_ && mode == Mode::Toggle;
     ++token_;
     set(State::Starting);
-    if (mode == Mode::Test) {
+    if (test) {
         // Twelve trials can each take up to four seconds on slow devices.
-        const int timeout = prefs["timedComparison"].toBool() ? 60000 : 15000;
+        const int timeout = comparing(mode) ? 60000 : 15000;
         QTimer::singleShot(timeout, this, [this, session = token_] {
             if (session == token_ && capturing())
                 stop();
         });
     }
-    emit beginCapture(token_, prefs["device"].toString(), history_.audioPath(id_));
-    if (mode != Mode::Test &&
+    emit beginCapture(token_, prefs["device"].toString(), comparing(mode) ? QString{} : history_.audioPath(id_));
+    if (!test &&
         modelInfo(request_["provider"].toString(), request_["model"].toString())["live"].toBool())
         startLive();
     return {};
@@ -138,7 +141,7 @@ QString Dictation::stop(bool send) {
     return {};
 }
 void Dictation::retarget(const Resolution& destination) {
-    if (state_ != State::Stopping || mode_ == Mode::Test)
+    if (state_ != State::Stopping || testing(mode_))
         return;
 
     // An image belongs to a particular destination, even if both destinations
@@ -235,11 +238,11 @@ void Dictation::captured(quint64 token, qint64 bytes, const QString& error) {
     if (token != token_ || (!capturing() && state_ != State::Stopping && state_ != State::Cancelling))
         return;
     bytes_ = bytes;
-    if (state_ == State::Cancelling || mode_ == Mode::Test) {
+    if (state_ == State::Cancelling || testing(mode_)) {
         const auto message = state_ == State::Cancelling ? QString{}
                              : error.isEmpty() ? QString("Microphone test complete. No audio was sent.")
                                                : error;
-        reset(history_.erase(id_) ? message : storage);
+        reset((comparing(mode_) || history_.erase(id_)) ? message : storage);
         return;
     }
     if (!error.isEmpty() || !bytes || state_ != State::Stopping ||

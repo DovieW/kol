@@ -263,6 +263,26 @@ try {
         } catch { return false }
       }
       await shot(id,"settings")
+      // Go through Settings and the resident. A successful worker probe or
+      // a mocked test.formats reply alone misses rejected settings at launch.
+      click(70,125)
+      x("type","benchmark")
+      x("key","Return")
+      await delay(440)
+      click(900,302) // Give the current configuration one difference from all off.
+      await until(()=>prefs().nativeInput,"use native input for the benchmark")
+      const benchmarkPrefs = prefs()
+      click(843,384)
+      await until(()=>status().comparing,"start microphone benchmark")
+      assert.deepEqual(cli("history","list"),[])
+      await shot(id,"benchmark")
+      await until(()=>!status().busy && !status().comparing,"finish microphone benchmark",65000)
+      assert.deepEqual(prefs(),benchmarkPrefs)
+      assert.deepEqual(cli("history","list"),[])
+      await shot(id,"benchmark-done")
+      click(900,302)
+      await until(()=>!prefs().nativeInput,"restore microphone format")
+      click(166,126) // Clear the search.
       click(86,393) // Appearance.
       await shot(id,"appearance")
       click(841,400) // Style overlay.

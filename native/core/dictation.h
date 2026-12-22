@@ -25,7 +25,11 @@ class Dictation final : public QObject {
         NeedsAttention
     };
     Q_ENUM(State)
-    enum class Mode { Toggle, Hold, Test };
+    enum class Mode { Toggle, Hold, Test, CompareFormats, StartupBenchmark };
+    static bool comparing(Mode mode) {
+        return mode == Mode::CompareFormats || mode == Mode::StartupBenchmark;
+    }
+    static bool testing(Mode mode) { return mode == Mode::Test || comparing(mode); }
     enum class Issue { None, Transcription, Cleanup, Screenshot, Paste, Enter, Clipboard, Copy };
     Q_ENUM(Issue)
     Dictation(History& history, Provider& provider, QObject* parent = nullptr);
