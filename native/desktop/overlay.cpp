@@ -131,10 +131,11 @@ Overlay::Overlay() {
         // A pass over the window must never expose a delete target. Only
         // switch after the pointer stays inside (or outside) the body.
         inside_ = !inside_;
-        if (inside_)
-            fade_.start();
-        else
+        pressed_ = 0;
+        if (design_.reduced)
             fade_.invalidate();
+        else
+            fade_.start();
         animation();
         pointer(pointerPosition_);
         update();
@@ -144,8 +145,11 @@ Overlay::Overlay() {
             endTransition();
             animation();
         }
-        if (!exit_.isValid() && inside_ && fade_.isValid() && fade_.elapsed() >= controlFadeMs)
-            tick_.stop();
+        if (!exit_.isValid() && fade_.isValid() && fade_.elapsed() >= controlFadeMs) {
+            fade_.invalidate();
+            animation();
+            pointer(pointerPosition_);
+        }
         update();
     });
     connect(this, &QWindow::screenChanged, this, [this] {
@@ -214,13 +218,10 @@ void Overlay::animation() {
         tick_.stop();
         return;
     }
-    if (transition_.isValid()) {
+    if (transition_.isValid() || fade_.isValid()) {
         tick_.start(16);
     } else if (inside_ && status_ != Dictation::State::Cancelling) {
-        if (fade_.isValid() && fade_.elapsed() < controlFadeMs)
-            tick_.start(16);
-        else
-            tick_.stop();
+        tick_.stop();
     } else if (status_ == Dictation::State::Selecting || (status_ == Dictation::State::Recording && (!meter_ || resting_))) {
         tick_.stop();
     } else if (loading_) {
@@ -622,7 +623,7 @@ int Overlay::button(QPointF point) const {
     }
     point -= bodyOffset();
     point -= design_.offset(!text_.isEmpty()) + design_.controls().topLeft();
-    if (!inside_ || status_ == Dictation::State::Cancelling)
+    if (!inside_ || (fade_.isValid() && fade_.elapsed() < controlFadeMs) || status_ == Dictation::State::Cancelling)
         return 0;
     if (imageAction_ && QLineF(point, QPointF(205, 30)).length() <= 19)
         return 8;
@@ -833,13 +834,15 @@ void Overlay::paint(QPainter& p) const {
     scene.ms = clock_.elapsed();
     scene.duration = demo_ ? design_.exampleDuration(recording(), scene.ms) : sample_.milliseconds();
     scene.audio = motion_.frame();
-    scene.controls = inside_ && (hoverControls_ || imageAction_) && status_ != Dictation::State::Cancelling;
+    scene.controls = (inside_ || fade_.isValid()) && (hoverControls_ || imageAction_) && status_ != Dictation::State::Cancelling;
     scene.imageAction = imageAction_;
     scene.attached = attached_;
     scene.hover = hover_;
     scene.pressed = pressed_;
-    if (scene.controls && !design_.reduced && fade_.isValid())
-        scene.opacity=qMin(1., double(fade_.elapsed())/controlFadeMs);
+    if (scene.controls && !design_.reduced && fade_.isValid()) {
+        const auto progress = qMin(1., double(fade_.elapsed()) / controlFadeMs);
+        scene.opacity = inside_ ? progress : 1. - progress;
+    }
     drawOverlay(p, design_, scene, &backdrop_);
 }
 } // namespace kol

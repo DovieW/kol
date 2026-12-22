@@ -15,9 +15,21 @@ Panel {
         return Array.from(samples).sort((a,b)=>a-b)[1]
     }
     function summary() {
-        if (comparing) return "Opening the microphone · " + ((report.step || 0) + 1) + " of 6"
+        if (comparing) return "Opening the microphone · " + Math.min((report.step || 0)+1,report.total || 6)+" of "+(report.total || 6)
         if (!sameMic) return !report.device && !host.selectedMic ? report.message || "" : ""
+        const options=report.startup || {}
+        if (Object.keys(options).some(key=>options[key]!==host.config[key])) return ""
         if (report.message) return report.message
+        if (report.repeatCurrent?.length===3) {
+            const row=(label,off,actual)=>{
+                const a=median(off), b=median(actual)
+                return label+" · "+a+" ms → "+b+" ms ("+(a===b?"same":Math.abs(b-a)+" ms "+(b<a?"faster":"slower"))+")"
+            }
+            return "Median of 3 · All off ("+report.offRate/1000+" kHz) → Current ("+report.currentRate/1000+" kHz)"+
+                "\n"+row("First dictation",report.direct,report.native)+
+                "\n"+row("Repeat",report.repeatOff,report.repeatCurrent)+
+                "\nStream reused "+report.reused+"/3 · Pre-roll "+median(report.coverage)+" ms"
+        }
         if (report.direct?.length!==3 || report.native?.length!==3) return ""
         const speech=median(report.direct), preferred=median(report.native)
         const times="Median startup · 16 kHz " + speech + " ms     Native (" + report.rate/1000 + " kHz) " + preferred + " ms"
@@ -115,10 +127,10 @@ Panel {
         spacing: 14
         Setting {
             label: "Keep microphone warm"
-            help: "Leave the mic open briefly after dictation for a faster next start. Kol shows when the mic is warm."
+            help: "Keep the mic open after dictation for a faster next start. Kol shows when the mic is warm."
             Choice {
-                readonly property var times: [0,15,30,60,120]
-                model: ["Off","15 seconds","30 seconds","1 minute","2 minutes"]
+                readonly property var times: [0,15,30,60,120,300,600,1800]
+                model: ["Off","15 seconds","30 seconds","1 minute","2 minutes","5 minutes","10 minutes","30 minutes"]
                 currentIndex: times.indexOf(form.host.config.warmSeconds || 0)
                 onActivated: index => form.host.save(index ? {warmSeconds:times[index]} : {warmSeconds:0,preRoll:false})
             }
@@ -143,7 +155,24 @@ Panel {
         }
         Setting {
             label:"Compare startup"
-            help:"Time the first audio from this mic three times per format. No audio is saved or sent. Settings stay unchanged."
+            help:"Compare your settings with all startup options off. Each trial measures fresh audio, then repeats after 150 ms. No audio is saved or sent."
+            Tap {
+                text:form.comparing ? "Stop" : "Compare settings"
+                glyph:form.comparing ? "stop" : "timer"
+                enabled:form.comparing || !form.host.status.busy
+                onClicked:{
+                    if (form.comparing) form.host.call("test.end")
+                    else {
+                        form.host.formatReport={total:12}
+                        form.host.call("test.formats",{startup:true})
+                    }
+                }
+            }
+        }
+        Setting {
+            visible:!form.comparing
+            label:"Compare formats"
+            help:"Time the first audio from this mic three times per format. Settings stay unchanged."
             Tap {
                 text:form.comparing ? "Stop" : "Compare"
                 glyph:form.comparing ? "stop" : "timer"

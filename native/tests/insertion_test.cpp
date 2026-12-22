@@ -4,6 +4,14 @@
 using namespace kol;
 class TestInput final : public DesktopInput {
   public:
+    bool allowFocused = false;
+    int focused = 0;
+    bool pasteFocused(const QString& text) override {
+        if (!allowFocused) return false;
+        ++focused;
+        value = text;
+        return true;
+    }
     bool target = true;
     int enters = 0;
     bool enabled = false, restore = false;
@@ -36,6 +44,28 @@ class TestInput final : public DesktopInput {
 class InsertionTest final : public QObject {
     Q_OBJECT
   private slots:
+    void ordinaryPasteWithoutAccessibleField() {
+        auto* platform = new TestInput;
+        Insertion input{std::unique_ptr<DesktopInput>(platform)};
+        QSignalSpy done(&input, &Insertion::finished);
+        platform->allowFocused = true;
+        platform->target = false;
+        input.mode("standard");
+        input.paste(1, "terminal", false);
+        QCOMPARE(platform->focused, 1);
+        emit platform->pasted(false, "Paste was blocked by Windows.");
+        QVERIFY(!done.last()[1].toString().isEmpty());
+        input.paste(2, "send", true, true);
+        input.mode("standard", true);
+        input.paste(3, "protected", false);
+        QCOMPARE(platform->focused, 1);
+        QCOMPARE(platform->enters, 0);
+        QCOMPARE(done.size(), 3);
+        platform->target = true;
+        input.paste(4, "editor", false);
+        QCOMPARE(platform->value, "editor");
+        QCOMPARE(platform->focused, 1);
+    }
     void revokeStopsPendingAndFutureDelivery() {
         auto* platform = new TestInput;
         Insertion input{std::unique_ptr<DesktopInput>(platform)};

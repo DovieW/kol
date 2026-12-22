@@ -70,6 +70,15 @@ void Insertion::paste(quint64 token, const QString& text, bool send, bool automa
             return;
         }
     }
+    // A platform may support ordinary paste without an accessible editor.
+    // Keep both manual and automatic submit on their existing guarded paths.
+    if (token && !token_ && !text.trimmed().isEmpty() && !protectFocus_ && !send && !automaticEnter) {
+        token_ = token;
+        send_ = false;
+        if (input_->pasteFocused(text))
+            return;
+        token_ = 0;
+    }
     // Mark the current destination when delivery starts. Only request a text
     // readback for protected delivery or an automatic site/app rule. A user
     // pressing Stop and Send need not have an editor that exposes its text.

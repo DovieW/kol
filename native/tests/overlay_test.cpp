@@ -230,6 +230,33 @@ class OverlayTest final : public QObject {
         QCOMPARE(stop.size(), 1);
         pill.state(Dictation::State::Idle);
     }
+    void hoverLayers() {
+        QCOMPARE(controlFadeMs, 55);
+        QCOMPARE(controlDwellMs, 170);
+        QCOMPARE(controlLeaveMs, 100);
+        auto render = [](double progress, const QString& color) {
+            auto prefs = defaults();
+            prefs["recordingColor"] = color;
+            OverlayDesign design(prefs);
+            OverlayScene scene;
+            scene.stage = "Recording";
+            scene.controls = true;
+            scene.opacity = progress;
+            scene.audio = loopingLevels(300);
+            QImage image(design.contentSize(false).toSize(), QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::transparent);
+            QPainter painter(&image);
+            drawOverlay(painter, design, scene);
+            painter.end();
+            return image;
+        };
+        for (double t : {.25, .5, .75, .5, .25}) {
+            const auto a = render(t, "#ff0000"), b = render(t, "#0000ff");
+            QCOMPARE(a == b, t >= .5);
+            if (t != .5)
+                QVERIFY(a != render(.5, "#ff0000"));
+        }
+    }
     void controls() {
         Overlay pill;
         QVERIFY(pill.flags() & Qt::WindowDoesNotAcceptFocus);

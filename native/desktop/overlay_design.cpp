@@ -490,7 +490,7 @@ void drawBackdrop(QPainter& p, const OverlayDesign& design, const OverlayScene& 
     p.translate(design.offset(!scene.words.isEmpty()));
     const auto rect = design.body();
     const auto& prefs = design.values;
-    const auto amount = scene.controls ? 1. : scene.stage == "Recording" ? scene.audio.amplitude : .75;
+    const auto amount = scene.stage == "Recording" ? scene.audio.amplitude : .75;
     p.setPen(Qt::NoPen);
     if (prefs["overlayShadow"].toBool(true)) {
         p.setBrush(QColor(0, 0, 0, 11));
@@ -545,15 +545,24 @@ void drawOverlay(QPainter& p, const OverlayDesign& design, const OverlayScene& s
     IndicatorCache scratch;
     auto& cache = backdrop ? backdrop->indicatorCache : scratch;
     if (scene.controls && scene.opacity < 1) {
-        auto meter = scene;
-        meter.controls = false;
-        p.save();
-        p.setOpacity(1. - scene.opacity);
-        drawContents(p, design, meter, cache);
-        p.restore();
-        p.setOpacity(scene.opacity);
-    }
-    drawContents(p, design, scene, cache);
+        // Only one layer is visible at a time, in either direction.
+        auto layer = scene;
+        layer.controls = scene.opacity > .5;
+        // Some styles set their own opacity. Fade the complete raster so
+        // individual bars and dots cannot override the transition.
+        QImage pixels(p.device()->width(), p.device()->height(), QImage::Format_ARGB32_Premultiplied);
+        pixels.setDevicePixelRatio(p.device()->devicePixelRatioF());
+        pixels.fill(Qt::transparent);
+        QPainter content(&pixels);
+        content.setRenderHints(p.renderHints());
+        content.setWorldTransform(p.worldTransform());
+        drawContents(content, design, layer, cache);
+        content.end();
+        p.resetTransform();
+        p.setOpacity(qAbs(2 * scene.opacity - 1));
+        p.drawImage(QPoint(), pixels);
+    } else
+        drawContents(p, design, scene, cache);
     p.restore();
 }
 } // namespace kol

@@ -101,6 +101,21 @@ class MeetingTest final : public QObject {
             const auto count = samples.size();
             QTest::qWait(300);
             QCOMPARE(samples.size(), count);
+            auto benchmark = chosen;
+            benchmark["startup"] = QJsonObject{{"warmSeconds", 300}, {"preRoll", true}};
+            input.compareFormats(3, benchmark);
+            QTRY_COMPARE_WITH_TIMEOUT(done.size(), 3, 30000);
+            const auto report = samples.last()[1].toJsonObject();
+            QCOMPARE(report["reused"].toInt(), 3);
+            QCOMPARE(report["coverage"].toArray().size(), 3);
+            QCOMPARE(report["repeatCurrent"].toArray().size(), 3);
+            QCOMPARE(report["repeatOff"].toArray().size(), 3);
+            QCOMPARE(report["currentRate"], report["offRate"]);
+            QCOMPARE(done.last()[1].toLongLong(), 0);
+            benchmark["startup"] = QJsonObject{{"warmSeconds", 0}};
+            input.compareFormats(4, benchmark);
+            QTRY_COMPARE(done.size(), 4);
+            QVERIFY(samples.last()[1].toJsonObject()["message"].toString().contains("match"));
             QVERIFY(active.isEmpty());
         }
         {

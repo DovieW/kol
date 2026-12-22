@@ -488,7 +488,7 @@ QString SettingsValidation::check(const QJsonObject& p) {
     }
     if (!choice("screenMode", {"off", "window", "display", "areaDuring", "areaAfter"}))
         return "Choose a screen capture mode.";
-    if (!QList<int>{0, 15, 30, 60, 120}.contains(p["warmSeconds"].toInt(-1)) ||
+    if (!QList<int>{0, 15, 30, 60, 120, 300, 600, 1800}.contains(p["warmSeconds"].toInt(-1)) ||
         (p["preRoll"].toBool() && p["warmSeconds"] == 0))
         return "Choose a warm-up interval before enabling microphone pre-roll.";
     QSet<QString> devices;

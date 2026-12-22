@@ -19,6 +19,7 @@ class DesktopInput : public QObject {
     }
     virtual bool sameTarget() const = 0;
     virtual void paste(const QString& text, bool verify) = 0;
+    virtual bool pasteFocused(const QString&) { return false; }
     virtual bool enter() = 0;
     virtual void cancel() = 0;
     virtual bool simplePaste(const QString&, bool, bool) { return false; }

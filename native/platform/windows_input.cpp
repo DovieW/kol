@@ -129,11 +129,16 @@ class WindowsInput final : public DesktopInput {
                SUCCEEDED(current->get_CurrentIsPassword(&secret)) && !secret;
     }
     QJsonObject status() const override { return {{"backend", "Windows"}, {"ready", true}}; }
-    void paste(const QString& text, bool verify) override {
+    bool pasteFocused(const QString& text) override {
+        deliver(text, false, false);
+        return true;
+    }
+    void paste(const QString& text, bool verify) override { deliver(text, verify, true); }
+    void deliver(const QString& text, bool verify, bool requireTarget) {
         auto* clip = QGuiApplication::clipboard();
         auto saved = std::make_unique<QMimeData>();
         qsizetype size = 0;
-        if (!sameTarget()) {
+        if (requireTarget && !sameTarget()) {
             emit pasted(false, "Unable to verify a safe destination. Paste skipped.");
             return;
         }
@@ -165,7 +170,7 @@ class WindowsInput final : public DesktopInput {
         offer_->setText(text);
         clip->setMimeData(offer_);
         sequence_ = GetClipboardSequenceNumber();
-        if (!offer_ || !clip->ownsClipboard() || !modifiersClear() || !sameTarget()) {
+        if (!offer_ || !clip->ownsClipboard() || !modifiersClear() || (requireTarget && !sameTarget())) {
             cancel();
             emit pasted(false, "Focus, clipboard or modifiers changed. Paste skipped.");
             return;

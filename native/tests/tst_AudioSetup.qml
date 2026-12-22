@@ -52,6 +52,17 @@ Item {
             }
             return null
         }
+        function test_startupOptions() {
+            fixture.formatReport={device:"usb",startup:{micFallback:true},offRate:16000,currentRate:48000,
+                direct:[900,800,700],native:[650,560,550],repeatOff:[502,510,620],repeatCurrent:[4,10,7],
+                coverage:[132,140,128],reused:3}
+            verify(panel.summary().includes("240 ms faster"))
+            verify(panel.summary().includes("503 ms faster"))
+            verify(panel.summary().includes("132 ms"))
+            verify(panel.summary().includes("3/3"))
+            fixture.formatReport=Object.assign({},fixture.formatReport,{startup:{micFallback:false}})
+            compare(panel.summary(),"")
+        }
         function test_comparison() {
             fixture.formatReport={device:"usb",rate:48000,direct:[680,115,130],native:[55,40,190]}
             verify(panel.summary().includes("130 ms"))

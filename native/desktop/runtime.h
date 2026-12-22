@@ -55,7 +55,10 @@ class Events {
         WindowResponsive,
         WindowInput,
         WindowPrepared,
-        WindowReactivated
+        WindowReactivated,
+        PasteRefused,
+        PasteBlocked,
+        EnterUnconfirmed
     };
     Q_ENUM(Code)
     void append(Code code, qint64 metric = -1) { append({{code, metric}}); }

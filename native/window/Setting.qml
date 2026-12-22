@@ -7,9 +7,10 @@ GridLayout {
     required property string label
     property string glyph: ""
     property string help: ""
+    property Component leadingActions
     property bool active: true
     property bool rightAlignControls: false
-    default property alias options: controls.data
+    default property alias options: inputs.data
     Layout.fillWidth: true
     columns: width > 0 && width < controls.implicitWidth + 150 && controls.implicitWidth > 100 ? 1 : 2
     columnSpacing: 16
@@ -26,6 +27,16 @@ GridLayout {
             id: controls
             Layout.alignment: item.rightAlignControls ? Qt.AlignRight : Qt.AlignLeft
             spacing: 6
+            Loader {
+                active: !!item.leadingActions
+                visible: active
+                sourceComponent: item.leadingActions
+            }
+            RowLayout {
+                id: inputs; spacing: 6
+                Accessible.name: item.label
+                Accessible.description: item.help
+            }
             enabled: item.active
             Accessible.name: item.label
             Accessible.description: item.help

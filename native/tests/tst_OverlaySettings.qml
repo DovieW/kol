@@ -10,7 +10,7 @@ Item {
     property var status: ({})
     property var overlayInitial: ({statusStages:["Transcribing","Inserting"],loadingOverrides:{},
         overlaySpeed:100,scale:100,overlayHeight:0,loadingSpinner:false,loadingTimer:false})
-    property var profileData: ({loadingKeys:["overlaySpeed","scale","overlayHeight","overlay","preview",
+    property var profileData: ({loadingKeys:["overlayBackground","overlayBorder","overlaySpeed","scale","overlayHeight","overlay","preview",
         "statusWords","statusStages","borderWidth","borderOpacity","visualSensitivity","hoverControls"]})
     property var config: ({})
     property var examples: []
@@ -170,13 +170,52 @@ Item {
             tryCompare(reset,"visible",false)
             compare(x(speed),start)
         }
+        function test_linkFromLoading() {
+            const item=name=>find(panel.contentItem,o=>o.objectName===name)
+            const x=o=>o.mapToItem(panel.contentItem,0,0).x
+            panel.save({style:"peaks",loadingStyle:"comets"})
+            panel.selectPhase(false)
+            panel.advanced=true
+            for (const key of ["overlayBackground","overlayBorder","borderWidth"]) panel.toggleLink([key])
+            const field=item("color-overlayBorder")
+            waitForPolish(panel.contentItem)
+            const left=x(field), w=field.width
+            panel.save({overlayBackground:"#123456",overlayBorder:"#abcdef",borderWidth:3})
+            const reset=item("reset-overlayBorder")
+            tryVerify(()=>reset.visible && x(reset)+reset.width<=left)
+            compare(x(field),left)
+            compare(field.width,w)
+            panel.toggleLink(["overlayBackground"])
+            panel.toggleLink(["overlayBorder"])
+            panel.selectPhase(true)
+            compare(panel.config.overlayBackground,"#123456")
+            compare(panel.config.overlayBorder,"#abcdef")
+            panel.save({overlayBorder:"#333333"})
+            compare(panel.loading.overlayBorder,"#333333")
+            compare(panel.loading.borderWidth,3)
+            compare(panel.base.borderWidth,1)
+            panel.flush()
+            compare(fixture.config.loadingOverrides,{borderWidth:3})
+            panel.selectPhase(false)
+            panel.save({overlayBackground:"#000000"})
+            compare(panel.base.overlayBackground,"#000000")
+            panel.toggleLink(["overlayBorder"])
+            reset.clicked()
+            compare(panel.base.overlayBorder,"#333333")
+            compare(panel.loading.overlayBorder,"")
+            compare(panel.base.style,"peaks")
+            compare(panel.loading.loadingStyle,"comets")
+            compare(x(field),left)
+        }
         function test_phaseOverridesAndSliderReset() {
             const reset=find(panel.contentItem,o=>o.objectName==="reset-overlaySpeed")
             verify(!reset.visible)
             panel.save({overlaySpeed:125,scale:140})
             panel.selectPhase(false)
             compare(panel.config.overlaySpeed,125)
-            verify(!reset.visible)
+            verify(reset.visible)
+            panel.toggleLink(["overlaySpeed"])
+            panel.toggleLink(["overlayHeight"])
             panel.save({overlaySpeed:170,overlayHeight:90,loadingSpinner:true})
             verify(reset.visible)
             compare(panel.config.scale,140)
@@ -187,7 +226,9 @@ Item {
             panel.selectPhase(false)
             compare(panel.config.overlaySpeed,170)
             reset.clicked()
-            compare(panel.config.overlaySpeed,80)
+            compare(panel.config.overlaySpeed,100)
+            panel.toggleLink(["overlaySpeed"])
+            compare(panel.base.overlaySpeed,100)
             panel.flush()
             compare(fixture.config.loadingOverrides,{overlayHeight:90})
             verify(fixture.config.loadingSpinner)

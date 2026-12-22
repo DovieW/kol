@@ -15,7 +15,9 @@ class LibraryTest final : public QObject {
         QCOMPARE(settings.values()["warmSeconds"].toInt(),0);
         QVERIFY(!settings.values()["readySound"].toBool());
         QVERIFY(!settings.update({{"preRoll",true}}).isEmpty());
-        QVERIFY(!settings.update({{"warmSeconds",600}}).isEmpty());
+        for (int seconds : {300, 600, 1800})
+            QVERIFY(settings.update({{"warmSeconds",seconds}}).isEmpty());
+        QVERIFY(!settings.update({{"warmSeconds",1801}}).isEmpty());
         QVERIFY(settings.update({{"warmSeconds",60},{"preRoll",true}}).isEmpty());
         {
             History history(dir.path());

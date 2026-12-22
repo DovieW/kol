@@ -7,6 +7,7 @@
 #include <QPointer>
 #include <QSet>
 #include <QTimer>
+#include <algorithm>
 #include <memory>
 #include <utility>
 
@@ -25,11 +26,16 @@ QAudioFormat speechFormat() {
 QJsonArray describe(const QList<QAudioDevice>& inputs, bool labels = false);
 struct FormatProbe {
     QAudioDevice device;
-    QJsonArray direct, native;
+    QJsonArray direct, native, repeatOff, repeatCurrent, coverage;
+    QJsonObject startup;
+    int offRate = 0, currentRate = 0, reused = 0;
+    bool benchmark() const { return !startup.isEmpty(); }
+    bool repeat() const { return benchmark() && step() % 2; }
     QElapsedTimer clock;
-    int step() const { return int(direct.size() + native.size()); }
+    int step() const { return int(direct.size() + native.size() + repeatOff.size() + repeatCurrent.size()); }
     // Reverse order in the middle pair to limit the effect of the first open.
-    bool useNative() const { return step() == 1 || step() == 2 || step() == 5; }
+    bool useNative() const { const auto pair = benchmark() ? step() / 2 : step();
+        return pair == 1 || pair == 2 || pair == 5; }
 };
 } // namespace
 
@@ -74,13 +80,19 @@ class CaptureWorker final : public QObject {
         const auto inputs = QMediaDevices::audioInputs();
         current_ = Capture::candidates(describe(inputs), preferences).value(0);
         probe_ = std::make_unique<FormatProbe>();
+        probe_->startup = preferences["startup"].toObject();
         for (const auto& input : inputs)
             if (deviceId(input) == current_)
                 probe_->device = input;
         const auto& device = probe_->device;
         if (device.isNull())
             return finishProbe("No enabled microphone is available.");
-        if (!device.isFormatSupported(speechFormat()) || device.preferredFormat() == speechFormat())
+        if (probe_->benchmark()) {
+            const auto& options = probe_->startup;
+            if (!options["warmSeconds"].toInt() && !options["preRoll"].toBool() &&
+                !options["readySound"].toBool() && !options["nativeInput"].toBool())
+                return finishProbe("All startup options are off. The configurations match.");
+        } else if (!device.isFormatSupported(speechFormat()) || device.preferredFormat() == speechFormat())
             return finishProbe("Both settings use the same format on this microphone.");
         beginTrial();
     }
@@ -186,7 +198,7 @@ class CaptureWorker final : public QObject {
         // Core Audio may accept a 16 kHz stream but deliver no buffers
         // when converting from the built-in mic. Let Normalizer resample.
         // The explicit comparison must still exercise both formats.
-        if (!probe_ && preferred.sampleRate() != SampleRate && Normalizer(preferred).usable())
+        if ((!probe_ || probe_->benchmark()) && preferred.sampleRate() != SampleRate && Normalizer(preferred).usable())
             native = true;
 #endif
         if (native)
@@ -268,6 +280,13 @@ class CaptureWorker final : public QObject {
                                  {"direct", probe_->direct},
                                  {"native", probe_->native},
                                  {"rate", probe_->device.preferredFormat().sampleRate()},
+                                 {"startup", probe_->startup},
+                                 {"offRate", probe_->offRate},
+                                 {"currentRate", probe_->currentRate},
+                                 {"repeatOff", probe_->repeatOff},
+                                 {"repeatCurrent", probe_->repeatCurrent},
+                                 {"coverage", probe_->coverage},
+                                 {"reused", probe_->reused},
                                  {"message", message}};
         releaseInput();
         probe_.reset();
@@ -275,20 +294,57 @@ class CaptureWorker final : public QObject {
         emit owner_.finished(generation_, 0, {});
     }
     void beginTrial() {
-        prefs_["nativeInput"] = probe_->useNative();
+        const bool current = probe_->useNative();
+        prefs_ = current ? probe_->startup : QJsonObject{};
+        if (!probe_->benchmark())
+            prefs_["nativeInput"] = current;
+        // Empty queued buffers as idle data, never as the first live sample.
+        if (warm_ && stream_)
+            drain();
         probe_->clock.start();
-        if (!openInput(probe_->device))
-            return finishProbe("Could not open the microphone in both formats.");
+        if (probe_->benchmark()) {
+            const auto inputs = QMediaDevices::audioInputs();
+            const auto found = std::find_if(inputs.begin(), inputs.end(),
+                                           [this](const auto& input) { return deviceId(input) == current_; });
+            if (found == inputs.end())
+                return finishProbe("Microphone disconnected.");
+            probe_->device = *found;
+        }
+        if (warm_ && (!source_ || !stream_ || source_->error() != QAudio::NoError || !deadline_->isActive()))
+            releaseInput();
+        if (probe_->repeat() && current)
+            probe_->coverage.append(int(preRoll_.bytes().size() * 1000 / BytesPerSecond));
+        if (warm_) {
+            ++probe_->reused;
+            preRoll_.clear();
+            normalizer_ = std::make_unique<Normalizer>(source_->format());
+            setWarm(false);
+            arm();
+        } else if (!openInput(probe_->device)) {
+            return finishProbe("Could not open the microphone for comparison.");
+        }
         drain();
     }
     void completeTrial() {
         const auto ms = probe_->clock.elapsed();
-        auto& samples = probe_->useNative() ? probe_->native : probe_->direct;
+        const bool current = probe_->useNative();
+        const bool repeat = probe_->repeat();
+        auto& samples = repeat ? (current ? probe_->repeatCurrent : probe_->repeatOff)
+                               : (current ? probe_->native : probe_->direct);
         samples.append(ms);
-        releaseInput();
-        if (probe_->step() == 6)
+        (current ? probe_->currentRate : probe_->offRate) = source_->format().sampleRate();
+        if (!repeat && prefs_["warmSeconds"].toInt() > 0) {
+            normalizer_ = std::make_unique<Normalizer>(source_->format());
+            setWarm(true);
+            deadline_->start(prefs_["warmSeconds"].toInt() * 1000);
+        } else {
+            releaseInput();
+        }
+        const int total = probe_->benchmark() ? 12 : 6;
+        emit owner_.formatResult(generation_, {{"device", current_}, {"step", probe_->step()},
+                                               {"total", total}, {"cue", prefs_["readySound"].toBool()}});
+        if (probe_->step() == total)
             return finishProbe();
-        emit owner_.formatResult(generation_, {{"device", current_}, {"step", probe_->step()}});
         QTimer::singleShot(150, this, [this, generation = generation_] {
             if (probe_ && generation == generation_)
                 beginTrial();
@@ -305,7 +361,7 @@ class CaptureWorker final : public QObject {
         auto pcm = normalizer_->convert(raw);
         if (pcm.isEmpty())
             return true;
-        if (probe_) {
+        if (probe_ && !warm_) {
             completeTrial();
             return true;
         }
@@ -469,7 +525,8 @@ QStringList Capture::candidates(const QJsonArray& devices, const QJsonObject& pr
     return result;
 }
 void Capture::compareFormats(quint64 generation, const QJsonObject& preferences) {
-    const QJsonObject prefs{{"device", preferences["device"]},
+    const QJsonObject prefs{{"startup", preferences["startup"]},
+                            {"device", preferences["device"]},
                             {"micFallback", preferences["micFallback"]},
                             {"microphones", preferences["microphones"]}};
     QMetaObject::invokeMethod(worker_,

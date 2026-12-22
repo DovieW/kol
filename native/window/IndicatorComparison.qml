@@ -154,7 +154,9 @@ Popup {
         }
         const edit={}
         for (const key of Object.keys(patch)) {
-            if (sharedKeys.includes(key)) {
+            const pair=key==="statusWords" || key==="statusStages" ? ["statusWords","statusStages"] :
+                       key==="followSystemMotion" || key==="reduceMotion" ? ["followSystemMotion","reduceMotion"] : [key]
+            if (pair.some(field=>pinned(field))) {
                 if (!edit.loadingOverrides) edit.loadingOverrides=Object.assign({},overrides)
                 edit.loadingOverrides[key]=patch[key]
             } else edit[key]=patch[key]
@@ -168,13 +170,21 @@ Popup {
         return pinned(key) || JSON.stringify(config[key])!==JSON.stringify(initial[key])
     }
     function resetKeys(keys) {
+        const patch={}
+        for (const key of keys) patch[key]=key==="overlayHeight" ? 100 : initial[key]
+        save(patch)
+    }
+    function toggleLink(keys) {
+        flushColors()
         retain(keys)
-        const edit={}
+        const next=Object.assign({},overrides)
+        const edit={loadingOverrides:next}
+        const separate=keys.some(key=>next[key]!==undefined)
         for (const key of keys) {
-            if (!showRecording && sharedKeys.includes(key)) {
-                if (!edit.loadingOverrides) edit.loadingOverrides=Object.assign({},overrides)
-                delete edit.loadingOverrides[key]
-            } else edit[key]=key==="overlayHeight" ? 100 : initial[key]
+            if (separate) {
+                if (!showRecording) edit[key]=loading[key]
+                delete next[key]
+            } else next[key]=base[key]
         }
         write(edit)
     }
@@ -324,12 +334,38 @@ Popup {
             if (panel.advanced) revealAdvanced.restart()
         }
     }
-    component Follow: Tap {
+    component Actions: Row {
+        id:actions
         required property var fields
-        visible:fields.some(key=>panel.pinned(key))
-        glyph:"rotate-ccw"; compact:true; kind:"quiet"
-        tip:"Follow the recording setting"
-        onClicked:panel.resetKeys(fields)
+        required property string title
+        spacing:4
+        readonly property bool separate:fields.some(key=>panel.overrides[key]!==undefined)
+        Tap {
+            id:linkAction
+            objectName:"link-"+actions.fields[0]
+            visible:panel.sharedKeys.includes(actions.fields[0])
+            glyph:actions.separate?"unlink":"link"
+            compact:true; kind:actions.separate?"quiet":"active"
+            tip:actions.title+(actions.separate ? " · Link both using "+(panel.showRecording?"Recording":"Loading") :
+                " · Edits affect both. Unlink to edit separately.")
+            onClicked:panel.toggleLink(actions.fields)
+        }
+        Item {
+            width:30; height:30
+            Tap {
+                objectName:"reset-"+actions.fields[0]
+                compact:true; glyph:"rotate-ccw"; kind:"quiet"
+                visible:actions.fields.some(key=>key==="overlayHeight" ? panel.config[key]!==100 :
+                    JSON.stringify(panel.config[key])!==JSON.stringify(panel.initial[key]))
+                tip:"Reset "+actions.title.toLowerCase()
+                onClicked:{
+                    if (linkAction.visible)
+                        linkAction.forceActiveFocus()
+                    else panel.contentItem.forceActiveFocus()
+                    panel.resetKeys(actions.fields)
+                }
+            }
+        }
     }
     component SwitchSetting: Setting {
         id: setting
@@ -339,7 +375,7 @@ Popup {
             Accessible.name:setting.label
             onClicked:panel.save({[setting.key]:checked})
         }
-        Follow { fields:[setting.key] }
+        leadingActions:Actions { fields:[setting.key]; title:setting.label }
     }
     component Adjustment: Setting {
         id: adjustment
@@ -349,18 +385,7 @@ Popup {
         property int high:100
         property int step:5
         property string unit:"%"
-        readonly property bool canReset:!panel.showRecording && panel.sharedKeys.includes(key)
-            ? panel.pinned(key) : key==="overlayHeight" ? panel.config[key]!==100 : panel.changed(key)
-        Item {
-            implicitWidth:30; implicitHeight:30
-            Tap {
-                objectName:"reset-"+adjustment.key
-                compact:true; visible:adjustment.canReset
-                glyph:"rotate-ccw"; kind:"quiet"
-                tip:(panel.pinned(adjustment.key) ? "Follow recording · " : "Reset ")+adjustment.label.toLowerCase()
-                onClicked:panel.resetKeys([adjustment.key])
-            }
-        }
+        leadingActions:Actions { fields:[adjustment.key]; title:adjustment.label }
         Tap {
             visible:adjustment.key==="scale"
             glyph:panel.config.overlayHeight?"unlink":"link"
@@ -371,7 +396,7 @@ Popup {
         Slider {
             id:slider
             objectName:"slider-"+adjustment.key
-            implicitWidth:panel.width<900?106:132; implicitHeight:32
+            implicitWidth:panel.width<900?98:126; implicitHeight:32
             horizontalPadding:1
             background:Rectangle {
                 x:slider.leftPadding; y:slider.topPadding+slider.availableHeight/2-2
@@ -478,7 +503,7 @@ Popup {
                         height:(natural?.height || 62)*fit
                         sourceSize:Qt.size(Math.ceil(width),Math.ceil(height))
                         property bool controls:false
-                        property real fade:1
+                        property real fade:controls ? 1 : 0
                         readonly property bool overBody:hover.hovered && panel.previewConfig.hoverControls
                         onOverBodyChanged:{
                             if (overBody===controls) hoverDelay.stop()
@@ -515,15 +540,14 @@ Popup {
                             interval:preview.overBody ? (panel.previewInfo.controlDwell || 170) : (panel.previewInfo.controlLeave || 100)
                             onTriggered:{
                                 preview.controls=preview.overBody
-                                if (preview.controls && !panel.reduced) fadeIn.restart()
                             }
                         }
-                        NumberAnimation {
-                            id:fadeIn; target:preview; property:"fade"; from:0; to:1
-                            duration:panel.previewInfo.controlFade || 110
+                        Behavior on fade {
+                            enabled:!panel.reduced
+                            NumberAnimation { duration:panel.previewInfo.controlFade || 55 }
                         }
                         source:panel.token && visible ? "image://indicator/frame/"+panel.stage+"/"+panel.ms+"/"+panel.token+"/"
-                            +(preview.controls?"controls/"+preview.fade:"normal/1")+"/"+preview.scrollBack : ""
+                            +(preview.fade>0?"controls/"+preview.fade:"normal/1")+"/"+preview.scrollBack : ""
                     }
                 }
                 RowLayout {
@@ -659,16 +683,14 @@ Popup {
                 }
                 RowLayout {
                     Layout.fillWidth:true
-                    visible:!panel.showRecording
                     Layout.minimumHeight:32
                     Info {
                         Layout.fillWidth:true
-                        text:panel.overrideCount ? "Loading uses custom settings." :
-                            "Follows recording until you change a shared setting."
+                        text:"Linked settings change both. Link from this tab to keep its value."
                     }
                     Tap {
-                        visible:!!panel.overrideCount
-                        compact:true; glyph:"link"; text:"Relink"
+                        visible:!panel.showRecording && !!panel.overrideCount
+                        compact:true; glyph:"link"; text:"Use Recording for all"
                         tip:"Restore shared settings. Keep the loading style, motion, color and indicators."
                         onClicked:{panel.retain(Object.keys(panel.overrides)); panel.write({loadingOverrides:{}})}
                     }
@@ -691,7 +713,7 @@ Popup {
                                     if(panel.external && panel.positions[i]==="off") panel.example(false)
                                 }
                             }
-                            Follow { fields:["overlay"] }
+                            leadingActions:Actions { fields:["overlay"]; title:"Position" }
                         }
                         Setting {
                             label:"Shape"
@@ -701,7 +723,7 @@ Popup {
                                 currentIndex:panel.shapes.indexOf(panel.config.pillShape)
                                 onActivated:i=>panel.save({pillShape:panel.shapes[i]})
                             }
-                            Follow { fields:["pillShape"] }
+                            leadingActions:Actions { fields:["pillShape"]; title:"Shape" }
                         }
                         Adjustment {
                             key:"scale"; label:panel.config.overlayHeight?"Width":"Overlay size"; low:75; high:200
@@ -773,23 +795,23 @@ Popup {
                                     onClicked:{ panel.choosingStages=true; stageBack.forceActiveFocus() }
                                 }
                                 Toggle { checked:!!panel.config.statusWords; onClicked:panel.toggleStatus(checked) }
-                                Follow { fields:["statusWords","statusStages"] }
+                                leadingActions:Actions { fields:["statusWords","statusStages"]; title:"Status words" }
                             }
                             ColorSetting {
                                 id:backgroundColor; host:panel; key:"overlayBackground"; label:"Background"
                                 visible:panel.advancedRow(key)
-                                Follow { fields:["overlayBackground"] }
+                                leadingActions:Actions { fields:["overlayBackground"]; title:"Background" }
                             }
                             Adjustment { key:"overlayOpacity"; label:"Background opacity"; visible:panel.advancedRow(key) }
                             ColorSetting {
                                 id:foregroundColor; host:panel; key:"overlayForeground"; label:"Status text"
                                 visible:panel.advancedRow(key)
-                                Follow { fields:["overlayForeground"] }
+                                leadingActions:Actions { fields:["overlayForeground"]; title:"Status text" }
                             }
                             ColorSetting {
                                 id:borderColor; host:panel; key:"overlayBorder"; label:"Border color"
                                 visible:panel.advancedRow(key)
-                                Follow { fields:["overlayBorder"] }
+                                leadingActions:Actions { fields:["overlayBorder"]; title:"Border color" }
                             }
                             Adjustment { key:"borderWidth"; label:"Border width"; high:4; step:1; unit:" px"; visible:panel.advancedRow(key) }
                             Adjustment { key:"borderOpacity"; label:"Border opacity"; visible:panel.advancedRow(key) }
@@ -811,7 +833,7 @@ Popup {
                                 Choice { implicitWidth:156; model:["Always animate","Follow system","Reduced"]
                                     currentIndex:panel.config.followSystemMotion?1:panel.config.reduceMotion?2:0
                                     onActivated:i=>panel.save({followSystemMotion:i===1,reduceMotion:i===2}) }
-                                Follow { fields:["followSystemMotion","reduceMotion"] }
+                                leadingActions:Actions { fields:["followSystemMotion","reduceMotion"]; title:"Motion" }
                             }
                         }
                         AdvancedButton { visible:!panel.advanced; text:extra.hasRows ? "Show all advanced settings" : "Advanced" }

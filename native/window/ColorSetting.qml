@@ -49,6 +49,7 @@ Setting {
     }
     Button {
         id:trigger
+        objectName:"color-"+picker.key
         implicitWidth:picker.application?200:154; implicitHeight:38
         text:!picker.value?(picker.followsAccent?"App accent":"Automatic"):picker.solids.concat(picker.gradients).find(s=>s[1]===picker.value)?.[0] || "Custom"
         Accessible.name:picker.label+" · "+text

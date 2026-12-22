@@ -45,13 +45,13 @@ replace the URL and model aliases, then enter your virtual key when prompted.
 This imports compatible Kolboo data once and disables Kolboo at sign-in.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.0/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.1/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey
 ```
 
 To update and restart Kol without changing providers, importing data or touching Kolboo, run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.0/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.1/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
 ```
 
 The script version is pinned. Both commands check for the latest stable app.
@@ -65,7 +65,7 @@ entry and all three executables. The AppImage bundles Qt but relies on modern
 system media and desktop libraries.
 
 ```sh
-sudo apt install ./kol-4.2.0-linux-x86_64.deb
+sudo apt install ./kol-4.2.1-linux-x86_64.deb
 kol desktop
 ```
 
@@ -172,10 +172,10 @@ differs from 16 kHz and converts the audio locally.
 
 Expand **Microphone startup** for slow devices.
 
-- Check the last start times or run **Compare** for three trials each at
+- Use **Compare settings** to measure first and repeat starts with all options off and with your current settings. Kol reports three-trial medians, stream reuse, actual sample rates and pre-roll separately. The ready sound plays after fresh audio arrives. Run **Compare formats** for three trials each at
   16 kHz and the device's preferred format. Compare saves no audio and
   leaves your preferences alone. Enable the native format if it works better.
-- **Keep microphone warm** keeps the device open for 15, 30, 60 or 120 seconds
+- **Keep microphone warm** keeps the device open for 15 or 30 seconds, or 1, 2, 5, 10 or 30 minutes
   after a dictation. Click **Mic warm** to release it early. By default Kol
   discards incoming audio while warm. **Include the last half second** keeps
   up to 500 ms in memory for the start of your next dictation.
@@ -207,6 +207,11 @@ be billed. Turning this off also cancels a pending resend. Kol doesn't
 automatically repeat live audio, cleanup, empty speech results or access
 failures. `kol diagnostics --json` keeps the failure category and retry events
 even when the recording succeeds. These events exclude audio and text.
+
+On Windows, ordinary dictation with focus protection off sends Ctrl+V once
+to the focused destination, including terminals without accessible text fields.
+Turn on focus protection to require a matching field. Automatic Enter still
+requires verification.
 
 A failed paste retries only delivery. If only Enter failed,
 retry sends just Enter. Kol pauses paste while its own window has focus.
@@ -281,9 +286,10 @@ creates an editable copy. Existing installations keep their previous choices.
   Select a style card to browse 21 styles. Matching copies the style and
   motion. Recording follows the microphone by default. For spinning Fireflies
   while speaking, try Orbit or choose **Loading loop** for recording motion.
-- Loading follows the recording size, position, speed and appearance until
-  you change a shared setting. Use the reset arrow beside that setting to
-  follow recording again, or **Relink** for all shared settings. The loading
+- Linked settings change both Recording and Loading. Select the chain beside
+  a setting to edit it independently. Link it again on the tab whose value
+  you want to keep. The reset arrow restores the default without changing
+  the link. **Use Recording for all** restores all shared links. The loading
   style, motion, color, spinner, timer and meter stay independent.
   Rules can select a complete preset for a particular app.
 - **Recording time** shows elapsed time after 15 seconds. Use the gear

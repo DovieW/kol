@@ -382,8 +382,15 @@ void Desktop::wire() {
             [this](quint64 token, const QString&, const QString& path) {
                 auto* job = dictation_.current();
                 auto prefs = job->preferences();
-                if (job->mode() == Dictation::Mode::Test)
+                if (job->mode() == Dictation::Mode::Test) {
+                    if (compareOptions_) {
+                        QJsonObject options;
+                        for (const auto* key : {"warmSeconds", "preRoll", "nativeInput", "readySound"})
+                            options[key] = prefs[key];
+                        prefs["startup"] = options;
+                    }
                     prefs["warmSeconds"] = 0;
+                }
                 lastTimerSecond_ = -1;
                 if (quickStart_) {
                     quietJobs_.insert(job->id());
@@ -434,8 +441,11 @@ void Desktop::wire() {
         }
     });
     connect(&audio_, &Capture::formatResult, this, [this](quint64 token, const QJsonObject& result) {
-        if (!comparisonId_.isEmpty() && token == comparisonToken_)
+        if (!comparisonId_.isEmpty() && token == comparisonToken_) {
+            if (result["cue"].toBool())
+                QApplication::beep();
             server_.notify("test.formats", result);
+        }
     });
     connect(&audio_, &Capture::suspended, this, [this] {
         if (!comparisonId_.isEmpty() && dictation_.capturing())
@@ -524,6 +534,10 @@ void Desktop::wire() {
     connect(&dictation_, &DictationQueue::cancelInsertion, &input_, &Insertion::cancel);
     connect(&input_, &Insertion::finished, this,
             [this](quint64 tag, const QString& message, bool enterOnly) {
+                if (!message.isEmpty())
+                    events_.append(enterOnly ? Code::EnterUnconfirmed :
+                                   message.startsWith("Paste was blocked by Windows") ? Code::PasteBlocked :
+                                   Code::PasteRefused);
                 if (!message.isEmpty() && input_.pasteMode == "simple") {
                     lastPasteFailure_ = input_.status()["lastResult"].toString();
                     if (lastPasteFailure_ == "shortcut sent")
@@ -1218,6 +1232,7 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
     }
     if (window && cmd == "test.formats") {
         QScopedValueRollback comparing(compareStart_, true);
+        QScopedValueRollback options(compareOptions_, args["startup"].toBool());
         reply(checked(action("test")));
         return;
     }
