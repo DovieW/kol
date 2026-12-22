@@ -223,7 +223,9 @@ Item {
                 color: root.needsRetry ? Theme.red : Theme.warn
                 text: root.requesting ? "Waiting for the provider. Stay here to review the result." :
                       root.paused ? (root.entry.raw ? "Paused. Review the original below or choose an action above." :
-                                     "Paused. Play the recording to check the audio. Retry uses the same recording.") :
+                                     root.host.blocked?.failure==="NoSpeech" && root.entry.audio ?
+                                     "No speech recognized. Play the recording to check the audio." :
+                                     "Transcription paused. Retry uses the same recording.") :
                       root.processing ? (root.entry.status==="cleaning" ? "Cleaning up…" :
                       root.entry.status==="capturing" ? "Recording…" :
                       "Transcribing with " + Theme.provider(root.entry.provider) + "…") :

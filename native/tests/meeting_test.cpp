@@ -209,7 +209,7 @@ class MeetingTest final : public QObject {
             if (i == 1)
                 fake.answer({"first", {}});
             if (i == 2)
-                fake.answer({{}, "Offline", true});
+                fake.answer({{}, "Offline", ProviderFailure::Unconfirmed});
         }
         QCOMPARE(fake.uploads.size(), 2);
         QCOMPARE(store.pending(id), 2);
@@ -254,11 +254,11 @@ class MeetingTest final : public QObject {
         tx.start(id, prefs, false);
         emit fake.completed(first, {"late", {}});
         QCOMPARE(store.pending(id), 1);
-        fake.answer({{}, "Access denied", false});
+        fake.answer({{}, "Access denied", ProviderFailure::AccessDenied});
         QVERIFY(!tx.active());
         QCOMPARE(tx.status()["issue"], "Access denied");
         tx.start(id, prefs, false);
-        fake.answer({{}, "No speech", false, true});
+        fake.answer({{}, "No speech", ProviderFailure::NoSpeech});
         QCOMPARE(store.pending(id), 0);
         QVERIFY(store.captions(id, false)["lines"].toArray().isEmpty());
     }

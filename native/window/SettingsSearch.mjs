@@ -39,6 +39,7 @@ export function results(text,cfg,mods,platform,portal) {
     add(0,"Language hint","automatic detect locale")
     add(0,"Names & spelling","dictionary vocabulary phrases replacements")
     add(0,"Record while processing","queue concurrency")
+    add(0,"Retry unanswered dictations","automatic retry transcription error timeout connection provider")
     if (cfg.activeProfile) add(0,"Delivery override","copy paste save profile")
     add(0,"Settings profiles","create rename inherit cascade switch","activeProfile","header")
     if (cfg.featureCleanup) {

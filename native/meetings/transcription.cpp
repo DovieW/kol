@@ -73,8 +73,9 @@ void MeetingTranscription::connectLive() {
         if (current_ || streaming_)
             failure(error, retryable);
     });
-    connect(live_, &Live::chunkReady, this,
-            [this](const QString& text) { complete({text, {}, false, text.isEmpty()}); });
+    connect(live_, &Live::chunkReady, this, [this](const QString& text) {
+        complete({text, {}, text.isEmpty() ? ProviderFailure::NoSpeech : ProviderFailure::None});
+    });
     openStream_(live_, request_);
 }
 void MeetingTranscription::progress(const MeetingTake& take, qint64 bytes, bool speech) {
@@ -134,8 +135,8 @@ void MeetingTranscription::upload() {
 void MeetingTranscription::complete(const Outcome& result) {
     if (!active_ || !current_)
         return;
-    if (!result.error.isEmpty() && !result.noSpeech)
-        return failure(result.error, result.uncertain);
+    if (!result.error.isEmpty() && result.failure != ProviderFailure::NoSpeech)
+        return failure(result.error, result.uncertain());
     const auto done = current_;
     const auto text = result.text.trimmed();
     if (!store_.resolve(done, text, request_))

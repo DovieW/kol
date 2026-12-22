@@ -41,6 +41,13 @@ open a second microphone.
   controls. Paste, copy and history-only delivery have distinct behavior.
   Optional focus checks verify the target. Automatic Enter from a rule
   requires the matching destination.
+- A queued file transcription gets at most one automatic retry. Failed
+  preflight checks, refused connections and rate limits can recover before
+  showing the paused state. The global `retryUnconfirmed` option also covers
+  ambiguous submissions for recordings up to 60 seconds. The timer checks
+  the attempt token and cancellation before reusing the pending chunk.
+  Diagnostics retain the failure category and the retry event separately
+  from the final result, without provider payloads or transcript text.
 
 ## Storage and recovery
 

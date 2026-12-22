@@ -35,7 +35,10 @@ class Events {
         FirstBuffer,
         FirstWrite,
         InputRate,
-        InputReused
+        InputReused,
+        TranscriptionFailed,
+        TranscriptionAutoRetry,
+        TranscriptionManualRetry
     };
     Q_ENUM(Code)
     void append(Code code, qint64 metric = -1) { append({{code, metric}}); }

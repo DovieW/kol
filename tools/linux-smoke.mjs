@@ -147,6 +147,8 @@ try {
       ["recording", op, "--json"], { env, timeout:4500 })).stdout).data
     try {
       for (const [from, to] of [["text","photo"], ["photo","text"]]) {
+        const fault = to === "photo" ? "unconfirmed" : "provider_429"
+        writeFileSync(join(work, "fail-once-" + fault), "")
         tab = from
         await recording("start")
         await until(() => status().state === "Recording", "site recording")
@@ -156,14 +158,24 @@ try {
         tab = to
         await recording("stop")
         // Keep the socket responsive through the focus checks around capture.
-        for (let i = 0; i < 100 && (await recording("status")).state !== "Idle"; ++i) await delay(30)
+        for (let i = 0; i < 150; ++i) {
+          const snapshot = await recording("status")
+          assert.notEqual(snapshot.state, "NeedsAttention", "recover without prompting")
+          if (snapshot.state === "Idle") break
+          await delay(30)
+        }
+        assert.ok(existsSync(join(work, "fail-once-" + fault + "-sent")))
         const row = history.prepare("SELECT model,raw,cleaned,request FROM dictations WHERE id=?").get(id)
         assert.equal(row.model, to === "photo" ? "whisper-large-v3" : "gpt-transcribe")
         assert.equal(row.raw, "Synthetic dictation")
         assert.equal(row.cleaned, to === "photo" ? "Photo notes with image" : "Text notes without image")
         assert.doesNotMatch(Buffer.from(row.request).toString(), /example\.test|iVBORw0KGgo|\/9j\/|"image"/)
       }
+      const attempts = cli("diagnostics").events.filter(e => e.event.startsWith("Transcription"))
+      assert.deepEqual(attempts.map(e=>e.reason || e.event),
+        ["Unconfirmed", "TranscriptionAutoRetry", "RateLimited", "TranscriptionAutoRetry"])
       data.routing = "new tab transcription and cleanup, explicit image only"
+      data.recovery = "unconfirmed and rate-limited submissions retried once"
     } finally {
       browser.close()
       history.close()
@@ -336,6 +348,8 @@ try {
             snapshot.jobs.slice(1).every(job => job.state === "Waiting")
         }, "hold completed jobs for first retry", 10000)
         const blocked = status()
+        assert.ok(existsSync(join(work, "rate-retried")))
+        assert.equal(blocked.jobs[0].failure, "RateLimited")
         assert.equal(blocked.jobs.length, 5)
         assert.equal(blocked.capacity, 5)
         assert.equal(blocked.canStart, false)
@@ -367,7 +381,10 @@ try {
           for (const row of historyDb.prepare("SELECT request FROM dictations").all())
             assert.doesNotMatch(Buffer.from(row.request).toString(), /iVBORw0KGgo|\/9j\/|"image"/)
         } finally { historyDb.close() }
-        data.queue = "5 screenshots, retry, ordered paste"
+        const attempts = cli("diagnostics").events.filter(e => e.event.startsWith("Transcription"))
+        assert.deepEqual(attempts.map(e=>e.reason || e.event),
+          ["RateLimited", "TranscriptionAutoRetry", "RateLimited", "TranscriptionManualRetry"])
+        data.queue = "5 screenshots, automatic then manual retry, ordered paste"
         const begin = async className => {
           x("set_window","--class",className,editor,"windowfocus","--sync",editor)
           // Let the accessibility bus catch up with X focus before the shortcut.

@@ -3,13 +3,14 @@
 #include "icons.h"
 #include <QCursor>
 #include <QGuiApplication>
+#include <QHash>
 #include <QIcon>
 #include <QImageReader>
+#include <QMetaEnum>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QScreen>
-#include <QMetaEnum>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
@@ -25,6 +26,22 @@ const QColor ink("#f8f8fc");
 constexpr QPointF finishCenter(161, 30);
 QString stageName(Dictation::State state) {
     return QString::fromLatin1(QMetaEnum::fromType<Dictation::State>().valueToKey(int(state)));
+}
+QString speechProblem(const QString& failure) {
+    static const QHash<QString, QString> titles{{"NoSpeech", "No speech"},
+                                                {"ConnectionFailed", "Can't connect"},
+                                                {"RateLimited", "Rate limited"},
+                                                {"AccessDenied", "Access denied"},
+                                                {"Rejected", "Request rejected"},
+                                                {"Unavailable", "Unavailable"},
+                                                {"Unconfirmed", "No confirmation"},
+                                                {"Live", "Live interrupted"},
+                                                {"PreflightFailed", "Mods unavailable"},
+                                                {"BridgeInterrupted", "Mods interrupted"},
+                                                {"ConnectionLost", "Connection lost"},
+                                                {"ServerError", "Server error"},
+                                                {"InvalidResponse", "Invalid reply"}};
+    return titles.value(failure, "Transcription failed");
 }
 QPointF cancelCenter(bool recording) {
     return {recording ? 81. : 121., 30};
@@ -321,6 +338,7 @@ void Overlay::queue(const QJsonArray& jobs, Dictation::State current, const QStr
         }
         if (i == 0 && state == "NeedsAttention") {
             issue_ = job["issue"].toString();
+            speechProblem_ = speechProblem(job["failure"].toString());
             lateImage_ = issue_ == "Screenshot" && job["hasImage"].toBool();
             blockedId_ = id;
         } else if (!active) {
@@ -386,7 +404,7 @@ void Overlay::paintQueue(QPainter& p) const {
                               : issue_ == "Cleanup"    ? "Cleanup failed"
                               : lateImage_             ? "Image ready"
                               : issue_ == "Screenshot" ? "Screenshot"
-                                                       : "Transcription failed";
+                                                       : speechProblem_;
         p.drawText(QRectF(14, 4, 120, 38), Qt::AlignVCenter, title);
         const auto action = [&](int button, int left, int width, const QString& label) {
             p.setPen(Qt::NoPen);

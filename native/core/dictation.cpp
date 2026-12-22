@@ -34,6 +34,8 @@ void Dictation::reset(QString message) {
         live_->cancel();
     live_ = nullptr;
     liveError_.clear();
+    retriedSpeech_ = false;
+    speechFailure_ = ProviderFailure::None;
     ++token_;
     const auto finished = id_;
     id_.clear();
@@ -103,6 +105,10 @@ void Dictation::startLive() {
         if (tag != token_ || !live_)
             return;
         live_ = nullptr;
+        if (!error.isEmpty()) {
+            speechFailure_ = ProviderFailure::Live;
+            emit transcriptionFailed(speechFailure_);
+        }
         if (state_ != State::Transcribing) {
             liveError_ = error;
             if (capturing())
@@ -402,7 +408,33 @@ void Dictation::result(quint64 token, const Outcome& response) {
     if (state_ != State::Transcribing)
         return;
     if (!response.error.isEmpty() || response.text.isEmpty()) {
+        const auto reason =
+            response.failure == ProviderFailure::None ? ProviderFailure::Other : response.failure;
+        speechFailure_ = reason;
+        emit transcriptionFailed(reason);
         const auto message = response.error.isEmpty() ? "Empty result." : response.error;
+        const bool unanswered = response.uncertain();
+        const bool safeRetry = reason == ProviderFailure::ConnectionFailed ||
+                               reason == ProviderFailure::PreflightFailed ||
+                               reason == ProviderFailure::RateLimited;
+        // An unconfirmed submission may already have been billed. Limit this
+        // option to short clips and keep the original transcription request.
+        const bool retryShortClip =
+            unanswered && bytes_ <= BytesPerSecond * 60 && preferences_["retryUnconfirmed"].toBool();
+        if (queued_ && !retriedSpeech_ && !response.deferRetry && (safeRetry || retryShortClip)) {
+            retriedSpeech_ = true;
+            // Invalidate a late response immediately. Cancellation also invalidates
+            // the pending timer. The job keeps its original place in the queue.
+            QTimer::singleShot(1100, this, [this, pending = ++token_, unanswered, message] {
+                if (token_ != pending || state_ != State::Transcribing)
+                    return;
+                if (unanswered && !preferences_["retryUnconfirmed"].toBool())
+                    return pause(Issue::Transcription, message);
+                emit transcriptionRetried(true);
+                upload();
+            });
+            return;
+        }
         if (queued_)
             return pause(Issue::Transcription, message);
         fail(message);
@@ -585,6 +617,10 @@ QString Dictation::resolve(const QString& action) {
         return {};
     }
     auto stage = issue_;
+    if (stage == Issue::Transcription) {
+        retriedSpeech_ = true;
+        emit transcriptionRetried(false);
+    }
     issue_ = Issue::None;
     notice_.clear();
     if (stage == Issue::Paste || stage == Issue::Clipboard || stage == Issue::Copy)

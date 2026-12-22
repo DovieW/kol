@@ -46,7 +46,7 @@ class Overlay final : public QRasterWindow {
     QPointF bodyOffset() const;
     int stackHeight() const;
     QStringList stacked_;
-    QString activeId_, blockedId_, issue_, imageId_;
+    QString activeId_, blockedId_, issue_, speechProblem_, imageId_;
     bool imageAction_ = false, attached_ = false, lateImage_ = false;
     bool suppressed_ = false;
     void animation();

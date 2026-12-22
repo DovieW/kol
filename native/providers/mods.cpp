@@ -38,7 +38,9 @@ constexpr auto unavailable =
 constexpr auto unknown =
     "No confirmed result from Desktop Mods. Check before retrying; a charge may apply.";
 ModsResult failed(bool status) {
-    return {{}, status ? unavailable : unknown, !status};
+    return {{},
+            status ? unavailable : unknown,
+            status ? ProviderFailure::Unavailable : ProviderFailure::BridgeInterrupted};
 }
 ModsResult decode(QByteArray bytes, bool status, int version) {
     const auto result = QJsonDocument::fromJson(bytes).object();
@@ -47,20 +49,32 @@ ModsResult decode(QByteArray bytes, bool status, int version) {
     if (!result["ok"].toBool()) {
         const auto code = result["code"].toString();
         if (code == "unconfirmed")
-            return failed(status);
+            return status ? failed(true) : ModsResult{{}, unknown, ProviderFailure::Unconfirmed};
+        if (code == "unavailable")
+            return {{}, unavailable, ProviderFailure::Unavailable};
         if (code == "unrecognized_client" || code == "access_denied" || code == "unconfigured")
-            return {{}, "Allow this build in Desktop Mods → AI Providers and check the saved key."};
+            return {{},
+                    "Allow this build in Desktop Mods → AI Providers and check the saved key.",
+                    ProviderFailure::AccessDenied};
         if (code == "unsupported_selection" || code == "unsupported_option")
-            return {{}, "Desktop Mods does not support this model or option."};
+            return {{}, "Desktop Mods does not support this model or option.", ProviderFailure::Rejected};
         if (code == "invalid_request" || code == "request_too_large")
-            return {{}, "Desktop Mods rejected this request. Check the recording size and settings."};
+            return {{},
+                    "Desktop Mods rejected this request. Check the recording size and settings.",
+                    ProviderFailure::Rejected};
         if (code == "provider_429")
-            return {{}, "Provider rate or quota limit reached. Check before retrying."};
+            return {{},
+                    "Provider rate or quota limit reached. Check before retrying.",
+                    ProviderFailure::RateLimited};
         if (code == "provider_401" || code == "provider_403")
-            return {{}, "Provider denied access. Check credentials in Desktop Mods."};
+            return {{},
+                    "Provider denied access. Check credentials in Desktop Mods.",
+                    ProviderFailure::AccessDenied};
         if (code == "provider_400" || code == "provider_404" || code == "provider_413" ||
             code == "provider_422")
-            return {{}, "Provider rejected the request. Check the model and settings."};
+            return {{},
+                    "Provider rejected the request. Check the model and settings.",
+                    ProviderFailure::Rejected};
         return failed(status);
     }
     auto data = result["data"].toObject();
@@ -148,6 +162,9 @@ void ModsRequest::discover(int version) {
             return;
         }
         if (!r.error.isEmpty() || pending_["op"] == "status") {
+            // A failed status probe has not submitted the pending audio.
+            if (pending_["op"] == "transcribe" && r.failure == ProviderFailure::Unavailable)
+                r.failure = ProviderFailure::PreflightFailed;
             done(r);
             return;
         }
@@ -156,20 +173,24 @@ void ModsRequest::discover(int version) {
         const auto info = r.data["providers"].toObject()[id].toObject();
         if (provider.startsWith("mods:") &&
             (version != 2 || info["kind"] != provider.section(':', 1, 1))) {
-            done({{}, "Desktop Mods account unavailable. Refresh and reselect the account."});
+            done({{},
+                  "Desktop Mods account unavailable. Refresh and reselect the account.",
+                  ProviderFailure::Unavailable});
             return;
         }
         if (!info["granted"].toBool() || !info["configured"].toBool() ||
             !info["models"].toObject()[pending_["op"].toString()].toArray().contains(pending_["model"])) {
-            done(
-                {{},
-                 "Check this account, model and feature grant in Desktop Mods. Reselect if it changed."});
+            done({{},
+                  "Check this account, model and feature grant in Desktop Mods. Reselect if it changed.",
+                  ProviderFailure::AccessDenied});
             return;
         }
         if (pending_["data"].toObject().contains("image") &&
             (version != 2 || pending_["op"] != "text" ||
              !info["imageInputModels"].toArray().contains(pending_["model"]))) {
-            done({{}, "Desktop Mods does not support screenshot context with this model."});
+            done({{},
+                  "Desktop Mods does not support screenshot context with this model.",
+                  ProviderFailure::Rejected});
             return;
         }
         pending_["provider"] = id;
@@ -181,14 +202,14 @@ void ModsRequest::invoke(QJsonObject packet, int version) {
     status_ = packet["op"] == "status";
     auto exe = program();
     if (exe.isEmpty()) {
-        done({{}, unavailable});
+        done({{}, unavailable, ProviderFailure::Unavailable});
         return;
     }
     packet["v"] = version;
     packet["client"] = "kol";
     auto bytes = QJsonDocument(packet).toJson(QJsonDocument::Compact);
     if (bytes.size() > 40 * 1024 * 1024) {
-        done({{}, "Request exceeds the Desktop Mods size limit."});
+        done({{}, "Request exceeds the Desktop Mods size limit.", ProviderFailure::Rejected});
         return;
     }
     auto env = QProcessEnvironment::systemEnvironment();
@@ -204,7 +225,7 @@ void ModsRequest::invoke(QJsonObject packet, int version) {
     connect(&process_, &QProcess::readyReadStandardOutput, this, &ModsRequest::drain);
     connect(&process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart)
-            done({{}, unavailable});
+            done({{}, unavailable, ProviderFailure::Unavailable});
         else
             done(failed(status_));
     });

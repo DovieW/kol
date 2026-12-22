@@ -40,6 +40,8 @@ class DictationQueue final : public QObject {
     void blockDelivery(bool blocked);
   signals:
     void stage(kol::Dictation::State state);
+    void transcriptionFailed(kol::ProviderFailure reason);
+    void transcriptionRetried(bool automatic);
     void changed(kol::Dictation::State state);
     void preview(QString text);
     void levels(const kol::Levels& levels);

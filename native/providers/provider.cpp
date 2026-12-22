@@ -17,8 +17,8 @@
 namespace kol {
 namespace {
 constexpr int maxResponse = 4 * 1024 * 1024;
-Outcome failure(const QString& message, bool uncertain = false) {
-    return {{}, message, uncertain};
+Outcome failure(const QString& message, ProviderFailure reason = ProviderFailure::Rejected) {
+    return {{}, message, reason};
 }
 const QString unknown =
     "No confirmed result. The provider may have charged for this request. Check before retrying.";
@@ -171,31 +171,39 @@ QJsonObject Submission::parameters() const {
 }
 Outcome parseResult(const Submission& job, int status, const QByteArray& data) {
     if (status == 401 || status == 403)
-        return failure("Access denied. Check the API key and model access in Settings.");
-    if (status == 429)
-        return failure("Provider rate or quota limit reached. Check the account before retrying.");
+        return failure("Access denied. Check the API key and model access in Settings.",
+                       ProviderFailure::AccessDenied);
+    if (status == 429) {
+        const auto error = QJsonDocument::fromJson(data).object()["error"].toObject();
+        if (error["code"] == "insufficient_quota" || error["type"] == "insufficient_quota")
+            return failure("Provider quota exhausted. Check the account before retrying.");
+        return failure("Provider rate or quota limit reached. Check the account before retrying.",
+                       ProviderFailure::RateLimited);
+    }
     if (status == 413)
         return failure("Audio exceeds the provider’s upload limit.");
-    if (status <= 0 || status == 408 || status >= 500)
-        return failure(unknown, true);
+    if (status <= 0 || status == 408)
+        return failure(unknown, ProviderFailure::ConnectionLost);
+    if (status >= 500)
+        return failure(unknown, ProviderFailure::ServerError);
     if (status < 200 || status >= 300)
         return failure(QString("Request rejected (HTTP %1). Check the model and settings.").arg(status));
     if (data.size() > maxResponse)
-        return failure(unknown, true);
+        return failure(unknown, ProviderFailure::InvalidResponse);
     const auto json = QJsonDocument::fromJson(data).object();
     if ((json.contains("status") && json["status"] != "completed") ||
         (json.contains("error") && !json["error"].isNull()))
-        return failure(unknown, true);
+        return failure(unknown, ProviderFailure::Unconfirmed);
     QString text;
     if (!job.cleanup) {
         if (!json["text"].isString())
-            return failure(unknown, true);
+            return failure(unknown, ProviderFailure::InvalidResponse);
         text = json["text"].toString();
     } else if (job.provider() == "openai") {
         for (const auto& item : json["output"].toArray()) {
             const auto part = item.toObject();
             if (part["type"] == "message" && part.contains("status") && part["status"] != "completed")
-                return failure(unknown, true);
+                return failure(unknown, ProviderFailure::Unconfirmed);
         }
         text = json["output_text"].toString();
         if (text.isEmpty()) {
@@ -209,13 +217,15 @@ Outcome parseResult(const Submission& job, int status, const QByteArray& data) {
     } else {
         const auto first = json["choices"].toArray().at(0).toObject();
         if (first["finish_reason"] != "stop")
-            return failure(unknown, true);
+            return failure(unknown, ProviderFailure::Unconfirmed);
         text = first["message"].toObject()["content"].toString();
     }
     if (text.trimmed().isEmpty())
-        return {{},job.cleanup ? "The cleanup returned no text."
-                           : "No speech was recognized. Play the recording to check the microphone.",false,!job.cleanup};
-    return {text.trimmed(), {}, false};
+        return failure(job.cleanup
+                           ? "The cleanup returned no text."
+                           : "No speech was recognized. Play the recording to check the microphone.",
+                       job.cleanup ? ProviderFailure::Other : ProviderFailure::NoSpeech);
+    return {text.trimmed(), {}};
 }
 Provider::Provider(QObject* parent) : QObject(parent) {
 }
@@ -290,11 +300,13 @@ void Provider::start(quint64 token, Submission job) {
                       {"data", data}},
                      [this, token, cleanup = job.cleanup](ModsResult result) {
                          auto text = result.data["text"].toString().trimmed();
-                         const bool noSpeech=!cleanup && result.error.isEmpty() && text.isEmpty();
-                         if (result.error.isEmpty() && text.isEmpty())
+                         if (result.error.isEmpty() && text.isEmpty()) {
                              result.error =
                                  cleanup ? "The cleanup returned no text." : "No speech was recognized.";
-                         finish(token, {text, result.error, result.uncertain,noSpeech});
+                             result.failure =
+                                 cleanup ? ProviderFailure::Other : ProviderFailure::NoSpeech;
+                         }
+                         finish(token, {text, result.error, result.failure});
                      });
         return;
     }
@@ -309,14 +321,16 @@ void Provider::start(quint64 token, Submission job) {
                 if (!credential.ready()) {
                     finish(token, failure(credential.error.isEmpty()
                                               ? "Add an API key for the selected provider in Settings."
-                                              : credential.error));
+                                              : credential.error,
+                                          ProviderFailure::AccessDenied));
                     return;
                 }
                 submit(token, job, credential.key);
             });
     watcher->setFuture(QtConcurrent::run([provider] { return readCredential(provider); }));
-    QTimer::singleShot(25000, watcher,
-                       [this, token] { finish(token, failure("System wallet timed out.")); });
+    QTimer::singleShot(25000, watcher, [this, token] {
+        finish(token, failure("System wallet timed out.", ProviderFailure::Unavailable));
+    });
 }
 void Provider::submit(quint64 token, const Submission& job, const QByteArray& key) {
     const bool openai = job.provider() == "openai";
@@ -386,14 +400,14 @@ void Provider::submit(quint64 token, const Submission& job, const QByteArray& ke
                         QJsonDocument(event["response"].toObject()).toJson(QJsonDocument::Compact);
                 } else if (kind == "response.failed" || kind == "response.incomplete" ||
                            kind == "error") {
-                    finish(token, failure(unknown, true));
+                    finish(token, failure(unknown, ProviderFailure::Unconfirmed));
                     return false;
                 }
             }
         }
         if (body_.size() <= maxResponse)
             return true;
-        finish(token, failure(unknown, true));
+        finish(token, failure(unknown, ProviderFailure::Unconfirmed));
         return false;
     };
     connect(reply, &QNetworkReply::readyRead, this, read);
@@ -402,13 +416,28 @@ void Provider::submit(quint64 token, const Submission& job, const QByteArray& ke
                 if (!read())
                     return;
                 const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-                if (code >= 200 && code < 300 && reply->error() != QNetworkReply::NoError) {
-                    finish(token, failure(unknown, true));
+                if (!code && (reply->error() == QNetworkReply::HostNotFoundError ||
+                              reply->error() == QNetworkReply::ConnectionRefusedError)) {
+                    finish(token, failure("Could not connect to the provider.",
+                                          ProviderFailure::ConnectionFailed));
                     return;
                 }
-                finish(token, parseResult(Submission{clean, request, {}, {}}, code,
-                                          finalEvent_.isEmpty() ? body_ : finalEvent_));
+                if (code >= 200 && code < 300 && reply->error() != QNetworkReply::NoError) {
+                    finish(token, failure(unknown, ProviderFailure::ConnectionLost));
+                    return;
+                }
+                auto result = parseResult(Submission{clean, request, {}, {}}, code,
+                                          finalEvent_.isEmpty() ? body_ : finalEvent_);
+                if ((result.failure == ProviderFailure::RateLimited || result.uncertain()) &&
+                    reply->hasRawHeader("Retry-After")) {
+                    // A long or date-based delay should not block the delivery queue on a timer.
+                    bool valid = false;
+                    const auto seconds = reply->rawHeader("Retry-After").toUInt(&valid);
+                    result.deferRetry = !valid || seconds > 1;
+                }
+                finish(token, result);
             });
-    QTimer::singleShot(180000, reply, [this, token] { finish(token, failure(unknown, true)); });
+    QTimer::singleShot(180000, reply,
+                       [this, token] { finish(token, failure(unknown, ProviderFailure::Unconfirmed)); });
 }
 } // namespace kol

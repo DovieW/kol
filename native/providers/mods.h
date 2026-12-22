@@ -1,4 +1,5 @@
 #pragma once
+#include "failure.h"
 #include <QJsonObject>
 #include <QProcess>
 #include <functional>
@@ -9,7 +10,7 @@ bool modsInstalled();
 struct ModsResult {
     QJsonObject data;
     QString error;
-    bool uncertain = false;
+    ProviderFailure failure = ProviderFailure::None;
 };
 using ModsCallback = std::function<void(ModsResult)>;
 class ModsRequest : public QObject {

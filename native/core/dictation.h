@@ -50,6 +50,9 @@ class Dictation final : public QObject {
     const QJsonObject& preferences() const { return preferences_; }
     bool copyOnly() const { return copyOnly_; }
     Issue issue() const { return issue_; }
+    ProviderFailure speechFailure() const {
+        return issue_ == Issue::Transcription ? speechFailure_ : ProviderFailure::None;
+    }
     QString detail() const { return state_ == State::Inserting && copyOnly_ ? "Copy" : detail_; }
     QString message() const { return notice_; }
     QString resolve(const QString& action);
@@ -59,6 +62,7 @@ class Dictation final : public QObject {
     void screenshot(QByteArray image, const QString& error = {});
     void omitScreenshot();
     void disableCleanup();
+    void disableUnconfirmedRetry() { preferences_["retryUnconfirmed"] = false; }
     void enterResult(bool ok);
   public slots:
     void received(quint64 token, const kol::Levels& levels);
@@ -75,6 +79,8 @@ class Dictation final : public QObject {
     void cancelInsertion();
     void retryImage();
     void retryEnter();
+    void transcriptionFailed(kol::ProviderFailure reason);
+    void transcriptionRetried(bool automatic);
     void ended(const QString& id, const QString& message, bool cancelled);
 
   private:
@@ -106,12 +112,14 @@ class Dictation final : public QObject {
     bool paste_ = false;
     bool copyOnly_ = false;
     bool queued_ = false;
+    bool retriedSpeech_ = false;
     bool imageRequested_ = false;
     bool imageSkipped_ = false;
     bool replacementImage_ = false;
     bool manualImage_ = false;
     bool retryingImage_ = false;
     Issue issue_ = Issue::None;
+    ProviderFailure speechFailure_ = ProviderFailure::None;
     QByteArray image_;
     QString imageError_, delivery_;
 };

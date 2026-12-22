@@ -147,6 +147,7 @@ QJsonObject defaults() {
             {"featureRules", true},
             {"showDictate", false},
             {"allowQueue", true},
+            {"retryUnconfirmed", true},
             {"micFallback", true},
             {"warmSeconds", 0},
             {"preRoll", false},

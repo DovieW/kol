@@ -97,8 +97,11 @@ Errors are `{"v":1,"ok":false,"code":"..."}`. A missing helper, incompatible
 version, `unrecognized_client`, `access_denied`, `unconfigured`,
 `invalid_request`, `unsupported_selection`, `unsupported_option`,
 `request_too_large` or `unavailable` needs local attention. A
-`provider_<status>` error reports a rejection without its body. Only a
-definite rate rejection may be retried according to a client's retry policy.
-Treat `unconfirmed` and transport failures after dispatch as possibly billed.
+`provider_<status>` error reports a rejection without its body. Among these
+rejections, only a rate limit qualifies for automatic retry. Treat
+`unconfirmed` and transport failures after dispatch as possibly billed.
+Kol's **Retry unanswered dictations** option permits one additional attempt
+for a recorded dictation of 60 seconds or less with the same model and account.
+Live transcription and cleanup use separate recovery controls.
 Never switch credentials or providers implicitly. Revocation blocks future
 requests, not work the remote provider already received.

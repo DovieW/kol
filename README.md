@@ -172,9 +172,19 @@ The import preview flags unsupported shortcuts and keeps the other choices.
 **Record while processing** is on by default. Once you stop, press F3
 again even while earlier messages are processing. Up to five dictations can be
 pending (including the one recording). Paste runs in recording order, at the
-cursor when each is ready. If the first item fails, later results wait until
-you choose **Retry** or **Skip** on the pill or in Kol. Retrying a provider call
-may cost money. A failed paste retries only delivery. If only Enter failed,
+cursor when each is ready. Kol retries a failed connection, provider check or
+rate rejection once after a short delay. If the first item still needs help,
+later results wait until you choose **Retry** or **Skip** on the pill or in Kol.
+
+**Settings → Dictation → Retry unanswered dictations** is on by default.
+When a provider doesn't confirm the result for a recording of 60 seconds or
+less, Kol can resend it once to the same provider and model. Both attempts may
+be billed. Turning this off also cancels a pending resend. Kol doesn't
+automatically repeat live audio, cleanup, empty speech results or access
+failures. `kol diagnostics --json` keeps the failure category and retry events
+even when the recording succeeds. These events exclude audio and text.
+
+A failed paste retries only delivery. If only Enter failed,
 retry sends just Enter. Kol pauses paste while its own window has focus.
 Use **Minimize Kol**, focus the destination and click **Retry** on the pill.
 For a paused paste you can also choose **Copy instead** and paste manually.

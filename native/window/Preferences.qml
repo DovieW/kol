@@ -216,6 +216,11 @@ Item {
                             help:"Record while earlier messages finish. Up to five can be in flight. Paste follows recording order, and pauses if a message needs your help."
                             Toggle { checked:!!root.cfg.allowQueue; onClicked: root.host.save({allowQueue:checked}) }
                         }
+                        Setting {
+                            label:"Retry unanswered dictations"
+                            help:"For recordings of 60 seconds or less, try once more if the provider doesn’t confirm a result. Both attempts may be billed. Excludes live transcription."
+                            Toggle { checked:!!root.cfg.retryUnconfirmed; onClicked:root.host.save({retryUnconfirmed:checked}) }
+                        }
                     }
                     Panel {
                         visible:root.section===2

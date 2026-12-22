@@ -481,6 +481,11 @@ void Desktop::wire() {
                 } else
                     dictation_.inserted(tag, message, enterOnly);
             });
+    connect(&dictation_, &DictationQueue::transcriptionFailed, this,
+            [this](ProviderFailure reason) { events_.append(Code::TranscriptionFailed, int(reason)); });
+    connect(&dictation_, &DictationQueue::transcriptionRetried, this, [this](bool automatic) {
+        events_.append(automatic ? Code::TranscriptionAutoRetry : Code::TranscriptionManualRetry);
+    });
     connect(&dictation_, &DictationQueue::stage, this, [this](State state) {
         if (state == State::Starting || state == State::Transcribing || state == State::Copying) {
             if (!notice_.isEmpty()) {
@@ -1003,6 +1008,11 @@ QString Desktop::configure(const QJsonObject& patch) {
                 keys_.update(before);
             return error;
         }
+    }
+    if (before["retryUnconfirmed"].toBool() && !prefs["retryUnconfirmed"].toBool()) {
+        for (const auto& row : dictation_.status())
+            if (auto* job = dictation_.find(row.toObject()["id"].toString()))
+                job->disableUnconfirmedRetry();
     }
     if ((before["screenEnabled"].toBool() && !prefs["screenEnabled"].toBool()) ||
         (before["featureCleanup"].toBool() && !prefs["featureCleanup"].toBool())) {

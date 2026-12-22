@@ -48,7 +48,7 @@ void Live::start(QJsonObject request, QString file) {
                      {"data", QJsonObject{}}},
                     [this](ModsResult r) {
                         if (!r.error.isEmpty())
-                            finish({}, r.error, r.uncertain);
+                            finish({}, r.error, unconfirmed(r.failure));
                         else
                             open(r.data["session"].toString().toUtf8());
                     });

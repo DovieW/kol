@@ -33,11 +33,22 @@ if (request.op === "status") {
     assert.equal(process.env.KOL_ISOLATED_X11, "1")
     assert.equal(request.data.image, undefined)
     assert.ok(Buffer.byteLength(request.data.audio, "base64") > 44)
-    respond({text:"Synthetic dictation"})
+    // Simulate one ambiguous submission and one explicit rate rejection.
+    // A successful retry must still use the destination model.
+    const fault = request.provider === "groq" ? "unconfirmed" : "provider_429"
+    const marker = join(dir, "fail-once-" + fault)
+    if (existsSync(marker) && !existsSync(marker + "-sent")) {
+      writeFileSync(marker + "-sent", "", { flag: "wx" })
+      process.stdout.write(JSON.stringify({v:2,ok:false,code:fault}))
+    } else respond({text:"Synthetic dictation"})
   } else if (existsSync(join(dir,"meeting-mode"))) {
     assert.equal(request.data.image,undefined)
     assert.ok(Buffer.byteLength(request.data.audio,"base64")<=12*32000+44)
     respond({text:"Synthetic meeting captions"})
+  } else if (existsSync(join(dir, "repeat-rate-limit")) && !existsSync(join(dir, "rate-retried"))) {
+    // The first job remains rate-limited on its one automatic retry.
+    writeFileSync(join(dir, "rate-retried"), "", {flag:"wx"})
+    process.stdout.write(JSON.stringify({v:2,ok:false,code:"provider_429"}))
   } else {
     let index = 1
     while (existsSync(join(dir, "start-" + index))) index++
@@ -47,7 +58,7 @@ if (request.op === "status") {
       assert.ok(existsSync(join(dir,"changed-target")))
       respond({ text:"do not submit" })
     } else if (process.env.KOL_ISOLATED_X11 === "1" && index === 11) {
-      process.stdout.write(JSON.stringify({v:2,ok:false,code:"provider_429"}))
+      process.stdout.write(JSON.stringify({v:2,ok:false,code:"provider_400"}))
     } else if (process.env.KOL_ISOLATED_X11 === "1" && index === 12) {
       respond({ text:"recovered" })
     } else if (process.env.KOL_ISOLATED_X11 === "1" && index === 13) {
@@ -55,6 +66,7 @@ if (request.op === "status") {
     } else if (index === 1) {
       // Fail the lead job after four more clips have reached cleanup.
       for (let i = 0; i < 1500 && !existsSync(join(dir, "clean-5")); i++) await delay(20)
+      writeFileSync(join(dir, "repeat-rate-limit"), "", {flag:"wx"})
       process.stdout.write(JSON.stringify({ v: 2, ok: false, code: "provider_429" }))
     } else {
       if (index === 10) {

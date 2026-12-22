@@ -18,8 +18,9 @@ class FakeProvider final : public Provider {
         sent.append(std::move(job));
     }
     void cancel() override { stopped = true; }
-    void done(QString text, QString problem = {}) {
-        emit completed(tokens.last(), {text, problem, false});
+    void done(QString text, QString problem = {}) { emit completed(tokens.last(), {text, problem}); }
+    void fail(ProviderFailure reason, bool defer = false) {
+        emit completed(tokens.last(), {{}, "Test provider error", reason, defer});
     }
 };
 struct Fixture {
@@ -50,7 +51,7 @@ struct QueueFixture {
                      }};
     QSignalSpy capture{&q, &DictationQueue::beginCapture};
     QSignalSpy insert{&q, &DictationQueue::insert};
-    void record(QJsonObject prefs = defaults(), bool send = false) {
+    void record(QJsonObject prefs = defaults(), bool send = false, int size = 8192) {
         QVERIFY(q.start(prefs).isEmpty());
         QVERIFY(!q.canStart(true));
         const auto tag = capture.last()[0].toULongLong();
@@ -59,9 +60,9 @@ struct QueueFixture {
         QVERIFY(q.stop(send).isEmpty());
         WaveWriter w;
         QVERIFY(w.open(capture.last()[2].toString()));
-        QVERIFY(w.append(QByteArray(8192, 'x')));
+        QVERIFY(w.append(QByteArray(size, 'x')));
         QVERIFY(w.finish());
-        q.captured(tag, 8192, {});
+        q.captured(tag, size, {});
     }
     void delivered(int index, const QString& expected, const QString& problem = {},
                    bool enterOnly = false) {
@@ -297,6 +298,100 @@ class DictationTest final : public QObject {
             QCOMPARE(f.insert[i][2].toBool(), i == 2);
         }
         QVERIFY(!f.q.busy());
+    }
+    void automaticRetryKeepsItsPlaceAndRequest() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        QVERIFY(defaults()["retryUnconfirmed"].toBool());
+        QSignalSpy failed(&f.q, &DictationQueue::transcriptionFailed);
+        QSignalSpy retried(&f.q, &DictationQueue::transcriptionRetried);
+        f.record(defaults(), false, 60 * BytesPerSecond);
+        auto* first = f.providers.first();
+        first->fail(ProviderFailure::Unconfirmed);
+        QCOMPARE(failed.size(), 1);
+        QCOMPARE(failed.first()[0].value<ProviderFailure>(), ProviderFailure::Unconfirmed);
+        QCOMPARE(f.q.front()->state(), Dictation::State::Transcribing);
+        f.record();
+        f.providers.last()->done("second");
+        QVERIFY(f.insert.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(first->sent.size(), 2, 2500);
+        QCOMPARE(first->sent[0].request, first->sent[1].request);
+        QCOMPARE(first->sent[0].audio, first->sent[1].audio);
+        QCOMPARE(retried.size(), 1);
+        QVERIFY(retried.first()[0].toBool());
+        emit first->completed(first->tokens.first(), {"late first result", {}});
+        QVERIFY(f.insert.isEmpty());
+        first->done("recovered");
+        f.delivered(0, "recovered");
+        f.delivered(1, "second");
+        QVERIFY(!f.q.busy());
+        QCOMPARE(f.insert.size(), 2);
+    }
+    void oneAutomaticAttemptThenManual() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        auto prefs = defaults();
+        prefs["retryUnconfirmed"] = false;
+        QSignalSpy retried(&f.q, &DictationQueue::transcriptionRetried);
+        f.record(prefs);
+        auto* api = f.providers.first();
+        api->fail(ProviderFailure::RateLimited);
+        QTRY_COMPARE_WITH_TIMEOUT(api->sent.size(), 2, 2500);
+        api->fail(ProviderFailure::ConnectionFailed);
+        QCOMPARE(f.q.front()->issue(), Dictation::Issue::Transcription);
+        QCOMPARE(f.q.status().first().toObject()["failure"], "ConnectionFailed");
+        QVERIFY(f.q.resolve(f.q.id(), "retry").isEmpty());
+        QCOMPARE(f.q.status().first().toObject()["failure"], "None");
+        QCOMPARE(retried.size(), 2);
+        QVERIFY(!retried.last()[0].toBool());
+        QCOMPARE(api->sent.size(), 3);
+        api->fail(ProviderFailure::RateLimited);
+        QCOMPARE(f.q.front()->state(), Dictation::State::NeedsAttention);
+    }
+    void noAutomaticResubmission() {
+        for (const auto failure : {ProviderFailure::NoSpeech, ProviderFailure::AccessDenied,
+                                   ProviderFailure::Unavailable, ProviderFailure::Rejected}) {
+            QueueFixture f;
+            QVERIFY(f.history.open());
+            f.record();
+            f.providers.first()->fail(failure);
+            QCOMPARE(f.q.front()->issue(), Dictation::Issue::Transcription);
+        }
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        auto prefs = defaults();
+        prefs["retryUnconfirmed"] = false;
+        f.record(prefs);
+        f.providers.last()->fail(ProviderFailure::Unconfirmed);
+        QCOMPARE(f.q.current()->issue(), Dictation::Issue::Transcription);
+        f.record(defaults(), false, 60 * BytesPerSecond + 2);
+        f.providers.last()->fail(ProviderFailure::ServerError);
+        QCOMPARE(f.q.status().last().toObject()["issue"], "Transcription");
+        f.record();
+        f.providers.last()->fail(ProviderFailure::RateLimited, true);
+        QCOMPARE(f.q.status().last().toObject()["issue"], "Transcription");
+        prefs["cleanup"] = true;
+        f.record(prefs);
+        f.providers.last()->done("original");
+        f.providers.last()->fail(ProviderFailure::RateLimited);
+        QCOMPARE(f.q.status().last().toObject()["issue"], "Cleanup");
+    }
+    void cancellationAndOptOutStopPendingRetries() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        QSignalSpy retried(&f.q, &DictationQueue::transcriptionRetried);
+        f.record();
+        f.providers.first()->fail(ProviderFailure::ConnectionFailed);
+        QCOMPARE(f.q.state(), Dictation::State::Transcribing);
+        QVERIFY(f.q.cancel().isEmpty());
+        f.record();
+        f.providers.last()->fail(ProviderFailure::BridgeInterrupted);
+        QCOMPARE(f.q.state(), Dictation::State::Transcribing);
+        f.q.front()->disableUnconfirmedRetry();
+        QTRY_COMPARE_WITH_TIMEOUT(f.q.state(), Dictation::State::NeedsAttention, 2500);
+        QCOMPARE(f.providers.last()->sent.size(), 1);
+        QVERIFY(retried.isEmpty());
+        QVERIFY(f.insert.isEmpty());
     }
     void retryOnlyFailedStage() {
         QueueFixture f;
@@ -662,7 +757,7 @@ class DictationTest final : public QObject {
         QVERIFY(f.d.start(defaults()).isEmpty());
         QVERIFY(f.d.stop().isEmpty());
         f.audio();
-        emit f.api.completed(old, {"old", {}, false});
+        emit f.api.completed(old, {"old", {}});
         QVERIFY(f.insert.isEmpty());
         f.api.done("valid");
         QCOMPARE(f.insert.first()[1].toString(), "valid");

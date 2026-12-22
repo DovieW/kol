@@ -1,5 +1,6 @@
 #include "runtime.h"
 #include "core/settings.h"
+#include "providers/failure.h"
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -113,15 +114,21 @@ QJsonObject Events::diagnostics() const {
             const auto line = file.readLine(128).trimmed().split(' ');
             if (line.size() != 4 || line[1].size() != 8)
                 continue;
-            const auto code = codes.valueToKey(line[2].toInt());
+            const auto kind = line[2].toInt();
+            const auto code = codes.valueToKey(kind);
             bool valid = false;
             const int sessionHash = int(line[1].toUInt(&valid, 16));
             if (!valid || !code)
                 continue;
-            events.append(QJsonObject{{"timestamp", line[0].toLongLong()},
-                                      {"session", sessionHash},
-                                      {"event", QString::fromLatin1(code)},
-                                      {"metric", line[3].toLongLong()}});
+            QJsonObject entry{{"timestamp", line[0].toLongLong()},
+                              {"session", sessionHash},
+                              {"event", QString::fromLatin1(code)},
+                              {"metric", line[3].toLongLong()}};
+            if (kind == int(Code::TranscriptionFailed)) {
+                const auto reason = QMetaEnum::fromType<ProviderFailure>().valueToKey(line[3].toInt());
+                entry["reason"] = reason ? QString::fromLatin1(reason) : QStringLiteral("Other");
+            }
+            events.append(entry);
         }
     }
     return {{"version", KOL_VERSION},

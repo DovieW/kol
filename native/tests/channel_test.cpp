@@ -1,6 +1,7 @@
 #include "desktop/runtime.h"
 #include "ipc/browser.h"
 #include "ipc/channel.h"
+#include "providers/failure.h"
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -23,6 +24,23 @@ class ChannelTest final : public QObject {
         QCOMPARE(events[2].toObject()["metric"].toInt(), 48000);
         QCOMPARE(events[3].toObject()["event"].toString(), "InputReused");
         QCOMPARE(events[3].toObject()["timestamp"], events[1].toObject()["timestamp"]);
+    }
+    void retryDiagnosticsKeepTheFirstError() {
+        QTemporaryDir root;
+        Events log(root.path());
+        using Code = Events::Code;
+        log.append(Code::TranscriptionFailed, int(ProviderFailure::RateLimited));
+        log.append(Code::TranscriptionAutoRetry);
+        log.append(Code::TranscriptionFailed, int(ProviderFailure::Unconfirmed));
+        log.append(Code::TranscriptionManualRetry);
+        log.append(Code::Completed);
+        const auto events = Events(root.path()).diagnostics()["events"].toArray();
+        QCOMPARE(events.size(), 5);
+        QCOMPARE(events[0].toObject()["reason"], "RateLimited");
+        QCOMPARE(events[1].toObject()["event"], "TranscriptionAutoRetry");
+        QCOMPARE(events[2].toObject()["reason"], "Unconfirmed");
+        QCOMPARE(events[3].toObject()["event"], "TranscriptionManualRetry");
+        QVERIFY(!events[4].toObject().contains("reason"));
     }
     void extensionDownload() {
         QTemporaryDir downloads;

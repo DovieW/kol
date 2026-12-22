@@ -37,6 +37,12 @@ class Reply final : public QNetworkReply {
         setFinished(true);
         emit finished();
     }
+    void disconnectWith(NetworkError error) {
+        setError(error, "private network detail");
+        setFinished(true);
+        emit finished();
+    }
+    void retryAfter(const QByteArray& value) { setRawHeader("Retry-After", value); }
     void respond(int status, QByteArray body) {
         setAttribute(QNetworkRequest::HttpStatusCodeAttribute, status);
         data = body;
@@ -166,12 +172,13 @@ class ProviderTest final : public QObject {
         p.start(3, job);
         QTRY_COMPARE(done.count(), 3);
         const auto denied = done[2][1].value<Outcome>();
-        QVERIFY(!denied.uncertain && denied.error.contains("Desktop Mods") &&
+        QVERIFY(!denied.uncertain() && denied.error.contains("Desktop Mods") &&
                 !denied.error.contains("secret"));
+        QCOMPARE(denied.failure, ProviderFailure::AccessDenied);
         job.input = "broken";
         p.start(4, job);
         QTRY_COMPARE(done.count(), 4);
-        QVERIFY(done[3][1].value<Outcome>().uncertain);
+        QVERIFY(done[3][1].value<Outcome>().uncertain());
         job.input = "edit this";
         p.start(5, job);
         p.cancel();
@@ -187,6 +194,31 @@ class ProviderTest final : public QObject {
         QVERIFY(done[5][1].value<Outcome>().error.contains("screenshot context"));
         QCOMPARE(p.http.count, 0);
         qunsetenv("DESKTOP_MODS_BIN");
+    }
+    void faultClassification() {
+        const auto job = example();
+        QCOMPARE(parseResult(job, 429, "{}").failure, ProviderFailure::RateLimited);
+        QCOMPARE(parseResult(job, 429, R"({"error":{"code":"insufficient_quota"}})").failure,
+                 ProviderFailure::Rejected);
+        QCOMPARE(parseResult(job, 403, "{}").failure, ProviderFailure::AccessDenied);
+        QCOMPARE(parseResult(job, 200, R"({"text":""})").failure, ProviderFailure::NoSpeech);
+        QCOMPARE(parseResult(job, 500, "{}").failure, ProviderFailure::ServerError);
+        TestProvider provider;
+        QSignalSpy results(&provider, &Provider::completed);
+        provider.start(1, job);
+        QTRY_COMPARE(provider.http.count, 1);
+        provider.http.reply->disconnectWith(QNetworkReply::HostNotFoundError);
+        QCOMPARE(results.last()[1].value<Outcome>().failure, ProviderFailure::ConnectionFailed);
+        provider.start(2, job);
+        QTRY_COMPARE(provider.http.count, 2);
+        provider.http.reply->disconnectWith(QNetworkReply::RemoteHostClosedError);
+        QCOMPARE(results.last()[1].value<Outcome>().failure, ProviderFailure::ConnectionLost);
+        provider.start(3, job);
+        QTRY_COMPARE(provider.http.count, 3);
+        provider.http.reply->retryAfter("30");
+        provider.http.reply->respond(429, "{}");
+        QCOMPARE(results.last()[1].value<Outcome>().failure, ProviderFailure::RateLimited);
+        QVERIFY(results.last()[1].value<Outcome>().deferRetry);
     }
     void protocol() {
         TestProvider p;
@@ -216,7 +248,7 @@ class ProviderTest final : public QObject {
         QCOMPARE(p.http.last.url(), QUrl("https://api.groq.com/openai/v1/audio/transcriptions"));
         p.http.reply->respond(500, "do not leak this");
         const auto failed = result[1][1].value<Outcome>();
-        QVERIFY(failed.uncertain);
+        QVERIFY(failed.uncertain());
         QVERIFY(!failed.error.contains("leak"));
         QCOMPARE(p.http.count, 2);
     }
@@ -519,11 +551,11 @@ class ProviderTest final : public QObject {
         QCOMPARE(job.validate(), QString{});
         QCOMPARE(job.parameters()["store"].toBool(true), false);
         QCOMPARE(job.parameters()["input"].toString(), "example");
-        QVERIFY(parseResult(job, 200, R"({"output_text":"draft","status":"cancelled"})").uncertain);
+        QVERIFY(parseResult(job, 200, R"({"output_text":"draft","status":"cancelled"})").uncertain());
         QVERIFY(
             parseResult(job, 200,
                         R"({"output":[{"type":"message","status":"incomplete"}],"output_text":"draft"})")
-                .uncertain);
+                .uncertain());
         QCOMPARE(
             parseResult(job, 200, R"({"output":[{"content":[{"type":"output_text","text":"Clean."}]}]})")
                 .text,
@@ -535,7 +567,7 @@ class ProviderTest final : public QObject {
                              R"({"choices":[{"finish_reason":"stop","message":{"content":"Result"}}]})")
                      .text,
                  "Result");
-        QVERIFY(parseResult(job, 200, R"({"choices":[]})").uncertain);
+        QVERIFY(parseResult(job, 200, R"({"choices":[]})").uncertain());
         QVERIFY(!parseResult(job, 403, "key").error.isEmpty());
         QVERIFY(!parseResult(job, 429, "rate").error.isEmpty());
     }

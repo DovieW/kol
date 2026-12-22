@@ -50,15 +50,16 @@ QString DictationQueue::quitReason() const {
 QJsonArray DictationQueue::status() const {
     QJsonArray result;
     for (const auto* job : jobs_) {
-        result.append(
-            QJsonObject{{"id", job->id()},
-                        {"active", job == current()},
-                        {"state", QMetaEnum::fromType<State>().valueToKey(int(job->state()))},
-                        {"issue", QMetaEnum::fromType<Dictation::Issue>().valueToKey(int(job->issue()))},
-                        {"message", job->message()},
-                        {"detail", job->detail()},
-                        {"wantsImage", job->wantsImage()},
-                        {"hasImage", job->hasImage()}});
+        result.append(QJsonObject{
+            {"id", job->id()},
+            {"active", job == current()},
+            {"state", QMetaEnum::fromType<State>().valueToKey(int(job->state()))},
+            {"issue", QMetaEnum::fromType<Dictation::Issue>().valueToKey(int(job->issue()))},
+            {"failure", QMetaEnum::fromType<ProviderFailure>().valueToKey(int(job->speechFailure()))},
+            {"message", job->message()},
+            {"detail", job->detail()},
+            {"wantsImage", job->wantsImage()},
+            {"hasImage", job->hasImage()}});
     }
     return result;
 }
@@ -86,6 +87,8 @@ QString DictationQueue::begin(bool record, bool parallel,
             emit endCapture(captureEpoch_);
     });
     connect(job, &Dictation::levels, this, &DictationQueue::levels);
+    connect(job, &Dictation::transcriptionFailed, this, &DictationQueue::transcriptionFailed);
+    connect(job, &Dictation::transcriptionRetried, this, &DictationQueue::transcriptionRetried);
     auto showPreview = [this, job](const QString& text) {
         if (job == current())
             emit preview(text);
