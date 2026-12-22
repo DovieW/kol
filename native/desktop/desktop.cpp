@@ -1,4 +1,5 @@
 #include "desktop.h"
+#include "icons.h"
 #include "platform/session.h"
 #include "platform/files.h"
 #include <QScopedValueRollback>
