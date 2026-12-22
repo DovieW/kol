@@ -39,6 +39,22 @@ create another organization without your template. LiteLLM documents a
 At capacity, a request can succeed without registering a new member or
 tracking their spend. Check capacity before adding more people.
 
+### Automatic budgets for classic customer IDs
+
+If you use **Customer** and want a common starting allowance, create a
+budget with `POST /budget/new` and put its ID in
+[`litellm_settings.max_end_user_budget_id`](https://docs.litellm.ai/docs/proxy/fail_closed_budgets)
+on the gateway. This fallback also applies to other classic customers on
+that gateway who lack an individual budget. Check the scope before turning
+it on. Keep the organization field empty in the starter file below.
+
+Allow for accounting delays. In a local test with LiteLLM 1.114.0, a new
+ID could submit multiple transcriptions before the gateway persisted its
+spend and began refusing requests. Pre-create each customer and assign a
+budget before first use if that delay matters.
+
+### Application keys
+
 Give Kol a model-restricted **virtual key**. Keep admin keys on the server.
 To reject missing member IDs, set the virtual key's
 [`metadata.required_customer_headers`](https://docs.litellm.ai/docs/proxy/customer_management/jwt-customer-identity)
@@ -107,8 +123,8 @@ Cleanup remains optional.
 Use **Test sample**, then try a short dictation with cleanup on. Both can
 incur charges. After accounting completes, check the expected ID in LiteLLM
 and verify both models have pricing. A successful transcript alone does
-not confirm spend tracking. A request can take usage over the allowance
-before the next one is refused.
+not confirm spend tracking. Usage can exceed the allowance before the
+gateway refuses another request.
 
 When the gateway reports an exhausted budget, Kol shows **Budget reached**
 and pauses without automatically retrying. If only cleanup was refused,
