@@ -120,6 +120,10 @@ the resident process and a private virtual microphone.
   in one case. Check that a newer user copy survives, a missing read offers
   recovery and **Copy last text** copies the last saved result without
   sending Ctrl+V. The timing diagnostics should contain no clipboard data.
+- With a reader that opens the clipboard without a window, check that the
+  overlay finishes promptly while `clipboardRestorePending` remains true.
+  Queue another paste, cancel it, then dictate again. Verify the original
+  clipboard returns after the last paste and a newer user copy always wins.
 - In an installed build, use a local test provider and Windows Terminal
   with a text prompt that never executes input. Test tray only, Settings
   behind the terminal and Kol in front. Ordinary dictation should insert

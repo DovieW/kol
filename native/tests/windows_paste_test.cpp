@@ -30,12 +30,13 @@ int readDelay = 0;
 constexpr auto sample = L"Kol test 123";
 WNDPROC original = nullptr;
 int pastes = 0, enters = 0;
-bool terminal = false;
+bool terminal = false, anonymousReader = false;
 LRESULT CALLBACK receive(HWND window, UINT message, WPARAM key, LPARAM data) {
     if (message == stats)
         return pastes + 100 * enters;
     if (message == delayClipboard) {
         readDelay = int(key);
+        anonymousReader = data != 0;
         SetWindowTextW(window, L"");
         return 0;
     }
@@ -49,7 +50,7 @@ LRESULT CALLBACK receive(HWND window, UINT message, WPARAM key, LPARAM data) {
                 return 0;
             if (readDelay)
                 Sleep(DWORD(readDelay));
-            if (OpenClipboard(window)) {
+            if (OpenClipboard(anonymousReader ? nullptr : window)) {
                 auto handle = GetClipboardData(CF_UNICODETEXT);
                 if (auto* text = static_cast<wchar_t*>(GlobalLock(handle))) {
                     SetWindowTextW(window, text);
@@ -164,6 +165,7 @@ class WindowsPaste : public QObject {
         QVERIFY2(error.isEmpty(), qPrintable(error));
         QTRY_COMPARE_WITH_TIMEOUT(received(window), QString::fromWCharArray(sample), 1000);
         QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(1));
+        QTRY_VERIFY_WITH_TIMEOUT(!insertion.status()["clipboardRestorePending"].toBool(), 2400);
         if (screenshot)
             QCOMPARE(clipboard->image().convertToFormat(QImage::Format_RGB32), picture);
         else
@@ -208,12 +210,54 @@ class WindowsPaste : public QObject {
             }
             QTRY_COMPARE_WITH_TIMEOUT(finished.count(), count, 3200);
             QCOMPARE(finished.last()[1].toString(), QString());
+            if (delay == 940) {
+                QCOMPARE(insertion.status()["clipboardRead"].toString(), QString("unknown"));
+                QVERIFY(insertion.status()["clipboardWaitMs"].toInteger() < 1200);
+                QVERIFY(insertion.status()["clipboardRestorePending"].toBool());
+            }
+            QTRY_COMPARE_WITH_TIMEOUT(clipboard->text(), QString("previous"), 2400);
             QCOMPARE(received(window), text);
             QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(count));
-            QCOMPARE(clipboard->text(), QString("previous"));
-            QVERIFY(insertion.status()["clipboardWaitMs"].toInteger() >= delay);
+            if (insertion.status()["clipboardRead"] == "target")
+                QVERIFY(insertion.status()["clipboardWaitMs"].toInteger() >= delay);
             qInfo() << "F3 target delay" << delay << "ms" << insertion.status();
         }
+    }
+    void anonymousReader() {
+        target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
+        QVERIFY(target.waitForStarted());
+        QTRY_VERIFY_WITH_TIMEOUT((window = focusedTarget(target.processId())) != nullptr, 4000);
+        SendMessageW(window, delayClipboard, 0, 1);
+        auto* clipboard = QGuiApplication::clipboard();
+        clipboard->setText("prior");
+        kol::Insertion insertion;
+        insertion.mode("standard", false);
+        QSignalSpy finished(&insertion, &kol::Insertion::finished);
+        const auto deliver = [&](int index, const QString& text) {
+            insertion.deliver(index, text, false, false, [] { return false; }, {});
+        };
+        deliver(1, "first");
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 1200);
+        QCOMPARE(received(window), QString("first"));
+        QCOMPARE(insertion.status()["clipboardRead"].toString(), QString("unknown"));
+        QVERIFY(insertion.status()["clipboardRestorePending"].toBool());
+        deliver(2, "cancelled");
+        QVERIFY(insertion.busy());
+        insertion.cancel();
+        deliver(3, "next");
+        QVERIFY(insertion.busy());
+        QCOMPARE(clipboard->text(), QString("first"));
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 2, 3200);
+        QCOMPARE(received(window), QString("next"));
+        QTRY_COMPARE_WITH_TIMEOUT(clipboard->text(), QString("prior"), 2400);
+        deliver(4, "last");
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 3, 1200);
+        QCOMPARE(received(window), QString("last"));
+        QVERIFY(insertion.status()["clipboardRestorePending"].toBool());
+        clipboard->setText("new copy");
+        QTRY_VERIFY_WITH_TIMEOUT(!insertion.status()["clipboardRestorePending"].toBool(), 2400);
+        QCOMPARE(clipboard->text(), QString("new copy"));
+        QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(3));
     }
     void unreadIsRecoverable() {
         target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
@@ -229,10 +273,10 @@ class WindowsPaste : public QObject {
         QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 3200);
         QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(1));
         QCOMPARE(received(window), QString());
-        QCOMPARE(clipboard->text(), QString("preserved"));
+        QTRY_COMPARE_WITH_TIMEOUT(clipboard->text(), QString("preserved"), 2400);
         if (insertion.status()["clipboardRead"] == "unknown") {
             // A monitor already materialized the data. Windows only reports the first read.
-            QVERIFY(insertion.status()["clipboardWaitMs"].toInteger() >= 1800);
+            QCOMPARE(insertion.failure(), kol::DesktopInput::Failure::NoFailure);
         } else {
             QCOMPARE(insertion.failure(), kol::DesktopInput::Failure::ClipboardUnread);
             QVERIFY(finished.first()[1].toString().contains("Copy instead"));
@@ -357,7 +401,7 @@ class WindowsPaste : public QObject {
         QCOMPARE(attempts, scenario == "foreground" || late ? 2 : 1);
         QCOMPARE(received(window), QString::fromWCharArray(sample));
         QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(1));
-        QCOMPARE(clipboard->text(), QString("original"));
+        QTRY_COMPARE_WITH_TIMEOUT(clipboard->text(), QString("original"), 2400);
     }
 };
 } // namespace

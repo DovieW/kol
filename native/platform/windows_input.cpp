@@ -63,8 +63,13 @@ ComPtr<IUIAutomationTextRange> selection(IUIAutomationElement* field) {
     return range;
 }
 class WindowsInput final : public DesktopInput {
+    static constexpr int readTimeoutMs = 1800;
+
   public:
     explicit WindowsInput(decltype(&SendInput) send) : sendInput_(send) {
+        restoreTimer_.setSingleShot(true);
+        restoreTimer_.setTimerType(Qt::PreciseTimer);
+        connect(&restoreTimer_, &QTimer::timeout, this, &WindowsInput::restoreDeferred);
         initialized_ = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
         CoCreateInstance(CLSID_CUIAutomation8, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&automation_));
         ComPtr<IUIAutomation2> control;
@@ -75,6 +80,7 @@ class WindowsInput final : public DesktopInput {
     }
     ~WindowsInput() override {
         cancel();
+        deferred_.reset();
         field_.Reset();
         automation_.Reset();
         if (initialized_)
@@ -141,6 +147,7 @@ class WindowsInput final : public DesktopInput {
     Failure failure() const override { return failure_; }
     QJsonObject status() const override {
         return {{"backend", "Windows"}, {"ready", true}, {"clipboardRead", read_}, {"clipboardWaitMs", elapsed_},
+                {"clipboardRestorePending", bool(deferred_)},
                 {"lastResult", QString::fromLatin1(QMetaEnum::fromType<Failure>().valueToKey(int(failure_)))}};
     }
     bool pasteFocused(const QString& text) override {
@@ -168,6 +175,16 @@ class WindowsInput final : public DesktopInput {
         emit pasted(false, QString::fromLatin1(message));
     }
     void deliver(const QString& text, bool verify, bool requireTarget) {
+        if (deferred_) {
+            // A queued paste cannot replace the first offer or save its text
+            // as the user's previous clipboard. Recheck focus when it runs.
+            if (deferred_->current()) {
+                afterRestore_ = [this, text, verify, requireTarget] { deliver(text, verify, requireTarget); };
+                return;
+            }
+            restoreTimer_.stop();
+            deferred_.reset();
+        }
         failure_ = Failure::NoFailure;
         read_.clear();
         elapsed_ = 0;
@@ -252,13 +269,34 @@ class WindowsInput final : public DesktopInput {
             const bool target = swap_->requestedByTarget();
             const bool current = swap_->current();
             elapsed_ = wait_.elapsed();
-            // Keep the previous minimum for ordinary editors. A busy terminal,
-            // an anonymous reader or an early clipboard manager needs longer.
-            if (current && elapsed_ < (target ? 220 : 1800))
+            if (current && elapsed_ < (swap_->rendered() ? 220 : readTimeoutMs))
                 return waitForRead(generation);
             read_ = target ? "target" : swap_->rendered() ? "unknown" : current ? "none" : "changed";
+            if (current && read_ == "unknown" && elapsed_ < readTimeoutMs) {
+                // Windows Terminal can open the clipboard without a window.
+                // Finish visibly after the read. A monitor may have read
+                // first, so keep the data available for a slow destination.
+                deferred_ = std::move(swap_);
+                restoreRetries_ = 0;
+                restoreTimer_.start(readTimeoutMs - int(elapsed_));
+                cancel();
+                emit pasted(true, {});
+                return;
+            }
             finish(true, 0);
         });
+    }
+    void restoreDeferred() {
+        const auto result = deferred_->restore();
+        if (result == Failure::ClipboardBusy && restoreRetries_++ < 20) {
+            restoreTimer_.start(20);
+            return;
+        }
+        if (result != Failure::NoFailure)
+            failure_ = Failure::ClipboardRestore;
+        deferred_.reset();
+        if (auto next = std::exchange(afterRestore_, {}))
+            next();
     }
     void finish(bool confirmed, int retries) {
         const auto result = swap_->restore();
@@ -292,6 +330,7 @@ class WindowsInput final : public DesktopInput {
     }
     void cancel() override {
         ++generation_;
+        afterRestore_ = {};
         swap_.reset();
     }
 
@@ -302,6 +341,10 @@ class WindowsInput final : public DesktopInput {
     qint64 elapsed_ = 0;
     QString read_;
     std::unique_ptr<ClipboardSwap> swap_;
+    std::unique_ptr<ClipboardSwap> deferred_;
+    QTimer restoreTimer_;
+    int restoreRetries_ = 0;
+    std::function<void()> afterRestore_;
     Target target_;
     bool initialized_ = false;
     quint64 generation_ = 0;
