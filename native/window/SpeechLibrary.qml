@@ -335,10 +335,6 @@ Item {
                         }
                         readonly property string badge:record.importedMode==="meeting"?"meeting":panel.sources.find(s=>s.id===record.source)?.icon || "shared"
                         Accessible.name:title + ", " + category + ", " + stats + " " + stateText
-                        Hint {
-                            target:cell; delay:650
-                            text:cell.category+(cell.record.imported?" · From Kolboo":"")+" · "+cell.stats+(cell.stateText ? " · "+cell.stateText : "")
-                        }
                         background:Rectangle {
                             radius:9
                             color:cell.highlighted ? Theme.shade : cell.hovered ? Theme.hover : "transparent"
