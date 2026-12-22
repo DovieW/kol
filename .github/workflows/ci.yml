@@ -82,6 +82,21 @@ jobs:
           $result = $LASTEXITCODE
           Get-Content build/paste.txt
           exit $result
+      - name: Measure native Windows wheel movement in the full Settings window
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
+        shell: pwsh
+        env:
+          KOL_TEST_WINDOWS_DESKTOP: 1
+          KOL_MEASURE_WHEEL: 1
+          QT_QPA_PLATFORM: windows
+        run: |
+          foreach ($scale in @("1","1.5","2")) {
+            $env:QT_SCALE_FACTOR = $scale
+            ./build/settings_window_test.exe -o build/native-wheel.txt,txt
+            $result = $LASTEXITCODE
+            Get-Content build/native-wheel.txt
+            if ($result -ne 0) { exit $result }
+          }
       - name: Exercise fractional raster overlay scaling
         shell: bash
         env:

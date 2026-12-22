@@ -22,56 +22,52 @@ class ScrollFilter final : public QObject {
     const bool wayland_, windows_;
     QPointer<QQuickItem> lastPage_;
     qreal remainder_ = 0;
-    bool physicalWheel(QQuickWindow* window, QWheelEvent* event) {
-        if (!windows_ || event->modifiers() || event->phase() != Qt::NoScrollPhase ||
+    bool physicalWheel(QQuickItem* item, QWheelEvent* event) {
+        if (event->modifiers() || event->phase() != Qt::NoScrollPhase ||
             event->source() != Qt::MouseEventNotSynthesized || !event->pixelDelta().isNull() ||
-            !event->angleDelta().y() || event->angleDelta().x())
+            !event->angleDelta().y() || event->angleDelta().x() ||
+            !item->inherits("QQuickFlickable") || !item->isEnabled() ||
+            (!item->property("interactive").toBool() &&
+             !(item->parentItem() && item->parentItem()->inherits("QQuickScrollView"))))
             return false;
-        auto* item = window->contentItem();
-        while (auto* child = item->childAt(item->mapFromScene(event->position()).x(),
-                                           item->mapFromScene(event->position()).y()))
-            item = child;
+        const auto range = item->property("contentHeight").toReal() - item->height();
+        if (range <= 0)
+            return false;
         const auto lines = QGuiApplication::styleHints()->wheelScrollLines();
-        // Apply system lines in logical pixels synchronously. Qt Quick's
-        // kinetic wheel animation can coalesce successive physical detents.
-        for (; item; item = item->parentItem()) {
-            if (!item->inherits("QQuickFlickable") || !item->isEnabled() ||
-                (!item->property("interactive").toBool() &&
-                 !(item->parentItem() && item->parentItem()->inherits("QQuickScrollView"))))
-                continue;
-            const auto range = item->property("contentHeight").toReal() - item->height();
-            if (range <= 0)
-                continue;
-            const auto start = item->property("originY").toReal();
-            const auto y = item->property("contentY").toReal();
-            // Preserve Qt Quick’s 24 logical pixels per line at normal font sizes.
-            const auto step = qMax(24, QFontMetrics(QGuiApplication::font()).lineSpacing());
-            const auto distance = lines < 0 ? item->height() : qMin(item->height(), qreal(lines) * step);
-            if ((event->angleDelta().y() > 0 ? y <= start : y >= start + range) && lines)
-                continue; // let the outer page take over at a nested boundary
-            if (lastPage_ != item)
-                remainder_ = 0;
-            lastPage_ = item;
-            const auto next = qBound(start, y + remainder_ - event->angleDelta().y() * distance / 120.,
-                                     start + range);
-            QMetaObject::invokeMethod(item, "cancelFlick");
-            item->setProperty("contentY", next);
-            remainder_ = next - item->property("contentY").toReal();
-            event->accept();
+        const auto start = item->property("originY").toReal();
+        const auto y = item->property("contentY").toReal();
+        const auto angle = event->angleDelta().y();
+        if ((angle > 0 ? y <= start : y >= start + range) && lines) {
+            // Keep delivering to the containing page at a nested boundary.
+            event->ignore();
             return true;
         }
-        return false;
+        // Apply the system's line count synchronously. Qt Quick's kinetic
+        // wheel animation can coalesce successive physical detents.
+        const auto step = qMax(24, QFontMetrics(QGuiApplication::font()).lineSpacing());
+        const auto distance = lines < 0 ? item->height() : qMin(item->height(), qreal(lines) * step);
+        if (lastPage_ != item)
+            remainder_ = 0;
+        lastPage_ = item;
+        const auto next = qBound(start, y + remainder_ - angle * distance / 120., start + range);
+        QMetaObject::invokeMethod(item, "cancelFlick");
+        item->setProperty("contentY", next);
+        remainder_ = next - item->property("contentY").toReal();
+        event->accept();
+        return true;
     }
     bool forwarding_ = false;
     qreal fraction_ = 0;
     bool eventFilter(QObject* target, QEvent* event) override {
-        if (forwarding_ || event->type() != QEvent::Wheel ||
-            !qobject_cast<QQuickWindow*>(target))
+        if (forwarding_ || event->type() != QEvent::Wheel)
             return false;
         auto* wheel = static_cast<QWheelEvent*>(event);
-        if (physicalWheel(static_cast<QQuickWindow*>(target), wheel))
-            return true;
-        if (!wayland_)
+        // Use Qt Quick's actual wheel delivery order. The topmost item found
+        // with childAt() can be a transparent layer above the whole window.
+        if (windows_)
+            if (auto* item = qobject_cast<QQuickItem*>(target))
+                return physicalWheel(item, wheel);
+        if (!wayland_ || !qobject_cast<QQuickWindow*>(target))
             return false;
         if (wheel->phase() == Qt::ScrollBegin || wheel->phase() == Qt::ScrollEnd)
             fraction_ = 0;

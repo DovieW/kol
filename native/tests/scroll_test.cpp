@@ -94,7 +94,7 @@ class ScrollTest : public QObject {
         };
         if (qEnvironmentVariableIsSet("KOL_MEASURE_WHEEL")) {
             for (bool filtered : {false,true}) {
-                if (filtered) window.installEventFilter(&scroll);
+                if (filtered) qApp->installEventFilter(&scroll);
                 for (int burst : {1,8}) {
                     page->setProperty("contentY",0.);
                     QElapsedTimer timer;
@@ -116,7 +116,7 @@ class ScrollTest : public QObject {
             }
             return;
         }
-        window.installEventFilter(&scroll);
+        qApp->installEventFilter(&scroll);
         for (int x : {410,15,105,190,290}) {
             turn(-120,x);
             QCOMPARE(y(), qreal(delta));

@@ -2,7 +2,7 @@
 #include "core/profiles.h"
 #include "audio/wave.h"
 #include "desktop/overlay.h"
-#include "desktop/icons.h"
+#include "window/image_providers.h"
 #include "desktop/workbench.h"
 #include "ipc/channel.h"
 #include "platform/session.h"
@@ -19,13 +19,10 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QKeySequence>
-#include <QMutex>
-#include <QPainter>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQuickWindow>
 #include <QTimer>
-#include <QQuickImageProvider>
 #include <QQuickStyle>
 #include <QScreen>
 #include <QWindow>
@@ -59,134 +56,6 @@ QVariantList peaks(const QString& path) {
     }
     return out;
 }
-class GlyphProvider final : public QQuickImageProvider {
-  public:
-    GlyphProvider() : QQuickImageProvider(Image) {}
-    QImage requestImage(const QString& id, QSize* size, const QSize& requested) override {
-        const auto image = iconImage(id.section('/',0,0), QColor("#" + id.section('/',1,1)),
-                                     qBound(1, requested.width(), 512));
-        if (size)
-            *size = image.size();
-        return image;
-    }
-};
-// The window has one overlay editor. Share a single design and audio envelope
-// across its preview and the visible thumbnails. URLs only carry a revision,
-// animation time and style. No per-frame serialization or filesystem access.
-class IndicatorPreview final : public QQuickImageProvider {
-  public:
-    IndicatorPreview() : QQuickImageProvider(Image) {}
-    QVariantMap configure(const QVariantMap& options, const QVariantList& peaks, bool loading) {
-        QMutexLocker lock(&mutex_);
-        const auto prefs = QJsonObject::fromVariantMap(options);
-        recordingDesign_ = OverlayDesign(prefs);
-        loadingDesign_ = prefs["loadingOverrides"].toObject().isEmpty()
-                             ? recordingDesign_ : OverlayDesign(loadingValues(prefs));
-        const auto& design = loading ? loadingDesign_ : recordingDesign_;
-        const auto levels = QJsonArray::fromVariantList(peaks);
-        if (levels != levels_) {
-            levels_ = levels;
-            resetMotion();
-        }
-        const auto caption = design.caption(captionSample);
-        return {{"revision", ++revision_},
-                {"caption", caption.pill},
-                {"overflow", caption.overflow},
-                {"scale", design.scale},
-                {"body", design.body()},
-                {"controlDwell", controlDwellMs},
-                {"controlLeave", controlLeaveMs},
-                {"controlFade", controlFadeMs},
-                {"normal", design.contentSize(false) * design.scale},
-                {"words", design.contentSize(true) * design.scale}};
-    }
-    void release() {
-        QMutexLocker lock(&mutex_);
-        backdrop_ = {};
-        recordingCache_ = loadingCache_ = {};
-        levels_ = {};
-        resetMotion();
-    }
-    QImage requestImage(const QString& id, QSize* size, const QSize& requested) override {
-        QMutexLocker lock(&mutex_);
-        const auto parts = id.split('/');
-        const auto ms = parts.value(2).toLongLong();
-        const bool recording = parts.value(1) == "record" || parts.value(1) == "Recording" ||
-                               parts.value(1) == "Starting";
-        const auto& design = recording ? recordingDesign_ : loadingDesign_;
-        const auto& prefs = design.values;
-        if (parts.first() == "frame") {
-            OverlayScene scene;
-            scene.stage = parts.value(1);
-            scene.ms = ms;
-            scene.duration = design.exampleDuration(recording, ms);
-            scene.controls = parts.value(4) == "controls";
-            scene.opacity = parts.value(5, "1").toDouble();
-            if (prefs["preview"].toBool() && scene.stage != "Starting") {
-                scene.words = captionSample;
-                scene.scrollBack = parts.value(6).toDouble();
-            }
-            if (scene.stage == "Recording")
-                scene.audio = recordingFrame(ms);
-            const auto logical = design.contentSize(!scene.words.isEmpty());
-            const auto factor = requested.isEmpty() ? design.scale :
-                qMin(requested.width() / logical.width(), requested.height() / logical.height());
-            QImage image((logical * factor).toSize(), QImage::Format_ARGB32_Premultiplied);
-            image.fill(Qt::transparent);
-            if (size)
-                *size = image.size();
-            QPainter p(&image);
-            p.scale(factor, factor);
-            drawOverlay(p, design, scene, &backdrop_);
-            return image;
-        }
-
-        const bool reactive = !recording && prefs["loadingReactive"].toBool();
-        const auto elapsed = design.reduced ? 0 : ms * prefs["overlaySpeed"].toInt(100) / 100;
-        IndicatorFrame frame;
-        if (recording)
-            frame = recordingFrame(ms);
-        else if (reactive)
-            frame = loopingLevels(elapsed);
-        const auto factor = requested.isEmpty() ? 1. : requested.height() / 32.;
-        QImage image(qRound(146 * factor), qRound(32 * factor), QImage::Format_ARGB32_Premultiplied);
-        image.fill(Qt::transparent);
-        if (size)
-            *size = image.size();
-        QPainter p(&image);
-        p.scale(factor, factor);
-        p.setRenderHint(QPainter::Antialiasing);
-        drawIndicator(p, parts.first(), {6, 2, 134, 28}, elapsed, recording || reactive ? &frame : nullptr,
-                      recording ? design.recordingColor : design.loadingColor,
-                      prefs["visualSensitivity"].toInt(100), recording && prefs["recordingLoop"].toBool(),
-                      recording ? &recordingCache_ : &loadingCache_);
-        return image;
-    }
-
-  private:
-    void resetMotion() {
-        motion_ = {};
-        lastFrame_ = -1;
-    }
-    IndicatorFrame recordingFrame(qint64 ms) {
-        if (ms < lastFrame_)
-            resetMotion();
-        if (ms != lastFrame_) {
-            motion_.advance(simulatedLevels(ms, levels_), lastFrame_ < 0 ? 17 : ms - lastFrame_,
-                            recordingDesign_.values["visualSmoothness"].toInt(35));
-            lastFrame_ = ms;
-        }
-        return motion_.frame();
-    }
-    QMutex mutex_;
-    OverlayDesign recordingDesign_, loadingDesign_;
-    OverlayBackdrop backdrop_;
-    IndicatorCache recordingCache_, loadingCache_;
-    QJsonArray levels_;
-    IndicatorMotion motion_;
-    qint64 lastFrame_ = -1;
-    int revision_ = 0;
-};
 class Bridge final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool systemDark READ systemDark NOTIFY schemeChanged)
