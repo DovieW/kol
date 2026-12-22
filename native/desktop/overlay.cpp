@@ -20,7 +20,7 @@
 namespace kol {
 namespace {
 constexpr int baseWidth = 242, baseHeight = 62;
-constexpr int exitMs = 135;
+constexpr int exitMs = 135, transitionMs = 120;
 const QColor ink("#f8f8fc");
 constexpr QPointF finishCenter(161, 30);
 QString stageName(Dictation::State state) {
@@ -30,6 +30,30 @@ QPointF cancelCenter(bool recording) {
     return {recording ? 81. : 121., 30};
 }
 } // namespace
+void blendOverlayFrames(QImage& current, const QImage& previous, qreal progress) {
+    if (progress >= 1. || current.format() != QImage::Format_ARGB32_Premultiplied ||
+        (!previous.isNull() && (previous.size() != current.size() || previous.format() != current.format())))
+        return;
+    progress = qMax(0., progress);
+    // Interpolate premultiplied components directly. SourceOver would
+    // dim an opaque background halfway through the crossfade.
+    const int weight = qRound(256 * progress * progress * (3. - 2. * progress));
+    const auto mix = [weight](int a, int b) { return (a * (256 - weight) + b * weight + 128) >> 8; };
+    const int width = current.width();
+    for (int y = 0; y < current.height(); ++y) {
+        auto* dst = reinterpret_cast<QRgb*>(current.scanLine(y));
+        const auto* src = previous.isNull() ? nullptr : reinterpret_cast<const QRgb*>(previous.constScanLine(y));
+        for (int x = 0; x < width; ++x) {
+            const QRgb a = src ? src[x] : 0, b = dst[x];
+            dst[x] = qRgba(mix(qRed(a), qRed(b)), mix(qGreen(a), qGreen(b)),
+                           mix(qBlue(a), qBlue(b)), mix(qAlpha(a), qAlpha(b)));
+        }
+    }
+}
+void Overlay::endTransition() {
+    transition_.invalidate();
+    previousFrame_ = {};
+}
 void drawControls(QPainter& p, bool recording, int hover, int pressed) {
     const auto button = [&](int id, QPointF center, QColor color) {
         p.save();
@@ -93,6 +117,10 @@ Overlay::Overlay() {
         update();
     });
     connect(&tick_, &QTimer::timeout, this, [this] {
+        if (transition_.isValid() && transition_.elapsed() >= transitionMs) {
+            endTransition();
+            animation();
+        }
         if (!exit_.isValid() && inside_ && fade_.isValid() && fade_.elapsed() >= controlFadeMs)
             tick_.stop();
         update();
@@ -163,7 +191,9 @@ void Overlay::animation() {
         tick_.stop();
         return;
     }
-    if (inside_ && status_ != Dictation::State::Cancelling) {
+    if (transition_.isValid()) {
+        tick_.start(16);
+    } else if (inside_ && status_ != Dictation::State::Cancelling) {
         if (fade_.isValid() && fade_.elapsed() < controlFadeMs)
             tick_.start(16);
         else
@@ -405,6 +435,7 @@ bool Overlay::problem(const QString& message, const QString& id) {
         finishExit();
     tick_.stop();
     startupDelay_.stop();
+    endTransition();
     status_ = Dictation::State::Idle;
     setWords({});
     clearHover();
@@ -420,6 +451,7 @@ bool Overlay::problem(const QString& message, const QString& id) {
     return true;
 }
 void Overlay::finishExit() {
+    endTransition();
     dismiss_.stop();
     tick_.stop();
     exit_.invalidate();
@@ -467,6 +499,12 @@ void Overlay::state(Dictation::State next) {
         if (loading != loading_)
             activateDesign(loading);
     }
+    using State = Dictation::State;
+    const bool canBlend = !demo_ && !design_.reduced && !suppressed_ && !inside_ &&
+                          issue_.isEmpty() && stacked_.isEmpty() && text_.isEmpty();
+    if (!canBlend || next == State::Idle || next == State::Cancelling ||
+        next == State::NeedsAttention || next == State::Selecting)
+        endTransition();
     if (next == Dictation::State::Idle || design_.position == "off") {
         const bool fadeOut = isVisible() && !design_.reduced && design_.position != "off" &&
                              problem_.isEmpty() && !frame_.isNull();
@@ -518,7 +556,19 @@ void Overlay::state(Dictation::State next) {
         if (startupDelay_.isActive())
             return;
     }
+    // Keep input and metering live. Blend only the last submitted frame,
+    // never a second animation or an old caption from another job.
+    if (canBlend && isVisible() && !frame_.isNull() &&
+        ((old == State::Starting && next == State::Recording) ||
+         (old == State::Recording && (next == State::Stopping || next == State::Transcribing)))) {
+        previousFrame_ = frame_;
+        transition_.start();
+    }
     if (!isVisible() && !suppressed_) {
+        if (canBlend && recording()) {
+            previousFrame_ = {};
+            transition_.start();
+        }
         position();
         showFloatingWindow(this);
     }
@@ -682,6 +732,13 @@ void Overlay::paintEvent(QPaintEvent*) {
     {
         QPainter buffer(&frame_);
         paint(buffer);
+    }
+    if (transition_.isValid()) {
+        if (!previousFrame_.isNull() && (previousFrame_.size() != frame_.size() ||
+                                         previousFrame_.devicePixelRatio() != ratio))
+            endTransition();
+        else
+            blendOverlayFrames(frame_, previousFrame_, double(transition_.elapsed()) / transitionMs);
     }
     QPainter painter(this);
     painter.setCompositionMode(QPainter::CompositionMode_Source);

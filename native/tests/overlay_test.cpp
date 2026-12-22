@@ -158,6 +158,28 @@ class OverlayTest final : public QObject {
         QVERIFY(!pill.problem("Error", "test"));
         QVERIFY(!pill.isVisible());
     }
+    void smoothOverlayHandoff() {
+        QImage spinner(48, 48, QImage::Format_ARGB32_Premultiplied);
+        spinner.setDevicePixelRatio(2.);
+        spinner.fill(Qt::red);
+        auto waveform = spinner;
+        waveform.fill(Qt::blue);
+        auto frame = waveform;
+        blendOverlayFrames(frame, spinner, 0.);
+        QCOMPARE(frame, spinner);
+        frame = waveform;
+        blendOverlayFrames(frame, spinner, .5);
+        const auto pixel = frame.pixelColor(46, 46);
+        QVERIFY(qAbs(pixel.red() - 128) <= 1);
+        QVERIFY(qAbs(pixel.blue() - 128) <= 1);
+        QVERIFY(pixel.alpha() >= 254);
+        frame = waveform;
+        blendOverlayFrames(frame, {}, .5);
+        QVERIFY(qAbs(frame.pixelColor(0, 0).alpha() - 128) <= 1);
+        frame = waveform;
+        blendOverlayFrames(frame, spinner, 1.);
+        QCOMPARE(frame, waveform);
+    }
     void startupGracePeriod() {
         Overlay pill;
         pill.configure(defaults());

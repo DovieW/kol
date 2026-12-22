@@ -8,6 +8,8 @@
 #include <QTimer>
 
 namespace kol {
+// Blend already-rendered pixels without fading the shared background twice.
+void blendOverlayFrames(QImage& current, const QImage& previous, qreal progress);
 class Overlay final : public QRasterWindow {
     Q_OBJECT
   public:
@@ -72,7 +74,9 @@ class Overlay final : public QRasterWindow {
     QPointF pointerPosition_;
     QTimer hoverDelay_, startupDelay_;
     QElapsedTimer fade_;
-    QImage frame_;
+    QImage frame_, previousFrame_;
+    QElapsedTimer transition_;
+    void endTransition();
     mutable OverlayBackdrop backdrop_;
     QElapsedTimer exit_;
     QTimer dismiss_;
