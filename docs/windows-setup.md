@@ -5,6 +5,33 @@ person who will use Kol. It installs for that user on Windows x64 without
 requiring administrator privileges. Each person runs the same command on
 their own PC. Rerun it to update, restart and check startup settings.
 
+## Update an existing installation
+
+To keep the current providers, network proxy and startup preferences and skip
+all Kolboo actions, finish active work and run
+
+```powershell
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.1.0/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
+```
+
+If Kol is already current, the script skips the download of the installer
+and still restarts Kol. A previously open window reopens.
+
+### Switch gateways during an upgrade
+
+Replace the example URL and model aliases. This also works on the current version.
+
+```powershell
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.1.0/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey -Name 'Work' -Import None -NetworkProxy Keep -KeepKolboo
+```
+
+A different base URL adds and selects a provider. The same URL updates the
+existing provider, even if you change its display name. Supplying a new key
+replaces that gateway's key. Other providers and keys remain available.
+This also redirects existing provider overrides in profiles, cleanup presets,
+app rules and site rules. To add a provider without switching, use
+**Settings → AI providers** instead. Omitting `-Text` turns cleanup off.
+
 ## Roll out your AI gateway
 
 Replace the URL, model aliases and virtual key in this example.

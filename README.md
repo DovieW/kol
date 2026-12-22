@@ -27,8 +27,8 @@ Verify the file against `SHA256SUMS` before installing.
 
 - **Windows x64** — Quit Kol from the tray before upgrading. Run the per-user
   installer and open Kol from Start. Allow microphone access for desktop apps.
-  For a team rollout, [one PowerShell command](docs/windows-setup.md) can
-  install or update Kol, bring over Kolboo data and select a LiteLLM gateway.
+  See [PowerShell examples](#windows-powershell), the [Windows setup guide](docs/windows-setup.md)
+  and [LiteLLM customer budgets](docs/litellm.md).
 - **Mac with Apple silicon** — Open the DMG, drag Kol to Applications and start
   it there. Allow Microphone and Accessibility access for dictation and paste.
   Use the Globe/Fn key if your keyboard assigns media controls to F3 and F4.
@@ -37,6 +37,28 @@ Verify the file against `SHA256SUMS` before installing.
 The Windows installer is unsigned. The macOS bundle has an ad hoc signature
 and is not notarized. Review the [build and verification instructions](docs/development.md)
 if your device requires trusted distribution.
+
+### Windows PowerShell
+
+Run as the person who will use Kol. To install or update with a gateway,
+replace the URL and model aliases, then enter your virtual key when prompted.
+This imports compatible Kolboo data once and disables Kolboo at sign-in.
+
+```powershell
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.1.0/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey
+```
+
+To update and restart Kol without changing providers, importing data or touching Kolboo, run
+
+```powershell
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.1.0/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
+```
+
+The script version is pinned. Both commands check for the latest stable app.
+See [Windows setup](docs/windows-setup.md) for unattended deployment and
+[LiteLLM budgets](docs/litellm.md#reuse-one-setup-across-computers) for per-user tracking.
+
+### Linux
 
 The Linux build targets x86-64 Ubuntu/Kubuntu 26.04. The DEB installs the desktop
 entry and all three executables. The AppImage bundles Qt but relies on modern

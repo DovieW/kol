@@ -93,6 +93,19 @@ existing installations. Supply `-Gateway`, `-Speech` and optionally `-TextModel`
 Add `-Org` for an organization member. Kol can use the signed-in account
 name on each machine without a separate settings file.
 
+For the `staff` organization above, replace the URL and model aliases, then
+run this in PowerShell under each person's Windows account.
+
+```powershell
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.1.0/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey -Org 'staff'
+```
+
+For classic customer budgets, remove `-Org 'staff'`. To override the account
+name, add `-CustomerId 'employee-123'` with a unique ID per person. This
+command also migrates compatible Kolboo data and disables Kolboo at sign-in.
+For existing installations, see [switching gateways](windows-setup.md#switch-gateways-during-an-upgrade).
+[Verify accounting](#verify-accounting) before rolling out to everyone.
+
 ### Starter file for other platforms
 
 For a fresh install, edit the first four values and run this once with Node.js
