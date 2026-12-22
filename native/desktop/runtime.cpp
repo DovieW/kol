@@ -87,6 +87,9 @@ void stripCredentials(QProcess& child) {
     auto env = QProcessEnvironment::systemEnvironment();
     if (env.value("QT_MEDIA_BACKEND") == "fallback")
         env.remove("QT_MEDIA_BACKEND");
+    for (const auto& key : env.keys())
+        if ((key.startsWith("KOL_WORK_") || key.startsWith("KOL_CUSTOM_")) && key.endsWith("_KEY"))
+            env.remove(key);
     for (const auto* key : {"OPENAI_API_KEY", "GROQ_API_KEY", "FIREWORKS_API_KEY", "AZURE_SPEECH_KEY",
                             "AZURE_SPEECH_ENDPOINT"})
         env.remove(key);
