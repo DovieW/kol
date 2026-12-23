@@ -11,7 +11,9 @@
 #include <QImage>
 #include <QProcess>
 #include <QScopeGuard>
+#include <QSemaphore>
 #include <QtTest>
+#include <thread>
 #include <windows.h>
 
 namespace {
@@ -25,7 +27,6 @@ class FixtureProvider final : public kol::Provider {
 };
 UINT WINAPI rejectInput(UINT, LPINPUT, int) { return 0; }
 constexpr UINT stats = WM_APP + 7;
-constexpr UINT holdClipboard = WM_APP + 9;
 constexpr UINT delayClipboard = WM_APP + 8;
 int readDelay = 0;
 constexpr auto sample = L"Kol test 123";
@@ -33,8 +34,6 @@ WNDPROC original = nullptr;
 int pastes = 0, enters = 0;
 bool terminal = false, anonymousReader = false;
 LRESULT CALLBACK receive(HWND window, UINT message, WPARAM key, LPARAM data) {
-    if (message == holdClipboard)
-        return key ? OpenClipboard(nullptr) : CloseClipboard();
     if (message == stats)
         return pastes + 100 * enters;
     if (message == delayClipboard) {
@@ -351,8 +350,21 @@ class WindowsPaste : public QObject {
         {
             // A listener without a window holds the clipboard during the
             // first dispatch attempt. No key should reach the terminal yet.
-            QVERIFY(SendMessageW(window, holdClipboard, 1, 0));
-            const auto release = qScopeGuard([this] { SendMessageW(window, holdClipboard, 0, 0); });
+            // Hold the lock on a dedicated thread without returning to a
+            // window message loop. Release it even if an assertion fails.
+            QSemaphore ready, release;
+            bool locked = false;
+            std::jthread listener([&] {
+                locked = OpenClipboard(nullptr) != FALSE;
+                ready.release();
+                if (locked) {
+                    release.acquire();
+                    CloseClipboard();
+                }
+            });
+            const auto unlock = qScopeGuard([&] { release.release(); });
+            QVERIFY(ready.tryAcquire(1, 1000));
+            QVERIFY(locked);
             QTRY_VERIFY_WITH_TIMEOUT(insertion.status()["clipboardBusyRetries"].toInt() > 0, 350);
             QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(0));
         }

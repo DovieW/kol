@@ -255,7 +255,7 @@ class WindowsInput final : public DesktopInput {
             return refuse(Failure::ClipboardChanged);
         // GetOpenClipboardWindow cannot detect OpenClipboard(nullptr).
         // Probe without reading or replacing the delayed text.
-        if (!OpenClipboard(nullptr)) {
+        if (!swap_->available()) {
             ++busyRetries_;
             if (wait_.elapsed() < 500) {
                 QTimer::singleShot(15, this, [this, generation] { sendWhenAvailable(generation); });
@@ -267,7 +267,6 @@ class WindowsInput final : public DesktopInput {
             restoreTimer_.start(20);
             return refuse(Failure::ClipboardBusy);
         }
-        CloseClipboard();
         if (!sendShortcut(false))
             return;
         wait_.restart();
