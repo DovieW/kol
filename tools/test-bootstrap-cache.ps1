@@ -30,6 +30,20 @@ try {
     $sample = Join-Path $root 'fixture'
     $other = Join-Path $cache 'other.exe'
     [IO.File]::WriteAllText($other,'untouched')
+    $file = Join-Path $root 'release-url.txt'
+    if ((Resolve-KolReleaseUrl '' $file $false) -ne 'https://github.com/DovieW/kol/releases') { throw 'Wrong default' }
+    foreach ($bad in @('', 'http://mirror.invalid', 'https://user@mirror.invalid', 'https://mirror.invalid/?token=x', 'https://mirror.invalid/#x')) {
+        try { Resolve-KolReleaseUrl $bad $file $true; throw 'Accepted unsafe release URL' }
+        catch { if ($_.Exception.Message -notlike 'Use a trusted HTTPS*') { throw } }
+    }
+    $mirror = 'https://mirror.invalid/kol/releases'
+    [IO.File]::WriteAllText($file, (Resolve-KolReleaseUrl "$mirror/" $file $true))
+    $ReleaseUrl = Resolve-KolReleaseUrl '' $file $false
+    function Invoke-RestMethod($Uri,[switch]$UseBasicParsing,$TimeoutSec) {
+        if ($Uri -cne "$mirror/latest/download/SHA256SUMS") { throw 'Wrong checksum URL' }
+        return ('a' * 64) + '  kol-4.2.9-windows-x64.exe'
+    }
+    if ((Get-KolPackage).Location -cne "$mirror/download/v4.2.9/kol-4.2.9-windows-x64.exe") { throw 'Wrong download URL' }
     Test-Download '1.0.0' 1
     Test-Download '1.0.0' 1
     $first = Join-Path $cache 'kol-1.0.0-windows-x64.exe'

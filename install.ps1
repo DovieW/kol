@@ -27,7 +27,8 @@ param(
     [string]$Sha256,
     [ValidateRange(1,2147483647)][int]$AutoUpdatePid,
     [switch]$Json,
-    [string]$ConfigUrl
+    [string]$ConfigUrl,
+    [string]$ReleaseUrl
 )
 
 $ErrorActionPreference = 'Stop'
@@ -37,6 +38,19 @@ $PSNativeCommandUseErrorActionPreference = $false
 
 function Write-KolProgress([string]$Message) {
     if (!$Json) { Write-Host $Message }
+}
+
+function Resolve-KolReleaseUrl([string]$Value, [string]$File, [bool]$Explicit) {
+    if (!$Explicit) {
+        if (![IO.File]::Exists($File)) { return 'https://github.com/DovieW/kol/releases' }
+        $Value = [IO.File]::ReadAllText($File)
+    }
+    $base = $Value -as [uri]
+    if (!$base.IsAbsoluteUri -or $base.Scheme -ne 'https' -or !$base.Host -or
+        $base.UserInfo -or $base.Query -or $base.Fragment -or $Value -match '[\s\\]') {
+        throw 'Use a trusted HTTPS -ReleaseUrl without credentials, query or fragment.'
+    }
+    return $base.AbsoluteUri.TrimEnd('/')
 }
 
 function Get-KolPreview {
@@ -79,7 +93,7 @@ function Get-KolPackage {
         return @{ Version = [version]$Matches[1]; Hash = $Sha256; Location = $location }
     }
     if ($Sha256) { throw 'Supply -Installer with -Sha256.' }
-    $releases = 'https://github.com/DovieW/kol/releases'
+    $releases = $ReleaseUrl
     $checks = Invoke-RestMethod -Uri "$releases/latest/download/SHA256SUMS" -UseBasicParsing -TimeoutSec 60
     if ($checks -is [byte[]]) { $checks = [Text.Encoding]::UTF8.GetString($checks) }
     $entries = [regex]::Matches([string]$checks, '(?m)^([0-9a-fA-F]{64}) +\*?(kol-(\d+\.\d+\.\d+)-windows-x64\.exe)\r?$')
@@ -405,6 +419,10 @@ try {
             $StartupMethod = 'Native'
         }
     }
+    $releaseFile = Join-Path $env:LOCALAPPDATA 'Kol\release-url.txt'
+    $saveReleaseUrl = $PSBoundParameters.ContainsKey('ReleaseUrl')
+    if ($Preview -and $saveReleaseUrl) { throw 'Choose -Preview or -ReleaseUrl.' }
+    $ReleaseUrl = Resolve-KolReleaseUrl $ReleaseUrl $releaseFile $saveReleaseUrl
     $kolCliShell = Get-KolCliShell $StartupMethod
     $installed = Get-KolInstalled
     # The tray only follows stable releases. Never migrate, change settings,
@@ -469,6 +487,10 @@ try {
         throw
     }
     if (!$report.restarted -or (!$KeepKolboo -and !$report.kolbooDisabled)) { throw 'Kol could not confirm setup.' }
+    if ($saveReleaseUrl) {
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($releaseFile))
+        [IO.File]::WriteAllText($releaseFile, $ReleaseUrl)
+    }
     if ($manual.Count -and $MigrateStartupShortcut -and $report.startAtLogin -and $Startup -eq 'On') {
         $backup = Join-Path $env:LOCALAPPDATA ('Kol\Startup Backup\' + [guid]::NewGuid().ToString('N'))
         $null = New-Item -ItemType Directory -Path $backup -Force

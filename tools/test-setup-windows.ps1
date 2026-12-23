@@ -32,6 +32,7 @@ $downloaded = [Collections.Generic.List[string]]::new()
 # Use the actual installer with deterministic metadata and offline downloads.
 $fixtureZip = Join-Path $env:RUNNER_TEMP "$fixture.zip"
 $revision = $env:GITHUB_SHA
+$stableBase = 'https://github.com/DovieW/kol/releases'
 $api = 'https://api.github.com/repos/DovieW/kol/actions'
 function Invoke-RestMethod {
     param([string]$Uri,[switch]$UseBasicParsing,[int]$TimeoutSec)
@@ -45,7 +46,7 @@ function Invoke-RestMethod {
     if ($Uri -eq "https://raw.githubusercontent.com/DovieW/kol/$revision/package.json") {
         return @{version=$repoManifest.version}
     }
-    if ($Uri -ne 'https://github.com/DovieW/kol/releases/latest/download/SHA256SUMS') { throw 'Unexpected metadata URL' }
+    if ($Uri -ne "$stableBase/latest/download/SHA256SUMS") { throw 'Unexpected metadata URL' }
     $script:stableChecks++
     return "$hash  $filename`n$hash  install.ps1`n"
 }
@@ -56,7 +57,7 @@ function Invoke-WebRequest {
         Copy-Item -LiteralPath $fixtureZip -Destination $OutFile
         return
     }
-    if ($Uri -ne "https://github.com/DovieW/kol/releases/download/v$($repoManifest.version)/$filename") {
+    if ($Uri -ne "$stableBase/download/v$($repoManifest.version)/$filename") {
         throw 'Unexpected installer URL'
     }
     $downloaded.Add($Uri)
@@ -125,7 +126,7 @@ try {
     Set-ItemProperty -Path $run -Name KolbooOther -Value 'untouched'
     # Exercise the public default on a release tag and the preview archive on branches.
     $channel = @{}
-    $expected = "https://github.com/DovieW/kol/releases/download/v$($repoManifest.version)/$filename"
+    $expected = "$stableBase/download/v$($repoManifest.version)/$filename"
     if ($env:GITHUB_REF_TYPE -eq 'branch') {
         $channel.Preview = $true
         $expected = 'https://nightly.link/DovieW/kol/actions/runs/123/kol-windows-2025.zip'
@@ -162,7 +163,8 @@ try {
 
     # No key supplied. Requires an actual read-back from Windows Credential Manager.
     Write-Host 'Checking a repeat run with the stored key'
-    $again = & $bootstrap @flags @channel | ConvertFrom-Json
+    $stableBase = 'https://mirror.invalid/kol/releases'
+    $again = & $bootstrap @flags -ReleaseUrl "$stableBase/" | ConvertFrom-Json
     if ($again.installed -or $downloaded.Count -ne 1 -or $again.setup.changed -or $again.setup.import -or
         !$again.setup.restarted -or $again.setup.pid -eq $first -or (Get-ItemProperty $run).Kolboo) { throw 'Repeat changed settings or failed to restart' }
     if ((Get-Content -Raw -LiteralPath $settings) -cne $config) { throw 'Repeat overwrote preferences' }
