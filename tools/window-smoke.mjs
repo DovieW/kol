@@ -223,44 +223,43 @@ async function exerciseWindow() {
     if (name === "appearance") {
       await click(841,391)
       await shot("styles")
-      await click(959,442)
+      await click(959,556)
       await until(()=>settings.visualSmoothness===100,"smoothest simulated preview")
       x("key","Left")
       await until(()=>settings.visualSmoothness===95,"smoothness keyboard step")
-      await click(839,442)
+      await click(839,556)
       await until(()=>settings.visualSmoothness===0,"raw recording preview")
       await click(165,398) // Open the style gallery only when editing.
-      await click(370,274) // Local levels remain available inside the gallery.
+      await click(370,258) // Local levels remain available inside the gallery.
       await until(()=>events.includes("overlay.levels"),"sample previous levels")
       await shot("raw-recording")
       await click(208,520) // Sine wave
       await click(880,102) // Loading
       await click(200,573) // Pulsing dots
       await shot("loading-links")
-      await click(951,154) // Open the shared checklist from Loading.
+      await click(650,50) // Open the shared checklist from Loading.
       await shot("overlay-links")
       await click(268,555) // Uncheck just Animation speed.
       await shot("overlay-links-pending")
       await click(831,665) // Apply.
       await until(()=>settings.loadingOverrides.overlaySpeed===100,"unlink speed without changing its value")
       assert.deepEqual(settings.loadingOverrides,{overlaySpeed:100})
-      // Smoothness help can wrap onto a second line. Focus the motion
-      // picker, close it and tab past the inactive slider to Animation speed.
-      await click(945,400)
+      // Close the motion picker and tab to Animation speed.
+      await click(945,460)
       x("key","Escape","Tab","Right")
       await until(()=>settings.loadingOverrides.overlaySpeed===105,"custom loading speed")
       assert.equal(settings.overlaySpeed,100)
       await shot("style-gallery")
       await click(620,106)
-      await click(935,350)
+      await click(935,412)
       await shot("palette")
-      await click(842,639) // Mix colors.
-      await click(983,468) // Remove one stop from Forest.
+      await click(842,682) // Mix colors.
+      await click(983,451) // Remove one stop from Forest.
       await shot("custom")
-      await click(982,403)
+      x("key","Escape")
       await click(877,106)
-      await click(940,348)
-      await click(950,530) // Aurora
+      await click(940,412)
+      await click(950,580) // Aurora
       await click(1004,50) // Close immediately. Pending changes must be saved.
       await until(()=>settings.style === "sine" && settings.loadingStyle === "dots"
         && settings.recordingColor?.split(",").length===2
@@ -393,7 +392,7 @@ async function exerciseWindow() {
     importProgress:{operation:"import.restore",done:770,total:1000,stage:"Returning recordings"}}})
   await delay(160)
   await shot("compact-import")
-  await click(646,32)
+  await click(600,32)
   await until(()=>events.includes("import.cancel"),"stop the current transfer")
   assert.ok(!events.includes("record"))
   send({event:"import.progress",data:{}})
@@ -402,7 +401,7 @@ async function exerciseWindow() {
   await shot("compact-recording")
   // A global shortcut can replace the recording before the pointer is released.
   // The button must send Stop for the original recording only.
-  x("mousemove","--window",wid,"646","32","mousedown","1")
+  x("mousemove","--window",wid,"600","32","mousedown","1")
   await delay(100)
   send({event:"status",data:{busy:true,recording:true,state:"Recording",id:"replacement"}})
   await delay(100)
