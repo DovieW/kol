@@ -101,3 +101,24 @@ kol organization refresh --json
 The work provider follows the service’s name, gateway, offered models and optional managed key. Global model selections that still follow a suggestion move to its next value. Choosing an alternative keeps that model even if it later becomes the default. **Use defaults** resumes following both suggestions. Explicit profiles, app rules, site rules and personal providers remain intact. Keep old aliases available on your gateway if people still rely on them. Files, YouTube and the terminal workbench have separate provider settings.
 
 To disconnect, switch any remaining references to a different provider and remove the work provider in AI providers. Delete its key first if you want to clear the local wallet entry. To stop the service, run `docker compose down`.
+
+## Optional work dictation statistics
+
+The desktop stats page reads local history. To also record aggregate usage
+in SQLite, set `KOL_STATS_DB=/data/stats.sqlite3` and a separate
+`KOL_STATS_TOKEN` (32–256 URL-safe characters) in the private service
+environment. Compose persists the database in the kol-stats volume.
+With the database path unset the endpoint is disabled.
+
+Route `POST /v1/stats` through the authenticated reverse proxy. Authorize
+and rate-limit the caller first, then overwrite Authorization with the
+stats bearer token on that route only. Keep request bodies out of logs.
+The stats token must never authorize the configuration endpoint.
+
+Each user can enable sharing in Dictation stats while organization sync is
+active. New completed work dictations with retained text send a word count
+and duration over HTTPS. The service increments a UTC day in
+`daily_stats(day_utc, dictations, words, audio_ms)`. There is no dashboard
+or read API. No history is backfilled. Reports are best effort and client
+supplied, so use gateway accounting for billing. Daily totals persist until
+an administrator removes them. Turning sharing off stops new reports.

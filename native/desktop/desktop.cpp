@@ -10,6 +10,11 @@
 #include "providers/litellm.h"
 #include "providers/network_proxy.h"
 #include "providers/mods.h"
+#include "core/library_filter.h"
+#include "audio/wave.h"
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QSettings>
 #include <QApplication>
 #ifdef KOL_KDE_TRAY
 #include <KStatusNotifierItem>
@@ -31,6 +36,35 @@
 #endif
 
 namespace kol {
+static bool sharingStats(const QString& root, const QJsonObject& provider) {
+    const auto work = provider["work"].toObject();
+    const auto id = provider["id"].toString();
+    return !id.isEmpty() && work["sync"].toBool() && workProviderId(work["url"].toString()) == id &&
+           QSettings(root + "/stats.ini", QSettings::IniFormat).value("provider").toString() == id;
+}
+
+static void sendStats(QObject* owner, const QJsonObject& provider, const QJsonObject& row) {
+    const auto bytes = row["bytes"].toInteger();
+    if (row["provider"] != provider["id"] || row["status"] != "completed" || bytes <= 0 ||
+        !row["keepText"].toInt() || row.contains("importedMode"))
+        return;
+    auto url = QUrl(provider["work"].toObject()["url"].toString());
+    if (url.scheme() != "https" || !url.path().endsWith("/v1/config"))
+        return;
+    url.setPath(url.path().chopped(6) + "stats");
+    QNetworkRequest request(url);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setTransferTimeout(5000);
+    const QJsonObject body{{"words", wordCount(row["text"].toString())},
+                           {"audioMs", qRound64(double(bytes) * 1000 / BytesPerSecond)}};
+    auto* manager = new QNetworkAccessManager(owner);
+    auto* response = manager->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    response->setReadBufferSize(1024);
+    QObject::connect(response, &QNetworkReply::finished, manager, &QObject::deleteLater);
+    QTimer::singleShot(8000, manager, &QObject::deleteLater);
+}
+
 using State = Dictation::State;
 using Code = Events::Code;
 using PasteFailure = DesktopInput::Failure;
@@ -651,6 +685,11 @@ void Desktop::wire() {
                     return;
                 }
                 screen_.cancel(id);
+                if (!cancelled && !quiet) {
+                    const auto provider = workProvider(settings_.values());
+                    if (sharingStats(root_, provider))
+                        sendStats(this, provider, history_.get(id));
+                }
                 if (!cancelled || !message.isEmpty())
                     events_.append(message.isEmpty() ? Code::Completed : Code::Problem);
                 pruneHistory();
@@ -1328,6 +1367,43 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         checkRetention();
     if (cmd == "diagnostics") {
         reply(ok(events_.diagnostics()));
+        return;
+    }
+    if (window && cmd == "stats.sharing") {
+        const auto provider = workProvider(settings_.values());
+        const auto id = provider["id"].toString();
+        if (!args["enabled"].isBool() || id.isEmpty() || id != args["provider"].toString())
+            return reply(problem("Refresh stats and check your work connection."));
+        QSettings file(root_ + "/stats.ini", QSettings::IniFormat);
+        file.setValue("provider", args["enabled"].toBool() ? id : QString{});
+        file.sync();
+        if (file.status() != QSettings::NoError)
+            return reply(problem("Could not save stats preferences."));
+        return reply(ok(QJsonObject{{"enabled", sharingStats(root_, provider)}}));
+    }
+    if (window && cmd == "history.stats") {
+        auto* watcher = new QFutureWatcher<QJsonObject>(this);
+        connect(watcher, &QFutureWatcher<QJsonObject>::finished, this, [watcher, reply] {
+            watcher->deleteLater();
+            reply(watcher->result());
+        });
+        watcher->setFuture(QtConcurrent::run([root = root_, prefs = settings_.values()] {
+            History reader(root);
+            const auto now = QDateTime::currentMSecsSinceEpoch();
+            if (!reader.openReadOnly(prefs, now))
+                return problem("Cannot open dictation history.");
+            auto data = reader.stats(now);
+            if (data.isEmpty())
+                return problem("Cannot read dictation statistics.");
+            const auto provider = workProvider(prefs);
+            const auto work = provider["work"].toObject();
+            if (work["sync"].toBool() && work["url"].toString().startsWith("https://")) {
+                data["provider"] = provider["id"];
+                data["domain"] = QUrl(work["url"].toString()).host();
+                data["sharing"] = sharingStats(root, provider);
+            }
+            return ok(data);
+        }));
         return;
     }
     if (window && cmd == "history.usage") {

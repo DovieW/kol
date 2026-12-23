@@ -4,6 +4,9 @@
 #include "library_filter.h"
 #include "settings.h"
 #include <QCryptographicHash>
+#include <QDateTime>
+#include <QSqlError>
+#include <array>
 #include <QDir>
 #include <QJsonDocument>
 #include <QSqlQuery>
@@ -310,6 +313,43 @@ bool History::recover() {
     }
     return true;
 }
+QJsonObject History::stats(qint64 now) const {
+    // Return calendar buckets only. The reader's retention view excludes expired text.
+    const auto first = QDateTime::fromMSecsSinceEpoch(now).date().addDays(-89);
+    struct Day {
+        int count = 0;
+        qint64 words = 0;
+        double seconds = 0;
+    };
+    std::array<Day, 90> days{};
+    QSqlQuery query(db_);
+    query.setForwardOnly(true);
+    if (!bind(query, R"(SELECT d.created,coalesce(d.edited,d.cleaned,d.raw,''),d.bytes,e.seconds
+        FROM dictations d LEFT JOIN kolboo_entries e ON d.id=e.id
+        WHERE d.status='completed' AND d.keepText AND d.created BETWEEN ? AND ?)",
+              {first.startOfDay().toMSecsSinceEpoch(), now}))
+        return {};
+    while (query.next()) {
+        const auto index = first.daysTo(QDateTime::fromMSecsSinceEpoch(query.value(0).toLongLong()).date());
+        if (index < 0 || index >= 90)
+            continue;
+        auto& day = days[index];
+        ++day.count;
+        day.words += wordCount(query.value(1).toString());
+        const auto bytes = query.value(2).toLongLong();
+        day.seconds += bytes > 0 ? double(bytes) / BytesPerSecond : query.value(3).toDouble();
+    }
+    if (query.lastError().isValid())
+        return {};
+    QJsonArray series;
+    for (int i = 0; i < 90; ++i) {
+        const auto& day = days[i];
+        series.append(QJsonObject{{"date", first.addDays(i).toString(Qt::ISODate)},
+                                  {"count", day.count}, {"words", day.words}, {"seconds", day.seconds}});
+    }
+    return {{"days", series}};
+}
+
 QJsonObject History::usage(int days, qint64 now) const {
     QSqlQuery query(db_);
     const auto cutoff = days > 0 ? now - 86400000LL * days : 0;

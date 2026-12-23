@@ -11,6 +11,10 @@ services:
       KOL_CLEANUP_MODEL: ${KOL_CLEANUP_MODEL:-}
       KOL_GATEWAY_KEY: ${KOL_GATEWAY_KEY:-}
       KOL_CONFIG_TOKEN: ${KOL_CONFIG_TOKEN:-}
+      KOL_STATS_DB: ${KOL_STATS_DB:-}
+      KOL_STATS_TOKEN: ${KOL_STATS_TOKEN:-}
+    volumes:
+      - kol-stats:/data
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -20,3 +24,6 @@ services:
       timeout: 3s
       start_period: 3s
       retries: 3
+
+volumes:
+  kol-stats:

@@ -2,6 +2,8 @@
 #include "core/settings.h"
 #include "core/history.h"
 #include <QTemporaryDir>
+#include <QDateTime>
+#include <QJsonDocument>
 #include <QSqlQuery>
 #include <QtTest>
 using namespace kol;
@@ -240,6 +242,32 @@ class LibraryTest final : public QObject {
         file.close();
         QVERIFY(!other.load().isEmpty());
         QCOMPARE(other.values(), s.values());
+    }
+    void dailyStats() {
+        QTemporaryDir dir;
+        History h(dir.path());
+        QVERIFY(h.open());
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        for (int age : {0, 3, 100}) {
+            const auto id = newId();
+            QVERIFY(h.start(id, requestSnapshot(defaults()), now - age * 86400000LL));
+            QVERIFY(h.transition(id, "transcribing", 2 * BytesPerSecond));
+            QVERIFY(h.setRaw(id, "private original text"));
+            QVERIFY(h.finish(id, "Two words"));
+        }
+        QVERIFY(h.start(newId(), requestSnapshot(defaults()), now));
+        History reader(dir.path());
+        QVERIFY(reader.openReadOnly({{"textDays", 1}}, now));
+        const auto report = reader.stats(now);
+        const auto days = report["days"].toArray();
+        QCOMPARE(days.size(), 90);
+        QCOMPARE(days.last().toObject()["words"].toInt(), 2);
+        QCOMPARE(days.last().toObject()["seconds"].toDouble(), 2.0);
+        int count = 0;
+        for (const auto& day : days)
+            count += day.toObject()["count"].toInt();
+        QCOMPARE(count, 1);
+        QVERIFY(!QJsonDocument(report).toJson().contains("private"));
     }
     void history() {
         QTemporaryDir dir;

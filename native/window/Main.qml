@@ -290,7 +290,7 @@ ApplicationWindow {
         else if ((page==="file" && allowFiles) || (page==="youtube" && allowYouTube)) item={source:page,id:""}
         const meetingPage=config.featureMeetings && (page==="meeting" || page.startsWith("meeting:"))
         if (meetingPage) item={source:"meeting",id:page.startsWith("meeting:")?page.slice(8):""}
-        const destination=meetingPage ? "meeting" : ["setup","settings"].includes(page) ? page : "library"
+        const destination=meetingPage ? "meeting" : ["setup","settings","stats"].includes(page) ? page : "library"
         if (view==="meeting") {
             if (meetingPage && currentPage.meetingId===item.id) return
             if (inMeeting || currentPage.busy) { flash("Pause or finish the meeting first."); return }
@@ -397,6 +397,7 @@ ApplicationWindow {
     Shortcut { sequences: [StandardKey.Close]; onActivated: app.close() }
     Shortcut { sequences: [StandardKey.Quit]; onActivated: app.finish(true) }
     Shortcut { sequences: [StandardKey.Preferences]; enabled: app.config.onboarded === true; onActivated: app.configurePage(0) }
+    Shortcut { sequence:"Escape"; enabled:app.view==="stats" && !confirm.visible; onActivated:app.switchTo("library") }
     Shortcut { sequence:"Escape"; enabled:app.view==="settings" && !confirm.visible && !app.currentPage?.popupOpen; onActivated:app.currentPage?.searching ? app.currentPage.clearSearch() : app.switchTo("library") }
     ColumnLayout {
         anchors.fill: parent
@@ -410,7 +411,7 @@ ApplicationWindow {
                 anchors.fill: parent
                 anchors.leftMargin: 18; anchors.rightMargin: 16; spacing: 8
                 Tap {
-                    visible:app.view==="settings"
+                    visible:app.view==="settings" || app.view==="stats"
                     glyph:"back"; tip:"Back to transcripts"; kind:"quiet"
                     onClicked:app.switchTo("library")
                 }
@@ -617,6 +618,12 @@ ApplicationWindow {
                 }
                 Tap {
                     visible: app.config.onboarded === true
+                    glyph: "chart-column"; tip: "Dictation stats"
+                    kind: app.view === "stats" ? "active" : "quiet"
+                    onClicked: app.switchTo(app.view === "stats" ? "library" : "stats")
+                }
+                Tap {
+                    visible: app.config.onboarded === true
                     glyph: "settings"; tip: "Settings"
                     kind: app.view === "settings" ? "active" : "quiet"
                     onClicked: app.view === "settings" ? app.switchTo("library") : app.configurePage(0)
@@ -690,11 +697,12 @@ ApplicationWindow {
             id: body
             Layout.fillHeight: true
             Layout.fillWidth: true
-            sourceComponent: app.view === "library" ? speechLibrary : app.view === "meeting" ? meetingPage : app.view ? settings : null
+            sourceComponent: app.view === "stats" ? statsPage : app.view === "library" ? speechLibrary : app.view === "meeting" ? meetingPage : app.view ? settings : null
         }
     }
     Component { id: meetingPage; MeetingPage { host:app } }
     Component { id: speechLibrary; SpeechLibrary { host: app } }
+    Component { id: statsPage; Stats { host: app } }
     Component { id: settings; Preferences { host: app; setup: app.view === "setup" } }
     Popup {
         id: confirm

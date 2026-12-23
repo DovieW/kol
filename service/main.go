@@ -136,9 +136,24 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	routes := http.NewServeMux()
+	routes.Handle("/", handler(c))
+	if path := os.Getenv("KOL_STATS_DB"); path != "" {
+		token := os.Getenv("KOL_STATS_TOKEN")
+		if !regexp.MustCompile(`^[A-Za-z0-9_-]{32,256}$`).MatchString(token) || token == c.token || token == c.gatewayKey {
+			log.Fatal("set a separate KOL_STATS_TOKEN of 32–256 URL-safe characters")
+		}
+		db, err := openStats(path)
+		if err != nil {
+			log.Fatal("cannot open stats database")
+		}
+		defer db.Close()
+		routes.HandleFunc("POST /v1/stats", statsHandler(db, token))
+	}
 	s := &http.Server{
 		Addr:              ":8080",
-		Handler:           handler(c),
+		Handler:           routes,
+		ReadTimeout:       8 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      5 * time.Second,
 		IdleTimeout:       30 * time.Second,

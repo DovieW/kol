@@ -28,6 +28,7 @@ class History final {
     bool edit(const QString& id, const QString& text);
     bool retry(const QString& id, const QJsonObject& request);
     bool erase(const QString& id);
+    QJsonObject stats(qint64 now) const;
     QJsonObject usage(int days, qint64 now) const;
     bool prune(const QJsonObject& preferences, qint64 now);
     qint64 nextExpiry(const QJsonObject& preferences) const;
