@@ -47,7 +47,7 @@ const settings = {
   visualSmoothness:35,visualSensitivity:100,accentColor:"#48bc78",pillShape:"capsule",statusWords:true,
   statusStages:["Transcribing","Cleaning","Inserting"],recordingColor:"#23aa93,#56d778,#c0ec68",loadingColor:"#ef5468,#ff984d,#ffe064",
   appRules:[], siteRules:[], loadingStyle:"wave", onboarded: false, customProviders:[], timer:true,timerDelaySeconds:15,meter:true,style:"wave", provider:"openai", model:"gpt-transcribe", openaiSource:"mods",groqSource:"local", language:"auto", device:"",
-  preview:true,autoCatalog:false,effort:"auto",serviceTier:"default",cleanup:false, cleanupProvider:"openai", cleanupModel:"gpt-6-luna", cleanupPrompt:"Correct spelling and punctuation.",
+  preview:false,autoCatalog:false,effort:"auto",serviceTier:"default",cleanup:false, cleanupProvider:"openai", cleanupModel:"gpt-6-luna", cleanupPrompt:"Correct spelling and punctuation.",
   vocabulary:[],keepAudio:true,keepText:true,audioDays:0,textDays:0,toggle:"F3",send:"F4",hold:"",open:"",pasteLast:"",
   theme:process.env.KOL_TEST_THEME === "dark" ? "dark" : "light",overlay:"bottom",scale:100,reduceMotion:false,paste:true,protectPasteFocus:false,startAtLogin:false
 }
@@ -233,9 +233,9 @@ async function exerciseWindow() {
       await click(370,258) // Local levels remain available inside the gallery.
       await until(()=>events.includes("overlay.levels"),"sample previous levels")
       await shot("raw-recording")
-      await click(208,520) // Sine wave
+      await click(208,504) // Sine wave
       await click(880,102) // Loading
-      await click(200,573) // Pulsing dots
+      await click(200,556) // Pulsing dots
       await shot("loading-links")
       await click(650,50) // Open the shared checklist from Loading.
       await shot("overlay-links")
