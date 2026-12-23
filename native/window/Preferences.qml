@@ -35,6 +35,7 @@ Item {
         if (!Theme.modsInstalled) { receive({}); return }
         host.call("mods.status",{},receive,()=>receive({}),true)
     }
+    readonly property bool sharedAvailable: !setup && !!host.bridge?.hasSharedTranscripts?.()
     readonly property var cfg: host.config
     readonly property bool dirty: !setup && (section===1 && (cleanup.item as CleanupPanel)?.invalid===true ||
         section===6 && (rules.item as AppRules)?.dirty===true || section===7 && (providers.item as ProviderPanel)?.dirty===true)
@@ -133,7 +134,7 @@ Item {
             SettingsNavigation {
                 id:sidebar
                 anchors.fill:parent; anchors.margins:14
-                cfg:root.cfg; portal:root.host.keys.backend==="Wayland portal"
+                cfg:Object.assign({},root.cfg,{sharedAvailable:root.sharedAvailable}); portal:root.host.keys.backend==="Wayland portal"
                 section:root.section; version:root.host.status.version || ""
                 onSelect:(page,result)=>root.setSection(page,result)
             }
@@ -290,6 +291,7 @@ Item {
                             ]
                             delegate:Setting {
                                 id:feature
+                                visible:modelData[0]!=="featureShared" || root.sharedAvailable
                                 required property var modelData
                                 readonly property bool working:modelData[0]==="featureMeetings" ?
                                     !!root.host.meeting?.transcription?.active : root.host.fileJobs.some(j=>

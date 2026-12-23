@@ -9,6 +9,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSet>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QUuid>
 #include <utility>
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -61,6 +64,26 @@ void journalStamp(const QString& path, qint64& bytes, qint64& revision) {
 }
 #endif
 } // namespace
+bool LibraryMonitor::hasSharedTranscripts() {
+    const auto path = libraryRoot() + "/speech/library.sqlite";
+    if (!QFileInfo(path).isFile() || QFileInfo(path).isSymLink())
+        return false;
+    // An empty library can be created by listing records. Check for a row
+    // without reading transcript text or launching the file engine.
+    const auto name = QUuid::createUuid().toString();
+    bool present = false;
+    {
+        auto db = QSqlDatabase::addDatabase("QSQLITE", name);
+        db.setDatabaseName(path);
+        db.setConnectOptions("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=50");
+        if (db.open()) {
+            QSqlQuery query(db);
+            present = query.exec("SELECT 1 FROM transcripts LIMIT 1") && query.next();
+        }
+    }
+    QSqlDatabase::removeDatabase(name);
+    return present;
+}
 LibraryMonitor::LibraryMonitor() {
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     openJournal_.setTimerType(Qt::VeryCoarseTimer);

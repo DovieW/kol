@@ -49,7 +49,11 @@ class LibraryTest final : public QObject {
         QVERIFY(fresh.values()["allowQueue"].toBool());
         QVERIFY(!fresh.values()["screenEnabled"].toBool());
         QVERIFY(!fresh.values()["showDictate"].toBool());
-        QVERIFY(fresh.update({{"featureYouTube", false}}).isEmpty());
+        for (const auto* key : {"featureFiles", "featureYouTube", "featureMeetings"})
+            QCOMPARE(fresh.values()[key], QJsonValue(false));
+        for (const auto* key : {"featureShared", "featureCleanup", "featureRules"})
+            QCOMPARE(fresh.values()[key], QJsonValue(true));
+        QVERIFY(fresh.update({{"featureFiles", true}}).isEmpty());
         Settings reopened(dir.path());
         QVERIFY(reopened.load().isEmpty());
         QCOMPARE(reopened.values(), fresh.values());
@@ -61,6 +65,7 @@ class LibraryTest final : public QObject {
         old.close();
         Settings existing(dir.path());
         QVERIFY(existing.load().isEmpty());
+        QVERIFY(existing.values()["featureMeetings"].toBool());
         QCOMPARE(existing.values()["theme"].toString(), "system");
         QCOMPARE(existing.values()["style"].toString(), "dots");
         QCOMPARE(existing.values()["loadingStyle"].toString(), "sine");

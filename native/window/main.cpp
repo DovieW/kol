@@ -123,6 +123,7 @@ class Bridge final : public QObject {
         return screen ? screen->availableGeometry() : QRect{};
     }
     Q_INVOKABLE QString newId() const { return kol::newId(); }
+    Q_INVOKABLE bool hasSharedTranscripts() const { return LibraryMonitor::hasSharedTranscripts(); }
     Q_INVOKABLE void watchLibrary(bool files, bool shared) { library.observe(files, shared); }
     Bridge() {
         connect(&library, &LibraryMonitor::changed, this, &Bridge::libraryChanged);

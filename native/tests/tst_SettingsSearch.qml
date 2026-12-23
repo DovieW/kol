@@ -24,6 +24,8 @@ Item {
         SignalSpy { id:spy; target:side; signalName:"select" }
         function test_terms() {
             const run=text=>Search.results(text,side.cfg,false,"windows",false)
+            compare(run("shared transcripts").length,0)
+            compare(Search.results("shared transcripts",{sharedAvailable:true},false,"windows",false)[0].page,2)
             compare(run("jitter")[0].anchor,"Smoothness")
             compare(run("mic startup")[0].expand,"startup")
             compare(run("run benchmark")[0].anchor,"Microphone startup benchmark")

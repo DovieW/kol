@@ -1,12 +1,33 @@
 #include "desktop/workbench.h"
 #include <QJsonArray>
 #include <QTemporaryDir>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <QtTest>
 
 using namespace kol;
 class WorkbenchTest final : public QObject {
     Q_OBJECT
   private slots:
+    void sharedAvailability() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        qputenv("TRANSCRIBE_STATE_DIR", temp.path().toUtf8());
+        QVERIFY(!LibraryMonitor::hasSharedTranscripts());
+        QVERIFY(!QFileInfo::exists(temp.filePath("speech")));
+        QVERIFY(QDir().mkpath(temp.filePath("speech")));
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", "shared-fixture");
+            db.setDatabaseName(temp.filePath("speech/library.sqlite"));
+            QVERIFY(db.open());
+            QSqlQuery query(db);
+            QVERIFY(query.exec("CREATE TABLE transcripts(id TEXT PRIMARY KEY)"));
+            QVERIFY(!LibraryMonitor::hasSharedTranscripts());
+            QVERIFY(query.exec("INSERT INTO transcripts VALUES ('example')"));
+            QVERIFY(LibraryMonitor::hasSharedTranscripts());
+        }
+        QSqlDatabase::removeDatabase("shared-fixture");
+    }
     void externalLibraryChanges() {
         QTemporaryDir temp;
         QVERIFY(temp.isValid());

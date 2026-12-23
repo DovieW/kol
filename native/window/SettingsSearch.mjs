@@ -82,7 +82,7 @@ export function results(text,cfg,mods,platform,portal) {
     if(platform==="osx") add(3,"Accessibility","permissions paste","Accessibility|After dictation")
     for(const [name,keywords] of [["Files","file transcription video"],["YouTube","links videos playlists captions"],
         ["Meetings","live captions computer audio draft"],["Shared transcripts","external transcripts"],["Cleanup","enable rewrite"],["Rules","enable websites"]])
-        add(2,name,keywords)
+        if (name!=="Shared transcripts" || cfg.sharedAvailable) add(2,name,keywords)
     if(cfg.featureMeetings) {
         add(2,"Show when minimized","meeting toolbar mini controls")
         add(2,"Meeting control position","floating window location")

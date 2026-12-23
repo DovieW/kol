@@ -438,6 +438,15 @@ async function exerciseWindow() {
 }
 try {
   if (packaged) settings.onboarded = true
+  else {
+    // Match the shared feed in the mock socket so Features exposes its switch.
+    const { DatabaseSync } = await import("node:sqlite")
+    const folder = join(env.TRANSCRIBE_STATE_DIR, "speech")
+    mkdirSync(folder, {recursive:true})
+    const db = new DatabaseSync(join(folder,"library.sqlite"))
+    db.exec("CREATE TABLE transcripts(id TEXT PRIMARY KEY); INSERT INTO transcripts VALUES ('test-shared')")
+    db.close()
+  }
   server.listen(endpoint)
   await once(server,"listening")
   child = spawn(resolve(process.argv[2] || "build/kol-window"),[(process.env.KOL_TEST_PREPARE ? "--prepare" : "--attach")],{env,stdio:["pipe","ignore","pipe"]})

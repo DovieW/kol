@@ -142,9 +142,9 @@ QJsonObject defaults() {
             {"language", "auto"},
             {"device", ""},
             {"cleanup", false},
-            {"featureFiles", true},
-            {"featureYouTube", true},
-            {"featureMeetings", true},
+            {"featureFiles", false},
+            {"featureYouTube", false},
+            {"featureMeetings", false},
             {"meetingMini", true},
             {"meetingPosition", "bottomRight"},
             {"featureShared", true},
@@ -714,6 +714,9 @@ QString Settings::load() {
     }
     // Earlier profiles could omit preferences that matched the old defaults.
     // Empty colors mean "follow accent", not "choose a new preset".
+    // Existing settings files may omit switches that used to default to on.
+    for (const auto* key : {"featureFiles", "featureYouTube", "featureMeetings"})
+        next[key] = true;
     next["visualSensitivity"] = 100;
     next["overlaySpeed"] = 100;
     next["overlayBackground"] = next["overlayBorder"] = QStringLiteral("");

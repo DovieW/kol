@@ -13,6 +13,7 @@ class LibraryMonitor final : public QObject {
     Q_OBJECT
   public:
     LibraryMonitor();
+    static bool hasSharedTranscripts();
     void observe(bool files, bool shared);
   signals:
     void changed(bool filesChanged);
