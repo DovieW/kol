@@ -37,6 +37,64 @@ class ProfileTest final : public QObject {
         return p;
     }
   private slots:
+    void enterOverrides() {
+        auto prefs = defaults();
+        QVERIFY(prefs["autoSpace"].toBool());
+        QCOMPARE(prefs["autoSpaceSeconds"].toInt(), 120);
+        QVERIFY(!prefs["allowCrossAppEnter"].toBool());
+        Destination first, second;
+        first.apps = QStringList{"first.exe"};
+        second.apps = QStringList{"second.exe"};
+        auto route = resolveDestination(prefs, first);
+        QVERIFY(!route.enter);
+        EnterRules rules;
+        rules.begin(first, route, true, 0);
+        rules.toggle();
+        rules.finish(100);
+        rules.begin(second, route, true, 200);
+        QVERIFY(!rules.enabled());
+        rules.begin(first, route, true, 300000);
+        QVERIFY(rules.enabled());
+        rules.finish(310000);
+        rules.begin(first, route, true, 600000);
+        QVERIFY(rules.enabled());
+        rules.begin(first, route, true, 610000);
+        QVERIFY(!rules.enabled());
+        prefs["featureRules"] = true;
+        prefs["ruleEnterDefault"] = true;
+        prefs["appRules"] = QJsonArray{QJsonObject{{"app", "first.exe"}, {"autoEnter", false}}};
+        QVERIFY(!resolveDestination(prefs, first).enter);
+        QVERIFY(resolveDestination(prefs, second).enter);
+    }
+    void enterOverrideScope() {
+        auto prefs = defaults();
+        Destination chat{{"browser.exe"}, "window", true,
+                         {{"token", "one"}, {"rule", QJsonObject{}},
+                          {"matches", QJsonArray{"https://example.test/chat"}}}};
+        EnterRules rules;
+        auto begin = [&](bool usingRules) {
+            rules.begin(chat, resolveDestination(prefs, chat), usingRules, 100);
+        };
+        begin(true);
+        rules.toggle();
+        rules.finish(100);
+        chat.context["token"] = "two";
+        begin(true);
+        QVERIFY(rules.enabled());
+        chat.context["matches"] = QJsonArray{"https://other.test"};
+        begin(true);
+        QVERIFY(!rules.enabled());
+        prefs["enterOverrideSeconds"] = 0;
+        rules.toggle();
+        rules.finish(100);
+        begin(true);
+        QVERIFY(!rules.enabled());
+        prefs["ruleEnterDefault"] = true;
+        begin(false);
+        QVERIFY(!rules.usingRules());
+        rules.toggle();
+        QVERIFY(rules.enabled());
+    }
     void localSitesMatchAppsAndOverrideBrowserRules() {
         auto p = sample();
         const QString home = "https://example.test", chat = home + "/Chat";
@@ -109,6 +167,8 @@ class ProfileTest final : public QObject {
     }
     void loadingOverridesFollowAppPreset() {
         auto p = defaults();
+        QCOMPARE(loadingValues(p)["overlayBorder"].toString(), "#ff785f");
+        p["loadingOverrides"] = QJsonObject{};
         QCOMPARE(loadingValues(p), p);
         const auto preset = newId();
         const QJsonObject loading{{"overlaySpeed", 225}, {"overlayHeight", 150},

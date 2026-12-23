@@ -51,7 +51,7 @@ void Dictation::reset(QString message) {
     parts_.clear();
     request_ = {};
     preferences_ = {};
-    automaticEnter_ = send_ = paste_ = copyOnly_ = false;
+    overlayEnter_ = automaticEnter_ = send_ = paste_ = copyOnly_ = false;
     bytes_ = 0;
     mode_ = Mode::Toggle;
     const bool cancelled = state_ == State::Cancelling;

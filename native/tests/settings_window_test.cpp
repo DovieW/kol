@@ -492,12 +492,9 @@ class SettingsWindowTest : public QObject {
         QTest::qWait(100);
         reveal(dictation, find("Style overlay"));
         click(find("Style overlay"));
-        QTRY_VERIFY(find("advancedOverlay"));
-        auto* pane = scrollParent(find("advancedOverlay"));
-        QVERIFY(pane);
-        reveal(pane, find("advancedOverlay"));
-        click(find("advancedOverlay"));
         QTRY_VERIFY(find("Border width"));
+        auto* pane = scrollParent(find("Border width"));
+        QVERIFY(pane);
         exercise(pane, "Overlay");
         QCOMPARE(bridge.saves, 0);
     }

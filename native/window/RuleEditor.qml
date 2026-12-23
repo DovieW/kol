@@ -13,7 +13,7 @@ ColumnLayout {
     readonly property var route:host.status.route
     readonly property var profiles:host.config.profiles || []
     readonly property var cleanups:host.config.cleanupProfiles || []
-    readonly property var presets:(host.profileData?.overlayDefaults || []).concat(host.config.overlayPresets || [])
+    readonly property var presets:(host.profileData?.overlayDefaults || []).filter(row=>row.id===overlayId).concat(host.config.overlayPresets || [])
     property string profileId:""
     property string cleanupId:""
     property string overlayId:""
@@ -207,7 +207,7 @@ ColumnLayout {
     Setting {
         label:"Overlay preset"; glyph:"wave"
         Choice {
-            model:["Inherit","Personal"].concat(panel.presets.map(row=>row.name))
+            model:["Inherit","Default"].concat(panel.presets.map(row=>row.name))
             currentIndex:!panel.overlayId ? 0 : panel.presets.findIndex(row=>row.id===panel.overlayId)+2
             onActivated:i=>{panel.overlayId=i===1 ? "personal" : panel.presets[i-2]?.id || ""; panel.changed()}
         }
@@ -222,7 +222,7 @@ ColumnLayout {
             onActivated:i=>{panel.delivery=panel.destinations[i]; panel.changed()}
         }
     }
-    Setting { label:"Auto-enter"; glyph:"keyboard"; help:panel.simplePaste || ["copy","history"].includes(panel.destination) ? "Inactive. Auto-enter requires standard verified paste." : "Send after verified paste on toggle stop. Chrome requires Kol’s extension."
+    Setting { label:"Auto-enter"; glyph:"keyboard"; help:["copy","history"].includes(panel.destination) ? "Auto-enter requires paste delivery." : "Applies to Stop using rules. Site rules take priority over app rules. Chrome requires Kol’s extension."
         Choice { id:enter; objectName:panel.sites ? "siteEnter" : "appEnter"; onActivated:panel.changed(); model:["Inherit","Off","On"] }
     }
     Setting {

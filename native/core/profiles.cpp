@@ -63,6 +63,13 @@ QJsonObject subset(const QJsonObject& values, const QStringList& keys) {
 }
 static QJsonArray makeBuiltInOverlays() {
     auto studio = subset(defaults(), overlayKeys());
+    // Existing rules can still reference the retired examples.
+    studio["style"] = studio["loadingStyle"] = QStringLiteral("studio");
+    studio["visualSensitivity"] = 100;
+    studio["overlaySpeed"] = 100;
+    studio["overlayBackground"] = studio["overlayBorder"] = QStringLiteral("");
+    studio["borderOpacity"] = 20;
+    studio["loadingOverrides"] = QJsonObject{};
     studio["recordingColor"] = "#ffae52,#ee629c";
     studio["loadingColor"] = "#77d9eb,#58a6ff,#aa9aff";
     auto orbit = studio, minimal = studio;
@@ -190,6 +197,7 @@ QString applyApp(const QJsonObject& base, Resolution& out, QJsonObject rule,
 Resolution resolveSettings(const QJsonObject& base, const QStringList& apps) {
     Resolution out;
     out.values = base;
+    out.enter = base["ruleEnterDefault"].toBool();
     out.error = applyValues(base, out, subset(base, {"cleanupProfile", "overlayPreset"}), "Global");
     if (!out.error.isEmpty())
         return out;
@@ -268,6 +276,36 @@ Resolution resolveDestination(const QJsonObject& base, const Destination& target
             return out;
     }
     return out;
+}
+void EnterRules::begin(const Destination& target, const Resolution& route, bool usingRules, qint64 now) {
+    overrides_.removeIf([now](auto it) { return it.value().until <= now; });
+    scope_ = target.apps.value(0).toCaseFolded();
+    if (target.browser) {
+        // The extension shares matched rules and a tab token, never a URL.
+        // Without a match, do not leak an override to another tab.
+        QString site;
+        for (const auto& entry : target.context["matches"].toArray())
+            if (entry.toString().size() > site.size())
+                site = entry.toString();
+        const auto token = target.context["token"].toString();
+        if (token.isEmpty())
+            scope_.clear();
+        else
+            scope_ += site.isEmpty() ? "/tab/" + token : "/site/" + site;
+    }
+    seconds_ = route.values["enterOverrideSeconds"].toInt(300);
+    rules_ = usingRules;
+    baseline_ = route.enter;
+    const auto previous = overrides_.constFind(scope_);
+    enabled_ = seconds_ && previous != overrides_.cend() ? previous->enabled : baseline_;
+}
+void EnterRules::finish(qint64 now) {
+    if (!rules_ || scope_.isEmpty())
+        return;
+    if (!seconds_ || enabled_ == baseline_)
+        overrides_.remove(scope_);
+    else
+        overrides_.insert(scope_, Override{enabled_, now + seconds_ * 1000LL});
 }
 bool needsPasteAccess(const QJsonObject& effective) {
     if ((effective["paste"].toBool() && effective["plasmaPaste"] != "copy") ||

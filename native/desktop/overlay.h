@@ -15,10 +15,19 @@ class Overlay final : public QRasterWindow {
   public:
     Overlay();
     void configure(const QJsonObject& preferences);
+    void setEnter(bool enabled, bool available) {
+        enterEnabled_ = enabled;
+        enterAvailable_ = available;
+        if (isVisible()) update();
+    }
     void state(Dictation::State status);
     void queue(const QJsonArray& jobs, Dictation::State current, const QString& selecting = {});
     void suppress(bool hidden, QScreen* display = nullptr);
     bool showCapacity();
+    void enterRetryHint(const QString& hint) {
+        retryHint_ = hint;
+        update();
+    }
     bool problem(const QString& message, const QString& id);
     void preview(const QString& text);
     void levels(const Levels& sample);
@@ -32,6 +41,7 @@ class Overlay final : public QRasterWindow {
   signals:
     void review(QString id);
     void stop();
+    void toggleEnter();
     void cancel();
     void resolve(QString id, QString action);
 
@@ -53,6 +63,8 @@ class Overlay final : public QRasterWindow {
     QPointF bodyOffset() const;
     int stackHeight() const;
     QStringList stacked_;
+    QString retryHint_;
+    int waitingCount_ = 0;
     QString activeId_, blockedId_, issue_, providerProblem_, imageId_;
     bool imageAction_ = false, attached_ = false, lateImage_ = false;
     bool suppressed_ = false;
@@ -66,6 +78,7 @@ class Overlay final : public QRasterWindow {
     OverlayDesign design_, alternate_;
     bool loading_ = false;
     bool demo_ = false;
+    bool enterEnabled_ = false, enterAvailable_ = false;
     QJsonArray peaks_;
     QString detail_;
     int smoothness_ = 35;
@@ -77,15 +90,13 @@ class Overlay final : public QRasterWindow {
     bool timer_ = false, meter_ = true;
     bool audioDriven_ = false, resting_ = false;
     bool hoverControls_ = true, inside_ = false;
-    bool initialEnter_ = false, waitForExit_ = false;
-    QPointF pointerPosition_;
-    QTimer hoverDelay_, startupDelay_;
-    QElapsedTimer fade_;
+    QTimer transparentPointer_, startupDelay_;
     QImage frame_, previousFrame_;
     QElapsedTimer transition_;
     void endTransition();
     mutable OverlayBackdrop backdrop_;
     QElapsedTimer exit_;
+    bool animateExit_ = false;
     QTimer dismiss_;
     bool previewEnabled_ = false;
     IndicatorMotion motion_;

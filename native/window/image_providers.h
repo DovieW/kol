@@ -42,9 +42,6 @@ class IndicatorPreview final : public QQuickImageProvider {
                 {"overflow", caption.overflow},
                 {"scale", design.scale},
                 {"body", design.body()},
-                {"controlDwell", controlDwellMs},
-                {"controlLeave", controlLeaveMs},
-                {"controlFade", controlFadeMs},
                 {"normal", design.contentSize(false) * design.scale},
                 {"words", design.contentSize(true) * design.scale}};
     }

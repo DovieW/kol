@@ -1,5 +1,6 @@
 #pragma once
 #include <QJsonObject>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -27,6 +28,7 @@ class DesktopInput : public QObject {
     virtual QString application() const { return {}; }
     virtual QStringList applicationIds() const { return {application()}; }
     virtual QByteArray windowId() const { return {}; }
+    virtual std::function<bool()> spacingCheck() const { return {}; }
     virtual std::function<bool()> focusCheck() const {
         return [this] { return sameTarget(); };
     }
@@ -69,8 +71,10 @@ class Insertion final : public QObject {
     }
     QString pasteMode;
     void deliver(quint64 token, const QString& text, bool send, bool automaticEnter,
-                 std::function<bool()> kolFocused, std::function<bool()> destination);
-    void paste(quint64 token, const QString& text, bool send, bool automaticEnter = false);
+                 std::function<bool()> kolFocused, std::function<bool()> destination, int spacingSeconds = 0,
+                 bool overlayEnter = false);
+    void paste(quint64 token, const QString& text, bool send, bool automaticEnter = false,
+               bool overlayEnter = false);
     void cancel();
     void grant() { input_->grant(); }
     void enable(bool active, bool revoked = false);
@@ -85,6 +89,8 @@ class Insertion final : public QObject {
     std::unique_ptr<DesktopInput> input_;
     DesktopInput::Failure failure_ = DesktopInput::Failure::Unknown;
     quint64 token_ = 0;
+    QElapsedTimer lastPaste_;
+    std::function<bool()> previousField_, pendingField_;
     bool send_ = false;
     bool protectFocus_ = false;
     bool checkTarget_ = true;

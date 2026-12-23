@@ -100,6 +100,8 @@ class IndicatorLayer {
     }
     explicit operator bool() const { return mask; }
     void dot(QPointF point, double radius, double opacity) {
+        if (radius <= 0 || opacity <= 0)
+            return;
         if (!mask) {
             p.setOpacity(opacity);
             p.drawEllipse(point, radius, radius);
@@ -139,7 +141,10 @@ class IndicatorLayer {
     void segment(QPointF a, QPointF b, double radius, double opacity) {
         if (!mask) {
             p.setOpacity(opacity);
+            const auto pen = p.pen();
+            p.setPen(QPen(p.brush(), radius * 2, Qt::SolidLine, Qt::RoundCap));
             p.drawLine(a, b);
+            p.setPen(pen);
             return;
         }
         const auto delta = b - a;
@@ -340,7 +345,161 @@ void drawIndicator(QPainter& p, const QString& style, QRectF box, qint64 ms, con
         brush = QBrush(colors);
     }
     p.setBrush(brush);
-    if (style == "line" && !reactive) {
+    if (style == "warp") {
+        // Streaks accelerate away from the vanishing point on alternating lanes.
+        IndicatorLayer field(p, box, cache);
+        for (int i = 0; i < 44; ++i) {
+            const double t = std::fmod(i * .618034 + 2 * phase / tau, 1.);
+            const double side = i % 2 ? 1. : -1.;
+            const double level = peak((i + .5) / 44);
+            const double slope = std::sin(i * 7.31) * (5 + 7 * level);
+            const auto point = [&](double z) { return QPointF(xAt(.5 + side * .49 * z * z), center + z * slope); };
+            field.segment(point(t), point(qMax(0., t - .04 - .15 * level)), .32 + t * .66,
+                          std::sin(t * tau / 2) * (.45 + .55 * level));
+        }
+        field.draw();
+    } else if (style == "circuit") {
+        IndicatorLayer field(p, box, cache);
+        for (int lane = -1; lane <= 1; ++lane) {
+            const auto trace = [&](double t) {
+                const double bend = qBound(-1., 12 * (t - .32 - .09 * lane), 1.) -
+                                    qBound(-1., 12 * (t - .68 - .09 * lane), 1.);
+                return QPointF(xAt(t), center + lane * 6 + (bend - 1) * 3.5);
+            };
+            for (int i = 0; i < 40; ++i)
+                field.segment(trace(i / 40.), trace((i + 1) / 40.), .65, .32);
+            for (int j = 0; j < 2; ++j) {
+                const double t = std::fmod(phase / tau + (lane + 1) * .17 + j * .5, 1.);
+                const auto head = trace(lane ? t : 1 - t);
+                field.dot(head, 3 + 2 * peak(t), .22);
+                field.dot(head, 1.5 + 1.5 * peak(t), 1.);
+            }
+        }
+        field.draw();
+    } else if (style == "reactor") {
+        const auto origin = box.center();
+        const auto energy = peak(.5);
+        p.drawEllipse(origin, 2 + 3 * energy, 2 + 3 * energy);
+        for (int ring = 0; ring < 2; ++ring) {
+            const double radius = 7 + ring * 4;
+            p.setPen(QPen(brush, 1.3 + energy, Qt::SolidLine, Qt::RoundCap));
+            for (int j = 0; j < 3; ++j)
+                p.drawArc(QRectF(origin.x()-radius, center-radius, 2*radius, 2*radius),
+                          qRound((j*120 + (ring ? -1 : 2)*phase*360/tau)*16), 74*16);
+        }
+        p.setPen(Qt::NoPen);
+        for (int side : {-1, 1}) {
+            for (int i = 0; i < 10; ++i) {
+                const auto t = (i + .5) / 10;
+                const auto h = 1 + 8 * peak(.5 + side * t / 2) * (1 - t);
+                const auto w = qMax(1., (box.width() / 2 - 16) / 10);
+                p.setOpacity(1 - t * .75);
+                p.drawRoundedRect(QRectF(origin.x()+side*(16+w*10*t)-w*.32,center-h,w*.64,2*h), 1, 1);
+            }
+        }
+    } else if (style == "glitch") {
+        const double unit = box.width() / 32;
+        for (int i = 0; i < 32; ++i) {
+            const auto t = (i + .5) / 32;
+            const auto level = peak(t);
+            for (int j = -2; j <= 2; ++j) {
+                const auto flicker = .5 + .5 * std::sin(phase*5 + i*17.23 + j*9.7);
+                const auto power = level + flicker * .55 - std::abs(j) * .42;
+                if (power < .1 && j) continue;
+                p.setOpacity(qBound(.1, power, 1.));
+                p.drawRect(QRectF(xAt(t) - unit*.42, center + j*4.6 - 1.8, unit*.84, 3.6));
+            }
+        }
+    } else if (style == "lattice") {
+        IndicatorLayer field(p, box, cache);
+        for (int strand = 0; strand < 4; ++strand) {
+            QPainterPath line;
+            for (int i = 0; i <= 32; ++i) {
+                const auto t = i / 32.;
+                const auto cycle = phase + strand*tau/4 + t*2*tau;
+                const auto y = std::asin(std::sin(cycle)) * (2 + 5.3*peak(t));
+                const QPointF point(xAt(t),center+y);
+                if (i) line.lineTo(point);
+                else line.moveTo(point);
+                if (std::abs(y)>6 && i%2==0) field.dot(point,1.65,.9);
+            }
+            field.trace(line, 1.25, .4 + strand*.18);
+        }
+        field.draw();
+    } else if (style == "silk") {
+        for (int strand = 0; strand < 9; ++strand) {
+            QPainterPath line;
+            for (int i = 0; i <= 72; ++i) {
+                const double t = i/72., u = strand/8.;
+                const auto y = std::sin(t*tau*1.5 - phase + u*2.) * (3+8*peak(t)) *
+                               std::sin(t*tau/2) + (u-.5)*4*std::cos(phase+t*tau);
+                if (i) line.lineTo(xAt(t),center+y);
+                else line.moveTo(xAt(t),center+y);
+            }
+            p.setOpacity(.18 + .64 * std::pow(std::sin(strand*tau/16), 4));
+            p.strokePath(line,QPen(brush,1.05));
+        }
+    } else if (style == "lotus") {
+        for (int i = -5; i <= 5; ++i) {
+            const double t = i/5.;
+            const double sway = .5 + .5*std::cos(phase - std::abs(t)*4);
+            const QPointF root(xAt(.5+.18*t),center+10);
+            const QPointF tip(xAt(.5+.47*t),center+4-(6+8*sway+8*peak(.5+t*.45))*(1-t*t*.65));
+            const auto mid = (root + tip) / 2.;
+            QPainterPath petal;
+            petal.moveTo(root);
+            petal.quadTo(mid+QPointF(-8,5*t),tip);
+            petal.quadTo(mid+QPointF(8,-5*t),root);
+            p.setOpacity(.35 + .6*sway);
+            p.drawPath(petal);
+        }
+    } else if (style == "snowfall") {
+        IndicatorLayer field(p, box, cache);
+        for (int i = 0; i < 36; ++i) {
+            const double t = (i+.5)/36;
+            const double fall = std::fmod(i*.618 + (i%3+1)*phase/tau,1.);
+            const double light = std::sin(fall*tau/2);
+            const QPointF pt(xAt(.04+.92*t+.027*std::sin(phase+i)),center+22*(fall-.5));
+            const auto r = (.65+1.6*peak(t))*light;
+            field.dot(pt,r,light);
+            if (i%5==0) {
+                field.segment(pt-QPointF(2*r,0),pt+QPointF(2*r,0),.48,light);
+                field.segment(pt-QPointF(0,2*r),pt+QPointF(0,2*r),.48,light);
+            }
+        }
+        field.draw();
+    } else if (style == "tide") {
+        const auto moon = QPointF(xAt(.5+.31*std::sin(phase)),center-5);
+        p.setOpacity(.19);
+        p.drawEllipse(moon,7.,7.);
+        p.setOpacity(.95);
+        p.drawEllipse(moon,4.,4.);
+        for (int layer = 0; layer < 3; ++layer) {
+            QPainterPath wave;
+            wave.moveTo(xAt(0),center+11);
+            for (int i = 0; i <= 64; ++i) {
+                const double t = i/64.;
+                const auto crest = std::sin(t*tau*(1+layer*.5) + layer*2 - phase*(layer+1));
+                wave.lineTo(xAt(t),center+11-std::sin(t*tau/2)*(9-2*layer+crest*(1+4*peak(t))));
+            }
+            wave.closeSubpath();
+            p.setOpacity(.3+layer*.24);
+            p.drawPath(wave);
+        }
+    } else if (style == "lanterns") {
+        for (int i = 0; i < 13; ++i) {
+            const double t = (i+.5)/13.;
+            const auto rise = std::fmod(i*.382 + phase/tau,1.);
+            const auto size = 1.5+2.2*peak(t);
+            const auto light = std::sin(rise*tau/2);
+            const QPointF pt(xAt(t+.016*std::sin(phase+i)),center+17*(.5-rise));
+            p.setOpacity(.17*light);
+            p.drawEllipse(pt,1.7*size,1.8*size);
+            p.setOpacity(light);
+            p.drawRoundedRect(QRectF(pt.x()-size,pt.y()-size,size*2,size*2.25),size*.65,size*.65);
+            p.drawRect(QRectF(pt.x()-size*.45,pt.y()+size*1.4,size*.9,1.));
+        }
+    } else if (style == "line" && !reactive) {
         IndicatorLayer field(p, box, cache);
         const int count = qMax(5, qRound(box.width() / 5));
         for (int i = 0; i <= count; ++i) {

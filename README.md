@@ -214,6 +214,30 @@ In **Settings → Shortcuts**, choose **Start, then stop and send**, click
 **Add shortcut** and press a key combination. Press it once to start and
 again to stop, paste and press Enter. Copy and history modes skip Enter.
 
+For per-app behavior, add **Start, then stop using rules** on another key.
+Leave **Settings → Dictation → Auto-enter → Send by default** off to send
+only where **Rules → Auto-enter** is On. Turn the default on to send
+everywhere except rules set to Off. A matching site overrides its app.
+The usual F3 and F4 assignments stay in place.
+
+Hover over the recording overlay to immediately see Delete, Stop and ↵. Click ↵ to
+toggle Enter for the current paste. Blue means on. Gray means off.
+If **Enter not sent** appears, check the pasted text and focus the original
+input. **Retry** sends only Enter. Choose **Skip** if already submitted.
+Starting another recording temporarily hides the delivery prompt. Waiting
+dictations keep their order.
+**Remember Enter changes** sets how long rule shortcuts reuse a change in
+that app or site. The timer starts again at each stop. Choose **This
+recording only** to avoid carrying a change forward. A decision stays
+fixed during a recording unless you change it.
+
+On Windows, **Settings → Dictation → Dictation spacing** adds a space
+between successive pastes in the same input by default. The two-minute
+window restarts after each successful paste. You can change the window
+or turn spacing off. Kol uses focus events and Enter detection, so editors
+that share focus across fields can give imperfect results. The extra
+space only affects paste delivery. Saved transcripts stay unchanged.
+
 Each key has one row. To use your existing F3 key, leave **While idle** on
 **Start dictation** and change **While recording** to **Stop and send**.
 Choose **No action** to clear just one state or use the trash button to
@@ -241,8 +265,7 @@ even when the recording succeeds. These events exclude audio and text.
 
 On Windows, ordinary dictation with focus protection off sends Ctrl+V once
 to the focused destination, including terminals without accessible text fields.
-Turn on focus protection to require a matching field. Automatic Enter still
-requires verification.
+Turn on focus protection to require a matching field. Automatic Enter checks the original destination by default.
 
 A failed paste retries only delivery. If only Enter failed,
 retry sends just Enter. Kol pauses paste while its own window has focus.
@@ -307,20 +330,23 @@ Set the limits in LiteLLM and give Kol a virtual key. The
 settings file and how to check that the gateway is counting spend.
 
 ### Recording overlay
-Open **Settings → Appearance → Style overlay**. Choose **Studio**, **Orbit**
-or **Minimal**, or choose **New overlay preset** in the preset menu. Changing a built-in preset
-creates an editable copy. Existing installations keep their previous choices.
+Open **Settings → Appearance → Style overlay**. **Default** is the editable
+base overlay, previously called Personal. It starts with a Graphite capsule
+and Ribbon animation, green when recording and coral when loading.
+To save a variation, choose **New overlay preset**. To delete a custom preset,
+select it, reopen the preset menu and choose **Delete overlay preset**.
+Older presets remain usable by profiles and rules that reference them.
 
 ![Recording and loading styles, preview and motion controls](assets/recording-overlay.png)
 
 - Choose **Recording** or **Loading** to edit that part of the preset.
-  Select a card to browse 21 styles. **Copy once** copies the style and
+  Select a card to browse 31 styles. **Copy once** copies the style and
   motion without changing any links.
   Recording follows the microphone by default. For spinning Fireflies
-  while speaking, try Orbit or choose **Loading loop** for recording motion.
+  while speaking, choose **Loading loop** for recording motion.
 - **Link settings** shows both values for every setting. New presets share
-  all compatible settings except the animation style, animation color and
-  motion source. Uncheck a row to edit the two values independently. Both
+  all compatible settings except animation style, animation color,
+  motion source, speed and border color. Uncheck a row to edit the two values independently. Both
   keep their current value. To link rows again, check them, choose which
   tab’s values to keep, review the changes and select **Apply**. You can
   also select a group or the whole list. Each preset remembers its links.
@@ -333,30 +359,35 @@ creates an editable copy. Existing installations keep their previous choices.
   the timer immediately. The linked Loading switch shows the final length
   as soon as recording ends. Only Recording uses the delay.
 - **Smoothness** defaults to 35% for distinct syllables and a soft falloff.
-  At 0% the motion tracks the input directly. **Animation speed** controls
-  moving patterns. When motion sources are linked, microphone levels map
+  At 0% the motion tracks the input directly. **Animation speed** ranges from
+  25% to 500% and defaults to 155% for recording and 250% for loading. When motion sources are linked, microphone levels map
   to simulated levels during Loading and a loop maps to a loop. Smoothness
   also applies to simulated levels. Neither setting affects recorded sound.
-- Choose one of eight positions or Off and one of eight shapes. Unlink
+- Choose one of eight positions or Off and one of 18 shapes. Unlink
   **Overlay size** to set width and height separately. A percentage above
   the preview indicates when the editor has scaled it to fit.
   **Pop out** shows the actual size on the desktop when idle.
 - Try quiet or normal speech, office noise, or bus and plane noise.
   These simulations use a bundled speech sample. **Use last recording**
   instead previews up to 12 seconds of local levels without playback or upload.
-- Expand **Advanced** to set background, border, opacity, shadow, text,
-  sensitivity and controls. Customized rows stay visible after you collapse
-  the section. Use the gear beside **Show status words** to select stages
+- Choose **Background → Transparent** to remove the fill and shadow while
+  keeping the border. Adjust **Background opacity** to restore the fill.
+  **Mix colors** edits the current selection and leaves presets intact.
+  Name a two- or three-color gradient and choose **Save copy** to reuse it
+  from **My gradients** in other pickers. Applied colors survive deletion
+  of their saved copy.
+- Both tabs group settings under **Layout**, **Animation**,
+  **Background & border**, or **Indicators & controls**. Use the gear
+  beside **Show status words** to select stages
   such as uploading and pasting. The microphone
   startup indicator and required actions always appear when the overlay is on.
   Turn off **Show status words** for a silent spinner without a startup label.
   **Show dictated words** places available live text above the meter.
   Scroll over the text in either direction to review it. Return to the end
   to follow new words again.
-  **Motion** defaults to **Always animate**. **Reduced** retains audio feedback
+  **Motion preference** defaults to **Always animate**. **Reduced** retains audio feedback
   and stops decorative motion. **Follow system** uses the desktop preference.
-- In Appearance, linked colors tint text, surfaces and the personal overlay
-  from the accent. Unlink colors for separate foreground and background
+- In Appearance, linked colors tint text and surfaces using the app accent. Unlink colors for separate foreground and background
   choices, including gradients. Scrolling uses your wheel or trackpad input
   automatically.
 
@@ -534,9 +565,10 @@ An existing live transcript is reused without sending the audio again.
 If you move from a file model to a live-only model, Kol finishes with the
 original file model. There is no extra confirmation step.
 
-Auto-enter is opt-in for toggled dictation. It requires confirmed insertion
-and a matching destination. Even with focus checks off, switching destinations
-can suppress automatic Enter. F4 explicitly requests send in paste mode.
+Auto-enter is opt-in for toggled dictation. By default, switching destinations
+can suppress automatic Enter even with focus checks off. To allow sending
+to the newly focused destination, turn on **Allow Enter after switching apps**
+and leave focus protection off. F4 explicitly requests send in paste mode.
 With focus checks off, F4 does not require the editor to expose its text.
 With checks on, switching tabs or navigating can pause delivery.
 Unsaved rule edits stay in the extension while the popup is open. Save

@@ -8,6 +8,8 @@
 #include "platform/session.h"
 #ifdef Q_OS_WIN
 #include "platform/windows_dpi.h"
+#include <windows.h>
+#include <dwmapi.h>
 #endif
 #include <QClipboard>
 #ifdef KOL_KDE_TRAY
@@ -287,6 +289,19 @@ int main(int argc, char** argv) {
         if (!window)
             return false;
         bridge.window = window;
+#ifdef Q_OS_WIN
+        // Keep the native frame, system menu, resize handles and snap layouts.
+        const auto styleCaption = [window] {
+            const auto hwnd = reinterpret_cast<HWND>(window->winId());
+            const auto color = window->color();
+            const BOOL dark = color.lightness() < 128;
+            const COLORREF background = RGB(color.red(), color.green(), color.blue());
+            DwmSetWindowAttribute(hwnd, 20 /* immersive dark mode */, &dark, sizeof(dark));
+            DwmSetWindowAttribute(hwnd, 35 /* caption color */, &background, sizeof(background));
+        };
+        QObject::connect(window, &QQuickWindow::colorChanged, window, styleCaption);
+        styleCaption();
+#endif
         QObject::connect(window, &QWindow::screenChanged, &bridge, &Bridge::windowScaleChanged,
                          Qt::QueuedConnection);
         emit bridge.windowScaleChanged();

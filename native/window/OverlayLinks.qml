@@ -33,8 +33,6 @@ Popup {
     }
     function apply() {
         const edit=Links.changes(panel.base,original,selected,keepRecording)
-        for (const f of Links.choices)
-            if (original[f.key]!==selected[f.key]) panel.retain(f.keys)
         panel.write(edit)
         if (panel.external && panel.config.overlay==="off") panel.example(false)
         close()

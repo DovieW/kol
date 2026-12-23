@@ -275,7 +275,71 @@ QPainterPath outline(const QRectF& box, const QString& shape, double amplitude) 
     const auto l = box.left(), t = box.top(), r = box.right(), b = box.bottom();
     const auto mid = box.center();
     const auto h = box.height() / 2, s = qMin(14., h * .52);
-    if (shape == "bevel") {
+    const auto x = mid.x(), y = mid.y();
+    if (shape == "lance" || shape == "slant" || shape == "pennant" || shape == "bowtie") {
+        if (shape == "lance")
+            path.addPolygon(QPolygonF{{l,y},{l+s*1.5,t},{r-s*1.5,t},{r,y},{r-s*1.5,b},{l+s*1.5,b}});
+        else if (shape == "slant")
+            path.addPolygon(QPolygonF{{l+s,t},{r,t},{r-s,b},{l,b}});
+        else if (shape == "pennant")
+            path.addPolygon(QPolygonF{{l,t},{r-s,t},{r,y},{r-s,b},{l,b},{l+s,y}});
+        else
+            path.addPolygon(QPolygonF{{l,t},{x,t+h*.21},{r,t},{r-s*.54,y},{r,b},{x,b-h*.21},{l,b},{l+s*.54,y}});
+        path.closeSubpath();
+    } else if (shape == "arch" || shape == "shield") {
+        path.moveTo(l, b-6);
+        path.lineTo(l, t+s);
+        if (shape == "arch") {
+            path.cubicTo(l,t-h*.16,r,t-h*.16,r,t+s);
+            path.lineTo(r,b-6);
+            path.quadTo(r,b,r-6,b);
+            path.lineTo(l+6,b);
+            path.quadTo(l,b,l,b-6);
+        } else {
+            path.quadTo(l,t,l+s,t);
+            path.lineTo(r-s,t);
+            path.quadTo(r,t,r,t+s);
+            path.lineTo(r,b-s);
+            path.quadTo(r,b-6,r-s,b-6);
+            path.lineTo(x+12,b-6);
+            path.lineTo(x,b);
+            path.lineTo(x-12,b-6);
+            path.lineTo(l+s,b-6);
+        }
+        path.closeSubpath();
+    } else if (shape == "cloud" || shape == "scallop") {
+        const bool cloud = shape == "cloud";
+        const int count = cloud ? 5 : 13;
+        const double depth = h * (cloud ? .24 : .14);
+        const double dx = (box.width()-2*s)/count;
+        path.moveTo(l+s,t+depth);
+        for (int i=0; i<count; ++i)
+            path.quadTo(l+s+(i+.5)*dx,t-depth*(cloud && i%2 ? .35 : 1.),l+s+(i+1)*dx,t+depth);
+        path.cubicTo(r+s*.3,t+depth,r+s*.3,b-depth,r-s,b-depth);
+        for (int i=0; i<count; ++i)
+            path.quadTo(r-s-(i+.5)*dx,b+depth*(cloud && i%2 ? .35 : 1.),r-s-(i+1)*dx,b-depth);
+        path.cubicTo(l-s*.3,b-depth,l-s*.3,t+depth,l+s,t+depth);
+        path.closeSubpath();
+    } else if (shape == "tab") {
+        path.moveTo(l,t+10);
+        path.quadTo(l,t,l+10,t);
+        path.lineTo(x-28,t);
+        path.cubicTo(x-18,t,x-21,t+6,x-11,t+6);
+        path.lineTo(r-10,t+6);
+        path.quadTo(r,t+6,r,t+16);
+        path.lineTo(r,b-10);
+        path.quadTo(r,b,r-10,b);
+        path.lineTo(l+10,b);
+        path.quadTo(l,b,l,b-10);
+        path.closeSubpath();
+    } else if (shape == "leaf") {
+        const auto bend = qMin(box.width()*.29, 2.5*h);
+        path.moveTo(l,b);
+        path.quadTo(l,t,l+bend,t);
+        path.lineTo(r,t);
+        path.quadTo(r,b,r-bend,b);
+        path.closeSubpath();
+    } else if (shape == "bevel") {
         path.addPolygon(QPolygonF{{l + s, t},
                                   {r - s, t},
                                   {r, t + s},
@@ -331,6 +395,7 @@ void transcript(QPainter& p, const OverlayDesign& design, const OverlayScene& sc
     const auto caption = design.caption(scene.words);
     const auto pill = caption.pill;
     p.setPen(Qt::NoPen);
+    p.setOpacity(design.values["overlayOpacity"].toInt(100) / 100.);
     p.setBrush(gradient(design.background, pill, true));
     p.drawRoundedRect(pill, pill.height() / 2, pill.height() / 2);
     p.setOpacity(design.values["borderOpacity"].toInt(20) / 100.);
@@ -401,7 +466,7 @@ void drawContents(QPainter& p, const OverlayDesign& design, const OverlayScene& 
     if (scene.controls) {
         p.translate(design.controls().topLeft());
         if (v["hoverControls"].toBool(true) && scene.stage != "Selecting")
-            drawControls(p, playing || scene.stage == "Starting", scene.hover, scene.pressed);
+            drawControls(p, playing || scene.stage == "Starting", scene.hover, scene.pressed, scene.enter, scene.imageAction);
         else
             p.drawText(QRectF(16, 5, 164, 50), Qt::AlignCenter, "Skip screenshot");
         return;
@@ -502,7 +567,9 @@ void drawBackdrop(QPainter& p, const OverlayDesign& design, const OverlayScene& 
     const auto& prefs = design.values;
     const auto amount = scene.stage == "Recording" ? scene.audio.amplitude : .75;
     p.setPen(Qt::NoPen);
-    if (prefs["overlayShadow"].toBool(true)) {
+    const auto opacity = prefs["overlayOpacity"].toInt(100) / 100.;
+    if (opacity > 0 && prefs["overlayShadow"].toBool(true)) {
+        p.setOpacity(opacity);
         p.setBrush(QColor(0, 0, 0, 11));
         for (int i = 5; i > 0; --i)
             p.drawPath(outline(rect.adjusted(-i, -i + 2, i, i + 2), design.shape, amount));
@@ -518,7 +585,7 @@ void drawBackdrop(QPainter& p, const OverlayDesign& design, const OverlayScene& 
         snapped = matrix.inverted().mapRect(QRectF(outside.toRect())).adjusted(half, half, -half, -half);
     }
     const auto path = outline(snapped, design.shape, amount);
-    p.setOpacity(prefs["overlayOpacity"].toInt(100) / 100.);
+    p.setOpacity(opacity);
     p.fillPath(path, gradient(design.background, rect, true));
     if (border) {
         p.setOpacity(prefs["borderOpacity"].toInt(20) / 100.);

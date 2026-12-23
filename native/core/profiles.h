@@ -22,6 +22,24 @@ struct Destination {
     QString app() const { return apps.isEmpty() ? QString{} : apps.last(); }
     bool operator==(const Destination&) const = default;
 };
+// Only the active recording has an editable Enter decision. A queued job
+// receives its own snapshot at Stop. Deadlines use the resident monotonic clock.
+class EnterRules {
+  public:
+    void begin(const Destination& target, const Resolution& route, bool usingRules, qint64 now);
+    bool enabled() const { return enabled_; }
+    bool usingRules() const { return rules_; }
+    void toggle() { enabled_ = !rules_ || !enabled_; rules_ = true; }
+    void selectRules() { rules_ = true; }
+    void finish(qint64 now);
+    void clear() { overrides_.clear(); }
+  private:
+    struct Override { bool enabled; qint64 until; };
+    QHash<QString, Override> overrides_;
+    QString scope_;
+    int seconds_ = 0;
+    bool rules_ = false, enabled_ = false, baseline_ = false;
+};
 QStringList cleanupKeys();
 QStringList overlayKeys();
 QStringList loadingKeys();

@@ -27,7 +27,26 @@ Setting {
         ["Ocean","#38d5cb,#599aff"], ["Sunset","#ffae52,#ee629c"], ["Aurora","#77d9eb,#58a6ff,#aa9aff"],
         ["Forest","#23aa93,#56d778,#c0ec68"], ["Nebula","#ab79ff,#ec77bf,#6bafff"], ["Ember","#ef5468,#ff984d,#ffe064"]
     ])
-    function save(value) { host.save({[key]:value}) }
+    readonly property bool backgroundFill:key==="overlayBackground"
+    readonly property bool transparentFill:backgroundFill && host.config.overlayOpacity===0
+    readonly property var saved:host.config.savedGradients || []
+    readonly property string currentName:saved.find(entry=>entry.colors===value)?.name ||
+        solids.concat(gradients).find(s=>s[1]===value)?.[0] || "Custom"
+    function save(value) {
+        const patch={[key]:value}
+        if (transparentFill) patch.overlayOpacity=100
+        host.save(patch)
+    }
+    function saveGradient(name,colors) {
+        const clean=name.trim()
+        if (!clean || colors.length<2 || saved.length>=64 ||
+            saved.some(item=>item.name.toLowerCase()===clean.toLowerCase())) return false
+        host.save({savedGradients:[{name:clean,colors:colors.join(",")},...saved]})
+        return true
+    }
+    function removeGradient(index) {
+        host.save({savedGradients:saved.filter((entry,i)=>i!==index)})
+    }
     function flush() {
         if (menu.visible && menu.custom) hex.commit()
         if (settle.running) { settle.stop(); save(menu.draft.join(",")) }
@@ -51,7 +70,8 @@ Setting {
         id:trigger
         objectName:"color-"+picker.key
         implicitWidth:picker.application?200:154; implicitHeight:38
-        text:!picker.value?(picker.followsAccent?"App accent":"Automatic"):picker.solids.concat(picker.gradients).find(s=>s[1]===picker.value)?.[0] || "Custom"
+        text:picker.transparentFill ? "Transparent" :
+             !picker.value ? (picker.followsAccent?"App accent":"Automatic") : picker.currentName
         Accessible.name:picker.label+" · "+text
         background:Rectangle {
             color:trigger.hovered?Theme.hover:Theme.paper
@@ -60,7 +80,18 @@ Setting {
         }
         contentItem:RowLayout {
             spacing:7
-            Strip { colors:picker.stops; implicitWidth:picker.stops.length>1?32:16; implicitHeight:16; radius:8 }
+            Strip { visible:!picker.transparentFill; colors:picker.stops; implicitWidth:picker.stops.length>1?32:16; implicitHeight:16; radius:8 }
+            Grid {
+                visible:picker.transparentFill; columns:4
+                Repeater {
+                    model:16
+                    Rectangle {
+                        required property int index
+                        width:4; height:4
+                        color:(index+Math.floor(index/4))%2 ? "#999999" : "#eeeeee"
+                    }
+                }
+            }
             Type { Layout.fillWidth:true; text:trigger.text }
             Glyph { name:"down" }
         }
@@ -71,12 +102,15 @@ Setting {
         parent:trigger
         margins:8
         x:trigger.width-width; y:trigger.height+5
-        width:288; padding:14
+        width:310; padding:14
         focus:true
         modal:false
         closePolicy:Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
         background:Rectangle {color:Theme.paper; border.color:Theme.line; radius:12}
         property bool custom:false
+        property bool library:false
+        property int deleting:-1
+        readonly property bool duplicate:picker.saved.some(g=>g.name.toLowerCase()===gradientName.text.trim().toLowerCase())
         property var draft:["#48bc78"]
         property int index:0
         property real hue:0
@@ -107,6 +141,9 @@ Setting {
         Timer { id:settle; interval:180; onTriggered:picker.save(menu.draft.join(",")) }
         onAboutToShow: {
             custom=false
+            library=false
+            deleting=-1
+            gradientName.text=""
             draft=picker.stops.slice()
             select(0)
         }
@@ -115,27 +152,39 @@ Setting {
             spacing:9
             RowLayout {
                 Tap {
-                    visible:menu.custom; glyph:"back"; tip:"Presets"; kind:"quiet"; compact:true
+                    visible:menu.custom || menu.library; glyph:"back"; tip:"Presets"; kind:"quiet"; compact:true
                     onClicked:{
                         picker.flush()
                         menu.custom=false
+                        menu.library=false
                     }
                 }
-                Type { text:picker.label; strong:true; Layout.fillWidth:true }
+                Type { text:menu.library ? "My gradients" : menu.custom ? "Mix colors" : picker.label; strong:true; Layout.fillWidth:true }
                 Tap { glyph:"close"; kind:"quiet"; compact:true; tip:"Close"; onClicked:menu.close() }
             }
             ColumnLayout {
-                visible:!menu.custom
-                Layout.fillWidth:true; spacing:11
-                Tap {
-                    visible:!picker.globalAccent
-                    text:picker.followsAccent?"Follow app accent":"Automatic"; compact:true
-                    glyph:!picker.value?"check":""
-                    kind:!picker.value?"active":"normal"
-                    Layout.fillWidth:true; onClicked:picker.preset("")
-                }
+                visible:!menu.custom && !menu.library
+                Layout.fillWidth:true; spacing:9
                 RowLayout {
-                    spacing:4
+                    visible:!picker.globalAccent
+                    Layout.fillWidth:true
+                    Tap {
+                        text:picker.followsAccent?"Follow app accent":"Automatic"; compact:true
+                        glyph:!picker.value && !picker.transparentFill?"check":""
+                        kind:!picker.value && !picker.transparentFill?"active":"normal"
+                        Layout.fillWidth:true; onClicked:picker.preset("")
+                    }
+                    Tap {
+                        visible:picker.backgroundFill; text:"Transparent"; compact:true
+                        kind:picker.transparentFill?"active":"normal"
+                        glyph:picker.transparentFill?"check":""
+                        Layout.fillWidth:true
+                        onClicked:{ picker.host.save({overlayOpacity:0}); menu.close() }
+                    }
+                }
+                Type { text:"Solid colors"; size:12; color:Theme.muted }
+                RowLayout {
+                    spacing:7
                     Repeater {
                         model:picker.solids
                         delegate:Button {
@@ -156,7 +205,9 @@ Setting {
                         }
                     }
                 }
+                Type { text:"Gradients"; size:12; color:Theme.muted }
                 GridLayout {
+                    Layout.fillWidth:true
                     columns:3; columnSpacing:5; rowSpacing:5
                     Repeater {
                         model:picker.gradients
@@ -179,14 +230,64 @@ Setting {
                         }
                     }
                 }
-                Tap {
-                    text:"Mix colors…"; Layout.fillWidth:true
-                    onClicked:menu.custom=true
+                RowLayout {
+                    Layout.fillWidth:true
+                    Tap {
+                        text:"My gradients"; visible:picker.saved.length>0
+                        Layout.fillWidth:true; compact:true
+                        onClicked:{ menu.deleting=-1; menu.library=true }
+                    }
+                    Tap {
+                        text:"Mix colors…"; Layout.fillWidth:true; kind:"active"; compact:true
+                        onClicked:menu.custom=true
+                    }
+                }
+            }
+            ColumnLayout {
+                visible:menu.library; Layout.fillWidth:true
+                Info { Layout.fillWidth:true; Layout.preferredWidth:260; text:"Choose a gradient to apply a copy. Removing it from this list leaves applied colors in place." }
+                ListView {
+                    Layout.fillWidth:true; Layout.preferredHeight:Math.min(258,count*46)
+                    clip:true; model:picker.saved; boundsBehavior:Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar {}
+                    delegate: RowLayout {
+                        id:entry
+                        required property var modelData
+                        required property int index
+                        width:ListView.view.width-10; height:46
+                        Button {
+                            id:applySaved
+                            Layout.fillWidth:true; implicitHeight:40
+                            Accessible.name:entry.modelData.name
+                            background:Rectangle {
+                                color:applySaved.hovered?Theme.hover:Theme.paper; radius:8
+                                border.color:applySaved.visualFocus || picker.value===entry.modelData.colors?Theme.accent:Theme.line
+                            }
+                            contentItem:RowLayout {
+                                Strip { colors:entry.modelData.colors.split(","); implicitWidth:52 }
+                                Type { Layout.fillWidth:true; text:entry.modelData.name; elide:Text.ElideRight }
+                            }
+                            onClicked:picker.preset(entry.modelData.colors)
+                        }
+                        Tap {
+                            compact:true; glyph:"trash"; tip:"Remove from My gradients"
+                            text:menu.deleting===entry.index?"Remove":""
+                            kind:menu.deleting===entry.index?"delete":"quiet"
+                            onClicked:{
+                                if (menu.deleting!==entry.index) { menu.deleting=entry.index; return }
+                                const index=entry.index
+                                menu.deleting=-1
+                                if (picker.saved.length===1) menu.library=false
+                                picker.removeGradient(index)
+                            }
+                        }
+                    }
                 }
             }
             ColumnLayout {
                 visible:menu.custom; Layout.fillWidth:true; spacing:10
-                Strip { colors:menu.draft; Layout.fillWidth:true }
+                Info { Layout.fillWidth:true; Layout.preferredWidth:260; text:"Changes apply here. Presets stay unchanged. Save a copy to use in other color pickers." }
+                Strip { colors:menu.draft; Layout.fillWidth:true; implicitHeight:22 }
                 RowLayout {
                     spacing:5
                     Repeater {
@@ -228,7 +329,7 @@ Setting {
                 }
                 Rectangle {
                     id:spectrum
-                    Layout.fillWidth:true; implicitHeight:112; radius:6
+                    Layout.fillWidth:true; implicitHeight:96; radius:6
                     gradient:Gradient {
                         orientation:Gradient.Horizontal
                         GradientStop {position:0; color:"white"}
@@ -294,6 +395,31 @@ Setting {
                             if (next[menu.index]!==menu.draft[menu.index]) menu.apply(next,menu.index)
                         }
                     }
+                }
+                RowLayout {
+                    visible:menu.draft.length>1
+                    Field {
+                        id:gradientName; objectName:"gradientName"
+                        placeholderText:"Name this gradient"; maximumLength:32
+                        Accessible.name:"Gradient name"; Layout.fillWidth:true; Layout.minimumWidth:80
+                    }
+                    Tap {
+                        text:"Save copy"; kind:"active"; compact:true
+                        enabled:!!gradientName.text.trim() && !menu.duplicate && picker.saved.length<64
+                        onClicked:{
+                            picker.flush()
+                            if (picker.saveGradient(gradientName.text,menu.draft)) {
+                                gradientName.text=""
+                                menu.custom=false
+                                menu.library=true
+                            }
+                        }
+                    }
+                }
+                Info {
+                    Layout.fillWidth:true; Layout.preferredWidth:260
+                    visible:menu.draft.length===1 || menu.duplicate || picker.saved.length>=64
+                    text:menu.draft.length===1?"Use + to add a second color.":menu.duplicate?"Choose a different name.":"Remove a gradient before saving another."
                 }
             }
         }

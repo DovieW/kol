@@ -2,7 +2,7 @@
 export function bindings(config) {
     if (Object.keys(config.shortcutBindings || {}).length) return config.shortcutBindings
     const result={}
-    for (const key of ["start","stop","send","quick","hold","pasteLast","cancel","open"]) {
+    for (const key of ["start","stop","send","ruleStop","quick","hold","pasteLast","cancel","open"]) {
         const combo=config[key==="start" || key==="stop" ? "toggle" : key]
         result[key]=combo ? [combo] : []
     }
@@ -52,13 +52,13 @@ export function guide(config,keys,bridge) {
                     : {key:"",label:"No start shortcut",text:""}
     }
 
-    const stop=active("stop"), send=active("send")
+    const stop=active("stop"), send=active("send"), rules=active("ruleStop")
     // Prefer the same physical key across states. Make Enter explicit
     // whenever pressing that key again would send the message.
-    const end=stop.includes(key) || send.includes(key) ? key : stop[0] || send[0]
+    const end=stop.includes(key) || send.includes(key) || rules.includes(key) ? key : stop[0] || send[0] || rules[0]
     const mode=delivery(config)
     const result=mode==="history" ? "save to history" : mode==="copy" ? "copy to the clipboard" :
-                 send.includes(end) ? "paste and send Enter" : "paste into the active app"
+                 rules.includes(end) ? "stop using rules" : send.includes(end) ? "paste and send Enter" : "paste into the active app"
     const begin="Press "+key+(start?" to start. ":" to record without an overlay. ")
     const finish=end ? "Press "+(end===key?"it again":end)+" to "+result+"." : "Choose Stop in Kol to finish."
     return {key,quick:!start,label:start?key:"Quick transcribe · "+key,text:begin+finish}
@@ -79,7 +79,7 @@ export function checkMacPaste(app) {
 // The desktop stores action lists to preserve the order of alternate keys.
 // The editor groups them by key, with one action per state.
 export const idle = ["start","quick","hold","pasteLast"]
-export const recording = ["stop","send","cancel"]
+export const recording = ["stop","send","ruleStop","cancel"]
 export function rows(map) {
     const result=new Map()
     for (const key of [...idle,...recording,"open"]) {

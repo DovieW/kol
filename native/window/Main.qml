@@ -13,7 +13,7 @@ ApplicationWindow {
     height: Math.min(720, Screen.desktopAvailableHeight)
     minimumWidth: Math.min(760, Screen.desktopAvailableWidth)
     minimumHeight: Math.min(540, Screen.desktopAvailableHeight)
-    color: Theme.canvas
+    color: Theme.paper
     background:Rectangle {
         gradient: Gradient {
             GradientStop { position:0; color:Theme.canvas }

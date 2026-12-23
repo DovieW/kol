@@ -41,12 +41,11 @@ class LibraryTest final : public QObject {
         Settings fresh(dir.path());
         QVERIFY(fresh.load().isEmpty());
         QCOMPARE(fresh.values()["theme"].toString(), "dark");
-        QCOMPARE(fresh.values()["style"].toString(), "studio");
-        QCOMPARE(fresh.values()["loadingStyle"].toString(), "studio");
+        QCOMPARE(fresh.values()["style"].toString(), "ribbon");
+        QCOMPARE(fresh.values()["loadingStyle"].toString(), "ribbon");
         QCOMPARE(fresh.values()["accentColor"].toString(), "#48bc78");
-        // A new personal overlay follows the app accent. Explicit colors from older versions survive.
-        QVERIFY(fresh.values()["recordingColor"].toString().isEmpty());
-        QVERIFY(fresh.values()["loadingColor"].toString().isEmpty());
+        QCOMPARE(fresh.values()["recordingColor"].toString(), "#48bc78");
+        QCOMPARE(fresh.values()["loadingColor"].toString(), "#ff785f");
         QVERIFY(fresh.values()["allowQueue"].toBool());
         QVERIFY(!fresh.values()["screenEnabled"].toBool());
         QVERIFY(!fresh.values()["showDictate"].toBool());

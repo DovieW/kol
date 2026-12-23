@@ -3,7 +3,7 @@
 namespace kol {
 namespace {
 const QStringList idleActions{"start", "quick", "hold", "pasteLast"};
-const QStringList recordingActions{"stop", "send", "cancel"};
+const QStringList recordingActions{"stop", "send", "ruleStop", "cancel"};
 // The portal persists IDs. Keep the original IDs for a 3.x toggle, send, hold,
 // open or paste-last shortcut, and register a shared chord only once.
 QStringList route(const QString& id) {
@@ -27,7 +27,7 @@ QString canonical(const QString& text) {
 QString shortcutLabel(const QString& id) {
     static const QMap<QString, QString> labels{
         {"start", "Start dictation"},  {"stop", "Stop dictation"},      {"send", "Stop, paste and send"},
-        {"quick", "Quick transcribe"}, {"cancel", "Cancel recording"},  {"hold", "Hold to dictate"},
+        {"ruleStop", "Stop using rules"}, {"quick", "Quick transcribe"}, {"cancel", "Cancel recording"},  {"hold", "Hold to dictate"},
         {"open", "Show Kol"},          {"pasteLast", "Paste last text"}};
     const auto actions = route(id);
     if (actions.first() == "start" && actions.last() == "stop")
@@ -217,7 +217,10 @@ Shortcuts::Shortcuts(std::unique_ptr<ShortcutBackend> platform) : platform_(std:
                 return;
             // Store the action as of key-down. A hold can start recording
             // synchronously and its release still belongs to the same action.
-            const auto command = route(action).at(recording_ ? 1 : 0);
+            const auto actions = route(action);
+            auto command = actions.at(recording_ ? 1 : 0);
+            if (command == "start" && actions.last() == "ruleStop")
+                command = "ruleStart";
             down_.insert(action, command);
             if (!command.isEmpty() && command != "pasteLast")
                 emit pressed(command);

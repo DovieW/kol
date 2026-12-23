@@ -4,6 +4,10 @@
 using namespace kol;
 class TestInput final : public DesktopInput {
   public:
+    int field = 0;
+    std::function<bool()> spacingCheck() const override {
+        return [this, before = field] { return field == before; };
+    }
     bool allowFocused = false;
     int focused = 0;
     bool pasteFocused(const QString& text) override {
@@ -44,6 +48,48 @@ class TestInput final : public DesktopInput {
 class InsertionTest final : public QObject {
     Q_OBJECT
   private slots:
+    void continuationSpacing() {
+        auto* editor = new TestInput;
+        Insertion input{std::unique_ptr<DesktopInput>(editor)};
+        input.mode("simple");
+        auto deliver = [&](QString value, bool send = false, int seconds = 120) {
+            input.deliver(1, value, send, false, {}, {}, seconds);
+            return editor->value;
+        };
+        QCOMPARE(deliver("One"), "One");
+        QCOMPARE(deliver("two"), " two");
+        QCOMPARE(deliver(", three"), ", three");
+        QCOMPARE(deliver(" four"), " four");
+        ++editor->field;
+        QCOMPARE(deliver("Five"), "Five");
+        QCOMPARE(deliver("six", true), " six");
+        QCOMPARE(deliver("Seven "), "Seven ");
+        QCOMPARE(deliver("eight"), "eight");
+        QCOMPARE(deliver("nine", false, 0), "nine");
+        QCOMPARE(deliver("ten"), "ten");
+        input.mode("copy");
+        QCOMPARE(deliver("eleven"), "eleven");
+    }
+    void spacingStartsOnCompletionAndResetsAfterFailure() {
+        auto* editor = new TestInput;
+        editor->allowFocused = true;
+        Insertion input{std::unique_ptr<DesktopInput>(editor)};
+        input.mode("standard");
+        auto start = [&](int token) {
+            input.deliver(token, "word", false, false, {}, {}, 1);
+            return editor->value;
+        };
+        QCOMPARE(start(1), "word");
+        QTest::qWait(1050);
+        emit editor->pasted(true, {});
+        QCOMPARE(start(2), " word");
+        emit editor->pasted(false, "Busy");
+        QCOMPARE(start(3), "word");
+        emit editor->pasted(true, {});
+        QTest::qWait(1050);
+        QCOMPARE(start(4), "word");
+        emit editor->pasted(true, {});
+    }
     void automaticDelivery() {
         auto* platform = new TestInput;
         Insertion input{std::unique_ptr<DesktopInput>(platform)};
@@ -169,6 +215,34 @@ class InsertionTest final : public QObject {
         QVERIFY(platform->copied);
         QCOMPARE(platform->enters, 1);
         QCOMPARE(done.size(), 5);
+    }
+    void clickedEnterKeepsDestinationGuard() {
+        auto* platform = new TestInput;
+        Insertion input{std::unique_ptr<DesktopInput>(platform)};
+        input.mode("standard", false);
+        for (bool same : {true, false}) {
+            input.mark();
+            input.deliver(1, "terminal", true, true, {}, [] { return true; }, 0, true);
+            QVERIFY(!platform->verifyRequested);
+            platform->target = same;
+            emit platform->pasted(true, {});
+            QCOMPARE(platform->enters, 1);
+        }
+    }
+    void enterRetryNeedsOriginalFieldAndNeverRepastes() {
+        auto* platform = new TestInput;
+        Insertion input{std::unique_ptr<DesktopInput>(platform)};
+        input.mode("standard", false);
+        input.deliver(1, "terminal", true, true, {}, [] { return true; }, 0, true);
+        emit platform->pasted(false, {});
+        platform->value.clear();
+        platform->target = false;
+        QVERIFY(!input.retryEnter());
+        QCOMPARE(platform->enters, 0);
+        platform->target = true;
+        QVERIFY(input.retryEnter());
+        QCOMPARE(platform->enters, 1);
+        QVERIFY(platform->value.isEmpty());
     }
     void standardStopAndSendRespectsOneFocusSetting() {
         auto* platform = new TestInput;

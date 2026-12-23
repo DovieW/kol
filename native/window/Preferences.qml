@@ -201,6 +201,57 @@ Item {
                     Section { page: 0; visible:!root.setup && root.section===0; sourceComponent: Component { Words { host: root.host } } }
                     Panel {
                         visible:root.section===0 && !root.setup
+                        title:"Auto-enter"
+                        Setting {
+                            label:"Send by default"
+                            help:root.cfg.ruleEnterDefault ? "Stop using rules sends Enter after pasting. Set exceptions to Off in Rules." :
+                                 "Stop using rules only sends in apps or sites set to On. Ordinary shortcuts stay unchanged."
+                            Toggle { checked:!!root.cfg.ruleEnterDefault; onClicked:root.host.save({ruleEnterDefault:checked}) }
+                        }
+                        Setting {
+                            label:"Remember Enter changes"
+                            help:"Click ↵ on the overlay to change this recording. Rule shortcuts remember the change here. The timer restarts when each recording stops."
+                            Choice {
+                                readonly property var seconds:[0,30,60,120,300,900,1800]
+                                model:["This recording only","30 seconds","1 minute","2 minutes","5 minutes","15 minutes","30 minutes"]
+                                currentIndex:seconds.indexOf(root.cfg.enterOverrideSeconds ?? 300)
+                                onActivated:i=>root.host.save({enterOverrideSeconds:seconds[i]})
+                            }
+                        }
+                        Setting {
+                            label:"Allow Enter after switching apps"
+                            help:"Let rules and the overlay send Enter to a different destination. Focus protection takes priority."
+                            Toggle { checked:!!root.cfg.allowCrossAppEnter; onClicked:root.host.save({allowCrossAppEnter:checked}) }
+                        }
+                        Setting {
+                            label:"Check focus before pasting"
+                            help:"Check that the destination has not changed before pasting or sending Enter. Also available in Shortcuts."
+                            active:!root.host.status.busy
+                            Toggle { checked:!!root.cfg.protectPasteFocus; onClicked:root.host.save({protectPasteFocus:checked}) }
+                        }
+                    }
+                    Panel {
+                        visible:root.section===0 && !root.setup
+                        title:"Dictation spacing"
+                        Setting {
+                            label:"Add a space between dictations"
+                            help:"When pasting again in the same field, add a leading space unless the last dictation sent Enter."
+                            Toggle { checked:root.cfg.autoSpace ?? true; onClicked:root.host.save({autoSpace:checked}) }
+                        }
+                        Setting {
+                            visible:root.cfg.autoSpace ?? true
+                            label:"Continue within"
+                            help:"The timer restarts when each paste finishes."
+                            Choice {
+                                readonly property var seconds:[30,60,120,300,900,1800]
+                                model:["30 seconds","1 minute","2 minutes","5 minutes","15 minutes","30 minutes"]
+                                currentIndex:seconds.indexOf(root.cfg.autoSpaceSeconds ?? 120)
+                                onActivated:i=>root.host.save({autoSpaceSeconds:seconds[i]})
+                            }
+                        }
+                    }
+                    Panel {
+                        visible:root.section===0 && !root.setup
                         title:"Recording queue"
                         Setting {
                             label:"Delivery override"
@@ -284,26 +335,39 @@ Item {
                                 onActivated: index => root.host.save({theme:model[index].toLowerCase()})
                             }
                         }
-                        Setting {
-                            label:"Show Dictate button"
-                            help:"Stop and Cancel always appear while recording."
-                            Toggle { checked:!!root.cfg.showDictate; onClicked:root.host.save({showDictate:checked}) }
-                        }
                         ColorSetting { id:accent; host:root.host; key: "accentColor"; label: "App accent" }
                         Setting {
                             label:"Link colors"; glyph:root.cfg.colorsLinked===false?"unlink":"link"
                             help:root.cfg.colorsLinked===false ? "Foreground colors apply to body text, headings and hints. Kol adjusts contrast for readability." :
-                                "Use the accent to tint text, surfaces and the personal overlay."
+                                "Use the accent to tint text and surfaces."
                             Toggle { checked:root.cfg.colorsLinked!==false; onClicked:root.host.save({colorsLinked:checked}) }
                         }
                         ColorSetting { id:foreground; visible:root.cfg.colorsLinked===false; host:root.host; key:"foregroundColor"; label:"Foreground" }
                         ColorSetting { id:backgroundPicker; visible:root.cfg.colorsLinked===false; host:root.host; key:"backgroundColor"; label:"Background"
                             help:"A custom background sets the light or dark appearance." }
+                    }
+                    Panel {
+                        visible: root.section === 4
+                        title: "Dictation controls"
                         Setting {
                             label: "Recording overlay"
                             help: root.cfg.overlay==="off" ? "Off" : "Presets, colors, motion and controls."
                             Tap { text:"Style overlay"; glyph:"wave"; onClicked:{ comparison.active=true; (comparison.item as IndicatorComparison).open() } }
                         }
+                        Setting {
+                            label:"Show Dictate button"
+                            help:"Stop and Cancel always appear while recording."
+                            Toggle { checked:!!root.cfg.showDictate; onClicked:root.host.save({showDictate:checked}) }
+                        }
+                        Tap {
+                            objectName:text; text:"Restore theme and overlay styles"
+                            kind:"quiet"
+                            onClicked:root.host.ask("Restore appearance", "Use dark mode, linked green colors and the default overlay? Your saved presets will remain available.", () => root.host.save(root.host.appearanceDefaults))
+                        }
+                    }
+                    Panel {
+                        visible: root.section === 4
+                        title: Qt.platform.os === "windows" ? "Startup and updates" : "Startup"
                         Setting {
                             label: "Start Kol at login"
                             help: "Keep shortcuts ready without opening a window."
@@ -324,11 +388,6 @@ Item {
                             label: "Automatic updates"
                             help: root.host.status.updateError || "Install stable releases while Kol is idle in the tray, even when start at login is off."
                             Toggle { checked:root.cfg.autoUpdate !== false; onClicked:root.host.save({autoUpdate:checked}) }
-                        }
-                        Tap {
-                            objectName:text; text:"Restore theme and overlay styles"
-                            kind:"quiet"
-                            onClicked:root.host.ask("Restore appearance", "Use dark mode, linked green colors and the Studio overlay? Your saved presets will remain available.", () => root.host.save(root.host.appearanceDefaults))
                         }
                     }
                     Section { page: 5; sourceComponent: Component { DataPanel { host: root.host } } }

@@ -63,6 +63,8 @@ Item {
             verify(frame.framePath.includes("/normal/1/"))
             mouseMove(frame,frame.width/2,frame.height/2)
             tryCompare(frame,"overBody",true)
+            verify(frame.controls)
+            compare(frame.fade,1)
             mouseMove(fixture,4,4)
             wait(240)
             compare(frame.fade,0)
@@ -103,8 +105,7 @@ Item {
             return null
         }
         function test_chooseAndRestoreStatuses() {
-            verify(!panel.advanced && !panel.choosingStages)
-            panel.advanced=true
+            verify(!panel.choosingStages)
             const row=find(panel.contentItem,o=>o.objectName==="Show status words")
             const master=find(row,o=>o instanceof Toggle)
             const gear=find(row,o=>o instanceof Tap && o.glyph==="settings")
@@ -128,7 +129,7 @@ Item {
             panel.close()
             compare(fixture.config.statusStages,fixture.overlayInitial.statusStages)
             panel.open()
-            verify(!panel.advanced && !panel.choosingStages)
+            verify(!panel.choosingStages)
         }
         function test_preserveCustomLabels() {
             panel.toggleStatus(false)
@@ -215,7 +216,6 @@ Item {
             verify(start>0)
             compare(x(scale),start)
             panel.save({overlaySpeed:150,scale:135,overlayHeight:115})
-            panel.advanced=true
             tryVerify(()=>reset.visible && x(reset)+reset.width<=x(speed))
             for (const key of ["scale","overlayHeight","visualSmoothness","overlaySpeed",
                                "overlayOpacity","borderWidth","borderOpacity","visualSensitivity"]) {
@@ -360,7 +360,6 @@ Item {
             const x=o=>o.mapToItem(panel.contentItem,0,0).x
             panel.save({style:"peaks",loadingStyle:"comets"})
             panel.selectPhase(false)
-            panel.advanced=true
             toggleLinks(["overlayBackground","overlayBorder","borderWidth"])
             const field=item("color-overlayBorder")
             waitForPolish(panel.contentItem)
@@ -384,7 +383,6 @@ Item {
             tryCompare(panel,"visible",false)
             panel.open()
             tryCompare(panel,"opened",true)
-            panel.advanced=true
             compare(panel.loading.overlayBorder,"#333333")
             compare(panel.loading.borderWidth,3)
             panel.selectPhase(false)
@@ -407,7 +405,6 @@ Item {
             const center=o=>o.mapToItem(panel.contentItem,o.width/2,0).x
             try {
                 panel.width=data.width
-                panel.advanced=true
                 for (const tab of ["Recording","Loading"]) {
                     item("tab-"+tab).clicked()
                     for (const modified of [false,true]) {
@@ -472,7 +469,7 @@ Item {
                 mouseClick(item(name))
                 tryCompare(panel,"gallery",true)
                 const style=name==="recordingStyle"?"peaks":"stars"
-                const list=find(panel.contentItem,o=>o instanceof ListView && o.visible && o.count===21)
+                const list=find(panel.contentItem,o=>o instanceof ListView && o.visible && o.count===31)
                 verify(list)
                 tryVerify(()=>list.height>0 && list.contentY>0)
                 tryVerify(()=>!!item("style-"+style),1000)
@@ -524,27 +521,38 @@ Item {
             compare(fixture.config.overlaySpeed,100)
             verify(!fixture.config.loadingSpinner)
         }
-        function test_customizedRowsOutsideAdvanced() {
-            fixture.config=Object.assign({},fixture.overlayInitial)
+        function test_loadingDefaults() {
+            const before=fixture.overlayInitial
+            try {
+                fixture.overlayInitial=Object.assign({},before,{overlayBorder:"#48bc78",overlaySpeed:155,
+                    loadingOverrides:{overlayBorder:"#ff785f",overlaySpeed:250}})
+                panel.restore()
+                panel.selectPhase(false)
+                panel.save({overlayBorder:"#ffffff",overlaySpeed:500})
+                panel.resetKeys(["overlayBorder","overlaySpeed"])
+                compare(panel.config.overlayBorder,"#ff785f")
+                compare(panel.config.overlaySpeed,250)
+                compare(panel.base.overlayBorder,"#48bc78")
+                compare(panel.base.overlaySpeed,155)
+            } finally { fixture.overlayInitial=before }
+        }
+        function test_groupHeadings() {
+            for (const phase of [true,false]) {
+                panel.selectPhase(phase)
+                waitForPolish(panel.contentItem)
+                let last=-1
+                for (const title of ["Layout","Animation","Background & border","Indicators & controls"]) {
+                    const heading=findChild(panel,"group-"+title)
+                    verify(heading.visible && heading.y>last)
+                    last=heading.y
+                }
+                compare(findChild(panel,"slider-overlaySpeed").to,500)
+            }
             const row=find(panel.contentItem,o=>o.objectName==="Border width")
-            const heading=find(panel.contentItem,o=>o.objectName==="customizedOverlay")
-            verify(!row.visible)
-            verify(!heading.visible)
-            panel.advanced=true
             verify(row.visible)
-            verify(!heading.visible)
             panel.save({borderWidth:3})
-            panel.advanced=false
-            verify(row.visible)
-            verify(heading.visible)
             find(row,o=>o.objectName==="reset-borderWidth").clicked()
             verify(row.visible)
-            verify(heading.visible)
-            panel.close()
-            panel.open()
-            tryCompare(panel,"opened",true)
-            verify(!row.visible)
-            verify(!heading.visible)
         }
         function test_realRecordingClosesDesktopPreview() {
             panel.example(true)

@@ -12,13 +12,14 @@ Panel {
     readonly property var labels: ({
         "":"No action",start:"Start dictation",quick:"Quick transcribe",hold:"Hold to dictate",
         pasteLast:host.copyOnly?"Copy last text":"Paste last text",stop:"Stop dictation",
-        send:"Stop and send",cancel:"Cancel dictation",open:"Open Kol"
+        send:"Stop and send",ruleStop:"Stop using rules",cancel:"Cancel dictation",open:"Open Kol"
     })
     readonly property var bindings: Guide.bindings(host.config)
     readonly property var shortcuts: Guide.rows(bindings)
     readonly property var presets: [
         ["Start and stop","start","stop"],
         ["Start, then stop and send","start","send"],
+        ["Start, then stop using rules","start","ruleStop"],
         ...[...Guide.idle,...Guide.recording,"open"].filter(k=>k!=="pasteLast" || host.config.paste)
             .map(k=>[labels[k],Guide.recording.includes(k)?"":k,Guide.idle.includes(k)?"":k])
     ]
@@ -121,7 +122,7 @@ Panel {
             Accessible.name:"Shortcut action"
             Layout.fillWidth:true
             model:panel.presets.map(p=>p[0])
-            dividerBefore:2
+            dividerBefore:3
         }
         Capture {
             objectName:"capture-new"
@@ -130,7 +131,8 @@ Panel {
     }
     Info {
         Layout.fillWidth:true
-        text:panel.preset[2]==="send" || panel.bindings.send?.length ?
+        text:panel.preset[2]==="ruleStop" ? "Use the Auto-enter default in Dictation, with exceptions in Rules. The blue Enter button means this recording will send." :
+             panel.preset[2]==="send" || panel.bindings.send?.length ?
              "Stop and send presses Enter after pasting. Copy and history modes skip Enter." :
              "Choose what each key does before and during dictation."
     }

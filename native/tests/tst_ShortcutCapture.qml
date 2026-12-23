@@ -77,6 +77,15 @@ Item {
             keyClick(Qt.Key_Escape)
             compare(fixture.config.shortcutBindings.cancel,["Ctrl+Esc","Esc"])
         }
+        function test_optionalEnterRules() {
+            findChild(section,"addShortcut").currentIndex=2
+            findChild(section,"capture-new").clicked()
+            fixture.shortcutCaptured("F8")
+            compare(section.item.bindings.start,["F3","F8"])
+            compare(section.item.bindings.stop,["F3"])
+            compare(section.item.bindings.send,["F4"])
+            compare(section.item.bindings.ruleStop,["F8"])
+        }
         function test_startThenSend() {
             compare(section.item.shortcuts.length,2)
             const palette=findChild(section,"addShortcut")

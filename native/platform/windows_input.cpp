@@ -123,6 +123,27 @@ class WindowsInput final : public DesktopInput {
                    SUCCEEDED(automation_->CompareElements(current.Get(), field.Get(), &equal)) && equal;
         };
     }
+    std::function<bool()> spacingCheck() const override {
+        // Focus events also distinguish fields sharing one browser HWND.
+        // Avoid synchronous UI Automation reads on the paste/animation path.
+        static quint64 focusRevision = 0;
+        struct FocusEvents {
+            static void CALLBACK changed(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) {
+                ++focusRevision;
+            }
+            HWINEVENTHOOK hook = SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, nullptr,
+                                                 changed, 0, 0, WINEVENT_OUTOFCONTEXT);
+            ~FocusEvents() { if (hook) UnhookWinEvent(hook); }
+        };
+        static FocusEvents events;
+        const auto target = foreground();
+        if (!events.hook || !target.window || !target.control)
+            return {};
+        GetAsyncKeyState(VK_RETURN);
+        return [target, revision = focusRevision] {
+            return revision == focusRevision && target == foreground() && !GetAsyncKeyState(VK_RETURN);
+        };
+    }
     void markFocused() override {
         field_.Reset();
         target_ = {};
@@ -362,11 +383,19 @@ class WindowsInput final : public DesktopInput {
         emit pasted(confirmed, {});
     }
     bool enter() override {
-        if (!modifiersClear() || !sameTarget())
+        if (!modifiersClear()) {
+            failure_ = Failure::ModifiersHeld;
             return false;
+        }
+        if (!sameTarget()) {
+            failure_ = Failure::DestinationChanged;
+            return false;
+        }
+        failure_ = Failure::NoFailure;
         INPUT send[] = {stroke(VK_RETURN, true), stroke(VK_RETURN, false)};
         if (sendInput_(2, send, sizeof(INPUT)) == 2)
             return true;
+        failure_ = Failure::InputBlocked;
         sendInput_(1, send + 1, sizeof(INPUT));
         return false;
     }

@@ -169,12 +169,12 @@ QJsonObject defaults() {
             {"statusWords", false},
             {"statusStages", QJsonArray{"Transcribing", "Cleaning", "Inserting", "Copy", "Cancelling"}},
             {"overlayHeight", 0},
-            {"overlaySpeed", 100},
-            {"overlayBackground", ""},
-            {"overlayBorder", ""},
+            {"overlaySpeed", 155},
+            {"overlayBackground", "#21262d,#0d1117"},
+            {"overlayBorder", "#48bc78"},
             {"overlayForeground", ""},
             {"overlayOpacity", 100},
-            {"borderOpacity", 20},
+            {"borderOpacity", 55},
             {"borderWidth", 1},
             {"overlayShadow", true},
             {"recordingDot", false},
@@ -183,7 +183,7 @@ QJsonObject defaults() {
             {"loadingSpinner", false},
             {"loadingTimer", false},
             {"loadingMeter", true},
-            {"loadingOverrides", QJsonObject{}},
+            {"loadingOverrides", QJsonObject{{"overlayBorder", "#ff785f"}, {"overlaySpeed", 250}}},
             {"linkOverlayStyle", false},
             {"linkOverlayColor", false},
             {"linkOverlayMotion", false},
@@ -194,17 +194,18 @@ QJsonObject defaults() {
             {"colorsLinked", true},
             {"backgroundColor", ""},
             {"foregroundColor", ""},
-            {"loadingStyle", "studio"},
+            {"loadingStyle", "ribbon"},
             {"pillShape", "capsule"},
-            {"visualSensitivity", 100},
+            {"visualSensitivity", 160},
             {"visualSmoothness", 35},
             {"accentColor", "#48bc78"},
-            {"recordingColor", ""},
-            {"loadingColor", ""},
+            {"savedGradients", QJsonArray{}},
+            {"recordingColor", "#48bc78"},
+            {"loadingColor", "#ff785f"},
             {"pasteAsked", false},
             {"macPasteHintDismissed", false},
             {"pasteRevoked", false},
-            {"style", "studio"},
+            {"style", "ribbon"},
             {"timer", false},
             {"timerDelaySeconds", 15},
             {"hoverControls", true},
@@ -233,6 +234,11 @@ QJsonObject defaults() {
             {"reduceMotion", false},
             {"paste", true},
             {"protectPasteFocus", false},
+            {"ruleEnterDefault", false},
+            {"enterOverrideSeconds", 300},
+            {"autoSpace", true},
+            {"autoSpaceSeconds", 120},
+            {"allowCrossAppEnter", false},
             {"plasmaPaste", defaultPasteMode()},
             {"startupMethod", "native"},
             {"startAtLogin", false}};
@@ -381,11 +387,27 @@ static QString validateAppearance(const QJsonObject& p) {
             if (!color.match(stop).hasMatch())
                 return "Choose a valid indicator color.";
     }
+    const auto gradients = p["savedGradients"].toArray();
+    if (gradients.size() > 64)
+        return "Save up to 64 gradients.";
+    QSet<QString> names;
+    for (const auto& item : gradients) {
+        const auto entry = item.toObject();
+        const auto name = entry["name"].toString().trimmed().toCaseFolded();
+        const auto stops = entry["colors"].toString().split(',');
+        if (entry.size() != 2 || name.isEmpty() || name.size() > 40 || names.contains(name) ||
+            stops.size() < 2 || stops.size() > 3)
+            return "Choose a unique gradient name and two or three colors.";
+        names.insert(name);
+        for (const auto& stop : stops)
+            if (!color.match(stop).hasMatch())
+                return "Choose a valid gradient color.";
+    }
     if (!overlayShapes.contains(p["pillShape"].toString()) || !between("visualSensitivity", 50, 250))
         return "Choose a valid overlay shape and visual sensitivity.";
     if (!between("timerDelaySeconds", 0, 3600))
         return "Choose a recording timer delay from 0 to 3600 seconds.";
-    if (!between("overlaySpeed", 25, 250) || !between("overlayOpacity", 0, 100) ||
+    if (!between("overlaySpeed", 25, 500) || !between("overlayOpacity", 0, 100) ||
         !between("borderOpacity", 0, 100) || !between("borderWidth", 0, 4) ||
         (p["overlayHeight"] != 0 && !between("overlayHeight", 75, 200)))
         return "Check the overlay speed, height, opacity and border.";
@@ -504,6 +526,10 @@ QString SettingsValidation::check(const QJsonObject& p) {
     }
     if (!choice("screenMode", {"off", "window", "display", "areaDuring", "areaAfter"}))
         return "Choose a screen capture mode.";
+    const QList<int> timeouts{30, 60, 120, 300, 900, 1800};
+    if (!timeouts.contains(p["autoSpaceSeconds"].toInt(-1)) ||
+        (p["enterOverrideSeconds"] != 0 && !timeouts.contains(p["enterOverrideSeconds"].toInt(-1))))
+        return "Choose an available spacing or Enter timeout.";
     if (!QList<int>{0, 15, 30, 60, 120, 300, 600, 1800}.contains(p["warmSeconds"].toInt(-1)) ||
         (p["preRoll"].toBool() && p["warmSeconds"] == 0))
         return "Choose a warm-up interval before enabling microphone pre-roll.";
@@ -688,6 +714,11 @@ QString Settings::load() {
     }
     // Earlier profiles could omit preferences that matched the old defaults.
     // Empty colors mean "follow accent", not "choose a new preset".
+    next["visualSensitivity"] = 100;
+    next["overlaySpeed"] = 100;
+    next["overlayBackground"] = next["overlayBorder"] = QStringLiteral("");
+    next["borderOpacity"] = 20;
+    next["loadingOverrides"] = QJsonObject{};
     next["theme"] = "system";
     next["style"] = "wave";
     next["loadingStyle"] = "sine";

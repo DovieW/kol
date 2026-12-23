@@ -11,6 +11,7 @@ Item {
     property var config: ({})
     property var lastPatch
     property var profileData: ({cleanupKeys:["cleanupModel","cleanupProvider","screenMode"]})
+    function ask(title,message,confirm,destructive) { confirm() }
     function beforeProfileChange(action) { action() }
     function save(patch,done) {
         lastPatch = patch
@@ -18,6 +19,7 @@ Item {
         if (done) done()
     }
     Column {
+        ProfilePicker { id: overlay; host:host; group:"overlayPresets" }
         ProfilePicker { id: picker; host:host; group:"profiles" }
         ProfilePicker { id: clean; host:host; group:"cleanupProfiles" }
     }
@@ -32,6 +34,24 @@ Item {
             }
         }
         function cleanup() { picker.editor.close(); clean.editor.close() }
+        function test_defaultOverlayAndDelete() {
+            host.profileData=Object.assign({},host.profileData,{overlayDefaults:[{id:"orbit",name:"Orbit"}]})
+            const menu=findChild(overlay,"overlayPreset")
+            compare(menu.currentText,"Default")
+            compare(menu.count,2)
+            host.save({overlayPresets:[{id:"mine",name:"Mine",values:{}}],overlayPreset:"mine"})
+            compare(overlay.selected,"mine")
+            compare(overlay.current.name,"Mine")
+            tryCompare(menu,"currentText","Mine",300)
+            compare(menu.textAt(menu.count-1),"Delete overlay preset…")
+            menu.activated(menu.count-1)
+            compare(host.config.overlayPresets.length,0)
+            compare(menu.currentText,"Default")
+            host.save({overlayPreset:"orbit"})
+            tryCompare(menu,"currentText","Orbit",300)
+            menu.activated(0)
+            compare(menu.count,2)
+        }
         function test_menuActionsKeepSelection() {
             const menu=findChild(picker,"activeProfile")
             compare(menu.currentText,"Work")

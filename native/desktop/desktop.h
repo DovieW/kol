@@ -79,6 +79,10 @@ class Desktop final : public QObject {
     DictationQueue dictation_;
     QHash<QString, std::function<bool()>> targets_;
     // Only one job owns the microphone at a time. Delivery targets remain per job.
+    EnterRules enterRules_;
+    QElapsedTimer enterClock_;
+    bool canEnter_ = false, enterClicked_ = false;
+    void applyEnterDecision();
     Destination recordingTarget_;
     QJsonObject recordingRules_;
     Destination destination(bool rules) const;

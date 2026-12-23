@@ -121,7 +121,7 @@ with sufficient free space. Keep all of these tests isolated from real
 profiles.
 
 Run `QT_QPA_PLATFORM=offscreen KOL_MEASURE_OVERLAY=1 build/overlay_test indicators staticLoading`
-in an optimized build to compare all 21 styles during recording and loading.
+in an optimized build to compare all 31 styles during recording and loading.
 For each pixel ratio (1× and 2×), it warms the raster cache for ten frames and
 prints median and 95th percentile draw time in microseconds over the next 180
 frames. These numbers exclude capture, audio analysis and the OS compositor.

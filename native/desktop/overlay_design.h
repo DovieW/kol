@@ -5,10 +5,6 @@
 #include <QWindow>
 
 namespace kol {
-// Shared by the desktop window and the in-app preview.
-constexpr int controlDwellMs = 85;
-constexpr int controlLeaveMs = 100;
-constexpr int controlFadeMs = 55;
 inline const QString captionSample = QStringLiteral("Your words as you speak");
 bool systemReducedMotion();
 void showFloatingWindow(QWindow* window);
@@ -46,6 +42,7 @@ struct OverlayScene {
     qint64 ms = 0, duration = 0;
     IndicatorFrame audio;
     bool controls = false, imageAction = false, attached = false;
+    bool enter = false;
     int hover = 0, pressed = 0;
     qreal opacity = 1;
 };

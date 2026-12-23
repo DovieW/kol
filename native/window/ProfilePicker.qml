@@ -12,9 +12,9 @@ RowLayout {
     readonly property bool overlay: group === "overlayPresets"
     readonly property string key: general ? "activeProfile" : overlay ? "overlayPreset" : "cleanupProfile"
     readonly property string noun: general ? "settings profile" : overlay ? "overlay preset" : "cleanup profile"
-    readonly property string base: general ? "Global settings" : overlay ? "Personal" : "Default settings"
+    readonly property string base: general ? "Global settings" : overlay ? "Default" : "Default settings"
     readonly property var rows: host.config[group] || []
-    readonly property var allRows: (overlay ? host.profileData?.overlayDefaults || [] : []).concat(rows)
+    readonly property var allRows: (overlay ? (host.profileData?.overlayDefaults || []).filter(row=>row.id===selected) : []).concat(rows)
     readonly property string selected: host.config[key] || ""
     readonly property var current: allRows.find(item => item.id === selected)
     readonly property bool editable: rows.some(item => item.id === selected)
@@ -42,9 +42,12 @@ RowLayout {
             candidate = name.slice(0,58) + " " + (++i)
         return candidate
     }
+    function syncSelection() {
+        options.currentIndex = Qt.binding(() => picker.allRows.findIndex(item => item.id === picker.selected) + 1)
+    }
     function choose(id) {
         // Keep the label bound to the confirmed selection while text fields flush.
-        options.currentIndex = Qt.binding(() => picker.allRows.findIndex(item => item.id === picker.selected) + 1)
+        syncSelection()
         if (id !== selected) host.beforeProfileChange(() => host.save({[key]:id}))
     }
     function manage(makeNew) {
@@ -72,7 +75,9 @@ RowLayout {
             patch[key] = ""
         } else {
             const name = nameField.text.trim()
-            if (!name || allRows.some(row => row.id !== id && row.name.toLowerCase() === name.toLowerCase())) {
+            const reserved = overlay && name.toLowerCase()==="default" &&
+                             (creating || current?.name.toLowerCase()!=="default")
+            if (!name || reserved || allRows.some(row => row.id !== id && row.name.toLowerCase() === name.toLowerCase())) {
                 error = "Choose a unique name."
                 return
             }
@@ -90,6 +95,10 @@ RowLayout {
         host.save(patch, () => { busy = false; manager.close() }, message => {
             busy = false
             error = remove ? "Check for references in other profiles and app rules. " + message : message
+            if (remove && !manager.visible && current) {
+                nameField.text=current.name
+                manager.open()
+            }
         })
     }
     function reset(field) {
@@ -108,10 +117,13 @@ RowLayout {
         implicitWidth: picker.narrow ? 62 : picker.general ? 184 : 204
         Layout.minimumWidth: picker.general ? 62 : 110
         model: [picker.base].concat(picker.allRows.map(item => item.name),
-                ["New " + picker.noun + "…"], picker.editable ? ["Edit " + picker.noun + "…"] : [])
+                ["New " + picker.noun + "…"], picker.editable ? ["Edit " + picker.noun + "…"] : [],
+                picker.overlay && picker.editable ? ["Delete overlay preset…"] : [])
         dividerBefore: picker.firstAction
-        icons: model.map((_,i) => i < picker.firstAction ? picker.icon : i===picker.firstAction ? "plus" : "edit")
+        icons: model.map((_,i) => i < picker.firstAction ? picker.icon : i===picker.firstAction ? "plus" : i===picker.firstAction+1 ? "edit" : "trash")
         currentIndex: picker.allRows.findIndex(item => item.id === picker.selected) + 1
+        // ComboBox resets to row zero when menu actions appear or disappear.
+        onModelChanged: Qt.callLater(picker.syncSelection)
         displayText: width < 96 ? "" : currentText
         Accessible.name: picker.noun + " · " + currentText
         popup.width: Math.max(width, 256)
@@ -122,7 +134,15 @@ RowLayout {
             if (i < picker.firstAction) picker.choose(picker.allRows[i-1]?.id || "")
             else {
                 picker.choose(picker.selected)
-                picker.manage(i===picker.firstAction)
+                if (i===picker.firstAction+2) {
+                    const id=picker.selected
+                    picker.host.beforeProfileChange(()=>{
+                        if (id!==picker.selected || !picker.editable) return
+                        picker.creating=false
+                        picker.originalId=id
+                        picker.host.ask("Delete overlay preset", "Remove “"+picker.current.name+"” and return to Default?", ()=>picker.commit(true),true)
+                    })
+                } else picker.manage(i===picker.firstAction)
             }
         }
     }

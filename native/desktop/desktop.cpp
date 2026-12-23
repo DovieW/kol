@@ -244,6 +244,17 @@ Destination Desktop::destination(bool rules) const {
         target.context = siteContext(root_);
     return target;
 }
+void Desktop::applyEnterDecision() {
+    const bool enabled = enterRules_.enabled();
+    const bool guard = !recordingRules_["allowCrossAppEnter"].toBool() ||
+                       recordingRules_["protectPasteFocus"].toBool();
+    if (enabled && guard && !targets_.contains(dictation_.id()) &&
+        recordingTarget_ == destination(recordingRules_["featureRules"].toBool()))
+        rememberTarget(dictation_.id(), recordingTarget_.app(), recordingTarget_.context);
+    dictation_.current()->ruleEnter(enabled, guard, enterClicked_);
+    lastRoute_["enter"] = enabled;
+    overlay_.setEnter(enabled, true);
+}
 void Desktop::finishCapture(Dictation* job) {
     const auto start = std::exchange(recordingTarget_, {});
     const auto base = std::exchange(recordingRules_, {});
@@ -255,8 +266,7 @@ void Desktop::finishCapture(Dictation* job) {
     const auto target = destination(base["featureRules"].toBool() &&
                                     settings_.effective()["featureRules"].toBool());
     lastApp_ = target.apps.value(0);
-    // Preserve the existing paste policy. Automatic Enter always belongs to
-    // the original destination, including when processing settings change.
+    // With focus protection enabled, automatic Enter belongs to the original destination.
     if (job->preferences()["paste"].toBool() && !job->copyOnly() &&
         settings_.effective()["protectPasteFocus"].toBool() && !job->automaticEnter())
         rememberTarget(job->id(), target.app(), target.context);
@@ -492,9 +502,11 @@ void Desktop::wire() {
         const bool cancel = dictation_.state() == State::Cancelling && !dictation_.testing();
         audio_.stop(generation, save ? Capture::AfterStop::StartWarm
                                      : cancel ? Capture::AfterStop::ResumeWarm : Capture::AfterStop::Release);
-        if (save)
+        if (save) {
+            if (canEnter_)
+                enterRules_.finish(enterClock_.elapsed());
             finishCapture(dictation_.current());
-        else {
+        } else {
             recordingTarget_ = {};
             recordingRules_ = {};
         }
@@ -578,13 +590,26 @@ void Desktop::wire() {
                 }
                 input_.deliver(tag, text, send, job->automaticEnter(),
                                [this, copy = job->copyOnly()] { return !copy && inKol(); },
-                               targets_.value(job->id()));
+                               targets_.value(job->id()), job->preferences()["autoSpace"].toBool(true)
+                                   ? job->preferences()["autoSpaceSeconds"].toInt(120) : 0,
+                               job->overlayEnter());
             });
     connect(&input_, &Insertion::automaticEnterSkipped, this,
             [this] { notify("Auto-enter skipped because the destination changed."); });
     connect(&dictation_, &DictationQueue::retryEnter, this, [this](const QString& id) {
-        if (auto* job = dictation_.find(id))
-            job->enterResult(!inKol() && input_.retryEnter());
+        if (auto* job = dictation_.find(id)) {
+            const bool focused = inKol();
+            const bool sent = !focused && input_.retryEnter();
+            const auto reason = focused ? PasteFailure::KolFocused : input_.failure();
+            job->enterResult(sent);
+            if (!sent) {
+                events_.append(Code::EnterUnconfirmed, int(reason));
+                overlay_.enterRetryHint(reason == PasteFailure::ModifiersHeld ? "Release modifiers" :
+                                        reason == PasteFailure::InputBlocked ? "Input blocked" :
+                                        reason == PasteFailure::AccessRevoked ? "Check access" :
+                                        "Refocus input");
+            }
+        }
     });
     connect(&dictation_, &DictationQueue::cancelInsertion, &input_, &Insertion::cancel);
     connect(&input_, &Insertion::finished, this,
@@ -732,6 +757,14 @@ void Desktop::wire() {
     connect(&overlay_, &Overlay::resolve, this, [this](const QString& id, const QString& action) {
         if (const auto e = resolveJob(id, action); !e.isEmpty())
             notify(e);
+    });
+    enterClock_.start();
+    connect(&overlay_, &Overlay::toggleEnter, this, [this] {
+        if (!canEnter_ || !dictation_.capturing())
+            return;
+        enterClicked_ = true;
+        enterRules_.toggle();
+        applyEnterDecision();
     });
     connect(&overlay_, &Overlay::stop, this, [this] { dictation_.stop(); });
     connect(&overlay_, &Overlay::cancel, this, [this] { dictation_.cancel(); });
@@ -977,10 +1010,10 @@ QJsonObject Desktop::snapshot() {
     cleanupPrefs["cleanup"] = true;
     const Submission cleanup{true, requestSnapshot(cleanupPrefs), {}, {}};
     const auto initial = defaults();
-    QJsonObject appearance;
+    auto appearance = subset(initial, overlayKeys());
     for (const auto* key : {"theme","accentColor","colorsLinked","backgroundColor","foregroundColor"})
         appearance[key] = initial[key];
-    appearance["overlayPreset"]="studio";
+    appearance["overlayPreset"]="";
     return {
         {"meeting", meeting_ ? meeting_->status() : QJsonObject{}},
         {"modsInstalled", modsInstalled()},
@@ -1057,8 +1090,21 @@ QString Desktop::action(const QString& command, Dictation::Mode testMode) {
         return dictation_.cancel();
     if (command == "send")
         return dictation_.stop(true);
-    if (command == "stop")
+    if (command == "ruleStop") {
+        if (canEnter_ && dictation_.capturing()) {
+            enterRules_.selectRules();
+            applyEnterDecision();
+        }
         return dictation_.stop();
+    }
+    if (command == "stop") {
+        // Explicit Stop stays paste-only, unless the user chose Enter on the pill.
+        if (canEnter_ && !enterClicked_ && dictation_.capturing()) {
+            dictation_.current()->ruleEnter(false, false);
+            lastRoute_["enter"] = false;
+        }
+        return dictation_.stop();
+    }
     if (command == "toggle" && dictation_.capturing()) {
         if (dictation_.mode() == Dictation::Mode::Hold)
             return "Release the held shortcut to stop.";
@@ -1084,7 +1130,8 @@ QString Desktop::action(const QString& command, Dictation::Mode testMode) {
         input_.paste(lastPaste, text, false);
         return {};
     }
-    if (command != "toggle" && command != "hold" && command != "start" && command != "quick" && command != "test")
+    if (command != "toggle" && command != "hold" && command != "start" &&
+        command != "ruleStart" && command != "quick" && command != "test")
         return "Unknown recording command.";
     if (command != "test" && !settings_.effective()["onboarded"].toBool()) {
         show();
@@ -1112,17 +1159,17 @@ QString Desktop::action(const QString& command, Dictation::Mode testMode) {
     if (!dictation_.canStart(command != "test" && prefs["allowQueue"].toBool()))
         return dictation_.status().size() >= 5 ? "Five dictations pending"
                                                : "Another operation is still in progress.";
-    if (command == "test")
+    if (command == "test") {
+        canEnter_ = false;
+        overlay_.setEnter(false, false);
         return dictation_.start(prefs, testMode);
+    }
     lastApp_ = target.apps.value(0);
     QString origin = resolved.site ? "Site rule" : !resolved.app.isEmpty() ? "App rule"
                      : !prefs["activeProfile"].toString().isEmpty() ? "Profile" : "Defaults";
-    bool enter = resolved.enter;
     if (!prefs["featureCleanup"].toBool())
         prefs["cleanup"] = false;
     selectDelivery(prefs, input_.pasteMode);
-    if (!prefs["paste"].toBool() || prefs["plasmaPaste"] == "copy")
-        enter = false;
     QScopedValueRollback quick(quickStart_, command == "quick");
     if (quickStart_) {
         prefs["overlay"] = "off";
@@ -1132,21 +1179,31 @@ QString Desktop::action(const QString& command, Dictation::Mode testMode) {
                           : prefs["plasmaPaste"] == "copy" ? "copy"
                                                            : "paste";
     const auto mode = command == "hold" ? Dictation::Mode::Hold : Dictation::Mode::Toggle;
-    const bool autoEnter = enter && mode == Dictation::Mode::Toggle && input_.pasteMode != "simple" &&
-                           input_.pasteMode != "copy";
+    enterClicked_ = false;
+    canEnter_ = mode == Dictation::Mode::Toggle && delivery == QStringLiteral("paste") &&
+                input_.pasteMode != "copy";
+    enterRules_.begin(target, resolved, command == "ruleStart", enterClock_.elapsed());
+    const bool autoEnter = canEnter_ && enterRules_.usingRules() && enterRules_.enabled();
+    overlay_.setEnter(autoEnter, canEnter_);
     lastRoute_ = {{"delivery", delivery},          {"origin", origin},
                   {"sources", resolved.sources},   {"app", resolved.app},
                   {"provider", prefs["provider"]}, {"model", prefs["model"]},
                   {"cleanup", prefs["cleanup"]},   {"enter", autoEnter}};
     recordingTarget_ = target;
     recordingRules_ = settings_.values();
-    const auto error = dictation_.start(prefs, mode, autoEnter, resolved.app);
+    const auto error = dictation_.start(prefs, mode, false, resolved.app);
+    if (!error.isEmpty() || !dictation_.current())
+        return error;
+    const bool guard = !prefs["allowCrossAppEnter"].toBool() || prefs["protectPasteFocus"].toBool();
+    dictation_.current()->ruleEnter(autoEnter, guard);
     // Bind delivery to the same tab that supplied the rule. A second request
     // here can capture a different tab while the first frame is starting.
-    if (error.isEmpty() && prefs["paste"].toBool() && !dictation_.current()->copyOnly() &&
-        (prefs["protectPasteFocus"].toBool() || dictation_.current()->automaticEnter()))
+    const bool mayUseRuleStop = canEnter_ && enterRules_.enabled() && guard &&
+                                !shortcutActions(prefs)["ruleStop"].toArray().isEmpty();
+    if (prefs["paste"].toBool() && !dictation_.current()->copyOnly() &&
+        (prefs["protectPasteFocus"].toBool() || mayUseRuleStop))
         rememberTarget(dictation_.id(), target.app(), target.context);
-    if (error.isEmpty() && dictation_.capturing() && dictation_.current()->wantsImage())
+    if (dictation_.capturing() && dictation_.current()->wantsImage())
         screen_.prepare(dictation_.id(), prefs, target.window);
     return error;
 }
@@ -1191,6 +1248,9 @@ QString Desktop::configure(const QJsonObject& patch) {
         return error;
     const auto& prefs = settings_.effective();
     const bool onboarding = !before["onboarded"].toBool() && prefs["onboarded"].toBool();
+    for (const auto* key : {"ruleEnterDefault", "enterOverrideSeconds", "appRules", "siteRules", "featureRules"})
+        if (before[key] != prefs[key])
+            enterRules_.clear();
     const bool bindingsChanged = shortcutsFor(before) != shortcutsFor(prefs);
     if (bindingsChanged || onboarding) {
         const auto problem = prefs["onboarded"].toBool() ? keys_.update(prefs) : keys_.check(prefs);

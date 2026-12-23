@@ -10,15 +10,25 @@ Insertion::Insertion(std::unique_ptr<DesktopInput> input) : input_(std::move(inp
         const auto token = std::exchange(token_, 0);
         if (!token)
             return;
+        previousField_ = accepted && warning.isEmpty() && !send_ ? std::move(pendingField_)
+                                                                  : std::function<bool()>{};
+        if (previousField_)
+            lastPaste_.start();
         QString notice = warning;
-        const bool enterOnly =
-            send_ && notice.isEmpty() &&
-            (!accepted ||
-             (checkTarget_ && ((contextValid && !contextValid()) || !input_->sameTarget())) ||
-             !input_->enter());
-        if (enterOnly)
-            notice = "Enter was not sent. Check the destination before sending.";
-        failure_ = enterOnly ? Failure::EnterUnconfirmed : input_->failure();
+        bool enterOnly = send_ && notice.isEmpty();
+        failure_ = input_->failure();
+        if (enterOnly) {
+            if (!accepted)
+                failure_ = Failure::EnterUnconfirmed;
+            else if (checkTarget_ && ((contextValid && !contextValid()) || !input_->sameTarget()))
+                failure_ = Failure::DestinationChanged;
+            else if (input_->enter())
+                enterOnly = false;
+            else
+                failure_ = input_->failure();
+            if (enterOnly)
+                notice = "Enter was not sent. Check the destination before sending.";
+        }
         emit finished(token, notice, enterOnly);
     });
 }
@@ -32,7 +42,8 @@ void Insertion::mark(bool maySend) {
         input_->markFocused();
 }
 void Insertion::deliver(quint64 token, const QString& text, bool send, bool automaticEnter,
-                        std::function<bool()> kolFocused, std::function<bool()> destination) {
+                        std::function<bool()> kolFocused, std::function<bool()> destination, int spacingSeconds,
+                        bool overlayEnter) {
     if (kolFocused && kolFocused()) {
         failure_ = Failure::KolFocused;
         emit finished(token, "Kol has focus. Paste paused.");
@@ -45,7 +56,15 @@ void Insertion::deliver(quint64 token, const QString& text, bool send, bool auto
         automaticEnter = send = false;
         emit automaticEnterSkipped();
     }
-    paste(token, text, send, automaticEnter);
+    const bool track = spacingSeconds > 0 && pasteMode != "copy" && !text.isEmpty() &&
+                       !(protectFocus_ && contextValid && !contextValid());
+    const bool prepend = track && previousField_ && lastPaste_.elapsed() < spacingSeconds * 1000LL &&
+                         !text.front().isSpace() && !QStringLiteral(".,!?:;)]}…").contains(text.front()) &&
+                         previousField_();
+    previousField_ = {};
+    if (track && !send && !text.back().isSpace())
+        pendingField_ = input_->spacingCheck();
+    paste(token, prepend ? " " + text : text, send, automaticEnter, overlayEnter);
 }
 void Insertion::enable(bool active, bool revoked) {
     revoked_ = revoked;
@@ -64,16 +83,28 @@ void Insertion::revoke() {
     }
 }
 bool Insertion::retryEnter() {
-    if (revoked_ || token_ || pasteMode == "copy" || (checkTarget_ && contextValid && !contextValid()))
+    if (revoked_ || token_ || pasteMode == "copy") {
+        failure_ = Failure::AccessRevoked;
         return false;
-    input_->mark();
-    return input_->enter();
+    }
+    if (checkTarget_ && ((contextValid && !contextValid()) || !input_->sameTarget())) {
+        failure_ = Failure::DestinationChanged;
+        return false;
+    }
+    previousField_ = {};
+    if (!checkTarget_)
+        input_->mark();
+    const bool sent = input_->enter();
+    failure_ = input_->failure();
+    return sent;
 }
 void Insertion::cancel() {
     token_ = 0;
+    pendingField_ = {};
     input_->cancel();
 }
-void Insertion::paste(quint64 token, const QString& text, bool send, bool automaticEnter) {
+void Insertion::paste(quint64 token, const QString& text, bool send, bool automaticEnter,
+                      bool overlayEnter) {
     failure_ = Failure::Unknown;
     if (revoked_ && pasteMode != "copy") {
         failure_ = Failure::AccessRevoked;
@@ -85,6 +116,8 @@ void Insertion::paste(quint64 token, const QString& text, bool send, bool automa
         token_ = token;
         checkTarget_ = protectFocus_;
         const bool copyOnly = pasteMode == "copy" || (checkTarget_ && contextValid && !contextValid());
+        if (copyOnly)
+            pendingField_ = {};
         send_ = send && !copyOnly;
         if (input_->simplePaste(text, copyOnly, checkTarget_))
             return;
@@ -122,6 +155,8 @@ void Insertion::paste(quint64 token, const QString& text, bool send, bool automa
     token_ = token;
     checkTarget_ = confirm;
     send_ = send;
-    input_->paste(text, send && confirm);
+    // A deliberate click requests Enter like F4. Keep the destination check
+    // independent of whether the editor supports text-range readback.
+    input_->paste(text, send && (protectFocus_ || (automaticEnter && !overlayEnter)));
 }
 } // namespace kol

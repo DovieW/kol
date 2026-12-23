@@ -68,6 +68,23 @@ class OverlayTest final : public QObject {
             QVERIFY2(coverage > 15 && coverage < 1600, qPrintable(asset));
         }
     }
+    void pendingDeliveryYieldsToRecording() {
+        Overlay pill;
+        auto prefs = defaults();
+        prefs["reduceMotion"] = true;
+        pill.configure(prefs);
+        for (const auto* issue : {"Enter", "Paste"}) {
+            QJsonObject blocked{{"id", "a"}, {"state", "NeedsAttention"}, {"issue", issue}};
+            QJsonObject next{{"id", "b"}, {"state", "Recording"}, {"active", true}};
+            pill.queue({blocked, next}, Dictation::State::Recording);
+            QCOMPARE(pill.size(), QSize(242, 62));
+            blocked["active"] = true;
+            next["active"] = false;
+            next["state"] = "Waiting";
+            pill.queue({blocked, next}, Dictation::State::NeedsAttention);
+            QCOMPARE(pill.size(), QSize(368, 48));
+        }
+    }
     void queueControls() {
         Overlay pill;
         auto prefs = defaults();
@@ -88,7 +105,7 @@ class OverlayTest final : public QObject {
         QTRY_COMPARE(pill.cursor().shape(), Qt::PointingHandCursor);
         QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(268, 76));
         QCOMPARE(resolve.last(), QVariantList({"b", "omit"}));
-        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(224, 76));
+        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(164, 76));
         QCOMPARE(stop.size(), 1);
         failed["active"] = true;
         pill.queue({failed, QJsonObject{{"id", "b"}, {"state", "Waiting"}}},
@@ -206,36 +223,29 @@ class OverlayTest final : public QObject {
         slow.state(State::Recording);
         QVERIFY(slow.isVisible());
     }
-    void initiallyCovered() {
-        Overlay pill;
-        pill.configure(defaults());
-        QSignalSpy stop(&pill, &Overlay::stop);
-        const QPoint point(161, 30);
-        pill.state(Dictation::State::Starting);
-        QEnterEvent enter(point, point, point);
-        QCoreApplication::sendEvent(&pill, &enter);
-        pill.state(Dictation::State::Recording);
-        QTest::mouseMove(&pill, point);
-        QTest::mouseClick(&pill, Qt::LeftButton, {}, point);
-        QCOMPARE(stop.size(), 0);
-        QEvent leave(QEvent::Leave);
-        QCoreApplication::sendEvent(&pill, &leave);
-        QCoreApplication::sendEvent(&pill, &enter);
-        QTest::mouseClick(&pill, Qt::LeftButton, {}, point);
-        QCOMPARE(stop.size(), 0);
-        QCoreApplication::sendEvent(&pill, &leave);
-        QTest::qWait(controlDwellMs + 35);
-        QVERIFY(pill.cursor().shape() != Qt::PointingHandCursor);
-        QCoreApplication::sendEvent(&pill, &enter);
-        QTRY_COMPARE(pill.cursor().shape(), Qt::PointingHandCursor);
-        QTest::mouseClick(&pill, Qt::LeftButton, {}, point);
-        QCOMPARE(stop.size(), 1);
-        pill.state(Dictation::State::Idle);
+    void instantHover() {
+        for (int opacity : {0, 100}) {
+            Overlay pill;
+            auto prefs = defaults();
+            prefs["overlayOpacity"] = opacity;
+            pill.configure(prefs);
+            QSignalSpy stop(&pill, &Overlay::stop);
+            const QPoint point(121, 30);
+            pill.state(Dictation::State::Recording);
+            QEnterEvent enter(point, point, point);
+            QCoreApplication::sendEvent(&pill, &enter);
+            QCOMPARE(pill.cursor().shape(), Qt::PointingHandCursor);
+            QTest::mouseClick(&pill, Qt::LeftButton, {}, point);
+            QCOMPARE(stop.size(), 1);
+            QEvent leave(QEvent::Leave);
+            QCoreApplication::sendEvent(&pill, &leave);
+            QVERIFY(pill.cursor().shape() != Qt::PointingHandCursor);
+            QCoreApplication::sendEvent(&pill, &enter);
+            QCOMPARE(pill.cursor().shape(), Qt::PointingHandCursor);
+            pill.state(Dictation::State::Idle);
+        }
     }
     void hoverLayers() {
-        QCOMPARE(controlFadeMs, 55);
-        QCOMPARE(controlDwellMs, 85);
-        QCOMPARE(controlLeaveMs, 100);
         auto render = [](double progress, const QString& color) {
             auto prefs = defaults();
             prefs["recordingColor"] = color;
@@ -273,12 +283,16 @@ class OverlayTest final : public QObject {
         QCOMPARE(pill.size(), QSize(363, 93));
         pill.state(Dictation::State::Recording);
         QVERIFY(pill.isVisible());
-        QTest::mouseMove(&pill, QPoint(242, 45));
+        QTest::mouseMove(&pill, QPoint(181, 45));
         QTRY_COMPARE(pill.cursor().shape(), Qt::PointingHandCursor);
-        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(242, 45));
+        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(181, 45));
         QCOMPARE(stop.size(), 1);
-        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(121, 45));
+        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(91, 45));
         QCOMPARE(cancel.size(), 1);
+        pill.setEnter(false, true);
+        QSignalSpy enter(&pill, &Overlay::toggleEnter);
+        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(271, 45));
+        QCOMPARE(enter.size(), 1);
         pill.state(Dictation::State::Transcribing);
         QTest::mouseMove(&pill, QPoint(242, 45));
         QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(242, 45));
@@ -438,7 +452,7 @@ class OverlayTest final : public QObject {
             jobs.replace(jobs.size() - 1, job);
             pill.queue(jobs, Dictation::State::Cancelling);
         });
-        const QPoint trash(81, queued ? 52 : 30);
+        const QPoint trash(61, queued ? 52 : 30);
         QTest::mouseMove(&pill, {1, 1});
         QTest::mouseMove(&pill, trash);
         QTRY_COMPARE(pill.cursor().shape(), Qt::PointingHandCursor);
@@ -510,9 +524,9 @@ class OverlayTest final : public QObject {
             painter.end();
             QVERIFY(frame.save(qEnvironmentVariable("KOL_RENDER_DIR") + "/preview.png"));
         }
-        QTest::mouseMove(&pill, QPoint(161, 66));
+        QTest::mouseMove(&pill, QPoint(121, 66));
         QTRY_COMPARE(pill.cursor().shape(), Qt::PointingHandCursor);
-        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(161, 66));
+        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(121, 66));
         QCOMPARE(stop.size(), 1);
         pill.state(Dictation::State::Idle);
         QTRY_VERIFY(!pill.isVisible());
@@ -901,7 +915,7 @@ class OverlayTest final : public QObject {
     }
     void indicators() {
         auto prefs = defaults();
-        QCOMPARE(prefs["loadingStyle"].toString(), QString("studio"));
+        QCOMPARE(prefs["loadingStyle"].toString(), QString("ribbon"));
         QVERIFY(!prefs["statusWords"].toBool());
         for (const auto& style : indicatorStyles) {
             prefs["style"] = prefs["loadingStyle"] = style;
@@ -914,7 +928,7 @@ class OverlayTest final : public QObject {
                 painter.end();
                 return image;
             };
-            QVERIFY(frame(0) != frame(0, true));
+            QVERIFY2(frame(0) != frame(0, true), qPrintable(style));
             QVERIFY(frame(0) != frame(750));
             QCOMPARE(frame(0), frame(3000));
             if (qEnvironmentVariableIsSet("KOL_MEASURE_OVERLAY"))
@@ -1056,6 +1070,22 @@ class OverlayTest final : public QObject {
         prefs["overlayOpacity"] = 12;
         QCOMPARE(render(prefs, &cache), render(prefs, nullptr));
     }
+    void transparentFillKeepsBorder() {
+        auto prefs = defaults();
+        prefs["overlayOpacity"] = 0;
+        prefs["overlayShadow"] = true;
+        prefs["borderWidth"] = 2;
+        prefs["borderOpacity"] = 100;
+        OverlayScene scene;
+        scene.stage = "Recording";
+        QImage image(242, 62, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        drawOverlay(painter, OverlayDesign(prefs), scene);
+        painter.end();
+        QCOMPARE(qAlpha(image.pixel(121, 13)), 0);
+        QVERIFY(qAlpha(image.pixel(121, 5)) > 0);
+    }
     void decayToSilence() {
         IndicatorMotion motion;
         const Levels loud{QVector<float>(28, 1.f), WaveWindowBytes};
@@ -1075,9 +1105,49 @@ class OverlayTest final : public QObject {
         QCOMPARE(loop.bars[0], .5f);
         QCOMPARE(loop.bars[1], .5f);
     }
+    void overlayCatalog() {
+        auto prefs = defaults();
+        QCOMPARE(prefs["overlaySpeed"].toInt(), 155);
+        QCOMPARE(loadingValues(prefs)["overlaySpeed"].toInt(), 250);
+        QCOMPARE(prefs["overlayBorder"].toString(), "#48bc78");
+        QCOMPARE(loadingValues(prefs)["overlayBorder"].toString(), "#ff785f");
+        prefs["overlaySpeed"] = 500;
+        prefs["loadingOverrides"] = QJsonObject{{"overlaySpeed", 500}};
+        QCOMPARE(validate(prefs), QString{});
+        prefs["overlaySpeed"] = 501;
+        QVERIFY(!validate(prefs).isEmpty());
+        prefs["overlaySpeed"] = 100;
+        prefs["loadingOverrides"] = QJsonObject{};
+        prefs["loadingColor"] = "#44dcca,#af86ff,#ff879a";
+        QImage sheet(484, 310, QImage::Format_ARGB32_Premultiplied);
+        sheet.fill(QColor("#12151c"));
+        QPainter painter(&sheet);
+        OverlayScene scene;
+        scene.stage = "Transcribing";
+        scene.ms = 730;
+        QList<QImage> silhouettes;
+        for (int i = 0; i < 10; ++i) {
+            prefs["pillShape"] = overlayShapes.at(i + 8);
+            prefs["loadingStyle"] = indicatorStyles.at(i + 21);
+            QImage frame(242,62,QImage::Format_ARGB32_Premultiplied);
+            frame.fill(Qt::transparent);
+            QPainter layer(&frame);
+            drawOverlay(layer, OverlayDesign(prefs), scene);
+            layer.end();
+            painter.drawImage(242*(i/5),62*(i%5),frame);
+            // Compare outlines independently of the animation.
+            auto left = frame.copy(0,0,242,10);
+            QVERIFY(!silhouettes.contains(left));
+            silhouettes.append(left);
+        }
+        painter.end();
+        const auto file = qEnvironmentVariable("KOL_CAPTURE_CATALOG");
+        if (!file.isEmpty())
+            QVERIFY(sheet.save(file));
+    }
     void geometryAndPreview() {
-        QCOMPARE(indicatorStyles.size(),21);
-        QCOMPARE(overlayShapes.size(),8);
+        QCOMPARE(indicatorStyles.size(),31);
+        QCOMPARE(overlayShapes.size(),18);
         const QRect work(-1920,20,1920,1040);
         QSet<QPoint> corners;
         for (const auto& position : overlayPositions) {
@@ -1111,7 +1181,7 @@ class OverlayTest final : public QObject {
             QImage demo(live.size(),live.format());
             demo.fill(Qt::transparent);
             QPainter p(&demo);
-            const OverlayDesign design(prefs);
+            const OverlayDesign design(loadingValues(prefs));
             p.scale(design.scale,design.scale);
             OverlayScene scene;
             scene.stage="Transcribing";
@@ -1132,9 +1202,9 @@ class OverlayTest final : public QObject {
         QSignalSpy stop(&pill,&Overlay::stop);
         pill.state(Dictation::State::Recording);
         QTest::mouseMove(&pill,{2,2});
-        QTest::mouseMove(&pill,{121,61});
+        QTest::mouseMove(&pill,{91,61});
         QTRY_COMPARE(pill.cursor().shape(), Qt::PointingHandCursor);
-        QTest::mouseClick(&pill,Qt::LeftButton,{},QPoint(121,61));
+        QTest::mouseClick(&pill,Qt::LeftButton,{},QPoint(91,61));
         QCOMPARE(stop.size(),1);
         pill.state(Dictation::State::Idle);
         pill.example(prefs,"Recording",{10,80,150});

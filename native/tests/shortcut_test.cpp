@@ -40,6 +40,27 @@ class ShortcutTest final : public QObject {
         QCOMPARE(released.count(), 1);
         QCOMPARE(platform->calls, 1);
     }
+    void ruleShortcut() {
+        auto* backend = new FakeShortcuts;
+        Shortcuts shortcuts{std::unique_ptr<ShortcutBackend>(backend)};
+        auto prefs = defaults();
+        auto actions = shortcutActions(prefs);
+        QVERIFY(actions["ruleStop"].toArray().isEmpty());
+        actions["start"] = QJsonArray{"F3", "F9"};
+        actions["ruleStop"] = QJsonArray{"F9"};
+        prefs["shortcutBindings"] = actions;
+        QVERIFY(validate(prefs).isEmpty());
+        QVERIFY(shortcuts.update(prefs).isEmpty());
+        QSignalSpy pressed(&shortcuts, &Shortcuts::pressed);
+        const auto id = backend->requested.key(QKeySequence("F9"));
+        emit backend->key(id, true);
+        emit backend->key(id, false);
+        QCOMPARE(pressed.takeFirst().first().toString(), "ruleStart");
+        shortcuts.recording(true);
+        emit backend->key(id, true);
+        emit backend->key(id, false);
+        QCOMPARE(pressed.takeFirst().first().toString(), "ruleStop");
+    }
     void separateStartStopAndSend() {
         auto* platform = new FakeShortcuts;
         Shortcuts hotkeys{std::unique_ptr<ShortcutBackend>(platform)};

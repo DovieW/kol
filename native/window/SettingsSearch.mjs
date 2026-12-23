@@ -68,10 +68,14 @@ export function results(text,cfg,mods,platform,portal) {
     add(7,"Model catalog","update refresh import json")
     add(7,"Check on launch","models metadata auto catalog")
     for(const [label,key] of [["Start dictation","start"],["Quick transcribe","quick"],["Hold to dictate","hold"],
-        ["Paste last text","pasteLast"],["Stop dictation","stop"],["Stop and send","send"],
+        ["Paste last text","pasteLast"],["Stop dictation","stop"],["Stop and send","send"],["Stop using rules","ruleStop"],
         ["Cancel dictation","cancel"],["Open Kol","open"]])
         add(3,label,"key binding hotkey keyboard "+(key==="pasteLast"?"copy":"")+(key==="send"?" enter":""),"shortcut-"+key)
     if(portal) add(3,"System shortcuts","wayland desktop keyboard","System shortcuts|Shortcuts")
+    add(0,"Allow Enter after switching apps","send other app cross destination","Auto-enter")
+    add(0,"Send by default","auto-enter allow block list rules","Auto-enter")
+    add(0,"Remember Enter changes","auto-enter timeout override","Auto-enter")
+    add(0,"Add a space between dictations","prepend space spacing continue timeout","Dictation spacing")
     add(3,"After dictation","paste clipboard copy history")
     add(3,"Check focus before pasting","cursor window verify","Check focus before pasting|After dictation")
     if(platform==="linux") add(3,"Keyboard & clipboard","permissions paste","Keyboard & clipboard|After dictation")
@@ -118,8 +122,8 @@ export function results(text,cfg,mods,platform,portal) {
         ["Border color","gradient"],["Border width","outline"],["Border opacity","transparent"],["Shadow",""],
         ["Visual sensitivity","gain"],
         ["Audio activity","meter"],["Show controls on hover","buttons"],["Show dictated words","preview transcript"],
-        ["Motion","reduce animations system settings"]])
-        add(4,name,"advanced "+hints,undefined,"overlayAdvanced")
+        ["Motion preference","reduce animations system settings"]])
+        add(4,name,hints,undefined,"overlay")
     add(5,"Save text","dictation history expire days retention transcripts")
     add(5,"Save audio","dictation history recordings expire days retention")
     add(5,"Export local events","diagnostics logs")

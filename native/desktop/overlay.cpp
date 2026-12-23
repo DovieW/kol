@@ -11,6 +11,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QScreen>
+#include <QScopedValueRollback>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
@@ -26,7 +27,12 @@ namespace {
 constexpr int baseWidth = 242, baseHeight = 62;
 constexpr int exitMs = 135, transitionMs = 120;
 const QColor ink("#f8f8fc");
-constexpr QPointF finishCenter(161, 30);
+constexpr int enterButton = 9;
+QPointF controlCenter(int id, bool recording, bool image) {
+    if (!recording) return {121, 30};
+    const int index = id == 2 ? -1 : id == 1 ? 0 : 1;
+    return {image ? 101. + 52 * index : 121. + 60 * index, 30};
+}
 QString stageName(Dictation::State state) {
     return QString::fromLatin1(QMetaEnum::fromType<Dictation::State>().valueToKey(int(state)));
 }
@@ -51,9 +57,6 @@ QString providerProblem(const QString& failure, bool cleanup) {
                                                 {"ServerError", "Server error"},
                                                 {"InvalidResponse", "Invalid reply"}};
     return titles.value(failure, "Transcription failed");
-}
-QPointF cancelCenter(bool recording) {
-    return {recording ? 81. : 121., 30};
 }
 } // namespace
 void blendOverlayFrames(QImage& current, const QImage& previous, qreal progress) {
@@ -80,7 +83,7 @@ void Overlay::endTransition() {
     transition_.invalidate();
     previousFrame_ = {};
 }
-void drawControls(QPainter& p, bool recording, int hover, int pressed) {
+void drawControls(QPainter& p, bool recording, int hover, int pressed, bool enter, bool imageAction) {
     const auto button = [&](int id, QPointF center, QColor color) {
         p.save();
         p.translate(center);
@@ -89,8 +92,15 @@ void drawControls(QPainter& p, bool recording, int hover, int pressed) {
         tint.setAlpha(pressed == id ? 95 : hover == id ? 65 : 34);
         p.setBrush(tint);
         p.drawEllipse(QPointF(), 19, 19);
+        if (id == enterButton) {
+            p.setPen(QPen(color, 2.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.drawPolyline(QPolygonF{{8,-7}, {8,2}, {-8,2}});
+            p.drawPolyline(QPolygonF{{-2,-4}, {-8,2}, {-2,8}});
+            p.restore();
+            return;
+        }
         // Render the SVG for the actual monitor and overlay size, including
-        // during hover fades. Keep one raster per button on the painting thread.
+        // while hovering. Keep one raster per button on the painting thread.
         const auto matrix = p.deviceTransform();
         const auto side = qBound(1, qRound(22 * matrix.m11()), 512);
         static thread_local QImage bin, stop;
@@ -103,8 +113,12 @@ void drawControls(QPainter& p, bool recording, int hover, int pressed) {
         p.drawImage(matrix.inverted().mapRect(QRectF(pixels)), glyph);
         p.restore();
     };
-    button(2, cancelCenter(recording), QColor("#ff737b"));
-    if (recording) button(1, finishCenter, QColor("#55df98"));
+    button(2, controlCenter(2, recording, imageAction), QColor("#ff737b"));
+    if (recording) {
+        button(1, controlCenter(1, true, imageAction), QColor("#55df98"));
+        button(enterButton, controlCenter(enterButton, true, imageAction),
+               enter ? QColor("#55aaff") : QColor("#a0aab4"));
+    }
 }
 QIcon appIcon() {
     QIcon icon;
@@ -136,30 +150,20 @@ Overlay::Overlay() {
         if (status_ == Dictation::State::Starting)
             state(status_);
     });
-    hoverDelay_.setSingleShot(true);
-    hoverDelay_.setTimerType(Qt::PreciseTimer);
-    connect(&hoverDelay_, &QTimer::timeout, this, [this] {
-        // A pass over the window must never expose a delete target. Only
-        // switch after the pointer stays inside (or outside) the body.
-        inside_ = !inside_;
-        pressed_ = 0;
-        if (design_.reduced)
-            fade_.invalidate();
-        else
-            fade_.start();
-        animation();
-        pointer(pointerPosition_);
-        update();
+    // A layered Windows window gets no mouse events on zero-alpha pixels.
+    // Sample the cursor only while an interactive transparent pill is visible.
+    transparentPointer_.setInterval(16);
+    connect(&transparentPointer_, &QTimer::timeout, this, [this] {
+        if (!isVisible() || exit_.isValid() || status_ == Dictation::State::Idle) {
+            transparentPointer_.stop();
+            return;
+        }
+        pointer(mapFromGlobal(QCursor::pos()));
     });
     connect(&tick_, &QTimer::timeout, this, [this] {
         if (transition_.isValid() && transition_.elapsed() >= transitionMs) {
             endTransition();
             animation();
-        }
-        if (!exit_.isValid() && fade_.isValid() && fade_.elapsed() >= controlFadeMs) {
-            fade_.invalidate();
-            animation();
-            pointer(pointerPosition_);
         }
         update();
     });
@@ -232,6 +236,18 @@ bool Overlay::recording() const {
     return status_ == Dictation::State::Recording || status_ == Dictation::State::Starting;
 }
 void Overlay::animation() {
+#ifdef Q_OS_WIN
+    const bool track = !demo_ && isVisible() && !exit_.isValid() && problem_.isEmpty() &&
+                       status_ != Dictation::State::Idle && status_ != Dictation::State::NeedsAttention &&
+                       (hoverControls_ || imageAction_) && design_.values["overlayOpacity"].toInt(100) == 0 &&
+                       QGuiApplication::platformName() == "windows";
+    if (track != transparentPointer_.isActive()) {
+        if (track)
+            transparentPointer_.start();
+        else
+            transparentPointer_.stop();
+    }
+#endif
     if (exit_.isValid())
         return;
     if (demo_ && isVisible() && status_ == Dictation::State::Recording) {
@@ -247,7 +263,7 @@ void Overlay::animation() {
         tick_.stop();
         return;
     }
-    if (transition_.isValid() || fade_.isValid()) {
+    if (transition_.isValid()) {
         tick_.start(16);
     } else if (inside_ && status_ != Dictation::State::Cancelling) {
         tick_.stop();
@@ -397,7 +413,11 @@ void Overlay::queue(const QJsonArray& jobs, Dictation::State current, const QStr
             attached_ = selecting.isEmpty() && job["hasImage"].toBool();
         }
         if (i == 0 && state == "NeedsAttention") {
-            issue_ = job["issue"].toString();
+            const auto issue = job["issue"].toString();
+            if (!active && (current == Dictation::State::Starting || current == Dictation::State::Recording) &&
+                (issue == "Paste" || issue == "Enter"))
+                continue;
+            issue_ = issue;
             providerProblem_ = providerProblem(job["failure"].toString(), issue_ == "Cleanup");
             lateImage_ = issue_ == "Screenshot" && job["hasImage"].toBool();
             blockedId_ = id;
@@ -410,6 +430,14 @@ void Overlay::queue(const QJsonArray& jobs, Dictation::State current, const QStr
                                                               : "Transcribing";
             stacked_.append(QString("%1 · %2").arg(i + 1).arg(label));
         }
+    }
+    if (oldBlocked != blockedId_ || issue_ != "Enter")
+        retryHint_.clear();
+    if (issue_ == "Enter" || issue_ == "Paste") {
+        waitingCount_ = stacked_.size();
+        stacked_.clear();
+    } else {
+        waitingCount_ = 0;
     }
     if (old != activeId_ || oldBlocked != blockedId_ || oldImage != imageId_) {
         clearHover();
@@ -457,14 +485,16 @@ void Overlay::paintQueue(QPainter& p) const {
         p.setPen(QColor("#66512c"));
         p.drawRoundedRect(QRectF(2, 2, 364, 42), 17, 17);
         p.setPen(QColor("#ffcc80"));
-        const QString title = issue_ == "Enter"        ? "Enter not sent"
+        const QString title = issue_ == "Enter" && !retryHint_.isEmpty() ? retryHint_
+                              : issue_ == "Enter"        ? "Enter not sent"
                               : issue_ == "Copy"       ? "Copy failed"
                               : issue_ == "Clipboard"  ? "Next copy ready"
                               : issue_ == "Paste"      ? "Check paste"
                               : lateImage_             ? "Image ready"
                               : issue_ == "Screenshot" ? "Screenshot"
                                                        : providerProblem_;
-        p.drawText(QRectF(14, 4, 120, 38), Qt::AlignVCenter, title);
+        p.drawText(QRectF(14, 4, 116, 38), Qt::AlignVCenter | Qt::TextWordWrap,
+                   issue_ == "Paste" && waitingCount_ ? title + QString("\n%1 waiting").arg(waitingCount_) : title);
         const auto action = [&](int button, int left, int width, const QString& label) {
             p.setPen(Qt::NoPen);
             p.setBrush(QColor(hover_ == button ? "#374653" : "#242c35"));
@@ -478,6 +508,10 @@ void Overlay::paintQueue(QPainter& p) const {
                    issue_ == "Paste"     ? "Copy instead"
                    : issue_ == "Cleanup" ? "Use original"
                                          : "Without image");
+        if (issue_ == "Enter" && waitingCount_) {
+            p.setPen(QColor("#b1bac4"));
+            p.drawText(QRectF(202, 4, 104, 38), Qt::AlignCenter, QString("%1 waiting").arg(waitingCount_));
+        }
         action(7, 306, 54, "Skip");
     }
     p.restore();
@@ -584,6 +618,7 @@ void Overlay::state(Dictation::State next) {
     if (next == Dictation::State::Idle || design_.position == "off") {
         const bool fadeOut = isVisible() && !design_.reduced && design_.position != "off" &&
                              problem_.isEmpty() && !frame_.isNull();
+        animateExit_ = fadeOut && canBlend && status_ == State::Inserting && !imageAction_;
         status_ = Dictation::State::Idle;
         problemTimeout_.stop();
         problem_.clear();
@@ -616,9 +651,6 @@ void Overlay::state(Dictation::State next) {
     }
     if (old == Dictation::State::Idle) {
         frame_ = {};
-        initialEnter_ = recording();
-        waitForExit_ = false;
-        fade_.invalidate();
         sample_ = {};
         motion_ = {};
         lastFrame_ = 0;
@@ -675,15 +707,17 @@ int Overlay::button(QPointF point) const {
     }
     point -= bodyOffset();
     point -= design_.offset(!text_.isEmpty()) + design_.controls().topLeft();
-    if (!inside_ || (fade_.isValid() && fade_.elapsed() < controlFadeMs) || status_ == Dictation::State::Cancelling)
+    if (!inside_ || status_ == Dictation::State::Cancelling)
         return 0;
     if (imageAction_ && QLineF(point, QPointF(205, 30)).length() <= 19)
         return 8;
     if (!hoverControls_ || status_ == Dictation::State::Selecting)
         return 0;
-    if (recording() && QLineF(point, finishCenter).length() <= 22)
+    if (recording() && enterAvailable_ && QLineF(point, controlCenter(enterButton, true, imageAction_)).length() <= 22)
+        return enterButton;
+    if (recording() && QLineF(point, controlCenter(1, true, imageAction_)).length() <= 22)
         return 1;
-    if (QLineF(point, cancelCenter(recording())).length() <= 22)
+    if (QLineF(point, controlCenter(2, recording(), imageAction_)).length() <= 22)
         return 2;
     return 0;
 }
@@ -694,7 +728,9 @@ void Overlay::mousePressEvent(QMouseEvent* event) {
 void Overlay::mouseReleaseEvent(QMouseEvent* event) {
     const auto clicked = std::exchange(pressed_, 0);
     if (clicked && event->button() == Qt::LeftButton && clicked == button(event->position())) {
-        if (clicked >= 5) {
+        if (clicked == enterButton) {
+            emit toggleEnter();
+        } else if (clicked >= 5) {
             const auto action = clicked == 5          ? "retry"
                                 : clicked == 7        ? "skip"
                                 : clicked == 8        ? "omit"
@@ -734,8 +770,6 @@ void Overlay::wheelEvent(QWheelEvent* event) {
     event->accept();
 }
 void Overlay::clearHover() {
-    hoverDelay_.stop();
-    fade_.invalidate();
     inside_ = false;
     hover_ = pressed_ = 0;
     unsetCursor();
@@ -743,19 +777,19 @@ void Overlay::clearHover() {
 void Overlay::pointer(QPointF point) {
     if (exit_.isValid())
         return;
-    pointerPosition_ = point;
     auto local = point / design_.scale - bodyOffset();
     local -= design_.offset(!text_.isEmpty());
     const bool overPill = design_.body().contains(local);
-    if (!overPill)
-        waitForExit_ = false;
-    const bool wantsControls = (hoverControls_ || imageAction_) && overPill && !waitForExit_ &&
+    const bool wantsControls = (hoverControls_ || imageAction_) && overPill &&
                                problem_.isEmpty() && status_ != Dictation::State::Cancelling &&
                                status_ != Dictation::State::Idle && status_ != Dictation::State::NeedsAttention;
-    if (inside_ == wantsControls)
-        hoverDelay_.stop();
-    else if (!hoverDelay_.isActive())
-        hoverDelay_.start(wantsControls ? controlDwellMs : controlLeaveMs);
+    if (inside_ != wantsControls) {
+        inside_ = wantsControls;
+        pressed_ = 0;
+        endTransition();
+        animation();
+        update();
+    }
     const auto hit = button(point);
     if (hover_ != hit) {
         hover_ = hit;
@@ -774,18 +808,14 @@ bool Overlay::event(QEvent* event) {
     }
 #endif
     if (event->type() == QEvent::Enter) {
-        // Wayland reports the initial pointer location on map, not before show().
-        if (initialEnter_ && clock_.elapsed() < 150)
-            waitForExit_ = true;
-        initialEnter_ = false;
         pointer(static_cast<QEnterEvent*>(event)->position());
     }
     if (event->type() == QEvent::Leave) {
-        initialEnter_ = waitForExit_ = false;
-        pointer({-1, -1});
-        pressed_ = hover_ = 0;
-        unsetCursor();
-        update();
+        // Moving between opaque buttons can generate Leave inside the pill.
+        if (transparentPointer_.isActive())
+            pointer(mapFromGlobal(QCursor::pos()));
+        else
+            pointer({-1, -1});
     }
     return QRasterWindow::event(event);
 }
@@ -799,6 +829,13 @@ void Overlay::paintEvent(QPaintEvent*) {
     }
     if (status_ == Dictation::State::Idle) {
         const bool finalFrame = exit_.isValid() && exit_.elapsed() >= exitMs;
+        // Continue loading motion through the fade instead of freezing the
+        // last paste frame. Keep previews and interactive frames unchanged.
+        if (animateExit_ && exit_.isValid() && !finalFrame && !frame_.isNull()) {
+            QScopedValueRollback stage(status_, Dictation::State::Inserting);
+            QPainter buffer(&frame_);
+            paint(buffer);
+        }
         QPainter painter(this);
         paint(painter);
         if (finalFrame && tick_.isActive()) {
@@ -808,7 +845,7 @@ void Overlay::paintEvent(QPaintEvent*) {
         return;
     }
     // Keep the last presented pixels, including hover controls and preview.
-    // Reuse the backing image so ending a session never recomputes its visual.
+    // Reuse the backing image for transitions and the exit fade.
     QPainter painter(this);
     // Match the raster backing store, including fractional monitor scaling.
     const qreal ratio = painter.deviceTransform().m11();
@@ -884,15 +921,12 @@ void Overlay::paint(QPainter& p) const {
     scene.ms = clock_.elapsed();
     scene.duration = demo_ ? design_.exampleDuration(recording(), scene.ms) : sample_.milliseconds();
     scene.audio = motion_.frame();
-    scene.controls = (inside_ || fade_.isValid()) && (hoverControls_ || imageAction_) && status_ != Dictation::State::Cancelling;
+    scene.controls = inside_ && (hoverControls_ || imageAction_) && status_ != Dictation::State::Cancelling;
     scene.imageAction = imageAction_;
     scene.attached = attached_;
+    scene.enter = enterEnabled_;
     scene.hover = hover_;
     scene.pressed = pressed_;
-    if (scene.controls && !design_.reduced && fade_.isValid()) {
-        const auto progress = qMin(1., double(fade_.elapsed()) / controlFadeMs);
-        scene.opacity = inside_ ? progress : 1. - progress;
-    }
     drawOverlay(p, design_, scene, &backdrop_);
 }
 } // namespace kol
