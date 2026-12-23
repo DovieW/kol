@@ -596,7 +596,7 @@ Popup {
                         }
                         Timer {
                             id:hoverDelay
-                            interval:preview.overBody ? (panel.previewInfo.controlDwell || 170) : (panel.previewInfo.controlLeave || 100)
+                            interval:preview.overBody ? (panel.previewInfo.controlDwell || 85) : (panel.previewInfo.controlLeave || 100)
                             onTriggered:{
                                 preview.controls=preview.overBody
                             }

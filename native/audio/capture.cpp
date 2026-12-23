@@ -1,6 +1,7 @@
 #include "capture.h"
 #include "meetings/mix.h"
 #include <QAudioSource>
+#include <QDeadlineTimer>
 #include <QElapsedTimer>
 #include <QJsonObject>
 #include <QMediaDevices>
@@ -184,6 +185,7 @@ class CaptureWorker final : public QObject {
         preRoll_.clear();
         preview_.clear();
         normalizer_.reset();
+        warmUntil_ = QDeadlineTimer{};
         auto* source = std::exchange(source_, nullptr);
         stream_ = nullptr;
         source->stop();
@@ -243,7 +245,7 @@ class CaptureWorker final : public QObject {
         clock_.start();
         deadline_->start(4000);
     }
-    void stop(quint64 generation, QString reason = {}, bool allowWarm = false) {
+    void stop(quint64 generation, QString reason = {}, Capture::AfterStop policy = Capture::AfterStop::Release) {
         if (probe_ && generation == generation_)
             return finishProbe("Comparison stopped.");
         if (warm_ || !source_ || generation != generation_)
@@ -256,14 +258,22 @@ class CaptureWorker final : public QObject {
             emit owner_.checkpoint(generation_, writer_.size(), mix_->hasSpeech());
         if (!writer_.finish() && reason.isEmpty())
             reason = writer_.size() ? "Could not finish saving audio." : "No audio received.";
-        if (!mix_ && reason.isEmpty() && writer_.digitalSilence())
+        const bool resume = policy == Capture::AfterStop::ResumeWarm;
+        if (!mix_ && !resume && reason.isEmpty() && writer_.digitalSilence())
             reason = "The microphone recorded only silence. Check mute or choose another microphone and record again.";
         const int seconds = prefs_["warmSeconds"].toInt();
-        if (!mix_ && allowWarm && seconds > 0 && reason.isEmpty() && !first_) {
+        // Cancel can only restore an existing warm interval on this same stream.
+        // Keep the original deadline even across repeated short recordings.
+        if (policy == Capture::AfterStop::StartWarm)
+            warmUntil_.setRemainingTime(seconds * 1000, Qt::PreciseTimer);
+        const auto remaining = warmUntil_.remainingTime();
+        if (!mix_ && policy != Capture::AfterStop::Release && seconds > 0 && remaining > 0 &&
+            reason.isEmpty() && !first_) {
+            preRoll_.clear();
             preview_.clear();
             normalizer_ = std::make_unique<Normalizer>(source_->format());
             setWarm(true);
-            deadline_->start(seconds * 1000);
+            deadline_->start(int(remaining));
         } else {
             releaseInput();
         }
@@ -420,6 +430,7 @@ class CaptureWorker final : public QObject {
     QAudioSource* source_ = nullptr;
     QPointer<QIODevice> stream_;
     QTimer* deadline_ = nullptr;
+    QDeadlineTimer warmUntil_;
     QElapsedTimer clock_, trigger_;
     QJsonObject timings_;
     PreRoll preRoll_;
@@ -549,8 +560,8 @@ void Capture::start(quint64 generation, const QJsonObject& preferences, const QS
 void Capture::cool() {
     QMetaObject::invokeMethod(worker_, &CaptureWorker::cool);
 }
-void Capture::stop(quint64 generation, bool allowWarm) {
+void Capture::stop(quint64 generation, AfterStop policy) {
     QMetaObject::invokeMethod(worker_,
-                              [=, worker = worker_] { worker->stop(generation, {}, allowWarm); });
+                              [=, worker = worker_] { worker->stop(generation, {}, policy); });
 }
 } // namespace kol

@@ -489,7 +489,9 @@ void Desktop::wire() {
         // Hand off Stop before querying accessibility or the browser. Delays
         // in either service must not extend the saved microphone recording.
         const bool save = dictation_.state() == State::Stopping && !dictation_.testing();
-        audio_.stop(generation, save);
+        const bool cancel = dictation_.state() == State::Cancelling && !dictation_.testing();
+        audio_.stop(generation, save ? Capture::AfterStop::StartWarm
+                                     : cancel ? Capture::AfterStop::ResumeWarm : Capture::AfterStop::Release);
         if (save)
             finishCapture(dictation_.current());
         else {

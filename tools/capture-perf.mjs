@@ -47,6 +47,16 @@ export async function capturePerformance({ env, cli, status, until, processStats
     if (i === 0) result.warm = await measure(Math.max(1000, Math.min(seconds * 1000, 5000)))
     else await delay(100)
   }
+  // Cancelling a warm take preserves the original window and discards the take.
+  for (const mode of ["start", "quick"]) {
+    cli("recording", mode)
+    await until(() => status().state === "Recording", "warm retry")
+    assert.equal(status().startup.reused, true)
+    await delay(200)
+    cli("recording", "cancel")
+    await until(() => status().state === "Idle", "warm cancel")
+    assert.equal(status().warm, true)
+  }
   cli("recording", "cool")
   await until(() => !status().warm, "microphone released")
   result.cooled = await measure(Math.min(2000, seconds * 1000))

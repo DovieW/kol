@@ -201,7 +201,9 @@ Expand **Microphone startup** for slow devices.
   preferred format when both are available. Neither comparison saves or sends
   audio, adds a history entry or changes your settings.
 - **Keep microphone warm** keeps the device open for 15 or 30 seconds, or 1, 2, 5, 10 or 30 minutes
-  after a dictation. Click **Mic warm** to release it early. By default Kol
+  after a dictation. Cancelling a recording that started warm keeps the
+  remaining time on the original timer. Cancelling a cold start releases
+  the mic. Click **Mic warm** to release it early. By default Kol
   discards incoming audio while warm. **Include the last half second** keeps
   up to 500 ms in memory for the start of your next dictation.
 - The optional ready sound, warm microphone and pre-roll all start off.

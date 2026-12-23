@@ -6,7 +6,7 @@
 
 namespace kol {
 // Shared by the desktop window and the in-app preview.
-constexpr int controlDwellMs = 170;
+constexpr int controlDwellMs = 85;
 constexpr int controlLeaveMs = 100;
 constexpr int controlFadeMs = 55;
 inline const QString captionSample = QStringLiteral("Your words as you speak");

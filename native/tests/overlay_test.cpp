@@ -234,7 +234,7 @@ class OverlayTest final : public QObject {
     }
     void hoverLayers() {
         QCOMPARE(controlFadeMs, 55);
-        QCOMPARE(controlDwellMs, 170);
+        QCOMPARE(controlDwellMs, 85);
         QCOMPARE(controlLeaveMs, 100);
         auto render = [](double progress, const QString& color) {
             auto prefs = defaults();
