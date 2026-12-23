@@ -147,7 +147,7 @@ class WindowsInput final : public DesktopInput {
     Failure failure() const override { return failure_; }
     QJsonObject status() const override {
         return {{"backend", "Windows"}, {"ready", true}, {"clipboardRead", read_}, {"clipboardWaitMs", elapsed_},
-                {"clipboardRestorePending", bool(deferred_)},
+                {"clipboardRestorePending", bool(deferred_)}, {"clipboardBusyRetries", busyRetries_},
                 {"lastResult", QString::fromLatin1(QMetaEnum::fromType<Failure>().valueToKey(int(failure_)))}};
     }
     bool pasteFocused(const QString& text) override {
@@ -187,6 +187,7 @@ class WindowsInput final : public DesktopInput {
         }
         failure_ = Failure::NoFailure;
         read_.clear();
+        busyRetries_ = 0;
         elapsed_ = 0;
         wait_.start();
         prepare(text, verify, requireTarget);
@@ -212,31 +213,16 @@ class WindowsInput final : public DesktopInput {
         if (generation != generation_)
             return;
         swap_ = std::move(offer);
-        if (!swap_->current())
-            return refuse(Failure::ClipboardChanged);
-        if (kolFocused ? kolFocused() : kolForeground(0, false))
-            return refuse(Failure::KolFocused);
-        if (!modifiersClear())
-            return refuse(Failure::ModifiersHeld);
-        if (requireTarget && !sameTarget())
-            return refuse(Failure::DestinationChanged);
         if (!requireTarget) {
-            DWORD pid = 0;
-            if (const auto window = GetForegroundWindow())
-                GetWindowThreadProcessId(window, &pid);
-            swap_->expectRead(pid);
-        }
-        INPUT combo[] = {stroke(VK_CONTROL, true), stroke('V', true), stroke('V', false),
-                         stroke(VK_CONTROL, false)};
-        if (sendInput_(4, combo, sizeof(INPUT)) != 4) {
-            sendInput_(2, combo + 2, sizeof(INPUT));
-            return refuse(Failure::InputBlocked);
-        }
-        if (!requireTarget) {
+            // Publishing wakes clipboard listeners. Some terminals only try
+            // OpenClipboard once on Ctrl+V. Give listeners a turn and check
+            // for contention before committing the one permitted shortcut.
             wait_.restart();
-            waitForRead(generation);
+            QTimer::singleShot(35, this, [this, generation] { sendWhenAvailable(generation); });
             return;
         }
+        if (!sendShortcut(true))
+            return;
         QTimer::singleShot(220, this, [this, generation, text, before, verify] {
             if (generation != generation_)
                 return;
@@ -261,6 +247,63 @@ class WindowsInput final : public DesktopInput {
             }
             finish(confirmed, 0);
         });
+    }
+    void sendWhenAvailable(quint64 generation) {
+        if (generation != generation_ || !swap_)
+            return;
+        if (!swap_->current())
+            return refuse(Failure::ClipboardChanged);
+        // GetOpenClipboardWindow cannot detect OpenClipboard(nullptr).
+        // Probe without reading or replacing the delayed text.
+        if (!OpenClipboard(nullptr)) {
+            ++busyRetries_;
+            if (wait_.elapsed() < 500) {
+                QTimer::singleShot(15, this, [this, generation] { sendWhenAvailable(generation); });
+                return;
+            }
+            // Restore the previous clipboard once the other process lets go.
+            deferred_ = std::move(swap_);
+            restoreRetries_ = 0;
+            restoreTimer_.start(20);
+            return refuse(Failure::ClipboardBusy);
+        }
+        CloseClipboard();
+        if (!sendShortcut(false))
+            return;
+        wait_.restart();
+        waitForRead(generation);
+    }
+    bool sendShortcut(bool requireTarget) {
+        if (!swap_->current()) {
+            refuse(Failure::ClipboardChanged);
+            return false;
+        }
+        if (kolFocused ? kolFocused() : kolForeground(0, false)) {
+            refuse(Failure::KolFocused);
+            return false;
+        }
+        if (!modifiersClear()) {
+            refuse(Failure::ModifiersHeld);
+            return false;
+        }
+        if (requireTarget && !sameTarget()) {
+            refuse(Failure::DestinationChanged);
+            return false;
+        }
+        if (!requireTarget) {
+            DWORD pid = 0;
+            if (const auto window = GetForegroundWindow())
+                GetWindowThreadProcessId(window, &pid);
+            swap_->expectRead(pid);
+        }
+        INPUT combo[] = {stroke(VK_CONTROL, true), stroke('V', true), stroke('V', false),
+                         stroke(VK_CONTROL, false)};
+        if (sendInput_(4, combo, sizeof(INPUT)) != 4) {
+            sendInput_(2, combo + 2, sizeof(INPUT));
+            refuse(Failure::InputBlocked);
+            return false;
+        }
+        return true;
     }
     void waitForRead(quint64 generation) {
         QTimer::singleShot(40, this, [this, generation] {
@@ -339,6 +382,7 @@ class WindowsInput final : public DesktopInput {
     Failure failure_ = Failure::Unknown;
     QElapsedTimer wait_;
     qint64 elapsed_ = 0;
+    int busyRetries_ = 0;
     QString read_;
     std::unique_ptr<ClipboardSwap> swap_;
     std::unique_ptr<ClipboardSwap> deferred_;

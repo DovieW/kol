@@ -25,6 +25,7 @@ class FixtureProvider final : public kol::Provider {
 };
 UINT WINAPI rejectInput(UINT, LPINPUT, int) { return 0; }
 constexpr UINT stats = WM_APP + 7;
+constexpr UINT holdClipboard = WM_APP + 9;
 constexpr UINT delayClipboard = WM_APP + 8;
 int readDelay = 0;
 constexpr auto sample = L"Kol test 123";
@@ -32,6 +33,8 @@ WNDPROC original = nullptr;
 int pastes = 0, enters = 0;
 bool terminal = false, anonymousReader = false;
 LRESULT CALLBACK receive(HWND window, UINT message, WPARAM key, LPARAM data) {
+    if (message == holdClipboard)
+        return key ? OpenClipboard(nullptr) : CloseClipboard();
     if (message == stats)
         return pastes + 100 * enters;
     if (message == delayClipboard) {
@@ -335,6 +338,40 @@ class WindowsPaste : public QObject {
             QVERIFY(finished.first()[1].toString().contains("Copy instead"));
         }
     }
+    void listenerLocksAfterOffer() {
+        target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
+        QVERIFY(target.waitForStarted());
+        QTRY_VERIFY_WITH_TIMEOUT((window = focusedTarget(target.processId())) != nullptr, 4000);
+        auto* clipboard = QGuiApplication::clipboard();
+        clipboard->setText("original");
+        kol::Insertion insertion;
+        insertion.mode("standard", false);
+        QSignalSpy finished(&insertion, &kol::Insertion::finished);
+        insertion.deliver(1, "once", false, false, [] { return false; }, {});
+        {
+            // A listener without a window holds the clipboard during the
+            // first dispatch attempt. No key should reach the terminal yet.
+            QVERIFY(SendMessageW(window, holdClipboard, 1, 0));
+            const auto release = qScopeGuard([this] { SendMessageW(window, holdClipboard, 0, 0); });
+            QTRY_VERIFY_WITH_TIMEOUT(insertion.status()["clipboardBusyRetries"].toInt() > 0, 350);
+            QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(0));
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 3000);
+        QCOMPARE(received(window), QString("once"));
+        QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(1));
+        QTRY_COMPARE_WITH_TIMEOUT(clipboard->text(), QString("original"), 2400);
+    }
+    void replacedBeforeSend() {
+        auto* clipboard = QGuiApplication::clipboard();
+        kol::Insertion insertion;
+        insertion.mode("standard", false);
+        QSignalSpy finished(&insertion, &kol::Insertion::finished);
+        insertion.deliver(1, "stale", false, false, [] { return false; }, {});
+        clipboard->setText("new copy");
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 2200);
+        QCOMPARE(insertion.failure(), kol::DesktopInput::Failure::ClipboardChanged);
+        QCOMPARE(clipboard->text(), QString("new copy"));
+    }
     void replacedBeforeRead() {
         target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
         QVERIFY(target.waitForStarted());
@@ -346,9 +383,9 @@ class WindowsPaste : public QObject {
         insertion.mode("standard", false);
         QSignalSpy finished(&insertion, &kol::Insertion::finished);
         insertion.deliver(1, "unread", false, false, [] { return false; }, {});
+        QTRY_COMPARE_WITH_TIMEOUT(SendMessageW(window, stats, 0, 0), LRESULT(1), 1000);
         clipboard->setText("new copy");
         QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 2200);
-        QTRY_COMPARE_WITH_TIMEOUT(SendMessageW(window, stats, 0, 0), LRESULT(1), 1000);
         QCOMPARE(received(window), QString());
         QCOMPARE(clipboard->text(), QString("new copy"));
         if (insertion.status()["clipboardRead"] == "unknown") {
