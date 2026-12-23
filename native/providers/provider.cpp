@@ -252,7 +252,18 @@ Outcome parseResult(const Submission& job, int status, const QByteArray& data) {
                            ? "The cleanup returned no text."
                            : "No speech was recognized. Play the recording to check the microphone.",
                        job.cleanup ? ProviderFailure::Other : ProviderFailure::NoSpeech);
-    return {text.trimmed(), {}};
+    Outcome result{text.trimmed(), {}};
+    const auto usage = json["usage"].toObject();
+    auto tokens = [&](const char* name, const char* alias) {
+        const auto n = usage[name].toInteger(usage[alias].toInteger(-1));
+        return n >= 0 && n <= 1000000000 ? n : qint64(-1);
+    };
+    result.inputTokens = tokens("input_tokens", "prompt_tokens");
+    result.outputTokens = tokens("output_tokens", "completion_tokens");
+    result.totalTokens = tokens("total_tokens", "total_tokens");
+    if (result.totalTokens < 0 && result.inputTokens >= 0 && result.outputTokens >= 0)
+        result.totalTokens = result.inputTokens + result.outputTokens;
+    return result;
 }
 Provider::Provider(const Settings* settings, QObject* parent) : QObject(parent), settings_(settings) {
 }
@@ -478,6 +489,10 @@ void Provider::submit(quint64 token, const Submission& job, const QByteArray& ke
                 }
                 auto result = parseResult(Submission{clean, request, {}, {}}, code,
                                           finalEvent_.isEmpty() ? body_ : finalEvent_);
+                bool validCost = false;
+                const auto cost = reply->rawHeader("x-litellm-response-cost").toDouble(&validCost);
+                if (validCost && qIsFinite(cost) && cost >= 0)
+                    result.costUsd = cost;
                 if ((result.failure == ProviderFailure::RateLimited || result.uncertain()) &&
                     reply->hasRawHeader("Retry-After")) {
                     // A long or date-based delay should not block the delivery queue on a timer.

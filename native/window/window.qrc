@@ -24,6 +24,7 @@
     <file>LibraryPage.mjs</file>
     <file>LibraryFilter.qml</file>
     <file>Stats.qml</file>
+    <file>StatsFilter.qml</file>
     <file>History.qml</file>
     <file>ImportPanel.qml</file>
     <file>Info.qml</file>

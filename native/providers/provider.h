@@ -27,6 +27,9 @@ struct Outcome {
     QString error;
     ProviderFailure failure = ProviderFailure::None;
     bool deferRetry = false;
+    // Unknown and measured zero must remain distinct.
+    qint64 inputTokens = -1, outputTokens = -1, totalTokens = -1;
+    double costUsd = -1;
     bool uncertain() const { return unconfirmed(failure); }
 };
 Outcome parseResult(const Submission& job, int status, const QByteArray& data);

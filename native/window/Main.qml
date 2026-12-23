@@ -397,7 +397,7 @@ ApplicationWindow {
     Shortcut { sequences: [StandardKey.Close]; onActivated: app.close() }
     Shortcut { sequences: [StandardKey.Quit]; onActivated: app.finish(true) }
     Shortcut { sequences: [StandardKey.Preferences]; enabled: app.config.onboarded === true; onActivated: app.configurePage(0) }
-    Shortcut { sequence:"Escape"; enabled:app.view==="stats" && !confirm.visible; onActivated:app.switchTo("library") }
+    Shortcut { sequence:"Escape"; enabled:app.view==="stats" && !app.currentPage?.popupOpen && !confirm.visible; onActivated:app.switchTo("library") }
     Shortcut { sequence:"Escape"; enabled:app.view==="settings" && !confirm.visible && !app.currentPage?.popupOpen; onActivated:app.currentPage?.searching ? app.currentPage.clearSearch() : app.switchTo("library") }
     ColumnLayout {
         anchors.fill: parent

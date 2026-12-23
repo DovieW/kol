@@ -43,6 +43,7 @@ class Reply final : public QNetworkReply {
         setFinished(true);
         emit finished();
     }
+    void costHeader(const QByteArray& value) { setRawHeader("x-litellm-response-cost", value); }
     void retryAfter(const QByteArray& value) { setRawHeader("Retry-After", value); }
     void respond(int status, QByteArray body) {
         setAttribute(QNetworkRequest::HttpStatusCodeAttribute, status);
@@ -375,9 +376,12 @@ class ProviderTest final : public QObject {
         QVERIFY(p.http.body.contains("name=\"languages[]\"\r\n\r\nhe"));
         QVERIFY(p.http.body.contains("name=\"prompt\"\r\n\r\nKol"));
         QVERIFY(p.http.body.contains(job.audio));
-        p.http.reply->respond(200, R"({"text":"שלום"})");
+        p.http.reply->costHeader("0.00042");
+        p.http.reply->respond(200, R"({"text":"שלום","usage":{"input_tokens":20,"output_tokens":4}})");
         QCOMPARE(result.count(), 1);
         QCOMPARE(result[0][1].value<Outcome>().text, "שלום");
+        QCOMPARE(result[0][1].value<Outcome>().totalTokens, 24);
+        QCOMPARE(result[0][1].value<Outcome>().costUsd, 0.00042);
         job.request["provider"] = "groq";
         job.request["model"] = "whisper-large-v3-turbo";
         job.request["language"] = "auto";

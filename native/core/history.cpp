@@ -6,7 +6,9 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QSqlError>
-#include <array>
+#include <algorithm>
+#include <QMap>
+#include <QSet>
 #include <QDir>
 #include <QJsonDocument>
 #include <QSqlQuery>
@@ -121,6 +123,13 @@ bool History::open() {
            exec("CREATE TABLE IF NOT EXISTS kolboo_moves(source TEXT PRIMARY KEY, folder TEXT NOT NULL,"
                 "name TEXT NOT NULL, pending INTEGER NOT NULL DEFAULT 1, signature BLOB NOT NULL, size "
                 "INTEGER NOT NULL)") &&
+           exec(R"(CREATE TABLE IF NOT EXISTS model_usage(
+               id TEXT NOT NULL REFERENCES dictations(id) ON DELETE CASCADE,
+               cleanup INTEGER NOT NULL, model TEXT NOT NULL, input INTEGER, output INTEGER,
+               total INTEGER, usd REAL))") &&
+           exec("CREATE INDEX IF NOT EXISTS usage_by_dictation ON model_usage(id)") &&
+           exec(R"(CREATE TRIGGER IF NOT EXISTS expire_model_usage AFTER UPDATE OF keepText ON dictations
+               WHEN NEW.keepText=0 BEGIN DELETE FROM model_usage WHERE id=NEW.id; END)") &&
            exec("PRAGMA user_version=1") && db_.commit();
 }
 // Keep counts independent of history retention and avoid storing hardware IDs.
@@ -313,41 +322,149 @@ bool History::recover() {
     }
     return true;
 }
-QJsonObject History::stats(qint64 now) const {
-    // Return calendar buckets only. The reader's retention view excludes expired text.
-    const auto first = QDateTime::fromMSecsSinceEpoch(now).date().addDays(-89);
-    struct Day {
+void History::recordUsage(const QString& id, bool cleanup, const QString& model, qint64 input, qint64 output,
+                          qint64 total, double cost) {
+    // A statistics write must never interrupt transcription or delivery.
+    exec(R"(INSERT INTO model_usage(id,cleanup,model,input,output,total,usd)
+        SELECT id,?,?,nullif(?,-1),nullif(?,-1),nullif(?,-1),nullif(?,-1)
+        FROM dictations WHERE id=? AND keepText)", {cleanup, nonNull(model), input, output, total, cost, id});
+}
+
+QJsonObject History::stats(qint64 now, const QJsonObject& options) const {
+    const auto today = QDateTime::fromMSecsSinceEpoch(now).date();
+    const int range = qBound(0, options["days"].toInt(90), 36600);
+    auto first = range ? today.addDays(1 - range) : QDate{};
+    auto last = today;
+    if (!options["from"].toString().isEmpty())
+        first = QDate::fromString(options["from"].toString(), Qt::ISODate);
+    if (!options["to"].toString().isEmpty())
+        last = QDate::fromString(options["to"].toString(), Qt::ISODate);
+    if (!last.isValid() || (first.isValid() && first > last))
+        return {};
+    const auto source = options["source"].toInt();
+    const auto length = options["length"].toInt();
+    const auto week = options["week"].toInt();
+    const auto filter = options["model"].toString();
+    struct Usage {
+        qint64 input = 0, output = 0, tokens = 0;
+        int calls = 0, withInput = 0, withOutput = 0, withTokens = 0, withCost = 0;
+        double cost = 0;
+        void add(const QSqlQuery& q) {
+            ++calls;
+            if (!q.isNull(3)) { input += q.value(3).toLongLong(); ++withInput; }
+            if (!q.isNull(4)) { output += q.value(4).toLongLong(); ++withOutput; }
+            if (!q.isNull(5)) { tokens += q.value(5).toLongLong(); ++withTokens; }
+            if (!q.isNull(6)) { cost += q.value(6).toDouble(); ++withCost; }
+        }
+        QJsonObject json() const {
+            return {{"calls", calls}, {"input", input}, {"output", output}, {"tokens", tokens},
+                    {"cost", cost}, {"withInput", withInput}, {"withOutput", withOutput},
+                    {"withTokens", withTokens}, {"withCost", withCost}};
+        }
+    };
+    struct Bucket {
         int count = 0;
         qint64 words = 0;
         double seconds = 0;
+        Usage usage;
+        QJsonObject json() const {
+            auto row = usage.json();
+            row["count"] = count;
+            row["words"] = words;
+            row["seconds"] = seconds;
+            return row;
+        }
     };
-    std::array<Day, 90> days{};
+    QMap<QDate, Bucket> days;
+    QMap<QString, Bucket> speech, cleanup;
+    QMap<QString, QDate> matched;
+    QSet<QString> names;
     QSqlQuery query(db_);
     query.setForwardOnly(true);
-    if (!bind(query, R"(SELECT d.created,coalesce(d.edited,d.cleaned,d.raw,''),d.bytes,e.seconds
-        FROM dictations d LEFT JOIN kolboo_entries e ON d.id=e.id
-        WHERE d.status='completed' AND d.keepText AND d.created BETWEEN ? AND ?)",
-              {first.startOfDay().toMSecsSinceEpoch(), now}))
+    if (!bind(query, R"(SELECT d.created,coalesce(d.edited,d.cleaned,d.raw,''),d.bytes,e.seconds,
+        e.id,d.id,d.model FROM dictations d LEFT JOIN kolboo_entries e ON d.id=e.id
+        WHERE d.status='completed' AND d.keepText AND d.created>=? AND d.created<?)",
+              {first.isValid() ? first.startOfDay().toMSecsSinceEpoch() : 0LL,
+               qMin(now + 1, last.addDays(1).startOfDay().toMSecsSinceEpoch())}))
         return {};
     while (query.next()) {
-        const auto index = first.daysTo(QDateTime::fromMSecsSinceEpoch(query.value(0).toLongLong()).date());
-        if (index < 0 || index >= 90)
-            continue;
-        auto& day = days[index];
-        ++day.count;
-        day.words += wordCount(query.value(1).toString());
+        const auto date = QDateTime::fromMSecsSinceEpoch(query.value(0).toLongLong()).date();
+        const bool imported = !query.isNull(4);
         const auto bytes = query.value(2).toLongLong();
-        day.seconds += bytes > 0 ? double(bytes) / BytesPerSecond : query.value(3).toDouble();
+        const auto seconds = bytes > 0 ? double(bytes) / BytesPerSecond : query.value(3).toDouble();
+        const auto model = query.value(6).toString();
+        if (!model.isEmpty())
+            names.insert(model);
+        if ((!filter.isEmpty() && filter != model) || (source == 1 && imported) ||
+            (source == 2 && !imported) || (week == 1 && date.dayOfWeek() > 5) ||
+            (week == 2 && date.dayOfWeek() <= 5) || (length == 1 && (seconds <= 0 || seconds >= 30)) ||
+            (length == 2 && (seconds < 30 || seconds >= 120)) || (length == 3 && seconds < 120))
+            continue;
+        matched.insert(query.value(5).toString(), date);
+        const auto words = wordCount(query.value(1).toString());
+        for (auto* bucket : {&days[date], &speech[model]}) {
+            ++bucket->count;
+            bucket->words += words;
+            bucket->seconds += seconds;
+        }
     }
     if (query.lastError().isValid())
         return {};
-    QJsonArray series;
-    for (int i = 0; i < 90; ++i) {
-        const auto& day = days[i];
-        series.append(QJsonObject{{"date", first.addDays(i).toString(Qt::ISODate)},
-                                  {"count", day.count}, {"words", day.words}, {"seconds", day.seconds}});
+    query.finish();
+    if (!query.exec("SELECT id,cleanup,model,input,output,total,usd FROM model_usage"))
+        return {};
+    while (query.next()) {
+        const auto date = matched.value(query.value(0).toString());
+        if (!date.isValid())
+            continue;
+        days[date].usage.add(query);
+        auto& group = query.value(1).toBool() ? cleanup : speech;
+        group[query.value(2).toString()].usage.add(query);
     }
-    return {{"days", series}};
+    if (query.lastError().isValid())
+        return {};
+    if (!first.isValid())
+        first = days.isEmpty() ? last : days.firstKey();
+    const int span = int(first.daysTo(last)) + 1;
+    const int step = (span + 89) / 90;
+    QJsonArray series, models;
+    int run = 0, longest = 0;
+    QDate previous;
+    for (auto it = days.cbegin(); it != days.cend(); ++it) {
+        run = previous.addDays(1) == it.key() ? run + 1 : 1;
+        previous = it.key();
+        longest = qMax(longest, run);
+    }
+    auto it = days.cbegin();
+    for (int i = 0; i < span; i += step) {
+        const auto start = first.addDays(i);
+        const auto end = qMin(start.addDays(step - 1), last);
+        QJsonObject row;
+        while (it != days.cend() && it.key() <= end) {
+            const auto data = it.value().json();
+            for (auto field = data.begin(); field != data.end(); ++field)
+                row[field.key()] = row.value(field.key()).toDouble() + field.value().toDouble();
+            ++it;
+        }
+        if (row.isEmpty())
+            row = Bucket{}.json();
+        row["date"] = start.toString(Qt::ISODate);
+        row["end"] = end.toString(Qt::ISODate);
+        series.append(row);
+    }
+    for (const auto* group : {&speech, &cleanup}) {
+        for (auto model = group->cbegin(); model != group->cend(); ++model) {
+            auto row = model.value().json();
+            row["model"] = model.key();
+            row["cleanup"] = group == &cleanup;
+            models.append(row);
+        }
+    }
+    auto choices = names.values();
+    std::sort(choices.begin(), choices.end());
+    return {{"days", series}, {"models", models}, {"choices", QJsonArray::fromStringList(choices)},
+            {"active", int(days.size())}, {"streak", longest}, {"span", span}, {"step", step},
+            {"today", today.toString(Qt::ISODate)}};
 }
 
 QJsonObject History::usage(int days, qint64 now) const {

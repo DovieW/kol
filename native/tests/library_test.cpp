@@ -243,6 +243,42 @@ class LibraryTest final : public QObject {
         QVERIFY(!other.load().isEmpty());
         QCOMPARE(other.values(), s.values());
     }
+    void allTimeAndUsage() {
+        QTemporaryDir dir;
+        History history(dir.path());
+        QVERIFY(history.open());
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        const auto older = now - 200 * 86400000LL;
+        const auto id = newId();
+        auto snapshot = requestSnapshot(defaults());
+        snapshot["model"] = "voice";
+        QVERIFY(history.start(id, snapshot, older));
+        QVERIFY(history.transition(id, "transcribing", 60 * BytesPerSecond));
+        history.recordUsage(id, false, "voice", 12, 3, 15, .125);
+        history.recordUsage(id, false, "voice", -1, -1, -1, -1);
+        history.recordUsage(id, true, "clean", 4, 2, 6, 0);
+        QVERIFY(history.setRaw(id, "one two three"));
+        QVERIFY(history.finish(id, "one two"));
+        QCOMPARE(history.stats(now)["active"].toInt(), 0);
+        const QJsonObject all{{"days", 0}};
+        const auto data = history.stats(now, all);
+        const auto days = data["days"].toArray();
+        QVERIFY(!days.isEmpty() && days.size() <= 90);
+        QCOMPARE(data["models"].toArray().size(), 2);
+        const auto first = days.first().toObject();
+        QCOMPARE(first["count"].toInt(), 1);
+        QCOMPARE(first["tokens"].toInt(), 21);
+        QCOMPARE(first["cost"].toDouble(), .125);
+        QCOMPARE(first["calls"].toInt(), 3);
+        QCOMPARE(first["withCost"].toInt(), 2);
+        QCOMPARE(first["withTokens"].toInt(), 2);
+        QCOMPARE(history.stats(now, {{"days", 0}, {"model", "other"}})["active"].toInt(), 0);
+        QCOMPARE(history.stats(now, {{"days", 0}, {"source", 2}})["active"].toInt(), 0);
+        const auto date = QDateTime::fromMSecsSinceEpoch(older).date().toString(Qt::ISODate);
+        QCOMPARE(history.stats(now, {{"from", date}, {"to", date}, {"length", 2}})["active"].toInt(), 1);
+        QVERIFY(history.erase(id));
+        QVERIFY(history.stats(now, all)["models"].toArray().isEmpty());
+    }
     void dailyStats() {
         QTemporaryDir dir;
         History h(dir.path());

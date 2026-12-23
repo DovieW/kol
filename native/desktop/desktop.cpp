@@ -1387,12 +1387,12 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
             watcher->deleteLater();
             reply(watcher->result());
         });
-        watcher->setFuture(QtConcurrent::run([root = root_, prefs = settings_.values()] {
+        watcher->setFuture(QtConcurrent::run([root = root_, prefs = settings_.values(), args] {
             History reader(root);
             const auto now = QDateTime::currentMSecsSinceEpoch();
             if (!reader.openReadOnly(prefs, now))
                 return problem("Cannot open dictation history.");
-            auto data = reader.stats(now);
+            auto data = reader.stats(now, args);
             if (data.isEmpty())
                 return problem("Cannot read dictation statistics.");
             const auto provider = workProvider(prefs);

@@ -403,6 +403,12 @@ void Dictation::upload() {
 void Dictation::result(quint64 token, const Outcome& response) {
     if (token != token_)
         return;
+    if ((state_ == State::Cleaning || state_ == State::Transcribing) && request_["keepText"].toBool() &&
+        response.error.isEmpty() && !response.text.trimmed().isEmpty()) {
+        const bool cleanup = state_ == State::Cleaning;
+        history_.recordUsage(id_, cleanup, request_[cleanup ? "cleanupModel" : "model"].toString(),
+                             response.inputTokens, response.outputTokens, response.totalTokens, response.costUsd);
+    }
     if (state_ == State::Cleaning) {
         if (queued_ && (!response.error.isEmpty() || response.text.trimmed().isEmpty())) {
             providerFailure_ = response.failure;
