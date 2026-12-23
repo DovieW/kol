@@ -64,12 +64,10 @@ class Dictation final : public QObject {
     bool wantsImage() const { return imageRequested_; }
     bool hasImage() const { return !image_.isEmpty(); }
     bool automaticEnter() const { return automaticEnter_; }
-    bool overlayEnter() const { return overlayEnter_; }
-    void ruleEnter(bool enabled, bool verify, bool clicked = false) {
+    void ruleEnter(bool enabled, bool guardDestination) {
         if (capturing() && mode_ == Mode::Toggle) {
             send_ = enabled && paste_ && !copyOnly_;
-            automaticEnter_ = send_ && verify;
-            overlayEnter_ = clicked && send_;
+            automaticEnter_ = send_ && guardDestination;
         }
     }
     void screenshot(QByteArray image, const QString& error = {});
@@ -121,7 +119,7 @@ class Dictation final : public QObject {
     QStringList parts_;
     qint64 bytes_ = 0;
     bool send_ = false;
-    bool automaticEnter_ = false, overlayEnter_ = false;
+    bool automaticEnter_ = false;
     bool paste_ = false;
     bool copyOnly_ = false;
     bool queued_ = false;

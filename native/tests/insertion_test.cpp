@@ -216,13 +216,13 @@ class InsertionTest final : public QObject {
         QCOMPARE(platform->enters, 1);
         QCOMPARE(done.size(), 5);
     }
-    void clickedEnterKeepsDestinationGuard() {
+    void ruleEnterKeepsDestinationGuardWithoutReadback() {
         auto* platform = new TestInput;
         Insertion input{std::unique_ptr<DesktopInput>(platform)};
         input.mode("standard", false);
         for (bool same : {true, false}) {
             input.mark();
-            input.deliver(1, "terminal", true, true, {}, [] { return true; }, 0, true);
+            input.deliver(1, "terminal", true, true, {}, [] { return true; });
             QVERIFY(!platform->verifyRequested);
             platform->target = same;
             emit platform->pasted(true, {});
@@ -233,7 +233,7 @@ class InsertionTest final : public QObject {
         auto* platform = new TestInput;
         Insertion input{std::unique_ptr<DesktopInput>(platform)};
         input.mode("standard", false);
-        input.deliver(1, "terminal", true, true, {}, [] { return true; }, 0, true);
+        input.deliver(1, "terminal", true, true, {}, [] { return true; });
         emit platform->pasted(false, {});
         platform->value.clear();
         platform->target = false;
@@ -257,6 +257,7 @@ class InsertionTest final : public QObject {
         emit platform->pasted(true, {});
         QCOMPARE(platform->enters, 1);
         input.mark();
+        input.mode("standard", true);
         input.paste(2, "auto", true, true);
         QVERIFY(platform->verifyRequested);
         emit platform->pasted(false, {});

@@ -226,7 +226,7 @@ Item {
                         }
                         Setting {
                             label:"Check focus before pasting"
-                            help:"Check that the destination has not changed before pasting or sending Enter. Also available in Shortcuts."
+                            help:"Stop if the destination changes. On Windows, also verify the pasted text before Enter. Leave off for editors that cannot report text."
                             active:!root.host.status.busy
                             Toggle { checked:!!root.cfg.protectPasteFocus; onClicked:root.host.save({protectPasteFocus:checked}) }
                         }

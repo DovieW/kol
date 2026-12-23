@@ -49,6 +49,7 @@ class LibraryTest final : public QObject {
         QVERIFY(fresh.values()["allowQueue"].toBool());
         QVERIFY(!fresh.values()["screenEnabled"].toBool());
         QVERIFY(!fresh.values()["showDictate"].toBool());
+        QCOMPARE(fresh.values()["protectPasteFocus"], QJsonValue(false));
         for (const auto* key : {"featureFiles", "featureYouTube", "featureMeetings"})
             QCOMPARE(fresh.values()[key], QJsonValue(false));
         for (const auto* key : {"featureShared", "featureCleanup", "featureRules"})

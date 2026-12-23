@@ -71,10 +71,8 @@ class Insertion final : public QObject {
     }
     QString pasteMode;
     void deliver(quint64 token, const QString& text, bool send, bool automaticEnter,
-                 std::function<bool()> kolFocused, std::function<bool()> destination, int spacingSeconds = 0,
-                 bool overlayEnter = false);
-    void paste(quint64 token, const QString& text, bool send, bool automaticEnter = false,
-               bool overlayEnter = false);
+                 std::function<bool()> kolFocused, std::function<bool()> destination, int spacingSeconds = 0);
+    void paste(quint64 token, const QString& text, bool send, bool automaticEnter = false);
     void cancel();
     void grant() { input_->grant(); }
     void enable(bool active, bool revoked = false);

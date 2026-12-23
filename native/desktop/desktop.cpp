@@ -251,7 +251,7 @@ void Desktop::applyEnterDecision() {
     if (enabled && guard && !targets_.contains(dictation_.id()) &&
         recordingTarget_ == destination(recordingRules_["featureRules"].toBool()))
         rememberTarget(dictation_.id(), recordingTarget_.app(), recordingTarget_.context);
-    dictation_.current()->ruleEnter(enabled, guard, enterClicked_);
+    dictation_.current()->ruleEnter(enabled, guard);
     lastRoute_["enter"] = enabled;
     overlay_.setEnter(enabled, true);
 }
@@ -591,8 +591,7 @@ void Desktop::wire() {
                 input_.deliver(tag, text, send, job->automaticEnter(),
                                [this, copy = job->copyOnly()] { return !copy && inKol(); },
                                targets_.value(job->id()), job->preferences()["autoSpace"].toBool(true)
-                                   ? job->preferences()["autoSpaceSeconds"].toInt(120) : 0,
-                               job->overlayEnter());
+                                   ? job->preferences()["autoSpaceSeconds"].toInt(120) : 0);
             });
     connect(&input_, &Insertion::automaticEnterSkipped, this,
             [this] { notify("Auto-enter skipped because the destination changed."); });

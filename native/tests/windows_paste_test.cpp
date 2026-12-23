@@ -409,6 +409,21 @@ class WindowsPaste : public QObject {
             QVERIFY(finished.first()[1].toString().contains("Copy instead"));
         }
     }
+    void ruleEnterWithoutTextRange() {
+        target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
+        QVERIFY(target.waitForStarted());
+        QTRY_VERIFY_WITH_TIMEOUT((window = focusedTarget(target.processId())) != nullptr, 4000);
+        QGuiApplication::clipboard()->setText("prior");
+        kol::Insertion insertion;
+        insertion.mode("standard");
+        QSignalSpy finished(&insertion, &kol::Insertion::finished);
+        insertion.deliver(1, "rule test", true, true, [] { return false; }, [] { return true; });
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 3000);
+        QCOMPARE(finished[0][1].toString(), QString{});
+        QCOMPARE(received(window), QString("rule test"));
+        // The fixture reports 100 per Enter and one per paste.
+        QTRY_COMPARE_WITH_TIMEOUT(SendMessageW(window, stats, 0, 0), LRESULT(101), 1000);
+    }
     void recoveryAndUserCopy() {
         target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
         QVERIFY(target.waitForStarted());

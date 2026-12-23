@@ -45,13 +45,13 @@ replace the URL and model aliases, then enter your virtual key when prompted.
 This imports compatible Kolboo data once and disables Kolboo at sign-in.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.13/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.14/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey
 ```
 
 To update and restart Kol without changing providers, importing data or touching Kolboo, run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.13/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.14/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
 ```
 
 The script version is pinned. Both commands check for the latest stable app.
@@ -67,7 +67,7 @@ your team's gateway and suggested models from a single `.env` file. Connect
 under **Settings → AI providers** or enroll during Windows setup.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.13/install.ps1))) -ConfigUrl 'https://config.example.org' -PromptKey
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.14/install.ps1))) -ConfigUrl 'https://config.example.org' -PromptKey
 ```
 
 With [managed work keys](service/README.md#managed-work-key), omit `-PromptKey` and `-Key`.
@@ -85,7 +85,7 @@ entry and all three executables. The AppImage bundles Qt but relies on modern
 system media and desktop libraries.
 
 ```sh
-sudo apt install ./kol-4.2.13-linux-x86_64.deb
+sudo apt install ./kol-4.2.14-linux-x86_64.deb
 kol desktop
 ```
 
@@ -574,7 +574,8 @@ Auto-enter is opt-in for toggled dictation. By default, switching destinations
 can suppress automatic Enter even with focus checks off. To allow sending
 to the newly focused destination, turn on **Allow Enter after switching apps**
 and leave focus protection off. F4 explicitly requests send in paste mode.
-With focus checks off, F4 does not require the editor to expose its text.
+By default, F4, overlay Enter and rule-based Enter skip text readback.
+Windows attempts Enter even if the editor ignored the paste.
 With checks on, switching tabs or navigating can pause delivery.
 Unsaved rule edits stay in the extension while the popup is open. Save
 before closing the popup to use them on the next dictation.

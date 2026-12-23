@@ -42,8 +42,7 @@ void Insertion::mark(bool maySend) {
         input_->markFocused();
 }
 void Insertion::deliver(quint64 token, const QString& text, bool send, bool automaticEnter,
-                        std::function<bool()> kolFocused, std::function<bool()> destination, int spacingSeconds,
-                        bool overlayEnter) {
+                        std::function<bool()> kolFocused, std::function<bool()> destination, int spacingSeconds) {
     if (kolFocused && kolFocused()) {
         failure_ = Failure::KolFocused;
         emit finished(token, "Kol has focus. Paste paused.");
@@ -64,7 +63,7 @@ void Insertion::deliver(quint64 token, const QString& text, bool send, bool auto
     previousField_ = {};
     if (track && !send && !text.back().isSpace())
         pendingField_ = input_->spacingCheck();
-    paste(token, prepend ? " " + text : text, send, automaticEnter, overlayEnter);
+    paste(token, prepend ? " " + text : text, send, automaticEnter);
 }
 void Insertion::enable(bool active, bool revoked) {
     revoked_ = revoked;
@@ -103,8 +102,7 @@ void Insertion::cancel() {
     pendingField_ = {};
     input_->cancel();
 }
-void Insertion::paste(quint64 token, const QString& text, bool send, bool automaticEnter,
-                      bool overlayEnter) {
+void Insertion::paste(quint64 token, const QString& text, bool send, bool automaticEnter) {
     failure_ = Failure::Unknown;
     if (revoked_ && pasteMode != "copy") {
         failure_ = Failure::AccessRevoked;
@@ -141,9 +139,7 @@ void Insertion::paste(quint64 token, const QString& text, bool send, bool automa
             return;
         token_ = 0;
     }
-    // Mark the current destination when delivery starts. Only request a text
-    // readback for protected delivery or an automatic site/app rule. A user
-    // pressing Stop and Send need not have an editor that exposes its text.
+    // Guard the destination independently of optional editor text readback.
     const bool confirm = protectFocus_ || automaticEnter;
     if (!token || token_ || text.trimmed().isEmpty() || (confirm && contextValid && !contextValid()) ||
         !input_->sameTarget()) {
@@ -155,8 +151,6 @@ void Insertion::paste(quint64 token, const QString& text, bool send, bool automa
     token_ = token;
     checkTarget_ = confirm;
     send_ = send;
-    // A deliberate click requests Enter like F4. Keep the destination check
-    // independent of whether the editor supports text-range readback.
-    input_->paste(text, send && (protectFocus_ || (automaticEnter && !overlayEnter)));
+    input_->paste(text, send && protectFocus_);
 }
 } // namespace kol

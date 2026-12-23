@@ -71,6 +71,7 @@ try {
       ],
       style:env.KOL_PILL || "studio", scale:Number(env.KOL_SIZE || 100) }),
     ...(queue && { sourceChosen:true, openaiSource:"mods", groqSource:"mods", cleanup:true,
+      shortcutBindings:{start:["F3","F5"],stop:["F3"],ruleStop:["F5"],send:["F4"]},
       microphones:[1,2].map(i=>({id:Buffer.from("kol_virtual_input"+i).toString("base64url"),
         name:"Studio "+i,enabled:i===2})),
       screenEnabled:true, screenMode:"display" }),
@@ -361,6 +362,7 @@ try {
         const editor = x("search","--onlyvisible","--name","^Kol test editor$")
         x("windowfocus",editor)
         const f3 = keycode("F3")
+        const ruleKey = keycode("F5")
         for (let i = 1; i <= 5; i++) {
           x("key",f3)
           await until(() => status().state === "Recording", "recording " + i)
@@ -415,7 +417,7 @@ try {
           x("set_window","--class",className,editor,"windowfocus","--sync",editor)
           // Let the accessibility bus catch up with X focus before the shortcut.
           if (className === "KolAuto") await delay(300)
-          x("key",f3)
+          x("key",className === "KolAuto" ? ruleKey : f3)
           await until(() => status().state === "Recording", className + " recording")
           assert.equal(status().lastApp, className)
         }
@@ -470,7 +472,7 @@ try {
         assert.notEqual(editor,other)
         x("set_window","--class","KolOff",other)
         await begin("KolAuto")
-        x("key",f3)
+        x("key",ruleKey)
         await until(()=>existsSync(join(work,"start-10")),"first editor upload")
         x("windowfocus","--sync",other)
         writeFileSync(join(work,"changed-target"),"")
@@ -499,7 +501,7 @@ try {
         // Control: staying in the original opted-in app must still request
         // Enter, even on desktops where AT-SPI cannot confirm the paste.
         await begin("KolAuto")
-        x("key",f3)
+        x("key",ruleKey)
         await until(()=>events.includes("SENT") || status().jobs[0]?.issue==="Enter","auto-enter attempted")
         data.autoEnterControl = events.includes("SENT") ? "sent" : "awaiting manual verification"
         if (!events.includes("SENT")) cli("recording","skip",status().id)
