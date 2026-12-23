@@ -393,6 +393,26 @@ bool retained(qint64 created, qint64 now, int days) {
     return !days || created >= now - qint64(days) * 86400000;
 }
 } // namespace
+// Resolve legacy placeholders for the current stats view only. Never change
+// the provider or make a legacy model available for new requests.
+QHash<QString, QString> kolbooSpeechModels(const QString& folder) {
+    QHash<QString, QString> models;
+    const QFileInfo dir(folder);
+    if (!dir.isDir() || dir.isSymLink())
+        return models;
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    const auto history = readObject(dir.canonicalFilePath() + "/history.json", 128 * MiB, hash);
+    const auto entries = history["entries"].toArray();
+    for (const auto& value : entries) {
+        const auto item = value.toObject();
+        const auto key = item["id"].toString();
+        const auto model = item["stt_model"].toString();
+        if (!key.isEmpty() && validCustomModel(model))
+            models.insert(digest("kolboo:" + key.toUtf8()).left(32), model);
+    }
+    return models;
+}
+
 QJsonObject inspectKolboo(const QString& folder, const QJsonObject& current) {
     const QFileInfo dir(folder.isEmpty() ? kolbooFolder() : folder);
     if (!dir.isDir() || dir.isSymLink())

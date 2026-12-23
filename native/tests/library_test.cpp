@@ -243,6 +243,26 @@ class LibraryTest final : public QObject {
         QVERIFY(!other.load().isEmpty());
         QCOMPARE(other.values(), s.values());
     }
+    void legacyModelLookupIsReadOnly() {
+        QTemporaryDir dir;
+        History history(dir.path());
+        QVERIFY(history.open());
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        const auto id = newId();
+        auto snapshot = requestSnapshot(defaults());
+        snapshot["provider"] = "Kolboo";
+        snapshot["model"] = "Imported";
+        QVERIFY(history.start(id, snapshot, now));
+        QVERIFY(history.transition(id, "transcribing", BytesPerSecond));
+        QVERIFY(history.setRaw(id, "test"));
+        QVERIFY(history.finish(id, "test"));
+        const QJsonObject imported{{"source", 2}};
+        const auto data = history.stats(now, imported, {{id, "legacy-voice"}});
+        QCOMPARE(data["choices"].toArray().first().toString(), QString("legacy-voice"));
+        QCOMPARE(data["active"].toInt(), 1);
+        QCOMPARE(history.stats(now, imported)["choices"].toArray().first().toString(),
+                 QString("Unknown model (Kolboo)"));
+    }
     void allTimeAndUsage() {
         QTemporaryDir dir;
         History history(dir.path());

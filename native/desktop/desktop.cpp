@@ -1,4 +1,5 @@
 #include "desktop.h"
+#include "core/import.h"
 #include "icons.h"
 #include "platform/session.h"
 #include "platform/files.h"
@@ -1392,7 +1393,10 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
             const auto now = QDateTime::currentMSecsSinceEpoch();
             if (!reader.openReadOnly(prefs, now))
                 return problem("Cannot open dictation history.");
-            auto data = reader.stats(now, args);
+            QHash<QString, QString> legacy;
+            if (args["lookupKolboo"].toBool())
+                legacy = kolbooSpeechModels(kolbooFolder());
+            auto data = reader.stats(now, args, legacy);
             if (data.isEmpty())
                 return problem("Cannot read dictation statistics.");
             const auto provider = workProvider(prefs);

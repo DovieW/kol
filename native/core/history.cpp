@@ -330,7 +330,8 @@ void History::recordUsage(const QString& id, bool cleanup, const QString& model,
         FROM dictations WHERE id=? AND keepText)", {cleanup, nonNull(model), input, output, total, cost, id});
 }
 
-QJsonObject History::stats(qint64 now, const QJsonObject& options) const {
+QJsonObject History::stats(qint64 now, const QJsonObject& options,
+                           const QHash<QString, QString>& legacy) const {
     const auto today = QDateTime::fromMSecsSinceEpoch(now).date();
     const int range = qBound(0, options["days"].toInt(90), 36600);
     auto first = range ? today.addDays(1 - range) : QDate{};
@@ -382,17 +383,21 @@ QJsonObject History::stats(qint64 now, const QJsonObject& options) const {
     QSqlQuery query(db_);
     query.setForwardOnly(true);
     if (!bind(query, R"(SELECT d.created,coalesce(d.edited,d.cleaned,d.raw,''),d.bytes,e.seconds,
-        e.id,d.id,d.model FROM dictations d LEFT JOIN kolboo_entries e ON d.id=e.id
+        e.id,d.id,d.model,d.provider FROM dictations d LEFT JOIN kolboo_entries e ON d.id=e.id
         WHERE d.status='completed' AND d.keepText AND d.created>=? AND d.created<?)",
               {first.isValid() ? first.startOfDay().toMSecsSinceEpoch() : 0LL,
                qMin(now + 1, last.addDays(1).startOfDay().toMSecsSinceEpoch())}))
         return {};
     while (query.next()) {
         const auto date = QDateTime::fromMSecsSinceEpoch(query.value(0).toLongLong()).date();
-        const bool imported = !query.isNull(4);
+        // Older imports predate the origin table.
+        const bool placeholder = query.value(6).toString() == "Imported" && query.value(7).toString() == "Kolboo";
+        const bool imported = !query.isNull(4) || placeholder;
         const auto bytes = query.value(2).toLongLong();
         const auto seconds = bytes > 0 ? double(bytes) / BytesPerSecond : query.value(3).toDouble();
-        const auto model = query.value(6).toString();
+        auto model = query.value(6).toString();
+        if (placeholder)
+            model = legacy.value(query.value(5).toString(), "Unknown model (Kolboo)");
         if (!model.isEmpty())
             names.insert(model);
         if ((!filter.isEmpty() && filter != model) || (source == 1 && imported) ||

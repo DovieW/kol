@@ -1,4 +1,5 @@
 #pragma once
+#include <QHash>
 #include "kolboo_providers.h"
 #include <QJsonObject>
 #include <functional>
@@ -20,6 +21,7 @@ struct ImportReport {
     QList<ProviderTransfer> transfers;
 };
 QString kolbooFolder();
+QHash<QString, QString> kolbooSpeechModels(const QString& folder);
 QJsonObject inspectKolboo(const QString& folder, const QJsonObject& current);
 ImportReport importKolboo(const QString& root, const QJsonObject& preferences, const QJsonObject& options,
                           bool apply = false, const QString& previewToken = {},

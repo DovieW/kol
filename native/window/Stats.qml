@@ -26,6 +26,9 @@ FocusScroll {
             if (day[metric]>t.peak) { t.peak=day[metric]; t.best=day }
         return t
     }
+    property bool lookupKolboo: false
+    readonly property bool noUsage: billing && !!report.days && !(metric==="tokens" ? totals.withTokens : totals.withCost)
+    readonly property int modelCount: new Set(modelRows.map(row=>row.model).filter(name=>name && name!=="Unknown model (Kolboo)")).size
     readonly property var modelRows: (report.models || []).slice().sort((a,b)=>billing ?
         b[metric]-a[metric] : b.count-a.count || b.calls-a.calls)
     readonly property string rangeName: filters.days===0 ? "All time" : filters.days===-1 ? filters.from+" – "+filters.to :
@@ -39,7 +42,7 @@ FocusScroll {
                n>=60 ? Math.floor(n/60)+"m "+n%60+"s" : n+"s"
     }
     function label(date) {
-        return date ? Qt.formatDate(new Date(date+"T12:00:00"),report.span>365?"MMM d yy":"MMM d") : ""
+        return date ? Qt.formatDate(new Date(date+"T12:00:00"),series[0]?.date?.slice(0,4)!==series[span-1]?.end?.slice(0,4)?"MMM d yy":"MMM d") : ""
     }
     function money(n) { return n>0 && n<.0001 ? "< $0.0001" : "$"+n.toFixed(n<1?4:2) }
     function value(row) {
@@ -49,7 +52,7 @@ FocusScroll {
     }
     function refresh() {
         const id=++generation
-        host.call("history.stats",filters,data=>{if (generation===id) {report=data;error=""}},
+        host.call("history.stats",Object.assign({},filters,{lookupKolboo}),data=>{if (generation===id) {report=data;error=""}},
                   reason=>{if (generation===id) error=reason},true)
     }
     function select(options) { filters=options; refresh() }
@@ -94,7 +97,16 @@ FocusScroll {
         }
         TabBar {
             id:navigation; Layout.fillWidth:true; spacing:0; implicitHeight:42
-            background:Rectangle {color:"transparent"; Rectangle {width:parent.width;height:1;anchors.bottom:parent.bottom;color:Theme.line}}
+            padding:0
+            background:Item {
+                z:2
+                Rectangle {width:parent.width;height:1;anchors.bottom:parent.bottom;color:Theme.line}
+                Rectangle {
+                    anchors.bottom:parent.bottom; height:3; radius:1.5; color:Theme.accent
+                    width:parent.width/page.tabs.length
+                    x:navigation.currentIndex*width
+                }
+            }
             Repeater {
                 model:page.tabs
                 TabButton {
@@ -106,14 +118,23 @@ FocusScroll {
                     contentItem:Type { text:tab.text; strong:tab.checked; color:tab.checked?Theme.accent:Theme.muted; horizontalAlignment:Text.AlignHCenter }
                     background:Rectangle {
                         color:tab.hovered || tab.visualFocus ? Theme.hover : "transparent"
-                        Rectangle {visible:tab.checked; width:parent.width;height:3; radius:1.5; color:Theme.accent; anchors.bottom:parent.bottom}
                     }
                 }
             }
         }
         Info { visible:!!page.error || !page.report.days; text:page.error || "Reading your history…" }
         Panel {
-            visible:page.metric!=="models"
+            visible:page.noUsage && !page.error
+            title:page.metric==="tokens" ? "No token data" : "No cost data"
+            Info {
+                Layout.fillWidth:true
+                text:!page.totals.count ? "No saved dictations match these filters." :
+                     !page.totals.calls ? "No tracked responses match these filters. Older dictations and Kolboo imports have no usage records." :
+                     "The provider did not report "+page.metric+" for the selected responses."
+            }
+        }
+        Panel {
+            visible:page.metric!=="models" && !page.noUsage
             RowLayout {
                 Layout.fillWidth:true
                 Type { size:31; strong:true; text:page.value(page.totals) }
@@ -183,9 +204,25 @@ FocusScroll {
             }
         }
         Panel {
-            visible:page.metric==="models" || page.billing
-            title:page.metric==="models" ? page.modelRows.length+" "+(page.modelRows.length===1?"model":"models") : "By model"
+            visible:page.metric==="models" || (page.billing && !page.noUsage)
+            title:page.metric==="models" ? page.modelCount+" known "+(page.modelCount===1?"model":"models") : "By model"
 
+            RowLayout {
+                Layout.fillWidth:true
+                visible:page.metric==="models" && (page.lookupKolboo || (page.report.choices || []).includes("Unknown model (Kolboo)"))
+                Info {
+                    Layout.fillWidth:true
+                    text:page.lookupKolboo ? "Using available model names from local Kolboo history for this view." :
+                        "Some imports lack model names. Look them up in local Kolboo history without changing saved dictations."
+                }
+                Tap {
+                    compact:true; text:page.lookupKolboo ? "Stop lookup" : "Look up models"
+                    onClicked: {
+                        page.lookupKolboo=!page.lookupKolboo
+                        page.select(Object.assign({},page.filters,{model:""}))
+                    }
+                }
+            }
             RowLayout {
                 Layout.fillWidth:true
                 Type { Layout.fillWidth:true; color:Theme.muted; text:"Model" }
@@ -209,7 +246,7 @@ FocusScroll {
                                page.metric==="cost" ? page.number(line.item.calls) : line.item.cleanup?"—":page.number(line.item.count) }
                     Cell { text:page.metric==="tokens" ? (line.item.withOutput?page.number(line.item.output):"—") :
                                page.metric==="cost" ? page.number(line.item.withCost) : line.item.cleanup?"—":page.number(line.item.words) }
-                    Cell { color:Theme.accent; strong:true; text:page.billing?page.value(line.item):line.item.cleanup?"—":page.duration(line.item.seconds) }
+                    Cell { color:Theme.accent; strong:true; text:page.billing?page.value(line.item):line.item.cleanup || !line.item.seconds?"—":page.duration(line.item.seconds) }
                 }
             }
             Info { visible:!page.modelRows.length; text:"No models match these filters." }

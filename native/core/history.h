@@ -1,4 +1,5 @@
 #pragma once
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSqlDatabase>
@@ -30,7 +31,8 @@ class History final {
     bool erase(const QString& id);
     void recordUsage(const QString& id, bool cleanup, const QString& model, qint64 input, qint64 output,
                      qint64 total, double cost);
-    QJsonObject stats(qint64 now, const QJsonObject& options = {}) const;
+    QJsonObject stats(qint64 now, const QJsonObject& options = {},
+                      const QHash<QString, QString>& legacy = {}) const;
     QJsonObject usage(int days, qint64 now) const;
     bool prune(const QJsonObject& preferences, qint64 now);
     qint64 nextExpiry(const QJsonObject& preferences) const;
