@@ -82,8 +82,10 @@ To switch back to direct launch, run
 
 These flags also work with the gateway command. Change the saved choice in
 **Settings → Appearance → Launch and update method**. Setup, sign-in,
-automatic update checks and the restart after installation all use that
-choice in 4.2.4. Omit `-StartupMethod` on later runs to keep your choice.
+automatic update checks and the restart after installation use that
+choice. The updated bootstrap also uses the selected method for the first
+CLI version check, schema check and setup commands. Older pinned scripts
+through 4.2.8 invoke the CLI directly from PowerShell. Omit `-StartupMethod` on later runs to keep your choice.
 
 If you upgrade automatically from 4.2.2, that version starts the update
 through PowerShell directly. Once 4.2.4 is running, future checks use your
@@ -167,6 +169,12 @@ By default, setup downloads the latest stable Windows installer. It verifies
 the installer against the release's `SHA256SUMS` before stopping Kol and
 refuses a downgrade. The Windows installer is unsigned. Downloads receive
 no gateway key.
+
+Setup keeps the two most recently downloaded installer versions in
+`%LOCALAPPDATA%\Kol\InstallerCache`. Preview ZIPs have a separate two-version limit.
+A rerun still checks the release metadata and verifies the local copy against
+the expected SHA-256 before using it. If verification fails, setup downloads
+a fresh copy. You can delete this cache without changing settings.
 
 To pin a package, add
 `-Installer 'C:\Deploy\kol-4.2.8-windows-x64.exe' -Sha256 '…'`

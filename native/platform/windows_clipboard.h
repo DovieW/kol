@@ -214,6 +214,13 @@ class ClipboardSwap final {
         return Failure::NoFailure;
     }
     void expectRead(DWORD pid) { destination_ = pid; }
+    bool available() const {
+        // Use the offer's private HWND even when a competing reader has no HWND.
+        if (!OpenClipboard(owner_))
+            return false;
+        CloseClipboard();
+        return true;
+    }
     bool rendered() const { return rendered_; }
     bool requestedByTarget() const { return requestedByTarget_; }
     bool current() const {

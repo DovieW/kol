@@ -91,6 +91,45 @@ function Get-KolPackage {
               SupportsSetup = ([string]$checks -cmatch '(?m)^[0-9a-fA-F]{64} +\*?install\.ps1\r?$') }
 }
 
+# Resolve the launcher before even probing an existing installation. Keep
+# preserves the setting on disk, including when sign-in is disabled.
+function Get-KolCliShell([string]$Method) {
+    if ($Method -eq 'Keep') {
+        $root = if ($env:KOL_HOME) { $env:KOL_HOME } else { Join-Path $env:LOCALAPPDATA 'Kol' }
+        $file = Join-Path $root 'settings.json'
+        if (Test-Path -LiteralPath $file -PathType Leaf) {
+            try { $Method = ([IO.File]::ReadAllText($file) | ConvertFrom-Json).startupMethod }
+            catch { throw 'Cannot read the saved launch method. Check Kol settings or specify -StartupMethod.' }
+        }
+    }
+    if ($Method -ne 'GitBash') { return }
+    $launcher = Get-KolGitBash
+    if (!$launcher) { throw 'Install Git for Windows or choose -StartupMethod Native.' }
+    return Join-Path (Split-Path -Parent $launcher) 'usr\bin\bash.exe'
+}
+
+function Invoke-KolCli([string]$Path, [string[]]$Options, [string]$InputKey) {
+    $program = $Path
+    if ($kolCliShell) {
+        # Only the fixed command is shell syntax. Keep paths and user values
+        # as positional parameters and leave Windows arguments intact.
+        $program = $kolCliShell
+        $command = 'export MSYS2_ARG_CONV_EXCL=*; exec "$@"'
+        if ($PSVersionTable.PSVersion.Major -lt 7 -or
+            (Get-Variable PSNativeCommandArgumentPassing -ValueOnly -ErrorAction SilentlyContinue) -notin 'Standard','Windows') {
+            $command = $command.Replace('"','\"')
+        }
+        $Options = @('--noprofile','--norc','-c',$command,'kol',$Path.Replace('\','/')) + $Options
+    }
+    if ($InputKey) {
+        # Never put a key in arguments, a file, the environment or a log.
+        $OutputEncoding = [Text.Encoding]::ASCII
+        $InputKey | & $program @Options
+    } else {
+        & $program @Options
+    }
+}
+
 function Get-KolInstalled {
     # Inno remembers a custom per-user install directory across upgrades.
     $uninstall = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\app.kol.dictation_is1'
@@ -98,26 +137,20 @@ function Get-KolInstalled {
     if (!$dir) { $dir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\Kol' }
     $cli = Join-Path $dir 'kol.exe'
     if (!(Test-Path -LiteralPath $cli -PathType Leaf)) { return }
-    $versionText = & $cli --version
+    $versionText = Invoke-KolCli $cli @('--version')
     if ($LASTEXITCODE -ne 0 -or $versionText -cnotmatch '^kol (\d+\.\d+\.\d+)$') {
         throw 'Cannot identify the installed Kol version. Repair the installation first.'
     }
     $version = [version]$Matches[1]
-    $schema = & $cli schema | ConvertFrom-Json
+    $schema = Invoke-KolCli $cli @('schema') | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0 -or $schema.product -ne 'kol') { throw 'Could not verify the Kol CLI.' }
     return @{ Path = $cli; Version = $version; Supported = $schema.desktop -contains 'setup'; Revision = $schema.revision }
 }
 
 function Invoke-KolCommand([string]$Path, [string[]]$Options, [string]$InputKey) {
-    if ($InputKey) {
-        # Never add the key to a child process command line, file, log or environment.
-        # The value was validated as printable ASCII. Avoid any profile-specific
-        # Unicode encoding or byte order mark on the native pipeline in PS 5.1.
-        $OutputEncoding = [Text.Encoding]::ASCII
-        $response = $InputKey | & $Path @Options --key-stdin --json
-    } else {
-        $response = & $Path @Options --json
-    }
+    if ($InputKey) { $Options += '--key-stdin' }
+    $Options += '--json'
+    $response = Invoke-KolCli $Path $Options $InputKey
     $exitCode = $LASTEXITCODE
     if (!$response) { throw 'Kol did not return a result.' }
     $result = $response | ConvertFrom-Json
@@ -128,17 +161,52 @@ function Invoke-KolCommand([string]$Path, [string[]]$Options, [string]$InputKey)
     return $result.data
 }
 
+function Save-KolCachedPackage($Package, [string]$Download) {
+    # The setup mutex serializes writers. Keep unrelated files and local pins intact.
+    $cache = Join-Path $env:LOCALAPPDATA 'Kol\InstallerCache'
+    $suffix = if ($Package.Revision) { 'zip' } else { 'exe' }
+    $file = Join-Path $cache "kol-$($Package.Version)-windows-x64.$suffix"
+    try {
+        if (Test-Path -LiteralPath $file -PathType Leaf) {
+            Copy-Item -LiteralPath $file -Destination $Download
+            # Only run the checked copy from this invocation's scratch directory.
+            if ((Get-FileHash -LiteralPath $Download -Algorithm SHA256).Hash -eq $Package.Hash) {
+                Write-KolProgress "Using verified Kol $($Package.Version) from the installer cache."
+                return
+            }
+        }
+    } catch { Write-Verbose 'Could not read the cached installer.' }
+    if (Test-Path -LiteralPath $Download) { Remove-Item -LiteralPath $Download -Force }
+    Write-KolProgress "Downloading Kol $($Package.Version)..."
+    Invoke-WebRequest -UseBasicParsing -Uri $Package.Location -OutFile $Download -TimeoutSec 600
+    if ((Get-FileHash -LiteralPath $Download -Algorithm SHA256).Hash -ne $Package.Hash) {
+        throw 'The Kol installer checksum does not match. Installation cancelled.'
+    }
+    # Save before stopping Kol so deferred updates and failed setup can reuse it.
+    $temp = Join-Path $cache ([guid]::NewGuid().ToString('N') + '.part')
+    try {
+        $null = [IO.Directory]::CreateDirectory($cache)
+        Copy-Item -LiteralPath $Download -Destination $temp
+        [IO.File]::SetLastWriteTimeUtc($temp, [DateTime]::UtcNow)
+        Move-Item -LiteralPath $temp -Destination $file -Force
+        Get-ChildItem -LiteralPath $cache -File |
+            Where-Object { $_.Name -match "^kol-\d+\.\d+\.\d+-windows-x64\.$suffix$" -and $_.FullName -ne $file } |
+            Sort-Object LastWriteTimeUtc -Descending | Select-Object -Skip 1 |
+            ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
+    } catch { Write-Verbose 'Could not update the optional installer cache.' }
+    finally { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+}
+
 function Save-KolInstaller($Package, [string]$Directory) {
     $exe = Join-Path $Directory 'setup.exe'
     $download = if ($Package.Revision) { Join-Path $Directory 'build.zip' } else { $exe }
     if ($Package.Location -match '^https://') {
-        Write-KolProgress "Downloading Kol $($Package.Version)..."
-        Invoke-WebRequest -UseBasicParsing -Uri $Package.Location -OutFile $download -TimeoutSec 600
+        Save-KolCachedPackage $Package $download
     } else {
         Copy-Item -LiteralPath $Package.Location -Destination $download
-    }
-    if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $Package.Hash) {
-        throw 'The Kol installer checksum does not match. Installation cancelled.'
+        if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $Package.Hash) {
+            throw 'The Kol installer checksum does not match. Installation cancelled.'
+        }
     }
     if ($Package.Revision) {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -323,13 +391,7 @@ $locked = $false
 try {
     try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
     if (!$locked) { throw 'Kol setup is already running.' }
-    $installed = Get-KolInstalled
-    # The tray only follows stable releases. Never migrate, change settings,
-    # restart an up-to-date app or replace a different installation.
-    if ($AutoUpdatePid) {
-        if ($PSBoundParameters.Count -eq 1) { Update-KolInTray $installed }
-        return
-    }
+    if ($AutoUpdatePid -and $PSBoundParameters.Count -ne 1) { return }
     $interactive = $StartupMethod -eq 'Prompt'
     if ($interactive) {
         if (Get-KolGitBash) {
@@ -343,8 +405,13 @@ try {
             $StartupMethod = 'Native'
         }
     }
-    if ($StartupMethod -eq 'GitBash' -and !(Get-KolGitBash)) {
-        throw 'Install Git for Windows or choose -StartupMethod Native.'
+    $kolCliShell = Get-KolCliShell $StartupMethod
+    $installed = Get-KolInstalled
+    # The tray only follows stable releases. Never migrate, change settings,
+    # restart an up-to-date app or replace a different installation.
+    if ($AutoUpdatePid) {
+        Update-KolInTray $installed
+        return
     }
     $directory = if ($installed) { Split-Path -Parent $installed.Path } else { "$env:LOCALAPPDATA\Programs\Kol" }
     $manual = @(Get-KolStartupShortcut $directory)

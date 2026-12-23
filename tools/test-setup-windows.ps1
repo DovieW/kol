@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP -or $env:OS -ne 'Windows_NT') {
     throw 'This check requires a fresh GitHub-hosted Windows runner.'
 }
+& (Join-Path $PSScriptRoot 'test-bootstrap-cache.ps1')
 $repoManifest = Get-Content package.json -Raw | ConvertFrom-Json
 $filename = "kol-$($repoManifest.version)-windows-x64.exe"
 $asset = (Resolve-Path "dist\$filename").Path
@@ -182,6 +183,14 @@ try {
         }
         $installed = Get-KolInstalled
         $installed.Version = [version]'0.0.1'
+        if ([bool]$kolCliShell -ne $ViaGit) { throw 'Wrong CLI launcher for the saved method' }
+        $cachedInstaller = Join-Path $env:LOCALAPPDATA "Kol\InstallerCache\$filename"
+        if ($script:openDuringDownload) {
+            # Force a cache miss to exercise the window-opening race.
+            Remove-Item -LiteralPath $cachedInstaller
+        }
+        # A branch preview caches a ZIP, so its first stable EXE still needs a download.
+        $expectedDownloads = $startCount + [int](!(Test-Path -LiteralPath $cachedInstaller))
         Update-KolInTray $installed
         if ($script:openDuringDownload) {
             if ($downloaded.Count -ne ($startCount + 1) -or !(Get-Process -Id $trayId) -or
@@ -190,7 +199,7 @@ try {
             }
             return
         }
-        if ($downloaded.Count -ne ($startCount + 1) -or (Get-Process -Id $trayId -ErrorAction SilentlyContinue)) {
+        if ($downloaded.Count -ne $expectedDownloads -or (Get-Process -Id $trayId -ErrorAction SilentlyContinue)) {
             throw 'Tray did not replace the older installation'
         }
         $limit = [DateTime]::UtcNow.AddSeconds(15)
