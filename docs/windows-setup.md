@@ -12,13 +12,13 @@ Give staff its HTTPS URL. The service can choose where each computer sends
 its work key and dictation. Only connect a domain you trust.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.9/install.ps1))) -ConfigUrl 'https://config.example.org' -PromptKey -Org staff -Cleanup On
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.10/install.ps1))) -ConfigUrl 'https://config.example.org' -PromptKey -Org staff -Cleanup On
 ```
 
 With [managed work keys](../service/README.md#managed-work-key), omit `-PromptKey` and `-Key`.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.9/install.ps1))) -ConfigUrl 'https://config.example.org' -Org staff -Cleanup On
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.10/install.ps1))) -ConfigUrl 'https://config.example.org' -Org staff -Cleanup On
 ```
 
 Use `-Org staff` for LiteLLM customer budgets, replacing `staff` with your alias.
@@ -65,19 +65,19 @@ Setup remembers your choice for restarts, even with sign-in disabled.
 To choose interactively before launch, run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.9/install.ps1))) -Startup On -StartupMethod Prompt
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.10/install.ps1))) -Startup On -StartupMethod Prompt
 ```
 
 For a workstation that needs Git Bash, install Git for Windows first and run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.9/install.ps1))) -Startup On -StartupMethod GitBash
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.10/install.ps1))) -Startup On -StartupMethod GitBash
 ```
 
 To switch back to direct launch, run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.9/install.ps1))) -Startup On -StartupMethod Native
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.10/install.ps1))) -Startup On -StartupMethod Native
 ```
 
 These flags also work with the gateway command. Change the saved choice in
@@ -116,7 +116,7 @@ To keep the current providers, network proxy and startup preferences and skip
 all Kolboo actions, finish active work and run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.9/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.10/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
 ```
 
 If Kol is already current, the script skips the download of the installer
@@ -127,7 +127,7 @@ and still restarts Kol. A previously open window reopens.
 Replace the example URL and model aliases. This also works on the current version.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.9/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey -Name 'Work' -Import None -NetworkProxy Keep -KeepKolboo
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.10/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey -Name 'Work' -Import None -NetworkProxy Keep -KeepKolboo
 ```
 
 A different base URL adds and selects a provider. The same URL updates the
@@ -144,7 +144,7 @@ Use a restricted LiteLLM **virtual key** with access only to the models people
 need. Never distribute your gateway's management key.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.9/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -Key 'YOUR_VIRTUAL_KEY'
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.10/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -Key 'YOUR_VIRTUAL_KEY'
 ```
 
 - **Classic customer budgets** use the Windows username. For organization
@@ -160,7 +160,7 @@ need. Never distribute your gateway's management key.
   the saved key in Windows Credential Manager. Omit the key on subsequent
   runs with the same gateway URL, or supply a new one to rotate it.
 - **Distribution** — Review [install.ps1](../install.ps1) before running it.
-  The URL fixes the setup script at version 4.2.9. Each run still checks
+  The URL fixes the setup script at version 4.2.10. Each run still checks
   for the latest stable Kol release.
 
 ## Choose a build
@@ -190,7 +190,7 @@ the expected SHA-256 before using it. If verification fails, setup downloads
 a fresh copy. You can delete this cache without changing settings.
 
 To pin a package, add
-`-Installer 'C:\Deploy\kol-4.2.9-windows-x64.exe' -Sha256 '…'`
+`-Installer 'C:\Deploy\kol-4.2.10-windows-x64.exe' -Sha256 '…'`
 using the original filename and its trusted 64-digit SHA-256. An HTTPS
 installer URL also works. A pin reinstalls even at the same version.
 
@@ -237,7 +237,7 @@ If a step fails, correct the reported problem and rerun the command.
 To migrate without configuring a team gateway, use the shorter command.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.9/install.ps1)))
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.10/install.ps1)))
 ```
 
 This imports compatible provider definitions and model selections. Existing

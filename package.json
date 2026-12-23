@@ -1,6 +1,6 @@
 {
   "name": "kol",
-  "version": "4.2.9",
+  "version": "4.2.10",
   "description": "Kol: native dictation and a resumable transcription workbench",
   "private": true,
   "type": "module",
