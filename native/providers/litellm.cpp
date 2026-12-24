@@ -45,9 +45,20 @@ bool headerValue(const QString& value) {
 }
 } // namespace
 
+QString liteLLMAccountId(const QString& name) {
+    if (!headerValue(name))
+        return {};
+#ifdef Q_OS_WIN
+    // Windows logins are case-insensitive, but gateway customer IDs are case-sensitive.
+    return name.toLower();
+#else
+    return name;
+#endif
+}
+
 QString liteLLMUsername() {
-    static const auto name = accountName();
-    return headerValue(name) ? name : QString{};
+    static const auto name = liteLLMAccountId(accountName());
+    return name;
 }
 
 QString validateLiteLLM(const QJsonObject& config) {

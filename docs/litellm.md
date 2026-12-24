@@ -82,6 +82,8 @@ budgeted key or bind identity to authenticated claims at the gateway.
    **Organization member**, enter the organization alias.
 3. Check the preview under **System username**. Kol uses the account running
    the desktop app on Windows, macOS or Linux. It omits the hostname.
+   Windows account names are lowercased for customer and member IDs. Custom
+   IDs, organization aliases and macOS and Linux usernames retain their case.
    Use **Custom ID** when people share a login or use different usernames
    across computers. Member IDs must be unique across the gateway. IDs and
    aliases support 1–256 printable ASCII characters. If Kol cannot use the
@@ -107,7 +109,7 @@ For the `staff` organization above, replace the URL and model aliases, then
 run this in PowerShell under each person's Windows account.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.15/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey -Org 'staff'
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.16/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey -Org 'staff'
 ```
 
 For classic customer budgets, remove `-Org 'staff'`. To override the account

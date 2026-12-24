@@ -262,6 +262,18 @@ class ProviderTest final : public QObject {
         entry.remove("litellm");
         QCOMPARE(validateCustomProvider(entry), QString{});
     }
+    void liteLLMAccountCase() {
+#ifdef Q_OS_WIN
+        QCOMPARE(liteLLMAccountId("User.Name-A1"), QString("user.name-a1"));
+#else
+        QCOMPARE(liteLLMAccountId("User.Name-A1"), QString("User.Name-A1"));
+#endif
+        QVERIFY(liteLLMAccountId("bad\nname").isEmpty());
+        QNetworkRequest request;
+        const QJsonObject custom{{"identity", "custom"}, {"id", "User.Name-A1"}};
+        QCOMPARE(applyLiteLLM(request, custom), QString{});
+        QCOMPARE(request.rawHeader("x-litellm-customer-id"), "User.Name-A1");
+    }
     void liteLLMBudgets() {
         QTemporaryDir dir;
         Settings settings(dir.path());
