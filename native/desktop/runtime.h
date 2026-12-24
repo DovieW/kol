@@ -71,11 +71,15 @@ class Events {
         ClipboardRestoreFailed,
         ClipboardRequested,
         ClipboardReaderUnknown,
-        ClipboardReplaced
+        ClipboardReplaced,
+        ScreenshotFailed,
+        CleanupFailed,
+        ShortcutFailed,
+        CaptureFailed
     };
     Q_ENUM(Code)
     void append(Code code, qint64 metric = -1) { append({{code, metric}}); }
-    void append(std::initializer_list<std::pair<Code, qint64>> metrics);
+    void append(std::initializer_list<std::pair<Code, qint64>> metrics, const QString& context = {});
     QJsonObject diagnostics(bool errorsOnly = false) const;
     std::function<void(const QJsonObject&)> onError;
 

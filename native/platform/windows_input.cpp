@@ -145,29 +145,38 @@ class WindowsInput final : public DesktopInput {
         };
     }
     void markFocused() override {
+        targetCheck_ = "none";
         field_.Reset();
         target_ = {};
     }
     void mark() override {
+        targetCheck_ = "none";
         target_ = foreground();
         field_.Reset();
         if (target_.window && automation_)
             automation_->GetFocusedElement(&field_);
     }
     bool sameTarget() const override {
-        if (!target_.window || target_ != foreground())
-            return false;
-        if (!field_)
-            return false;
+        targetCheck_ = "window";
+        if (!target_.window || target_ != foreground()) return false;
+        targetCheck_ = "noField";
+        if (!field_) return false;
         ComPtr<IUIAutomationElement> current;
         BOOL equal = FALSE, secret = TRUE;
-        return SUCCEEDED(automation_->GetFocusedElement(&current)) && current &&
-               SUCCEEDED(automation_->CompareElements(current.Get(), field_.Get(), &equal)) && equal &&
-               SUCCEEDED(current->get_CurrentIsPassword(&secret)) && !secret;
+        targetCheck_ = "lookup";
+        if (FAILED(automation_->GetFocusedElement(&current)) || !current) return false;
+        targetCheck_ = "compare";
+        if (FAILED(automation_->CompareElements(current.Get(), field_.Get(), &equal))) return false;
+        targetCheck_ = "field";
+        if (!equal) return false;
+        targetCheck_ = "passwordFlag";
+        if (FAILED(current->get_CurrentIsPassword(&secret))) return false;
+        targetCheck_ = secret ? "password" : "none";
+        return !secret;
     }
     Failure failure() const override { return failure_; }
     QJsonObject status() const override {
-        return {{"backend", "Windows"}, {"ready", true}, {"clipboardRead", read_}, {"clipboardWaitMs", elapsed_},
+        return {{"targetCheck", targetCheck_}, {"backend", "Windows"}, {"ready", true}, {"clipboardRead", read_}, {"clipboardWaitMs", elapsed_},
                 {"clipboardRestorePending", bool(deferred_)}, {"clipboardBusyRetries", busyRetries_},
                 {"lastResult", QString::fromLatin1(QMetaEnum::fromType<Failure>().valueToKey(int(failure_)))}};
     }
@@ -408,8 +417,11 @@ class WindowsInput final : public DesktopInput {
         }
         failure_ = Failure::NoFailure;
         INPUT send[] = {stroke(VK_RETURN, true), stroke(VK_RETURN, false)};
-        if (sendInput_(2, send, sizeof(INPUT)) == 2)
+        emit milestone("enter");
+        if (sendInput_(2, send, sizeof(INPUT)) == 2) {
+            emit milestone("entered");
             return true;
+        }
         failure_ = Failure::InputBlocked;
         sendInput_(1, send + 1, sizeof(INPUT));
         return false;
@@ -433,6 +445,7 @@ class WindowsInput final : public DesktopInput {
     QTimer restoreTimer_;
     int restoreRetries_ = 0;
     std::function<void()> afterRestore_;
+    mutable QString targetCheck_ = "none";
     Target target_;
     bool initialized_ = false;
     quint64 generation_ = 0;

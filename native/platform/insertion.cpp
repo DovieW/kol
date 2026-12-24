@@ -9,7 +9,7 @@ Insertion::Insertion(std::unique_ptr<DesktopInput> input) : input_(std::move(inp
     connect(input_.get(), &DesktopInput::milestone, this, [this](const QString& name) {
         if (name == "dispatch")
             fallbackText_.clear();
-        if (token_)
+        if (token_ || name == "enter" || name == "entered")
             emit milestone(token_, name);
     });
     connect(input_.get(), &DesktopInput::changed, this, &Insertion::changed);
@@ -34,7 +34,7 @@ Insertion::Insertion(std::unique_ptr<DesktopInput> input) : input_(std::move(inp
         if (enterOnly) {
             if (!accepted)
                 failure_ = Failure::EnterUnconfirmed;
-            else if (checkTarget_ && ((contextValid && !contextValid()) || !input_->sameTarget()))
+            else if (checkTarget_ && (contextMismatch() || !input_->sameTarget()))
                 failure_ = Failure::DestinationChanged;
             else if (input_->enter())
                 enterOnly = false;
@@ -49,6 +49,7 @@ Insertion::Insertion(std::unique_ptr<DesktopInput> input) : input_(std::move(inp
 void Insertion::mark(bool maySend) {
     cancel();
     contextValid = {};
+    contextMismatch_ = false;
     input_->deliveryId.clear();
     input_->kolFocused = {};
     if (protectFocus_ || maySend)
@@ -70,6 +71,7 @@ void Insertion::deliver(quint64 token, const QString& text, bool send, bool auto
     contextValid = std::move(destination);
     if (automaticEnter && !protectFocus_ && (!contextValid || !contextValid())) {
         automaticEnter = send = false;
+        contextMismatch_ = true;
         emit automaticEnterSkipped();
     }
     const bool track = spacingSeconds > 0 && pasteMode != "copy" && !text.isEmpty() &&
@@ -103,7 +105,7 @@ bool Insertion::retryEnter() {
         failure_ = Failure::AccessRevoked;
         return false;
     }
-    if (checkTarget_ && ((contextValid && !contextValid()) || !input_->sameTarget())) {
+    if (checkTarget_ && (contextMismatch() || !input_->sameTarget())) {
         failure_ = Failure::DestinationChanged;
         return false;
     }
@@ -115,6 +117,8 @@ bool Insertion::retryEnter() {
     return sent;
 }
 bool Insertion::tryPasteOnly(quint64 token, const QString& text) {
+    if (input_->status()["targetCheck"] == "password")
+        return false;
     token_ = token;
     send_ = false;
     if (!input_->pasteFocused(text)) {
@@ -170,7 +174,7 @@ void Insertion::paste(quint64 token, const QString& text, bool send, bool automa
     // Guard the destination independently of optional editor text readback.
     const bool confirm = protectFocus_ || automaticEnter;
     const bool mayDowngrade = send && !protectFocus_ && pasteMode == "standard";
-    if (!token || token_ || text.trimmed().isEmpty() || (confirm && contextValid && !contextValid()) ||
+    if (!token || token_ || text.trimmed().isEmpty() || (confirm && contextMismatch()) ||
         !input_->sameTarget()) {
         if (mayDowngrade && token && !token_ && !text.trimmed().isEmpty() && tryPasteOnly(token, text))
             return;

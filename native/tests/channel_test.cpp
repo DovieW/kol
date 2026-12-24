@@ -28,6 +28,19 @@ class ChannelTest final : public QObject {
         sent.removeFirst();
         QCOMPARE(log.diagnostics(true)["events"].toArray(), sent);
     }
+    void deliveryContextSurvivesRetry() {
+        QTemporaryDir root;
+        Events log(root.path());
+        const QString detail = "F4/send/send/focusOff/first/clipboard/field";
+        log.append({{Events::Code::PasteRefused, int(DesktopInput::Failure::DestinationChanged)}}, detail);
+        log.append(Events::Code::PasteRetry);
+        log.append(Events::Code::PasteSent);
+        log.append({{Events::Code::Problem, -1}}, "untrusted text");
+        auto errors = log.diagnostics(true)["events"].toArray();
+        QCOMPARE(errors.size(), 2);
+        QCOMPARE(errors.first().toObject()["context"].toString(), detail);
+        QVERIFY(!errors.last().toObject().contains("context"));
+    }
     void startupDiagnostics() {
         QTemporaryDir root;
         QVERIFY(root.isValid());

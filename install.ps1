@@ -527,7 +527,7 @@ try {
         elseif ($report.organizationSync) {
             Write-KolProgress 'Organization settings connected. Manage updates in Settings > AI providers.'
             if ($report.diagnosticsEnabled) {
-                Write-KolProgress 'Kol shares error codes, times, version and OS with your organization. Turn off in Settings > Data & privacy or rerun with -NoDiagnostics.'
+                Write-KolProgress 'Kol shares error codes, times, version, OS and Kol shortcut and delivery details with your organization. Turn off in Settings > Data & privacy or rerun with -NoDiagnostics.'
             }
         }
         elseif ($report.gateway) { Write-KolProgress 'AI gateway configured.' }

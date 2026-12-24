@@ -554,7 +554,10 @@ successful HTTPS enrollment. Use `-NoDiagnostics` or turn off **Send errors
 automatically** under **Settings → Data & privacy**. Reinstalling preserves
 that choice. With sync active, Kol sends new local error events across
 the app to the enrolled organization. Reports include timestamp, event
-and reason codes, current version and OS. Audio, text, clipboard contents,
+and reason codes, current version and OS. Delivery failures can also
+include the registered Kol stop shortcut, action, focus mode, retry state,
+last delivery stage and Windows focus check. Unrecognized bindings appear
+as `custom`. Audio, dictated text, clipboard contents,
 identifiers and keys are excluded. Network infrastructure can see the
 source IP. Delivery is best effort. To share up to 20 recent errors
 once, select **Send recent errors**. **Export** saves a fuller local log.

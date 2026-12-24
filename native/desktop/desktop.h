@@ -43,7 +43,8 @@ class Desktop final : public QObject {
     void publish();
     void updatePill();
     void quit();
-    QString action(const QString& command, Dictation::Mode testMode = Dictation::Mode::Test);
+    QString action(const QString& command, Dictation::Mode testMode = Dictation::Mode::Test,
+                   const QString& binding = "app");
     QString resolveJob(const QString& id, const QString& action);
     QString configure(const QJsonObject& patch);
     QJsonObject status() const;
@@ -62,8 +63,9 @@ class Desktop final : public QObject {
     using Reply = std::function<void(QJsonObject)>;
     void scheduleOrganization(const QJsonObject& before);
     QJsonObject organizationStatus() const;
-    void sendDiagnostics(const QJsonArray& events, const QString& id, const Reply& reply = {});
+    void sendDiagnostics(const QJsonArray& events, const QString& id, const Reply& reply = {}, bool basicOnly = false);
     int reportsInFlight_ = 0;
+    QString lastReport_;
     void checkOrganization(const Reply& reply = {}, const QString& connectUrl = {});
     QTimer organizationTimer_;
     QString organizationError_;
@@ -80,6 +82,10 @@ class Desktop final : public QObject {
     Capture audio_;
     DictationQueue dictation_;
     QHash<QString, std::function<bool()>> targets_;
+    QHash<QString, QString> stopTriggers_;
+    QSet<QString> retried_;
+    QString deliveryContext_, deliveryStage_;
+    QString deliveryTrace() const;
     // Only one job owns the microphone at a time. Delivery targets remain per job.
     EnterRules enterRules_;
     QElapsedTimer enterClock_;

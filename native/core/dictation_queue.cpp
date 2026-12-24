@@ -103,6 +103,8 @@ QString DictationQueue::begin(bool record, bool parallel,
     connect(job, &Dictation::changed, this, [this, job](State s) {
         if (s == State::Idle)
             return; // ended removes the job before exposing the next one.
+        if (s == State::NeedsAttention && job->issue() == Dictation::Issue::Cleanup)
+            emit cleanupFailed(job->providerFailure());
         emit stage(s);
         emit changed(state());
         if (job == front() && s == State::Waiting)

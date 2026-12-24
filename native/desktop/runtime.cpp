@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMetaEnum>
+#include <QRegularExpression>
 #include <QProcessEnvironment>
 #include <QSaveFile>
 #include <QSettings>
@@ -226,10 +227,24 @@ QString loginItem(bool enable, const QString& method) {
 }
 Events::Events(const QString& root) : path_(root + "/events.log"), session_(newId().left(8)) {
 }
-static QJsonObject errorEvent(Events::Code code, qint64 metric, qint64 time) {
+// The same allowlist applies to live events and rotated files read back from disk.
+static QString safeContext(const QString& context) {
+    static const QRegularExpression format(QStringLiteral(
+        "^(?:(?:(?:Ctrl|Alt|Shift|Meta)[+]){0,4}(?:F[1-9]|F[12][0-9]|F3[0-5]|[A-Z0-9]|Right|Left|Up|Down|Space|Return|Enter|Tab|Insert|Delete|End|Home|Backspace)|custom|overlay|app)"
+        "/(?:send|ruleStop|stop|hold|toggle|pasteLast|other)/(?:paste|send|ruleSend|copy)"
+        "/(?:focusOn|focusOff)/(?:first|retry)/(?:prepare|clipboard|dispatch|enter|entered)"
+        "/(?:none|window|noField|lookup|compare|field|passwordFlag|password|context)$"));
+    if (context.isEmpty()) return {};
+    if (context.size() <= 100 && format.match(context).hasMatch()) return context;
+    // Uncommon bindings (punctuation or a non-Latin key) retain the action.
+    const auto generic = QStringLiteral("custom/") + context.section('/', 1);
+    return generic.size() <= 100 && format.match(generic).hasMatch() ? generic : QString{};
+}
+static QJsonObject errorEvent(Events::Code code, qint64 metric, qint64 time, const QString& context) {
     using Code = Events::Code;
     const char* reason = nullptr;
     switch (code) {
+    case Code::CleanupFailed:
     case Code::TranscriptionFailed:
         reason = QMetaEnum::fromType<ProviderFailure>().valueToKey(int(metric));
         if (!reason) reason = "Other";
@@ -240,6 +255,9 @@ static QJsonObject errorEvent(Events::Code code, qint64 metric, qint64 time) {
     case Code::CopyFailed:
         reason = QMetaEnum::fromType<DesktopInput::Failure>().valueToKey(int(metric));
         break;
+    case Code::ScreenshotFailed:
+    case Code::ShortcutFailed:
+    case Code::CaptureFailed:
     case Code::ClipboardRestoreFailed:
     case Code::WindowFailed:
     case Code::Problem:
@@ -247,10 +265,12 @@ static QJsonObject errorEvent(Events::Code code, qint64 metric, qint64 time) {
     default:
         return {};
     }
-    return {{"timestamp", time}, {"event", QString::fromLatin1(QMetaEnum::fromType<Code>().valueToKey(int(code)))},
+    QJsonObject event{{"timestamp", time}, {"event", QString::fromLatin1(QMetaEnum::fromType<Code>().valueToKey(int(code)))},
             {"reason", QString::fromLatin1(reason ? reason : "Unknown")}};
+    if (!context.isEmpty()) event["context"] = context;
+    return event;
 }
-void Events::append(std::initializer_list<std::pair<Code, qint64>> metrics) {
+void Events::append(std::initializer_list<std::pair<Code, qint64>> metrics, const QString& context) {
     QFile file(path_);
     if (QFileInfo(path_).isSymLink())
         return;
@@ -265,14 +285,16 @@ void Events::append(std::initializer_list<std::pair<Code, qint64>> metrics) {
     const auto now = QDateTime::currentMSecsSinceEpoch();
     const auto prefix =
         QByteArray::number(now) + ' ' + session_.toLatin1() + ' ';
+    const auto detail = safeContext(context);
+    const auto suffix = detail.isEmpty() ? QByteArray{} : ' ' + detail.toLatin1();
     QByteArray record;
     record.reserve(qsizetype(metrics.size()) * 40);
     for (const auto& [code, metric] : metrics)
-        record += prefix + QByteArray::number(int(code)) + ' ' + QByteArray::number(metric) + '\n';
+        record += prefix + QByteArray::number(int(code)) + ' ' + QByteArray::number(metric) + suffix + '\n';
     file.write(record);
     if (onError) {
         for (const auto& [code, metric] : metrics) {
-            const auto event = errorEvent(code, metric, now);
+            const auto event = errorEvent(code, metric, now, detail);
             if (!event.isEmpty()) onError(event);
         }
     }
@@ -285,8 +307,8 @@ QJsonObject Events::diagnostics(bool errorsOnly) const {
         if (QFileInfo(path).isSymLink() || file.size() > 70 * 1024 || !file.open(QIODevice::ReadOnly))
             continue;
         while (!file.atEnd()) {
-            const auto line = file.readLine(128).trimmed().split(' ');
-            if (line.size() != 4 || line[1].size() != 8)
+            const auto line = file.readLine(256).trimmed().split(' ');
+            if ((line.size() != 4 && line.size() != 5) || line[1].size() != 8)
                 continue;
             const auto kind = line[2].toInt();
             const auto code = codes.valueToKey(kind);
@@ -298,7 +320,9 @@ QJsonObject Events::diagnostics(bool errorsOnly) const {
                               {"session", sessionHash},
                               {"event", QString::fromLatin1(code)},
                               {"metric", line[3].toLongLong()}};
-            const auto error = errorEvent(Code(kind), line[3].toLongLong(), line[0].toLongLong());
+            const auto detail = safeContext(QString::fromLatin1(line.value(4)));
+            if (!detail.isEmpty()) entry["context"] = detail;
+            const auto error = errorEvent(Code(kind), line[3].toLongLong(), line[0].toLongLong(), detail);
             if (errorsOnly) {
                 if (error.isEmpty()) continue;
                 entry = error;

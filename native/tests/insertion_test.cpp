@@ -106,6 +106,7 @@ class InsertionTest final : public QObject {
         QVERIFY(!input.busy());
         input.deliver(2, "second", true, true, [] { return false; }, [] { return false; });
         QCOMPARE(skipped.count(), 1);
+        QCOMPARE(input.status()["targetCheck"].toString(), "context");
         QCOMPARE(platform->focused, 1);
         emit platform->pasted(true, {});
         QCOMPARE(platform->enters, 0);

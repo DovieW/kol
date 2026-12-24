@@ -59,6 +59,7 @@ class ShortcutTest final : public QObject {
         shortcuts.recording(true);
         emit backend->key(id, true);
         emit backend->key(id, false);
+        QCOMPARE(pressed.first().at(1).toString(), "F9");
         QCOMPARE(pressed.takeFirst().first().toString(), "ruleStop");
     }
     void separateStartStopAndSend() {
@@ -179,6 +180,7 @@ class ShortcutTest final : public QObject {
         platform->modifiers = false;
         QTRY_COMPARE(pressed.size(), 1);
         QCOMPARE(pressed.first().first().toString(), "pasteLast");
+        QCOMPARE(pressed.first().at(1).toString(), "Ctrl+Alt+P");
         QCOMPARE(released.size(), 1);
         emit platform->key("pasteLast", true);
         emit platform->key("pasteLast", false);

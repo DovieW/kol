@@ -16,7 +16,10 @@ var appVersion = regexp.MustCompile(`^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$`)
 var pasteReasons = strings.Fields("Unknown NoFailure KolFocused AccessRevoked InvalidRequest DestinationChanged ClipboardBusy ClipboardProtected ClipboardUnsupported ClipboardTooLarge ClipboardRead ClipboardWrite ClipboardChanged ModifiersHeld InputBlocked EnterUnconfirmed ClipboardRestore ClipboardUnread")
 var providerReasons = strings.Fields("None NoSpeech ConnectionFailed RateLimited AccessDenied Rejected Unavailable Unconfirmed Live Other PreflightFailed BridgeInterrupted ConnectionLost ServerError InvalidResponse BudgetExceeded BudgetIdentity MissingKey WalletError")
 
+var deliveryContext = regexp.MustCompile(`^((Ctrl[+]|Alt[+]|Shift[+]|Meta[+]){0,4}(F[1-9]|F[12][0-9]|F3[0-5]|[A-Z0-9]|Right|Left|Up|Down|Space|Return|Enter|Tab|Insert|Delete|End|Home|Backspace)|custom|overlay|app)/(send|ruleStop|stop|hold|toggle|pasteLast|other)/(paste|send|ruleSend|copy)/(focusOn|focusOff)/(first|retry)/(prepare|clipboard|dispatch|enter|entered)/(none|window|noField|lookup|compare|field|passwordFlag|password|context)$`)
+
 type diagnostic struct {
+	Context   string `json:"context,omitempty"`
 	Timestamp int64  `json:"timestamp"`
 	Event     string `json:"event"`
 	Reason    string `json:"reason"`
@@ -26,12 +29,15 @@ func (d diagnostic) valid() bool {
 	if d.Timestamp < 1000000000000 || d.Timestamp > 9999999999999 {
 		return false
 	}
+	if d.Context != "" && (len(d.Context) > 100 || !deliveryContext.MatchString(d.Context)) {
+		return false
+	}
 	switch d.Event {
 	case "PasteRefused", "PasteBlocked", "CopyFailed", "EnterUnconfirmed":
 		return slices.Contains(pasteReasons, d.Reason)
-	case "TranscriptionFailed":
+	case "TranscriptionFailed", "CleanupFailed":
 		return slices.Contains(providerReasons, d.Reason)
-	case "ClipboardRestoreFailed", "WindowFailed", "Problem":
+	case "ScreenshotFailed", "ShortcutFailed", "CaptureFailed", "ClipboardRestoreFailed", "WindowFailed", "Problem":
 		return d.Reason == "Unknown"
 	}
 	return false
@@ -71,7 +77,7 @@ func diagnosticsHandler(db *sql.DB, token string) http.HandlerFunc {
 		defer tx.Rollback()
 		now := time.Now().UTC()
 		for _, item := range batch.Events {
-			if _, err = tx.ExecContext(ctx, "INSERT INTO errors(received,occurred,version,platform,event,reason) VALUES(?,?,?,?,?,?)", now.UnixMilli(), item.Timestamp, batch.Version, batch.Platform, item.Event, item.Reason); err != nil {
+			if _, err = tx.ExecContext(ctx, "INSERT INTO errors(received,occurred,version,platform,event,reason,context) VALUES(?,?,?,?,?,?,?)", now.UnixMilli(), item.Timestamp, batch.Version, batch.Platform, item.Event, item.Reason, item.Context); err != nil {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}

@@ -42,8 +42,8 @@ class Shortcuts final : public QObject {
     QJsonObject status() const;
   signals:
     void changed();
-    void pressed(const QString& action);
-    void released(const QString& action);
+    void pressed(const QString& action, const QString& binding = {});
+    void released(const QString& action, const QString& binding = {});
     void interrupted();
     void pasteTimedOut();
     void taken(const QString& action);
@@ -59,6 +59,7 @@ class Shortcuts final : public QObject {
     QMap<QString, QString> down_;
     QSet<QString> suppressed_;
     QTimer escape_, paste_;
+    QString pasteBinding_;
     int releaseChecks_ = 0;
 };
 } // namespace kol

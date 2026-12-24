@@ -9,7 +9,17 @@ ColumnLayout {
     readonly property var org: host.status?.organization || {}
     property string reportStatus: ""
     property var usage: ({})
-    function refresh() { host.call("history.usage",{},data=>usage=data || {}) }
+    property var recentErrors: []
+    function refreshErrors() {
+        host.call("diagnostics.recent", {}, data => {
+            recentErrors = (data.events || []).slice().reverse()
+            reportStatus = data.lastReport || ""
+        })
+    }
+    function refresh() {
+        host.call("history.usage",{},data=>usage=data || {})
+        refreshErrors()
+    }
     Component.onCompleted:refresh()
     Connections { target:dataPanel.host; function onRefreshHistory(){dataPanel.refresh()} }
     Panel {
@@ -76,9 +86,24 @@ ColumnLayout {
     Panel {
         title: "Diagnostics"
         Setting {
+            label: "Recent errors"
+            help: "Local events remain available after retry until the log rotates."
+            Tap { text: "Refresh"; onClicked: dataPanel.refreshErrors() }
+        }
+        Repeater {
+            model: dataPanel.recentErrors.slice(0, 5)
+            delegate: Info {
+                required property var modelData
+                Layout.fillWidth: true
+                text: new Date(modelData.timestamp).toLocaleString() + " · " + modelData.event +
+                      (modelData.reason === "Unknown" ? "" : " · " + modelData.reason) +
+                      (modelData.context ? "\n" + modelData.context.split("/").join(" · ") : "")
+            }
+        }
+        Setting {
             visible: !!dataPanel.org.diagnosticsAvailable
             label: "Send errors automatically"
-            help: "Share new Kol error codes, times, app version and OS with " + (dataPanel.org.name || "your organization") + ". Paused when organization sync is off."
+            help: "Share new Kol error codes, times, app version, OS and delivery details (Kol shortcut, action, focus checks and stage) with " + (dataPanel.org.name || "your organization") + ". Paused when organization sync is off."
             Toggle {
                 checked: !!dataPanel.org.providerId && dataPanel.cfg.diagnosticsProvider === dataPanel.org.providerId
                 onClicked: dataPanel.host.save({diagnosticsProvider: checked ? dataPanel.org.providerId : "off"})
@@ -92,9 +117,9 @@ ColumnLayout {
                 text: "Send…"
                 onClicked: {
                     const id = dataPanel.org.providerId
-                    dataPanel.host.ask("Send recent errors?", "Share up to 20 recent error codes, times, current Kol version and OS with " + dataPanel.org.name + "? No audio, transcripts or clipboard contents.", () => {
+                    dataPanel.host.ask("Send recent errors?", "Share up to 20 recent error codes, times, current Kol version, OS and delivery details including Kol shortcuts with " + dataPanel.org.name + "? No audio, transcripts or clipboard contents.", () => {
                         dataPanel.reportStatus = ""
-                        dataPanel.host.call("diagnostics.send", {provider:id}, () => dataPanel.reportStatus = "Error reports sent.")
+                        dataPanel.host.call("diagnostics.send", {provider:id}, () => dataPanel.refreshErrors())
                     })
                 }
             }

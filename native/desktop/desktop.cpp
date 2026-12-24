@@ -75,7 +75,7 @@ QJsonObject checked(const QString& error) {
     return error.isEmpty() ? ok() : problem(error);
 }
 } // namespace
-void Desktop::sendDiagnostics(const QJsonArray& events, const QString& id, const Reply& reply) {
+void Desktop::sendDiagnostics(const QJsonArray& events, const QString& id, const Reply& reply, bool basicOnly) {
     const auto provider = workProvider(settings_.values());
     const auto work = provider["work"].toObject();
     const auto endpoint = work["url"].toString();
@@ -99,11 +99,30 @@ void Desktop::sendDiagnostics(const QJsonArray& events, const QString& id, const
     auto* manager = new QNetworkAccessManager(this);
     auto* response = manager->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
     response->setReadBufferSize(1024);
-    connect(response, &QNetworkReply::finished, this, [this, manager, response, reply] {
+    connect(response, &QNetworkReply::finished, this, [this, manager, response, reply, events, id, basicOnly] {
         --reportsInFlight_;
         manager->deleteLater();
-        const bool sent = response->error() == QNetworkReply::NoError &&
-                          response->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 204;
+        const int status = response->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        // The first receiver rejects unknown fields before writing the batch.
+        // Never replay after a timeout or an ambiguous server failure.
+        if (!basicOnly && status == 400 && (reply || settings_.values()["diagnosticsProvider"] == id)) {
+            QJsonArray basic;
+            for (const auto& value : events) {
+                auto event = value.toObject();
+                event.remove("context");
+                const auto code = event["event"].toString();
+                if (code == "ScreenshotFailed" || code == "ShortcutFailed" ||
+                    code == "CaptureFailed" || code == "CleanupFailed") {
+                    event["event"] = "Problem";
+                    event["reason"] = "Unknown";
+                }
+                basic.append(event);
+            }
+            if (basic != events) return sendDiagnostics(basic, id, reply, true);
+        }
+        const bool sent = response->error() == QNetworkReply::NoError && status == 204;
+        lastReport_ = QDateTime::currentDateTime().toString("HH:mm:ss") +
+            (sent ? (basicOnly ? " · Basic error codes delivered. Details saved locally." : " · Error report delivered") : " · Delivery failed. Use Send recent errors to retry.");
         if (reply) reply(sent ? ok() : problem("Could not send error reports. You can still export local events."));
     });
     QTimer::singleShot(8000, response, &QNetworkReply::abort);
@@ -449,6 +468,10 @@ void Desktop::updatePill() {
         return overlay_.state(State::Idle);
     overlay_.queue(visible, dictation_.state(), screen_.selectionId());
 }
+QString Desktop::deliveryTrace() const {
+    auto check = input_.status()["targetCheck"].toString("none");
+    return deliveryContext_ + "/" + deliveryStage_ + "/" + check;
+}
 void Desktop::wire() {
     connect(&server_, &Server::request, this, &Desktop::handle);
     connect(&server_, &Server::windowClosed, &workbench_, &Workbench::detach);
@@ -535,6 +558,7 @@ void Desktop::wire() {
                 auto* job = dictation_.find(id);
                 if (!job || !job->wantsImage())
                     return;
+                if (!error.isEmpty()) events_.append(Code::ScreenshotFailed);
                 job->screenshot(std::move(bytes), error);
                 updatePill();
                 publish();
@@ -604,6 +628,9 @@ void Desktop::wire() {
             QApplication::beep();
     });
     connect(&audio_, &Capture::received, &dictation_, &DictationQueue::received);
+    connect(&audio_, &Capture::finished, this, [this](quint64 generation, qint64, const QString& error) {
+        if (!error.isEmpty() && dictation_.ownsCapture(generation)) events_.append(Code::CaptureFailed);
+    });
     connect(&audio_, &Capture::finished, &dictation_, &DictationQueue::captured);
     connect(&dictation_, &DictationQueue::preview, &overlay_, &Overlay::preview);
     connect(&dictation_, &DictationQueue::levels, &overlay_, &Overlay::levels);
@@ -625,6 +652,12 @@ void Desktop::wire() {
     connect(&dictation_, &DictationQueue::insert, this,
             [this](quint64 tag, const QString& text, bool send) {
                 const auto* job = dictation_.front();
+                const QString mode = job->copyOnly() || input_.pasteMode == "copy" ? "copy" :
+                                     job->automaticEnter() ? "ruleSend" : send ? "send" : "paste";
+                deliveryContext_ = stopTriggers_.value(job->id(), "app/other") + "/" + mode +
+                    (settings_.effective()["protectPasteFocus"].toBool() ? "/focusOn" : "/focusOff") +
+                    (retried_.contains(job->id()) ? "/retry" : "/first");
+                deliveryStage_ = "prepare";
                 if (job->copyOnly() && input_.pasteMode != "copy") {
                     auto* clipboard = QApplication::clipboard();
                     clipboard->setText(text);
@@ -632,7 +665,7 @@ void Desktop::wire() {
                     if (copied)
                         events_.append(Code::Copied);
                     else
-                        events_.append(Code::CopyFailed, int(PasteFailure::ClipboardWrite));
+                        events_.append({{Code::CopyFailed, int(PasteFailure::ClipboardWrite)}}, deliveryContext_ + "/prepare/none");
                     dictation_.inserted(tag, copied ? QString{} : "Unable to copy the dictation.");
                     return;
                 }
@@ -647,12 +680,14 @@ void Desktop::wire() {
     });
     connect(&input_, &Insertion::milestone, &dictation_, &DictationQueue::insertionTiming);
     connect(&input_, &Insertion::milestone, this, [this](quint64, const QString& name) {
+        if (name == "clipboard" || name == "dispatch" || name == "enter" || name == "entered")
+            deliveryStage_ = name;
         if (name == "clipboardReplaced")
             notify("Kol replaced an unsupported clipboard item with your transcript.");
     });
     connect(&input_, &Insertion::automaticEnterSkipped, this,
             [this] {
-                events_.append(Code::EnterUnconfirmed, int(PasteFailure::DestinationChanged));
+                events_.append({{Code::EnterUnconfirmed, int(PasteFailure::DestinationChanged)}}, deliveryTrace());
                 notify("Enter skipped. Kol could not confirm the destination.");
             });
     connect(&dictation_, &DictationQueue::retryEnter, this, [this](const QString& id) {
@@ -662,7 +697,9 @@ void Desktop::wire() {
             const auto reason = focused ? PasteFailure::KolFocused : input_.failure();
             job->enterResult(sent);
             if (!sent) {
-                events_.append(Code::EnterUnconfirmed, int(reason));
+                auto detail = deliveryContext_.section('/', 0, 3) + "/retry/enter/" +
+                    (focused ? QStringLiteral("none") : input_.status()["targetCheck"].toString("none"));
+                events_.append({{Code::EnterUnconfirmed, int(reason)}}, detail);
                 overlay_.enterRetryHint(reason == PasteFailure::ModifiersHeld ? "Release modifiers" :
                                         reason == PasteFailure::InputBlocked ? "Input blocked" :
                                         reason == PasteFailure::AccessRevoked ? "Check access" :
@@ -678,15 +715,15 @@ void Desktop::wire() {
                 if (!message.isEmpty()) {
                     if (reason == PasteFailure::ClipboardChanged)
                         events_.append(Code::ClipboardReplaced, input_.status()["clipboardWaitMs"].toInteger());
-                    events_.append(enterOnly ? Code::EnterUnconfirmed :
+                    events_.append({{enterOnly ? Code::EnterUnconfirmed :
                                    reason == PasteFailure::InputBlocked ? Code::PasteBlocked :
-                                   copy ? Code::CopyFailed : Code::PasteRefused, int(reason));
+                                   copy ? Code::CopyFailed : Code::PasteRefused, int(reason)}}, deliveryTrace());
                     lastPasteFailure_ = QString::fromLatin1(QMetaEnum::fromType<PasteFailure>().valueToKey(int(reason)));
                     if (input_.pasteMode == "simple" && reason == PasteFailure::Unknown)
                         lastPasteFailure_ = input_.status()["lastResult"].toString(lastPasteFailure_);
                 } else {
                     if (reason == PasteFailure::ClipboardRestore)
-                        events_.append(Code::ClipboardRestoreFailed);
+                        events_.append({{Code::ClipboardRestoreFailed, -1}}, deliveryTrace());
 #ifdef Q_OS_WIN
                     const auto delivery = input_.status();
                     const auto read = delivery["clipboardRead"].toString();
@@ -694,7 +731,7 @@ void Desktop::wire() {
                         events_.append(read == "target" ? Code::ClipboardRequested : Code::ClipboardReaderUnknown,
                                        delivery["clipboardWaitMs"].toInteger());
 #endif
-                    events_.append(copy ? Code::Copied : Code::PasteSent);
+                    events_.append({{copy ? Code::Copied : Code::PasteSent, -1}}, deliveryTrace());
                 }
                 if (tag == lastPaste) {
                     if (!message.isEmpty())
@@ -702,6 +739,8 @@ void Desktop::wire() {
                 } else
                     dictation_.inserted(tag, message, enterOnly);
             });
+    connect(&dictation_, &DictationQueue::cleanupFailed, this,
+            [this](ProviderFailure reason) { events_.append(Code::CleanupFailed, int(reason)); });
     connect(&dictation_, &DictationQueue::transcriptionFailed, this,
             [this](ProviderFailure reason) { events_.append(Code::TranscriptionFailed, int(reason)); });
     connect(&dictation_, &DictationQueue::transcriptionRetried, this, [this](bool automatic) {
@@ -764,6 +803,8 @@ void Desktop::wire() {
     connect(&dictation_, &DictationQueue::ended, this,
             [this](const QString& id, const QString& message, bool cancelled) {
                 targets_.remove(id);
+                stopTriggers_.remove(id);
+                retried_.remove(id);
                 const bool quiet = quietJobs_.remove(id);
                 if (!comparisonId_.isEmpty() && id == comparisonId_) {
                     comparisonId_.clear();
@@ -827,10 +868,15 @@ void Desktop::wire() {
         enterRules_.toggle();
         applyEnterDecision();
     });
-    connect(&overlay_, &Overlay::stop, this, [this] { dictation_.stop(); });
+    connect(&overlay_, &Overlay::stop, this, [this] {
+        if (dictation_.capturing()) stopTriggers_[dictation_.id()] = "overlay/stop";
+        dictation_.stop();
+    });
     connect(&overlay_, &Overlay::cancel, this, [this] { dictation_.cancel(); });
-    connect(&keys_, &Shortcuts::pressed, this, [this](const QString& id) {
-        const auto error = action(id);
+    connect(&keys_, &Shortcuts::pressed, this, [this](const QString& id, const QString& binding) {
+        if (dictation_.capturing() && (id == "send" || id == "ruleStop" || id == "stop" || id == "toggle"))
+            stopTriggers_[dictation_.id()] = binding + "/" + id;
+        const auto error = action(id, Dictation::Mode::Test, binding);
         if (error == "Five dictations pending" && overlay_.showCapacity())
             return;
         if (!error.isEmpty())
@@ -840,9 +886,11 @@ void Desktop::wire() {
             [this] { notify("Paste cancelled. Release the modifier keys and try the shortcut again."); });
     connect(&keys_, &Shortcuts::taken, this,
             [this](const QString& id) { server_.notify("shortcuts.taken", keys_.status()["requested"].toObject()[id]); });
-    connect(&keys_, &Shortcuts::released, this, [this](const QString& id) {
-        if (id == "hold" && dictation_.mode() == Dictation::Mode::Hold && dictation_.capturing())
+    connect(&keys_, &Shortcuts::released, this, [this](const QString& id, const QString& binding) {
+        if (id == "hold" && dictation_.mode() == Dictation::Mode::Hold && dictation_.capturing()) {
+            stopTriggers_[dictation_.id()] = binding + "/hold";
             dictation_.stop();
+        }
     });
     connect(&keys_, &Shortcuts::interrupted, this, [this] {
         if (dictation_.mode() == Dictation::Mode::Hold && dictation_.capturing())
@@ -850,6 +898,7 @@ void Desktop::wire() {
     });
     connect(&keys_, &Shortcuts::changed, this, [this] {
         events_.append(Code::Shortcuts, keys_.status()["assigned"].toObject().size());
+        if (!keys_.status()["error"].toString().isEmpty()) events_.append(Code::ShortcutFailed);
         server_.notify("shortcuts", keys_.status());
     });
     connect(&input_, &Insertion::changed, this, [this] {
@@ -1110,6 +1159,7 @@ QString Desktop::resolveJob(const QString& id, const QString& action) {
     if (action == "cancel")
         return dictation_.cancel(id);
     auto* job = dictation_.find(id);
+    if (job && action == "retry") retried_.insert(id);
     if (job && job->issue() == Dictation::Issue::Paste && (action == "retry" || action == "copy"))
         events_.append(action == "copy" ? Code::CopyInstead : Code::PasteRetry);
     if (action == "omit" && job && job->wantsImage() && job->state() != State::Cleaning) {
@@ -1121,7 +1171,7 @@ QString Desktop::resolveJob(const QString& id, const QString& action) {
     }
     return dictation_.resolve(id, action);
 }
-QString Desktop::action(const QString& command, Dictation::Mode testMode) {
+QString Desktop::action(const QString& command, Dictation::Mode testMode, const QString& binding) {
     if (quitting_)
         return "Kol is waiting for active requests before quitting.";
     if (importing_ && command != "open")
@@ -1188,6 +1238,9 @@ QString Desktop::action(const QString& command, Dictation::Mode testMode) {
             return clipboard->text() == text ? QString{} : "Unable to copy the dictation.";
         }
         input_.mark(false);
+        deliveryContext_ = binding + QStringLiteral("/pasteLast/paste/") +
+            (settings_.effective()["protectPasteFocus"].toBool() ? "focusOn" : "focusOff") + "/first";
+        deliveryStage_ = "prepare";
         input_.paste(lastPaste, text, false);
         return {};
     }
@@ -1508,6 +1561,11 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
     if (cmd == "diagnostics") {
         reply(ok(events_.diagnostics()));
         return;
+    }
+    if (window && cmd == "diagnostics.recent") {
+        auto result = events_.diagnostics(true);
+        result["lastReport"] = lastReport_;
+        return reply(ok(result));
     }
     if (window && cmd == "diagnostics.send")
         return sendDiagnostics(events_.diagnostics(true)["events"].toArray(), args["provider"].toString(), reply);

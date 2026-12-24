@@ -81,7 +81,11 @@ class Insertion final : public QObject {
     void grant() { input_->grant(); }
     void enable(bool active, bool revoked = false);
     void revoke();
-    QJsonObject status() const { return input_->status(); }
+    QJsonObject status() const {
+        auto result = input_->status();
+        if (contextMismatch_) result["targetCheck"] = "context";
+        return result;
+    }
   signals:
     void deferredRestored(const QString& id, double elapsedMs);
     void milestone(quint64 token, const QString& name);
@@ -96,6 +100,10 @@ class Insertion final : public QObject {
     QElapsedTimer lastPaste_;
     std::function<bool()> previousField_, pendingField_;
     QString fallbackText_;
+    bool contextMismatch_ = false;
+    bool contextMismatch() {
+        return contextMismatch_ = contextValid && !contextValid();
+    }
     bool tryPasteOnly(quint64 token, const QString& text);
     bool send_ = false;
     bool protectFocus_ = false;

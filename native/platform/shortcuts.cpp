@@ -164,8 +164,8 @@ Shortcuts::Shortcuts(std::unique_ptr<ShortcutBackend> platform) : platform_(std:
         }
         paste_.stop();
         if (!editing_ && !down_.values().contains("pasteLast")) {
-            emit pressed("pasteLast");
-            emit released("pasteLast");
+            emit pressed("pasteLast", pasteBinding_);
+            emit released("pasteLast", pasteBinding_);
         }
     });
     escape_.setSingleShot(true);
@@ -223,14 +223,15 @@ Shortcuts::Shortcuts(std::unique_ptr<ShortcutBackend> platform) : platform_(std:
                 command = "ruleStart";
             down_.insert(action, command);
             if (!command.isEmpty() && command != "pasteLast")
-                emit pressed(command);
+                emit pressed(command, desired_.value(action).toString(QKeySequence::PortableText));
         } else if (down_.contains(action)) {
             const auto command = down_.take(action);
             if (command == "pasteLast") {
+                pasteBinding_ = desired_.value(action).toString(QKeySequence::PortableText);
                 releaseChecks_ = 0;
                 paste_.start();
             } else if (!command.isEmpty()) {
-                emit released(command);
+                emit released(command, desired_.value(action).toString(QKeySequence::PortableText));
             }
         }
     });
