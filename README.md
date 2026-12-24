@@ -45,16 +45,16 @@ replace the URL and model aliases, then enter your virtual key when prompted.
 This imports compatible Kolboo data once and disables Kolboo at sign-in.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.22/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey
+& ([scriptblock]::Create([Net.WebClient]::new().DownloadString('https://github.com/DovieW/kol/releases/latest/download/install.ps1'))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey
 ```
 
 To update and restart Kol without changing providers, importing data or touching Kolboo, run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.22/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
+& ([scriptblock]::Create([Net.WebClient]::new().DownloadString('https://github.com/DovieW/kol/releases/latest/download/install.ps1'))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
 ```
 
-The script version is pinned. Both commands check for the latest stable app.
+Both commands fetch the setup script from the latest stable release. The script checks for the latest stable app.
 Kol 4.2.0 and later can also [update while idle in the tray](docs/windows-setup.md#automatic-updates-on-windows).
 Choose Native or Git Bash under **Settings → Appearance → Launch and update method**.
 See [Windows setup](docs/windows-setup.md) for unattended deployment and
@@ -67,7 +67,7 @@ your team's gateway and suggested models from a single `.env` file. Connect
 under **Settings → AI providers** or enroll during Windows setup.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.22/install.ps1))) -ConfigUrl 'https://config.example.org' -PromptKey
+& ([scriptblock]::Create([Net.WebClient]::new().DownloadString('https://github.com/DovieW/kol/releases/latest/download/install.ps1'))) -ConfigUrl 'https://config.example.org' -PromptKey
 ```
 
 With [managed work keys](service/README.md#managed-work-key), omit `-PromptKey` and `-Key`.

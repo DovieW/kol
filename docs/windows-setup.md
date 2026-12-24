@@ -12,13 +12,13 @@ Give staff its HTTPS URL. The service can choose where each computer sends
 its work key and dictation. Only connect a domain you trust.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.22/install.ps1))) -ConfigUrl 'https://config.example.org' -PromptKey -Org staff -Cleanup On
+& ([scriptblock]::Create([Net.WebClient]::new().DownloadString('https://github.com/DovieW/kol/releases/latest/download/install.ps1'))) -ConfigUrl 'https://config.example.org' -PromptKey -Org staff -Cleanup On
 ```
 
 With [managed work keys](../service/README.md#managed-work-key), omit `-PromptKey` and `-Key`.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.22/install.ps1))) -ConfigUrl 'https://config.example.org' -Org staff -Cleanup On
+& ([scriptblock]::Create([Net.WebClient]::new().DownloadString('https://github.com/DovieW/kol/releases/latest/download/install.ps1'))) -ConfigUrl 'https://config.example.org' -Org staff -Cleanup On
 ```
 
 Use `-Org staff` for LiteLLM customer budgets, replacing `staff` with your alias.
@@ -31,7 +31,7 @@ Profiles, rules and other providers stay intact. Later runs can omit
 LiteLLM organization for billing. Omit `-Cleanup On` for speech only.
 The normal Kolboo migration and startup options below still apply.
 
-If the download fails or access is denied, the 4.2.22 Windows installer
+If the download fails or access is denied, the Windows installer
 finishes local setup and shows a yellow warning (`setup.configWarning` in
 JSON output). Existing providers stay in place. A new installation still
 needs enrollment for work dictation. Rerun the same command once access is
@@ -81,19 +81,19 @@ to make X quit Kol. These preferences are also in Appearance.
 To choose interactively before launch, run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.22/install.ps1))) -Startup On -StartupMethod Prompt
+& ([scriptblock]::Create([Net.WebClient]::new().DownloadString('https://github.com/DovieW/kol/releases/latest/download/install.ps1'))) -Startup On -StartupMethod Prompt
 ```
 
 For a workstation that needs Git Bash, install Git for Windows first and run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.22/install.ps1))) -Startup On -StartupMethod GitBash
+& ([scriptblock]::Create([Net.WebClient]::new().DownloadString('https://github.com/DovieW/kol/releases/latest/download/install.ps1'))) -Startup On -StartupMethod GitBash
 ```
 
 To switch back to direct launch, run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.22/install.ps1))) -Startup On -StartupMethod Native
+& ([scriptblock]::Create([Net.WebClient]::new().DownloadString('https://github.com/DovieW/kol/releases/latest/download/install.ps1'))) -Startup On -StartupMethod Native
 ```
 
 These flags also work with the gateway command. Change the saved choice in
@@ -132,7 +132,7 @@ To keep the current providers, network proxy and startup preferences and skip
 all Kolboo actions, finish active work and run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.22/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
+& ([scriptblock]::Create([Net.WebClient]::new().DownloadString('https://github.com/DovieW/kol/releases/latest/download/install.ps1'))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
 ```
 
 If Kol is already current, the script skips the download of the installer
@@ -143,7 +143,7 @@ and still restarts Kol. A previously open window reopens.
 Replace the example URL and model aliases. This also works on the current version.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.22/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey -Name 'Work' -Import None -NetworkProxy Keep -KeepKolboo
+& ([scriptblock]::Create([Net.WebClient]::new().DownloadString('https://github.com/DovieW/kol/releases/latest/download/install.ps1'))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey -Name 'Work' -Import None -NetworkProxy Keep -KeepKolboo
 ```
 
 A different base URL adds and selects a provider. The same URL updates the
@@ -160,7 +160,7 @@ Use a restricted LiteLLM **virtual key** with access only to the models people
 need. Never distribute your gateway's management key.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.22/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -Key 'YOUR_VIRTUAL_KEY'
+& ([scriptblock]::Create([Net.WebClient]::new().DownloadString('https://github.com/DovieW/kol/releases/latest/download/install.ps1'))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -Key 'YOUR_VIRTUAL_KEY'
 ```
 
 - **Classic customer budgets** use the Windows username. For organization
@@ -253,7 +253,7 @@ If a step fails, correct the reported problem and rerun the command.
 To migrate without configuring a team gateway, use the shorter command.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.22/install.ps1)))
+& ([scriptblock]::Create([Net.WebClient]::new().DownloadString('https://github.com/DovieW/kol/releases/latest/download/install.ps1')))
 ```
 
 This imports compatible provider definitions and model selections. Existing
