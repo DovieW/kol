@@ -53,6 +53,9 @@ class Dictation final : public QObject {
     QString cancel();
     QString retry(const QString& id);
     static bool reuseSpeech(const QJsonObject& previous, const QJsonObject& current);
+    bool canChangeSpeech() const;
+    bool speechUsesMods() const { return request_[request_["provider"].toString() + "Source"] == "mods"; }
+    QString changeSpeech(const QJsonObject& prefs);
     QString retryCurrent(const QString& id, const QJsonObject& preferences);
     QString retranscribe(const QString& id, const QJsonObject& preferences);
     // A queued job owns its provider and transient data until final delivery.

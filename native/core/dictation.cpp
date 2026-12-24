@@ -713,6 +713,34 @@ void Dictation::enterResult(bool ok) {
     else
         pause(Issue::Enter, "Enter was not sent. Check the destination.");
 }
+bool Dictation::canChangeSpeech() const {
+    return state_ == State::NeedsAttention && issue_ == Issue::Transcription &&
+           providerFailure_ == ProviderFailure::MissingKey && parts_.isEmpty() && !live_;
+}
+QString Dictation::changeSpeech(const QJsonObject& prefs) {
+    if (!canChangeSpeech())
+        return "This recording can no longer switch models.";
+    const auto current = requestSnapshot(prefs);
+    const auto provider = current["provider"].toString();
+    if (modelInfo(provider, current["model"].toString())["live"].toBool())
+        return "Choose a non-live model for recorded audio.";
+    // Keep the original cleanup, image consent, delivery and retention settings.
+    auto next = request_;
+    next["provider"] = provider;
+    next["model"] = current["model"];
+    next["hint"] = current["hint"];
+    for (const auto& key : {provider + "Source", provider + "Base"}) {
+        if (next["cleanup"].toBool() && next["cleanupProvider"] == provider && next[key] != current[key])
+            return "This would also change cleanup access. Retry from History with current settings.";
+        next.insert(key, current[key]);
+    }
+    if (!history_.beginTranscription(id_, bytes_, next, true))
+        return storage;
+    request_ = next;
+    preferences_["provider"] = provider;
+    preferences_["model"] = next["model"];
+    return resolve("retry");
+}
 QString Dictation::resolve(const QString& action) {
     if (state_ != State::NeedsAttention)
         return "This dictation is no longer paused.";

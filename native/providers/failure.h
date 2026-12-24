@@ -21,7 +21,9 @@ enum class ProviderFailure {
     ServerError,
     InvalidResponse,
     BudgetExceeded,
-    BudgetIdentity
+    BudgetIdentity,
+    MissingKey,
+    WalletError
 };
 Q_ENUM_NS(ProviderFailure)
 inline bool unconfirmed(ProviderFailure failure) {

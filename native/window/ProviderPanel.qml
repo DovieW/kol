@@ -112,6 +112,11 @@ ColumnLayout {
             glyph:Theme.providerIcon(key)
             Info {
                 Layout.fillWidth:true
+                visible:root.cfg.provider===row.key
+                text:"Selected for dictation · "+root.cfg.model
+            }
+            Info {
+                Layout.fillWidth:true
                 visible:Theme.modsInstalled && setup.external && !row.modelData.base
                 text:"Desktop Mods · Dictation: "+(Theme.options(row.key,"transcribe").length?"available":"unavailable")
                     +" · Cleanup: "+(Theme.options(row.key,"text").length?"available":"unavailable")

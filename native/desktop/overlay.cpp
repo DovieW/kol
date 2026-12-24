@@ -37,6 +37,10 @@ QString stageName(Dictation::State state) {
     return QString::fromLatin1(QMetaEnum::fromType<Dictation::State>().valueToKey(int(state)));
 }
 QString providerProblem(const QString& failure, bool cleanup) {
+    if (failure == "MissingKey")
+        return "API key missing";
+    if (failure == "WalletError")
+        return "Check wallet";
     if (failure == "BudgetExceeded")
         return "Budget reached";
     if (failure == "BudgetIdentity")
@@ -418,6 +422,7 @@ void Overlay::queue(const QJsonArray& jobs, Dictation::State current, const QStr
                 (issue == "Paste" || issue == "Enter"))
                 continue;
             issue_ = issue;
+            missingKey_ = job["failure"] == "MissingKey";
             providerProblem_ = providerProblem(job["failure"].toString(), issue_ == "Cleanup");
             lateImage_ = issue_ == "Screenshot" && job["hasImage"].toBool();
             blockedId_ = id;
@@ -502,7 +507,8 @@ void Overlay::paintQueue(QPainter& p) const {
             p.setPen(ink);
             p.drawText(QRectF(left, 8, width, 30), Qt::AlignCenter, label);
         };
-        action(5, 134, 68, issue_ == "Clipboard" ? "Copy" : lateImage_ ? "Use image" : "Retry");
+        action(5, 134, 68, issue_ == "Clipboard" ? "Copy" : lateImage_ ? "Use image" :
+               missingKey_ ? "Set up" : "Retry");
         if (issue_ == "Paste" || issue_ == "Screenshot" || issue_ == "Cleanup")
             action(6, 202, 104,
                    issue_ == "Paste"     ? "Copy instead"
@@ -731,7 +737,8 @@ void Overlay::mouseReleaseEvent(QMouseEvent* event) {
         if (clicked == enterButton) {
             emit toggleEnter();
         } else if (clicked >= 5) {
-            const auto action = clicked == 5          ? "retry"
+            const auto action = clicked == 5 && missingKey_ ? "providers"
+                                : clicked == 5          ? "retry"
                                 : clicked == 7        ? "skip"
                                 : clicked == 8        ? "omit"
                                 : issue_ == "Paste"   ? "copy"

@@ -20,7 +20,7 @@ class History final {
     QJsonArray withUsage(QJsonArray devices) const;
     QString audioPath(const QString& id) const;
     bool start(const QString& id, const QJsonObject& snapshot, qint64 timestamp);
-    bool beginTranscription(const QString& id, qint64 bytes, const QJsonObject& snapshot);
+    bool beginTranscription(const QString& id, qint64 bytes, const QJsonObject& snapshot, bool reroute = false);
     bool transition(const QString& id, const QString& status, qint64 bytes, const QString& error = {});
     bool checkpoint(const QString& id, int part, const QString& text);
     QStringList parts(const QString& id) const;

@@ -65,6 +65,7 @@ class Overlay final : public QRasterWindow {
     QStringList stacked_;
     QString retryHint_;
     int waitingCount_ = 0;
+    bool missingKey_ = false;
     QString activeId_, blockedId_, issue_, providerProblem_, imageId_;
     bool imageAction_ = false, attached_ = false, lateImage_ = false;
     bool suppressed_ = false;

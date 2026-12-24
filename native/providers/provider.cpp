@@ -363,10 +363,15 @@ void Provider::start(quint64 token, Submission job) {
                 emit milestone(token, "credential");
                 const auto credential = watcher->result();
                 if (!credential.ready()) {
-                    finish(token, failure(credential.error.isEmpty()
-                                              ? "Add an API key for the selected provider in Settings."
-                                              : credential.error,
-                                          ProviderFailure::AccessDenied));
+                    const auto name = job.provider() == "openai" ? QString("OpenAI")
+                                      : job.provider() == "groq" ? QString("Groq") : job.model();
+                    if (!credential.error.isEmpty())
+                        finish(token, failure(name + ": " + credential.error, ProviderFailure::WalletError));
+                    else
+                        finish(token, failure(name + " needs an API key for " +
+                                              (job.cleanup ? "cleanup" : "dictation") +
+                                              ". Add it in AI providers or choose another model.",
+                                              ProviderFailure::MissingKey));
                     return;
                 }
                 submit(token, job, credential.key);

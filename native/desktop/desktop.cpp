@@ -763,6 +763,8 @@ void Desktop::wire() {
             });
     connect(&overlay_, &Overlay::review, this, [this](const QString& id) { show("history:" + id); });
     connect(&overlay_, &Overlay::resolve, this, [this](const QString& id, const QString& action) {
+        if (action == "providers")
+            return show("providers");
         if (const auto e = resolveJob(id, action); !e.isEmpty())
             notify(e);
     });
@@ -1422,6 +1424,16 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         show(args["page"].toString());
         reply(ok());
         return;
+    }
+    if (window && cmd == "queue.changeSpeech") {
+        const auto prefs = settings_.effective();
+        auto* job = dictation_.find(key);
+        const auto source = requestSnapshot(prefs).value(prefs["provider"].toString() + "Source");
+        if (!job || job != dictation_.front() || args["mods"].toBool() != (source == "mods") ||
+            args["provider"] != prefs["provider"] ||
+            args["model"] != prefs["model"])
+            return reply(problem("The recording or model changed. Check your selection and retry."));
+        return reply(checked(job->changeSpeech(prefs)));
     }
     if (cmd == "queue.resolve") {
         const auto op = args["action"].toString();

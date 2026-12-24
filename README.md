@@ -45,13 +45,13 @@ replace the URL and model aliases, then enter your virtual key when prompted.
 This imports compatible Kolboo data once and disables Kolboo at sign-in.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.16/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.17/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey
 ```
 
 To update and restart Kol without changing providers, importing data or touching Kolboo, run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.16/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.17/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
 ```
 
 The script version is pinned. Both commands check for the latest stable app.
@@ -67,7 +67,7 @@ your team's gateway and suggested models from a single `.env` file. Connect
 under **Settings → AI providers** or enroll during Windows setup.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.16/install.ps1))) -ConfigUrl 'https://config.example.org' -PromptKey
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.17/install.ps1))) -ConfigUrl 'https://config.example.org' -PromptKey
 ```
 
 With [managed work keys](service/README.md#managed-work-key), omit `-PromptKey` and `-Key`.
@@ -85,7 +85,7 @@ entry and all three executables. The AppImage bundles Qt but relies on modern
 system media and desktop libraries.
 
 ```sh
-sudo apt install ./kol-4.2.16-linux-x86_64.deb
+sudo apt install ./kol-4.2.17-linux-x86_64.deb
 kol desktop
 ```
 
@@ -312,6 +312,12 @@ totals only include winners. Compare similar models and recording lengths in
 On Windows, ordinary dictation with focus protection off sends Ctrl+V once
 to the focused destination, including terminals without accessible text fields.
 Turn on focus protection to require a matching field. Automatic Enter checks the original destination by default.
+
+If a missing key pauses dictation, **AI providers** opens setup. Retry uses
+the original provider. To switch before the first audio chunk succeeds, choose
+a non-live model in **Settings → Dictation**, then select **Use** beside the
+new provider name in the pause banner. Confirm the upload to resume delivery.
+Changing the default alone leaves pending recordings with their original provider.
 
 A failed paste retries only delivery. If only Enter failed,
 retry sends just Enter. Kol pauses paste while its own window has focus.

@@ -135,7 +135,7 @@ ColumnLayout {
         label: "Mods default"
         help: root.suggestion ? Theme.provider(root.suggestion.provider) + " · " + root.suggestion.model : ""
         Tap {
-            text: "Use default"; compact: true
+            text: root.overview && root.task === "transcribe" ? "Use for dictation" : "Use default"; compact: true
             enabled: !!root.suggestion
             onClicked: {
                 const s = root.suggestion

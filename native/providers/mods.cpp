@@ -53,7 +53,10 @@ ModsResult decode(QByteArray bytes, bool status, int version) {
             return status ? failed(true) : ModsResult{{}, unknown, ProviderFailure::Unconfirmed};
         if (code == "unavailable")
             return {{}, unavailable, ProviderFailure::Unavailable};
-        if (code == "unrecognized_client" || code == "access_denied" || code == "unconfigured")
+        if (code == "unconfigured")
+            return {{}, "Configure the selected provider in Desktop Mods → AI Providers.",
+                    ProviderFailure::MissingKey};
+        if (code == "unrecognized_client" || code == "access_denied")
             return {{},
                     "Allow this build in Desktop Mods → AI Providers and check the saved key.",
                     ProviderFailure::AccessDenied};
@@ -179,7 +182,13 @@ void ModsRequest::discover(int version) {
                   ProviderFailure::Unavailable});
             return;
         }
-        if (!info["granted"].toBool() || !info["configured"].toBool() ||
+        if (info["granted"].toBool() && !info["configured"].toBool()) {
+            const auto label = id == "openai" ? QString("OpenAI") : id == "groq" ? QString("Groq")
+                                                                                : pending_["model"].toString();
+            done({{}, label + " needs setup in Desktop Mods → AI Providers.", ProviderFailure::MissingKey});
+            return;
+        }
+        if (!info["granted"].toBool() ||
             !info["models"].toObject()[pending_["op"].toString()].toArray().contains(pending_["model"])) {
             done({{},
                   "Check this account, model and feature grant in Desktop Mods. Reselect if it changed.",

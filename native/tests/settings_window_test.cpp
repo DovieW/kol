@@ -240,6 +240,34 @@ class SettingsWindowTest : public QObject {
             QCOMPARE(frame.pixelColor(pixels.width() - 1, middle).alpha(), 0);
         }
     }
+    void missingProviderRecovery() {
+        TestBridge bridge;
+        QQmlApplicationEngine engine;
+        engine.addImageProvider("glyph", new kol::GlyphProvider);
+        auto* probe = new PreviewProbe;
+        engine.addImageProvider("indicator", probe);
+        bridge.preview = &probe->renderer;
+        engine.setInitialProperties({{"bridge", QVariant::fromValue(&bridge)}});
+        engine.load(QUrl("qrc:/ui/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(window);
+        auto find = [window](const QString& name) { return visibleItem(window->contentItem(), name); };
+        QTRY_VERIFY(find("Microphone startup"));
+        QVariantMap job{{"id", "paused"}, {"state", "NeedsAttention"}, {"failure", "MissingKey"},
+                        {"issue", "Transcription"}, {"missingProvider", "groq"}, {"canChangeSpeech", true}};
+        window->setProperty("status", QVariantMap{{"jobs", QVariantList{job}}});
+        auto prefs = kol::defaults().toVariantMap();
+        prefs["onboarded"] = true;
+        prefs["provider"] = "groq";
+        window->setProperty("config", prefs);
+        QTRY_VERIFY(find("changeSpeech"));
+        QTRY_COMPARE(find("changeSpeech")->property("text").toString(), "Choose model");
+        prefs["provider"] = "openai";
+        window->setProperty("config", prefs);
+        QTRY_COMPARE(find("changeSpeech")->property("text").toString(), "Use OpenAI");
+    }
+
     void dictationStats() {
         TestBridge bridge;
         QQmlApplicationEngine engine;

@@ -321,6 +321,33 @@ class DictationTest final : public QObject {
         }
         QVERIFY(!f.q.busy());
     }
+    void missingKeyCanSwitchBeforeFirstChunk() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        auto prefs = defaults();
+        prefs["provider"] = "groq";
+        prefs["model"] = "whisper-large-v3-turbo";
+        f.record(prefs);
+        auto* api = f.providers.first();
+        api->fail(ProviderFailure::MissingKey);
+        const auto row = f.q.status().first().toObject();
+        QCOMPARE(row["failure"].toString(), "MissingKey");
+        QCOMPARE(row["missingProvider"].toString(), "groq");
+        QVERIFY(row["canChangeSpeech"].toBool());
+        auto next = defaults();
+        next["provider"] = "openai";
+        next["model"] = "gpt-transcribe";
+        next["openaiSource"] = "mods";
+        QVERIFY(f.q.front()->changeSpeech(next).isEmpty());
+        QCOMPARE(api->sent.size(), 2);
+        QCOMPARE(api->sent.last().audio, api->sent.first().audio);
+        QCOMPARE(api->sent.last().provider(), "openai");
+        QCOMPARE(api->sent.last().source(), "mods");
+        QCOMPARE(f.history.get(f.q.id())["request"].toObject()["provider"].toString(), "openai");
+        QVERIFY(!f.q.front()->changeSpeech(next).isEmpty());
+        api->done("recovered");
+        f.delivered(0, "recovered");
+    }
     void raceBothStages() {
         QueueFixture f;
         QVERIFY(f.history.open());

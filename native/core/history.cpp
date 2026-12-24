@@ -174,13 +174,14 @@ bool History::start(const QString& id, const QJsonObject& snapshot, qint64 times
                  snapshot["provider"].toString(), snapshot["model"].toString(),
                  snapshot["keepText"].toBool(), snapshot["keepAudio"].toBool()});
 }
-bool History::beginTranscription(const QString& id, qint64 bytes, const QJsonObject& snapshot) {
+bool History::beginTranscription(const QString& id, qint64 bytes, const QJsonObject& snapshot, bool reroute) {
     // Commit the actual route and stage together. Recovery must never resume a
     // file upload using the provider that was selected before the user moved.
     return bytes > 0 && exec("UPDATE dictations SET status='transcribing',bytes=?,request=?,provider=?,model=? "
-                             "WHERE id=? AND status='capturing' AND keepText=? AND keepAudio=?",
+                             "WHERE id=? AND status=? AND keepText=? AND keepAudio=?",
                              {bytes, storedRequest(snapshot), snapshot["provider"].toString(),
-                              snapshot["model"].toString(), id, snapshot["keepText"].toBool(),
+                              snapshot["model"].toString(), id,
+                              reroute ? "transcribing" : "capturing", snapshot["keepText"].toBool(),
                               snapshot["keepAudio"].toBool()});
 }
 bool History::transition(const QString& id, const QString& status, qint64 bytes, const QString& error) {

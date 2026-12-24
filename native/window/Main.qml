@@ -315,7 +315,9 @@ ApplicationWindow {
         else go()
     }
     function present(page) {
-        if (config.onboarded && config.featureRules && page?.startsWith("siteRules:")) {
+        if (config.onboarded && page === "providers") {
+            configurePage(7)
+        } else if (config.onboarded && config.featureRules && page?.startsWith("siteRules:")) {
             configurePage(6,{page:6,expand:"sites",anchor:"New site rule",address:page.slice(10)})
         } else if (config.onboarded && config.featureRules && page==="appRules") {
             configurePage(6)
@@ -658,7 +660,30 @@ ApplicationWindow {
                     text:(app.blocked?.message || "") + (app.retryInEditor ? " Focus your editor and click Retry on the recording bar." : "")
                 }
                 Tap {
+                    visible:app.blocked?.failure==="MissingKey"
+                    text:"AI providers"; compact:true
+                    onClicked:app.configurePage(7)
+                }
+                Tap {
+                    objectName:"changeSpeech"
+                    visible:!!app.blocked?.canChangeSpeech
+                    readonly property bool different:app.blocked?.missingProvider !== app.config.provider ||
+                        !!app.blocked?.missingMods !== Theme.managed(app.config.provider || "")
+                    text:different ? "Use " + Theme.provider(app.config.provider) : "Choose model"
+                    compact:true; kind:"active"
+                    onClicked:{
+                        if (!different) { app.configurePage(0); return }
+                        const args = {id:app.blocked.id,provider:app.config.provider,model:app.config.model,
+                                      mods:Theme.managed(app.config.provider)}
+                        app.ask("Retry with current model", "Send this recording to " +
+                            Theme.provider(args.provider) + " · " + args.model +
+                            (args.mods ? " via Desktop Mods" : "") +
+                            "? Kol will resume delivery.", () => app.call("queue.changeSpeech",args))
+                    }
+                }
+                Tap {
                     text:app.retryInEditor ? "Minimize Kol" :
+                         app.blocked?.canChangeSpeech ? "Retry " + Theme.provider(app.blocked.missingProvider) :
                          app.blocked?.issue==="Clipboard" ? "Copy next" :
                          app.blocked?.hasImage && app.blocked?.issue==="Screenshot" ? "Use screenshot" : "Retry"
                     compact:true; kind:"active"

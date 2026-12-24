@@ -156,6 +156,24 @@ class ProviderTest final : public QObject {
         qunsetenv("FAKE_MODS");
         qunsetenv("DESKTOP_MODS_BIN");
     }
+    void modsMissingKey() {
+        qputenv("DESKTOP_MODS_BIN", QCoreApplication::applicationFilePath().toUtf8());
+        qputenv("FAKE_MODS", "unconfigured");
+        const auto reset = qScopeGuard([] {
+            qunsetenv("DESKTOP_MODS_BIN");
+            qunsetenv("FAKE_MODS");
+        });
+        TestProvider p;
+        QSignalSpy done(&p, &Provider::completed);
+        auto job = example();
+        job.request["openaiSource"] = "mods";
+        p.start(1, job);
+        QTRY_COMPARE(done.count(), 1);
+        const auto result = done.first()[1].value<Outcome>();
+        QCOMPARE(result.failure, ProviderFailure::MissingKey);
+        QVERIFY(result.error.contains("OpenAI") && result.error.contains("Desktop Mods"));
+        QCOMPARE(p.http.count, 0);
+    }
     void parallelBridgeRequests() {
         QTemporaryDir dir;
         History history(dir.path());
@@ -777,7 +795,9 @@ int main(int argc, char** argv) {
             if (req["v"] != 2 || req["client"] != "kol")
                 return 2;
             if (req["op"] == "status") {
-                if (qgetenv("FAKE_MODS") == "revoked")
+                if (qgetenv("FAKE_MODS") == "unconfigured")
+                    std::cout << R"({"v":2,"ok":true,"data":{"providers":{"openai":{"configured":false,"granted":true}}}})";
+                else if (qgetenv("FAKE_MODS") == "revoked")
                     std::cout << R"({"v":2,"ok":true,"data":{"providers":{}}})";
                 else if (qgetenv("FAKE_MODS") == "text-only")
                     std::cout << R"({"v":2,"ok":true,"data":{"providers":{
