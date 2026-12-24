@@ -57,14 +57,16 @@ class OrganizationTest final : public QObject {
     void managedDiagnostics() {
         QTemporaryDir dir;
         SetupOptions o;
-        QCOMPARE(parseSetup({"--config-url", url, "--import", "none", "--diagnostics", "auto"}, o), QString());
-        o.organizationConfig = example();
+        QVERIFY(!parseSetup({"--diagnostics", "on"}, o).isEmpty());
         auto current = defaults();
-        for (const auto& mode : QStringList{"auto", "off", "auto"}) {
-            o.diagnostics = mode;
+        for (const auto& mode : QStringList{"auto", "off", "auto", "on", "auto"}) {
+            o = {};
+            QCOMPARE(parseSetup({"--config-url", url, "--import", "none", "--diagnostics", mode}, o), QString());
+            o.organizationConfig = example();
             SetupPlan plan;
             QCOMPARE(planSetup(dir.path(), current, o, plan), QString());
-            const bool enable = current["diagnosticsProvider"].toString().isEmpty();
+            const bool enable = mode == "on" ||
+                                (mode == "auto" && current["diagnosticsProvider"] != "off");
             QCOMPARE(plan.settings["diagnosticsProvider"].toString(), enable ? id : QString("off"));
             QCOMPARE(plan.summary["diagnosticsEnabled"].toBool(), enable);
             current = plan.settings;

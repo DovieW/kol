@@ -7,7 +7,7 @@ Preview by default. Applying requires an idle Kol. Use --restart to quit
 safely, apply, then launch the installed desktop and verify its response.
 
   --gateway URL       Use this direct provider instead of importing providers
-  --diagnostics MODE  Organization error reports (auto preserves opt-out, off disables)
+  --diagnostics MODE  Organization error reports (auto preserves opt-out, on enables, off disables)
   --optional-config   Continue local setup if downloading organization settings fails
   --config-url URL    Follow a trusted organization's gateway and default models
                       Preview checks for a managed key without saving it. Replaces --gateway

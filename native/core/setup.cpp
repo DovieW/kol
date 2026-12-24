@@ -68,8 +68,8 @@ QString parseSetup(const QStringList& args, SetupOptions& o) {
             return "Use --wait-seconds 0 to 3600 with --disable-kolboo.";
     }
     if (!o.diagnostics.isEmpty() && (o.configUrl.isEmpty() ||
-                                     (o.diagnostics != "auto" && o.diagnostics != "off")))
-        return "Use --diagnostics auto or off with --config-url.";
+                                     (o.diagnostics != "auto" && o.diagnostics != "on" && o.diagnostics != "off")))
+        return "Use --diagnostics auto, on or off with --config-url.";
     if (o.optionalConfig && (!o.apply || o.configUrl.isEmpty()))
         return "Use --optional-config with --config-url and --apply.";
     if (o.show && !o.restart)
@@ -205,8 +205,8 @@ QString installWorkProvider(const SetupOptions& o, SetupPlan& plan) {
         next["cleanup"] = o.cleanup == "on";
     plan.summary["gateway"] = true;
     plan.summary["organizationSync"] = true;
-    if (o.diagnostics == "auto" && next["diagnosticsProvider"].toString().isEmpty() &&
-             o.configUrl.startsWith("https://", Qt::CaseInsensitive))
+    if ((o.diagnostics == "on" || (o.diagnostics == "auto" && next["diagnosticsProvider"].toString().isEmpty())) &&
+        o.configUrl.startsWith("https://", Qt::CaseInsensitive))
         next["diagnosticsProvider"] = plan.gatewayId;
     plan.summary["diagnosticsEnabled"] = next["diagnosticsProvider"] == plan.gatewayId;
     plan.summary["managedKey"] = o.managedKey;

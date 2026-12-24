@@ -103,7 +103,7 @@ ColumnLayout {
         Setting {
             visible: !!dataPanel.org.diagnosticsAvailable
             label: "Send errors automatically"
-            help: "Share new Kol error codes, times, app version, OS and delivery details (Kol shortcut, action, focus checks and stage) with " + (dataPanel.org.name || "your organization") + ". Paused when organization sync is off."
+            help: "Share new Kol error codes, times, app version, OS and delivery details (Kol shortcut, action, focus checks and stage) with " + (dataPanel.org.name || "your organization") + ". Reports exclude transcripts, audio, clipboard contents and API keys. Paused when organization sync is off."
             Toggle {
                 checked: !!dataPanel.org.providerId && dataPanel.cfg.diagnosticsProvider === dataPanel.org.providerId
                 onClicked: dataPanel.host.save({diagnosticsProvider: checked ? dataPanel.org.providerId : "off"})

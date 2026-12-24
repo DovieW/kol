@@ -10,6 +10,7 @@ param(
     [Alias('Org')][string]$Organization,
     [string]$CustomerId,
     [switch]$NoIdentity,
+    [ValidateSet('Auto','On','Off')][string]$Diagnostics = 'Auto',
     [switch]$NoDiagnostics,
     [ValidateSet('Keep','On','Off')][string]$Cleanup = 'Keep',
     [ValidateSet('Auto','Import','Keep','Gateway')][string]$Providers = 'Auto',
@@ -367,7 +368,11 @@ if ($PSBoundParameters.ContainsKey('Key') -and (!$Key -or $PromptKey)) { throw '
 if ($PSBoundParameters.ContainsKey('ConfigUrl') -and [string]::IsNullOrWhiteSpace($ConfigUrl)) {
     throw 'Supply a trusted organization URL with -ConfigUrl.'
 }
-if ($NoDiagnostics -and !$ConfigUrl) { throw 'Use -NoDiagnostics with -ConfigUrl.' }
+if ($NoDiagnostics -and $PSBoundParameters.ContainsKey('Diagnostics')) { throw 'Choose -Diagnostics or -NoDiagnostics.' }
+if ($NoDiagnostics) { $Diagnostics = 'Off' }
+if (($NoDiagnostics -or $PSBoundParameters.ContainsKey('Diagnostics')) -and !$ConfigUrl) {
+    throw 'Use -Diagnostics or -NoDiagnostics with -ConfigUrl.'
+}
 if (!$Gateway -and !$ConfigUrl -and ($Key -or $PromptKey -or $Speech -or $TextModel -or $Organization -or $Name -or $CustomerId -or $NoIdentity -or $Providers -eq 'Gateway')) {
     throw 'Specify -Gateway or -ConfigUrl with gateway options.'
 }
@@ -473,7 +478,7 @@ try {
     if (!$KeepKolboo) { $options += @('--disable-kolboo','--wait-seconds',[string]$WaitSeconds) }
     if ($installed.Previous.windowOpen) { $options += '--show' }
     if ($ConfigUrl -and $installed.Version -ge [version]'4.2.19') {
-        $mode = if ($NoDiagnostics) { 'off' } else { 'auto' }
+        $mode = $Diagnostics.ToLowerInvariant()
         $options += @('--diagnostics', $mode)
     }
     if ($ConfigUrl -and $installed.Version -ge [version]'4.2.18') { $options += '--optional-config' }
@@ -527,7 +532,9 @@ try {
         elseif ($report.organizationSync) {
             Write-KolProgress 'Organization settings connected. Manage updates in Settings > AI providers.'
             if ($report.diagnosticsEnabled) {
-                Write-KolProgress 'Kol shares error codes, times, version, OS and Kol shortcut and delivery details with your organization. Turn off in Settings > Data & privacy or rerun with -NoDiagnostics.'
+                Write-KolProgress 'Automatic diagnostics are on. Kol sends error codes, times, version, OS and Kol shortcut and delivery details to your organization. Reports exclude transcripts, audio, clipboard contents and API keys. Turn off in Settings > Data & privacy or rerun with -Diagnostics Off.'
+            } elseif ($installed.Version -ge [version]'4.2.19') {
+                Write-KolProgress 'Automatic diagnostics are off. You can change this in Settings > Data & privacy.'
             }
         }
         elseif ($report.gateway) { Write-KolProgress 'AI gateway configured.' }

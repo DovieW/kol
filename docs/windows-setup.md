@@ -306,9 +306,11 @@ changes. `--restart` asks an idle instance to quit and verifies the replacement.
 ### Error reports
 
 Successful HTTPS setup with `-ConfigUrl` enables automatic error reporting
-to the organization's configuration service. Add `-NoDiagnostics` to
-disable it. Settings → Data & privacy also offers a switch and a one-time
-send action. Reinstalling respects an opt-out. Reports contain event and reason codes,
+to the organization's configuration service. The default `-Diagnostics Auto`
+preserves an earlier opt-out. Add `-Diagnostics Off` (or `-NoDiagnostics`) to
+disable automatic sharing or `-Diagnostics On` to explicitly re-enable it.
+Settings → Data & privacy offers a switch and a one-time send action.
+Reports exclude transcripts, audio, clipboard contents and API keys. Reports contain event and reason codes,
 times, app version, OS and delivery context (Kol shortcut, action, focus
 mode, retry, stage and focus check). Older pinned scripts do not enroll
 users in reporting. Use the current script for this release.

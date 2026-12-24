@@ -550,9 +550,9 @@ to show hover controls. Recovery actions remain visible.
 ### Error reports
 
 PowerShell setup with `-ConfigUrl` enables automatic error reports after
-successful HTTPS enrollment. Use `-NoDiagnostics` or turn off **Send errors
+successful HTTPS enrollment. Use `-Diagnostics Off` (or `-NoDiagnostics`) or turn off **Send errors
 automatically** under **Settings → Data & privacy**. Reinstalling preserves
-that choice. With sync active, Kol sends new local error events across
+that choice in the default `-Diagnostics Auto` mode. Use `-Diagnostics On` to re-enable sharing. With sync active, Kol sends new local error events across
 the app to the enrolled organization. Reports include timestamp, event
 and reason codes, current version and OS. Delivery failures can also
 include the registered Kol stop shortcut, action, focus mode, retry state,
