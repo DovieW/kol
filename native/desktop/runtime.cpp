@@ -226,6 +226,30 @@ QString loginItem(bool enable, const QString& method) {
 }
 Events::Events(const QString& root) : path_(root + "/events.log"), session_(newId().left(8)) {
 }
+static QJsonObject errorEvent(Events::Code code, qint64 metric, qint64 time) {
+    using Code = Events::Code;
+    const char* reason = nullptr;
+    switch (code) {
+    case Code::TranscriptionFailed:
+        reason = QMetaEnum::fromType<ProviderFailure>().valueToKey(int(metric));
+        if (!reason) reason = "Other";
+        break;
+    case Code::PasteRefused:
+    case Code::PasteBlocked:
+    case Code::EnterUnconfirmed:
+    case Code::CopyFailed:
+        reason = QMetaEnum::fromType<DesktopInput::Failure>().valueToKey(int(metric));
+        break;
+    case Code::ClipboardRestoreFailed:
+    case Code::WindowFailed:
+    case Code::Problem:
+        break;
+    default:
+        return {};
+    }
+    return {{"timestamp", time}, {"event", QString::fromLatin1(QMetaEnum::fromType<Code>().valueToKey(int(code)))},
+            {"reason", QString::fromLatin1(reason ? reason : "Unknown")}};
+}
 void Events::append(std::initializer_list<std::pair<Code, qint64>> metrics) {
     QFile file(path_);
     if (QFileInfo(path_).isSymLink())
@@ -238,15 +262,22 @@ void Events::append(std::initializer_list<std::pair<Code, qint64>> metrics) {
     }
     if (!file.open(QIODevice::Append, QFile::ReadOwner | QFile::WriteOwner))
         return;
+    const auto now = QDateTime::currentMSecsSinceEpoch();
     const auto prefix =
-        QByteArray::number(QDateTime::currentMSecsSinceEpoch()) + ' ' + session_.toLatin1() + ' ';
+        QByteArray::number(now) + ' ' + session_.toLatin1() + ' ';
     QByteArray record;
     record.reserve(qsizetype(metrics.size()) * 40);
     for (const auto& [code, metric] : metrics)
         record += prefix + QByteArray::number(int(code)) + ' ' + QByteArray::number(metric) + '\n';
     file.write(record);
+    if (onError) {
+        for (const auto& [code, metric] : metrics) {
+            const auto event = errorEvent(code, metric, now);
+            if (!event.isEmpty()) onError(event);
+        }
+    }
 }
-QJsonObject Events::diagnostics() const {
+QJsonObject Events::diagnostics(bool errorsOnly) const {
     QJsonArray events;
     const auto codes = QMetaEnum::fromType<Code>();
     for (const auto& path : {path_ + ".1", path_}) {
@@ -267,14 +298,13 @@ QJsonObject Events::diagnostics() const {
                               {"session", sessionHash},
                               {"event", QString::fromLatin1(code)},
                               {"metric", line[3].toLongLong()}};
-            if (kind == int(Code::TranscriptionFailed)) {
-                const auto reason = QMetaEnum::fromType<ProviderFailure>().valueToKey(line[3].toInt());
-                entry["reason"] = reason ? QString::fromLatin1(reason) : QStringLiteral("Other");
-            }
-            if (kind == int(Code::PasteRefused) || kind == int(Code::PasteBlocked) ||
-                kind == int(Code::EnterUnconfirmed) || kind == int(Code::CopyFailed)) {
-                const auto reason = QMetaEnum::fromType<DesktopInput::Failure>().valueToKey(line[3].toInt());
-                entry["reason"] = reason ? QString::fromLatin1(reason) : QStringLiteral("Unknown");
+            const auto error = errorEvent(Code(kind), line[3].toLongLong(), line[0].toLongLong());
+            if (errorsOnly) {
+                if (error.isEmpty()) continue;
+                entry = error;
+                if (events.size() == 20) events.removeFirst();
+            } else if (!error.isEmpty()) {
+                entry["reason"] = error["reason"];
             }
             events.append(entry);
         }

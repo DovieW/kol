@@ -129,12 +129,13 @@ the resident process and a private virtual microphone.
 - Repeat with an empty clipboard and with only the Windows OLE owner
   records `DataObject` and `Ole Private Data`. The 4.2.6 candidate paused
   every paste in the latter state on the Windows 11 VM. Both cases must
-  leave the clipboard empty after delivery. A virtual file or protected
-  item alongside the owner records must remain intact with no keystrokes.
+  leave the clipboard empty after delivery. A virtual file alone should allow
+  ordinary paste and leave the transcript on the clipboard. Adding a
+  protected marker must preserve the item and send no keystrokes.
 - Repeat F3 start and stop with a terminal that reads immediately, after
   440 ms and after 940 ms. Read the clipboard from a second process first
-  in one case. Check that a newer user copy survives, a missing read offers
-  recovery and **Copy last text** copies the last saved result without
+  in one case. Check that a newer user copy survives, a missing read allows
+  the queue to proceed and **Copy last text** copies the last saved result without
   sending Ctrl+V. The timing diagnostics should contain no clipboard data.
 - With a reader that opens the clipboard without a window, check that the
   overlay finishes promptly while `clipboardRestorePending` remains true.

@@ -187,7 +187,7 @@ class WindowsInput final : public DesktopInput {
             case Failure::ModifiersHeld: return "Release the shortcut keys and retry paste.";
             case Failure::ClipboardBusy: return "Another app is using the clipboard. Retry paste.";
             case Failure::ClipboardChanged: return "Clipboard changed before the text was read. Choose Copy instead to paste manually.";
-            case Failure::ClipboardUnread: return "The app did not request the text. Choose Copy instead to paste it manually.";
+            case Failure::ClipboardUnsupported: return "Kol cannot restore this clipboard format. Copy plain text first or choose Copy instead.";
             case Failure::ClipboardProtected: return "Paste paused to preserve a protected clipboard item.";
             case Failure::ClipboardTooLarge: return "The clipboard is too large to preserve. Paste paused.";
             default: return "Could not preserve the clipboard. Paste paused.";
@@ -295,7 +295,18 @@ class WindowsInput final : public DesktopInput {
         if (!sendShortcut(false))
             return;
         wait_.restart();
-        waitForRead(generation);
+        // Ctrl+V was dispatched. Reads affect only when to restore the clipboard.
+        QTimer::singleShot(220, this, [this, generation] {
+            if (generation != generation_ || !swap_)
+                return;
+            if (swap_->replaced()) {
+                emit milestone("clipboardReplaced");
+                cancel();
+                emit pasted(true, {});
+                return;
+            }
+            waitForRead(generation);
+        });
     }
     bool sendShortcut(bool requireTarget) {
         if (!swap_->current()) {
@@ -331,34 +342,25 @@ class WindowsInput final : public DesktopInput {
         return true;
     }
     void waitForRead(quint64 generation) {
-        QTimer::singleShot(40, this, [this, generation] {
-            if (generation != generation_)
-                return;
-            const bool target = swap_->requestedByTarget();
-            const bool current = swap_->current();
-            elapsed_ = wait_.elapsed();
-            if (current && elapsed_ < (swap_->rendered() ? 220 : readTimeoutMs))
-                return waitForRead(generation);
-            read_ = target ? "target" : swap_->rendered() ? "unknown" : current ? "none" : "changed";
-            if (current && read_ == "unknown" && elapsed_ < readTimeoutMs) {
-                // Windows Terminal can open the clipboard without a window.
-                // Finish visibly after the read. A monitor may have read
-                // first, so keep the data available for a slow destination.
-                // The next delivery can start before this timer fires.
-                deferredId_ = deliveryId;
-                deferredClock_.start();
-                emit milestone("deferred");
-                deferred_ = std::move(swap_);
-                restoreRetries_ = 0;
-                restoreTimer_.start(readTimeoutMs - int(elapsed_));
-                cancel();
-                emit pasted(true, {});
-                return;
-            }
-            if (target)
-                emit milestone("targetRead");
-            finish(true, 0);
-        });
+        if (generation != generation_ || !swap_)
+            return;
+        elapsed_ = wait_.elapsed();
+        if (swap_->requestedByTarget()) {
+            read_ = "target";
+            emit milestone("targetRead");
+        } else if (swap_->current() && elapsed_ < readTimeoutMs) {
+            read_ = swap_->rendered() ? "unknown" : "pending";
+            deferredId_ = deliveryId;
+            deferredClock_.start();
+            emit milestone("deferred");
+            deferred_ = std::move(swap_);
+            restoreRetries_ = 0;
+            restoreTimer_.start(readTimeoutMs - int(elapsed_));
+            cancel();
+            emit pasted(true, {});
+            return;
+        }
+        finish(true, 0);
     }
     void restoreDeferred() {
         bool restored = false;
@@ -387,13 +389,6 @@ class WindowsInput final : public DesktopInput {
                     finish(confirmed, retries + 1);
             });
             return;
-        }
-        // A completed paste must not be offered for retry on a restore failure.
-        if (read_ == "none" || read_ == "changed") {
-            // It could still have been opened while restore waited on the clipboard lock.
-            if (!swap_->rendered())
-                return refuse(read_ == "changed" ? Failure::ClipboardChanged : Failure::ClipboardUnread);
-            read_ = swap_->requestedByTarget() ? "target" : "unknown";
         }
         if (result != Failure::NoFailure)
             failure_ = Failure::ClipboardRestore;

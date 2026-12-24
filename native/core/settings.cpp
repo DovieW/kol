@@ -236,6 +236,7 @@ QJsonObject defaults() {
             {"reduceMotion", false},
             {"paste", true},
             {"protectPasteFocus", false},
+            {"diagnosticsProvider", ""},
             {"ruleEnterDefault", false},
             {"enterOverrideSeconds", 300},
             {"autoSpace", true},
@@ -435,6 +436,9 @@ QString SettingsValidation::check(const QJsonObject& p) {
     }
     if (spec.size() != p.size() || p["version"] != 1)
         return "Settings format not supported.";
+    const auto reports = p["diagnosticsProvider"].toString();
+    if (!reports.isEmpty() && reports != "off" && !isWorkProvider(reports))
+        return "Invalid organization for error reports.";
     if (p["networkProxy"] != previous_.value("networkProxy"))
         if (auto issue = validateNetworkProxy(p["networkProxy"].toObject()); !issue.isEmpty())
             return issue;

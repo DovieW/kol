@@ -38,7 +38,7 @@ class ClipboardSwap final {
     };
     HWND owner_ = nullptr;
     DWORD sequence_ = 0;
-    bool active_ = false;
+    bool active_ = false, replaced_ = false;
     std::vector<Format> formats_;
     // Ordinary Ctrl+V is asynchronous. Windows asks this message-only owner
     // for CF_UNICODETEXT on the first read. A clipboard manager can also
@@ -192,8 +192,19 @@ class ClipboardSwap final {
         if (!OpenClipboard(owner_))
             return Failure::ClipboardBusy;
         auto close = qScopeGuard([] { CloseClipboard(); });
-        if (const auto reason = save(); reason != Failure::NoFailure)
+        // Ordinary paste can replace an owner-only item. Never override a
+        // protected marker, even when another format would fail save() first.
+        const auto reason = save();
+        if (reason == Failure::ClipboardUnsupported && delayed) {
+            const auto excluded = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+            if (!excluded || IsClipboardFormatAvailable(excluded))
+                return Failure::ClipboardProtected;
+            formats_.clear();
+            replaced_ = true;
+            delayed = false;
+        } else if (reason != Failure::NoFailure) {
             return reason;
+        }
         if (!EmptyClipboard())
             return Failure::ClipboardWrite;
         if (delayed) {
@@ -221,6 +232,7 @@ class ClipboardSwap final {
         CloseClipboard();
         return true;
     }
+    bool replaced() const { return replaced_; }
     bool rendered() const { return rendered_; }
     bool requestedByTarget() const { return requestedByTarget_; }
     bool current() const {
@@ -230,7 +242,7 @@ class ClipboardSwap final {
                (rendered_ || GetClipboardSequenceNumber() == sequence_);
     }
     Failure restore(bool* restored = nullptr) {
-        if (!active_)
+        if (!active_ || replaced_)
             return Failure::NoFailure;
         if (!OpenClipboard(owner_))
             return Failure::ClipboardBusy;

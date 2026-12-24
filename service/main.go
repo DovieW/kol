@@ -149,6 +149,7 @@ func main() {
 		}
 		defer db.Close()
 		routes.HandleFunc("POST /v1/stats", statsHandler(db, token))
+		routes.HandleFunc("POST /v1/diagnostics", diagnosticsHandler(db, token))
 	}
 	s := &http.Server{
 		Addr:              ":8080",

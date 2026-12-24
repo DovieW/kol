@@ -19,7 +19,9 @@ func openStats(path string) (*sql.DB, error) {
 	db.SetMaxOpenConns(1)
 	if _, err = db.Exec(`CREATE TABLE IF NOT EXISTS daily_stats (
  day_utc TEXT PRIMARY KEY, dictations INTEGER NOT NULL,
- words INTEGER NOT NULL, audio_ms INTEGER NOT NULL)`); err != nil {
+ words INTEGER NOT NULL, audio_ms INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS errors (received INTEGER NOT NULL, occurred INTEGER NOT NULL,
+ version TEXT NOT NULL, platform TEXT NOT NULL, event TEXT NOT NULL, reason TEXT NOT NULL)`); err != nil {
 		db.Close()
 		return nil, err
 	}

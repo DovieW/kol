@@ -684,6 +684,7 @@ void Overlay::state(Dictation::State next) {
             transition_.start();
         }
         position();
+        waitForPointerExit_ = overPill(mapFromGlobal(QCursor::pos()));
         showFloatingWindow(this);
     }
     animation();
@@ -781,13 +782,16 @@ void Overlay::clearHover() {
     hover_ = pressed_ = 0;
     unsetCursor();
 }
+bool Overlay::overPill(QPointF point) const {
+    return design_.body().contains(point / design_.scale - bodyOffset() - design_.offset(!text_.isEmpty()));
+}
 void Overlay::pointer(QPointF point) {
     if (exit_.isValid())
         return;
-    auto local = point / design_.scale - bodyOffset();
-    local -= design_.offset(!text_.isEmpty());
-    const bool overPill = design_.body().contains(local);
-    const bool wantsControls = (hoverControls_ || imageAction_) && overPill &&
+    const bool over = overPill(point);
+    if (!over)
+        waitForPointerExit_ = false;
+    const bool wantsControls = !waitForPointerExit_ && (hoverControls_ || imageAction_) && over &&
                                problem_.isEmpty() && status_ != Dictation::State::Cancelling &&
                                status_ != Dictation::State::Idle && status_ != Dictation::State::NeedsAttention;
     if (inside_ != wantsControls) {
@@ -819,7 +823,7 @@ bool Overlay::event(QEvent* event) {
     }
     if (event->type() == QEvent::Leave) {
         // Moving between opaque buttons can generate Leave inside the pill.
-        if (transparentPointer_.isActive())
+        if (waitForPointerExit_ || transparentPointer_.isActive())
             pointer(mapFromGlobal(QCursor::pos()));
         else
             pointer({-1, -1});

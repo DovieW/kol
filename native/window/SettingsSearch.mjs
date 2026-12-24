@@ -128,6 +128,7 @@ export function results(text,cfg,mods,platform,portal) {
         add(4,name,hints,undefined,"overlay")
     add(5,"Save text","dictation history expire days retention transcripts")
     add(5,"Save audio","dictation history recordings expire days retention")
+    add(5,"Send errors automatically","diagnostics reports send recent errors")
     add(5,"Export local events","diagnostics logs")
     add(5,"Import from Kolboo","migration move copy restore recordings history api keys","Import from Kolboo","import")
     return rows.sort((a,b)=>a.score-b.score)

@@ -6,7 +6,7 @@
 namespace kol {
 // Non-secret settings only. Credentials travel separately.
 struct SetupOptions {
-    QString folder, gateway, name, speech, text, organization, customer, configUrl;
+    QString folder, gateway, name, speech, text, organization, customer, configUrl, diagnostics;
     QJsonObject organizationConfig;
     bool managedKey = false, optionalConfig = false;
     QString startupMethod = "keep";

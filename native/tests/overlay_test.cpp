@@ -5,6 +5,8 @@
 #include "core/settings.h"
 #include <QPainter>
 #include <QScreen>
+#include <QScopeGuard>
+#include <QCursor>
 #include <QtTest>
 #include <algorithm>
 #include <array>
@@ -222,6 +224,31 @@ class OverlayTest final : public QObject {
         QVERIFY(!cancelled.isVisible());
         slow.state(State::Recording);
         QVERIFY(slow.isVisible());
+    }
+    void cursorAlreadyOnPill() {
+        if (QGuiApplication::platformName() != "offscreen")
+            QSKIP("Use the virtual cursor only");
+        const auto saved = QCursor::pos();
+        const auto restore = qScopeGuard([saved] { QCursor::setPos(saved); });
+        Overlay pill;
+        pill.configure(defaults());
+        const QPoint point(121, 30);
+        pill.state(Dictation::State::Recording);
+        QCursor::setPos(pill.mapToGlobal(point));
+        Overlay next;
+        next.configure(defaults());
+        QSignalSpy stop(&next, &Overlay::stop);
+        next.state(Dictation::State::Recording);
+        QEnterEvent enter(point, point, next.mapToGlobal(point));
+        QCoreApplication::sendEvent(&next, &enter);
+        QTest::mouseClick(&next, Qt::LeftButton, {}, point);
+        QCOMPARE(stop.size(), 0);
+        QCursor::setPos(next.mapToGlobal(QPoint(-5, -5)));
+        QEvent leave(QEvent::Leave);
+        QCoreApplication::sendEvent(&next, &leave);
+        QCoreApplication::sendEvent(&next, &enter);
+        QTest::mouseClick(&next, Qt::LeftButton, {}, point);
+        QCOMPARE(stop.size(), 1);
     }
     void instantHover() {
         for (int opacity : {0, 100}) {

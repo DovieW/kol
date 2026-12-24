@@ -11,6 +11,23 @@ using namespace kol;
 class ChannelTest final : public QObject {
     Q_OBJECT
   private slots:
+    void onlyErrorCodesLeaveTheDevice() {
+        QTemporaryDir root;
+        Events log(root.path());
+        QJsonArray sent;
+        log.onError = [&](const QJsonObject& event) { sent.append(event); };
+        log.append(Events::Code::Completed);
+        for (int i = 0; i < 21; ++i)
+            log.append(Events::Code::PasteRefused, int(DesktopInput::Failure::ClipboardUnsupported));
+        QCOMPARE(sent.size(), 21);
+        const auto last = sent.last().toObject();
+        QCOMPARE(last.size(), 3);
+        QVERIFY(last["timestamp"].toInteger() > 0);
+        QCOMPARE(last["reason"].toString(), "ClipboardUnsupported");
+        QCOMPARE(last["event"].toString(), "PasteRefused");
+        sent.removeFirst();
+        QCOMPARE(log.diagnostics(true)["events"].toArray(), sent);
+    }
     void startupDiagnostics() {
         QTemporaryDir root;
         QVERIFY(root.isValid());

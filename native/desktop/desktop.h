@@ -62,6 +62,8 @@ class Desktop final : public QObject {
     using Reply = std::function<void(QJsonObject)>;
     void scheduleOrganization(const QJsonObject& before);
     QJsonObject organizationStatus() const;
+    void sendDiagnostics(const QJsonArray& events, const QString& id, const Reply& reply = {});
+    int reportsInFlight_ = 0;
     void checkOrganization(const Reply& reply = {}, const QString& connectUrl = {});
     QTimer organizationTimer_;
     QString organizationError_;

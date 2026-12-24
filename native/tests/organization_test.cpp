@@ -54,6 +54,22 @@ class OrganizationTest final : public QObject {
             QVERIFY(!parseSetup(QStringList{"--config-url", url} + args, o).isEmpty());
         }
     }
+    void managedDiagnostics() {
+        QTemporaryDir dir;
+        SetupOptions o;
+        QCOMPARE(parseSetup({"--config-url", url, "--import", "none", "--diagnostics", "auto"}, o), QString());
+        o.organizationConfig = example();
+        auto current = defaults();
+        for (const auto& mode : QStringList{"auto", "off", "auto"}) {
+            o.diagnostics = mode;
+            SetupPlan plan;
+            QCOMPARE(planSetup(dir.path(), current, o, plan), QString());
+            const bool enable = current["diagnosticsProvider"].toString().isEmpty();
+            QCOMPARE(plan.settings["diagnosticsProvider"].toString(), enable ? id : QString("off"));
+            QCOMPARE(plan.summary["diagnosticsEnabled"].toBool(), enable);
+            current = plan.settings;
+        }
+    }
     void setupAndRepeat() {
         QTemporaryDir dir;
         SetupOptions o;

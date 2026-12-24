@@ -6,6 +6,8 @@ ColumnLayout {
     required property var host
     readonly property var cfg: host.config
     Layout.fillWidth: true; spacing: 16
+    readonly property var org: host.status?.organization || {}
+    property string reportStatus: ""
     property var usage: ({})
     function refresh() { host.call("history.usage",{},data=>usage=data || {}) }
     Component.onCompleted:refresh()
@@ -74,8 +76,32 @@ ColumnLayout {
     Panel {
         title: "Diagnostics"
         Setting {
+            visible: !!dataPanel.org.diagnosticsAvailable
+            label: "Send errors automatically"
+            help: "Share new Kol error codes, times, app version and OS with " + (dataPanel.org.name || "your organization") + ". Paused when organization sync is off."
+            Toggle {
+                checked: !!dataPanel.org.providerId && dataPanel.cfg.diagnosticsProvider === dataPanel.org.providerId
+                onClicked: dataPanel.host.save({diagnosticsProvider: checked ? dataPanel.org.providerId : "off"})
+            }
+        }
+        Setting {
+            visible: !!dataPanel.org.diagnosticsAvailable && !!dataPanel.org.enabled
+            label: "Send recent errors"
+            help: dataPanel.reportStatus || "Send up to 20 errors once, even if automatic reporting is off."
+            Tap {
+                text: "Send…"
+                onClicked: {
+                    const id = dataPanel.org.providerId
+                    dataPanel.host.ask("Send recent errors?", "Share up to 20 recent error codes, times, current Kol version and OS with " + dataPanel.org.name + "? No audio, transcripts or clipboard contents.", () => {
+                        dataPanel.reportStatus = ""
+                        dataPanel.host.call("diagnostics.send", {provider:id}, () => dataPanel.reportStatus = "Error reports sent.")
+                    })
+                }
+            }
+        }
+        Setting {
             label: "Export local events"
-            help: "Timing and status codes only. No audio, transcripts, API keys or automatic reports."
+            help: "Timing and status codes only. No audio, transcripts, clipboard contents or API keys."
             Tap { glyph: "save"; text: "Export"; onClicked: dataPanel.host.call("diagnostics", {}, result => dataPanel.host.exportAs("kol-diagnostics.json",dataPanel.host.bridge.pretty(result))) }
         }
     }

@@ -76,7 +76,8 @@ class Events {
     Q_ENUM(Code)
     void append(Code code, qint64 metric = -1) { append({{code, metric}}); }
     void append(std::initializer_list<std::pair<Code, qint64>> metrics);
-    QJsonObject diagnostics() const;
+    QJsonObject diagnostics(bool errorsOnly = false) const;
+    std::function<void(const QJsonObject&)> onError;
 
   private:
     QString path_, session_;

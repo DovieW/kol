@@ -17,6 +17,7 @@ QString parseSetup(const QStringList& args, SetupOptions& o) {
     QHash<QString, QString*> fields{{"--from", &o.folder},
                                     {"--gateway", &o.gateway},
                                     {"--config-url", &o.configUrl},
+                                    {"--diagnostics", &o.diagnostics},
                                     {"--name", &o.name},
                                     {"--speech", &o.speech},
                                     {"--text", &o.text},
@@ -66,6 +67,9 @@ QString parseSetup(const QStringList& args, SetupOptions& o) {
         if (!valid || o.waitSeconds < 0 || o.waitSeconds > 3600 || !o.disableKolboo)
             return "Use --wait-seconds 0 to 3600 with --disable-kolboo.";
     }
+    if (!o.diagnostics.isEmpty() && (o.configUrl.isEmpty() ||
+                                     (o.diagnostics != "auto" && o.diagnostics != "off")))
+        return "Use --diagnostics auto or off with --config-url.";
     if (o.optionalConfig && (!o.apply || o.configUrl.isEmpty()))
         return "Use --optional-config with --config-url and --apply.";
     if (o.show && !o.restart)
@@ -201,6 +205,10 @@ QString installWorkProvider(const SetupOptions& o, SetupPlan& plan) {
         next["cleanup"] = o.cleanup == "on";
     plan.summary["gateway"] = true;
     plan.summary["organizationSync"] = true;
+    if (o.diagnostics == "auto" && next["diagnosticsProvider"].toString().isEmpty() &&
+             o.configUrl.startsWith("https://", Qt::CaseInsensitive))
+        next["diagnosticsProvider"] = plan.gatewayId;
+    plan.summary["diagnosticsEnabled"] = next["diagnosticsProvider"] == plan.gatewayId;
     plan.summary["managedKey"] = o.managedKey;
     return {};
 }
@@ -356,6 +364,8 @@ QString planSetup(const QString& root, const QJsonObject& current, const SetupOp
             QJsonObject{{"mode", "manual"},
                         {"url", o.proxy},
                         {"bypass", o.bypass.isEmpty() ? "localhost,127.0.0.1,::1" : o.bypass}};
+    if (o.diagnostics == "off")
+        next["diagnosticsProvider"] = "off";
     report["networkProxy"] = next["networkProxy"].toObject()["mode"].toString("default");
     if (!o.gateway.isEmpty() || !o.configUrl.isEmpty()) {
         const auto issue = o.configUrl.isEmpty() ? installGateway(o, plan) : installWorkProvider(o, plan);

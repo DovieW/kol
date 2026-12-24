@@ -52,6 +52,8 @@ void Desktop::scheduleOrganization(const QJsonObject& before) {
 QJsonObject Desktop::organizationStatus() const {
     const auto row = workProvider(settings_.values());
     return {{"connected", !row.isEmpty()},
+            {"providerId", row["id"]},
+            {"diagnosticsAvailable", row["work"].toObject()["url"].toString().startsWith("https://")},
             {"name", row["name"].toString()},
             {"managedKey", row["work"].toObject()["managedKey"].toBool()},
             {"enabled", row["work"].toObject()["sync"].toBool()},

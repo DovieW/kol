@@ -7,9 +7,9 @@ Run one small Linux container to give everyone the same work gateway and suggest
 On a Linux host with Docker Compose, download the service archive from the Kol release.
 
 ```sh
-curl -fLO https://github.com/DovieW/kol/releases/download/v4.2.18/kol-config-4.2.18.tar.gz
-tar -xzf kol-config-4.2.18.tar.gz
-cd kol-config-4.2.18
+curl -fLO https://github.com/DovieW/kol/releases/download/v4.2.19/kol-config-4.2.19.tar.gz
+tar -xzf kol-config-4.2.19.tar.gz
+cd kol-config-4.2.19
 cp .env.example .env
 ```
 
@@ -64,7 +64,7 @@ For defaults alone, use Kol 4.2.7 or later. Under **Settings â†’ AI providers â†
 For a Windows rollout, replace the example URL and run this as the person using Kol.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.18/install.ps1))) -ConfigUrl 'https://config.example.org' -PromptKey -Cleanup On -Org 'staff'
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.19/install.ps1))) -ConfigUrl 'https://config.example.org' -PromptKey -Cleanup On -Org 'staff'
 ```
 
 This runs the normal Windows setup, including the one-time Kolboo import and disabling Kolboo at sign-in. Add `-Import None -KeepKolboo` to skip both. `-ConfigUrl` supplies the gateway and model aliases. Omit `-Cleanup On` to keep the cleanup switch as it is. Omit `-Org` for classic LiteLLM customer IDs or use `-NoIdentity` for a gateway without customer tracking. The alias in `-Org` is a LiteLLM budget setting, separate from the display name in `.env`.
@@ -122,3 +122,19 @@ and duration over HTTPS. The service increments a UTC day in
 or read API. No history is backfilled. Reports are best effort and client
 supplied, so use gateway accounting for billing. Daily totals persist until
 an administrator removes them. Turning sharing off stops new reports.
+
+### Error reports
+
+Use the same database and dedicated stats token described above. Expose
+only POST /v1/diagnostics via the trusted proxy, replace Authorization
+with the stats bearer token, limit bodies to 4096 bytes and disable
+request logging. Clients send up to 20 errors per request. The service
+accepts only timestamps, known event and reason codes, version and OS.
+It prunes rows older than 30 days and keeps the latest 10,000 on write.
+A manual submission can repeat previously reported errors. Inspect locally
+with SQLite, for example
+
+```sql
+SELECT datetime(occurred / 1000, 'unixepoch'), version, platform, event, reason
+FROM errors ORDER BY rowid DESC LIMIT 50;
+```

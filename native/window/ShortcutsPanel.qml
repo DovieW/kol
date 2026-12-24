@@ -239,7 +239,7 @@ Panel {
     Setting {
         visible: panel.useKeyboard
         label: "Check focus before pasting"
-        help: panel.host.config.protectPasteFocus ? "Stop if the destination changes. Windows also verifies pasted text before Enter." : "Use the current cursor, even after switching windows."
+        help: panel.host.config.protectPasteFocus ? "Stop if the destination changes. Windows also verifies pasted text before Enter." : "Use the current cursor, even after switching windows. On Windows, pasting may replace clipboard items Kol cannot restore."
         active: !panel.host.status.busy
         Toggle { checked: panel.host.config.protectPasteFocus; onClicked: panel.host.save({protectPasteFocus:checked}) }
     }

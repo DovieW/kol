@@ -90,6 +90,8 @@ class Overlay final : public QRasterWindow {
     void setWords(const QString& text);
     bool timer_ = false, meter_ = true;
     bool audioDriven_ = false, resting_ = false;
+    bool waitForPointerExit_ = false;
+    bool overPill(QPointF point) const;
     bool hoverControls_ = true, inside_ = false;
     QTimer transparentPointer_, startupDelay_;
     QImage frame_, previousFrame_;

@@ -45,13 +45,13 @@ replace the URL and model aliases, then enter your virtual key when prompted.
 This imports compatible Kolboo data once and disables Kolboo at sign-in.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.18/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.19/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey
 ```
 
 To update and restart Kol without changing providers, importing data or touching Kolboo, run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.18/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.19/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
 ```
 
 The script version is pinned. Both commands check for the latest stable app.
@@ -67,7 +67,7 @@ your team's gateway and suggested models from a single `.env` file. Connect
 under **Settings → AI providers** or enroll during Windows setup.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.18/install.ps1))) -ConfigUrl 'https://config.example.org' -PromptKey
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.19/install.ps1))) -ConfigUrl 'https://config.example.org' -PromptKey
 ```
 
 With [managed work keys](service/README.md#managed-work-key), omit `-PromptKey` and `-Key`.
@@ -85,7 +85,7 @@ entry and all three executables. The AppImage bundles Qt but relies on modern
 system media and desktop libraries.
 
 ```sh
-sudo apt install ./kol-4.2.18-linux-x86_64.deb
+sudo apt install ./kol-4.2.19-linux-x86_64.deb
 kol desktop
 ```
 
@@ -535,13 +535,26 @@ elsewhere); otherwise Kol uses desktop permissions. Old saved delivery modes
 are respected. A sent keystroke does not prove a particular app accepted it.
 Use F3 instead of F4 when you want to review before submitting.
 
-On Windows, ordinary paste waits for the application to read the clipboard
-before restoring its previous contents. If no application requests the text
-within 1.8 seconds or another copy replaces the unread text, Kol offers
-recovery. It never sends a second Ctrl+V automatically. If Windows cannot
-identify the first reader, Kol closes the
-overlay after that read and gives slower apps the rest of the 1.8 seconds
-in the background. A newer copy takes precedence.
+On Windows, ordinary paste sends Ctrl+V once. Kol keeps text available
+for up to 1.8 seconds for slower apps and restores the previous clipboard
+when possible. A newer copy takes precedence. With focus checks off, an
+unsupported item such as a virtual file is replaced by the transcript.
+Protected items still pause paste.
+
+When the overlay opens under your pointer, move off the pill and back
+to show hover controls. Recovery actions remain visible.
+
+### Error reports
+
+PowerShell setup with `-ConfigUrl` enables automatic error reports after
+successful HTTPS enrollment. Use `-NoDiagnostics` or turn off **Send errors
+automatically** under **Settings → Data & privacy**. Reinstalling preserves
+that choice. With sync active, Kol sends new local error events across
+the app to the enrolled organization. Reports include timestamp, event
+and reason codes, current version and OS. Audio, text, clipboard contents,
+identifiers and keys are excluded. Network infrastructure can see the
+source IP. Delivery is best effort. To share up to 20 recent errors
+once, select **Send recent errors**. **Export** saves a fuller local log.
 
 ### Profiles
 

@@ -75,9 +75,48 @@ QJsonObject checked(const QString& error) {
     return error.isEmpty() ? ok() : problem(error);
 }
 } // namespace
+void Desktop::sendDiagnostics(const QJsonArray& events, const QString& id, const Reply& reply) {
+    const auto provider = workProvider(settings_.values());
+    const auto work = provider["work"].toObject();
+    const auto endpoint = work["url"].toString();
+    QUrl url(endpoint);
+    if (id.isEmpty() || provider["id"] != id || !work["sync"].toBool() ||
+        workProviderId(endpoint) != id || url.scheme() != "https" || !url.path().endsWith("/v1/config")) {
+        if (reply) reply(problem("Check your organization connection in AI providers."));
+        return;
+    }
+    if (events.isEmpty() || reportsInFlight_ >= 4) {
+        if (reply) reply(problem(events.isEmpty() ? "No recent errors to send." : "Reports are busy. Try again shortly."));
+        return;
+    }
+    url.setPath(url.path().chopped(6) + "diagnostics");
+    QNetworkRequest request(url);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setTransferTimeout(5000);
+    const QJsonObject body{{"version", KOL_VERSION}, {"platform", QSysInfo::kernelType()}, {"events", events}};
+    ++reportsInFlight_;
+    auto* manager = new QNetworkAccessManager(this);
+    auto* response = manager->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    response->setReadBufferSize(1024);
+    connect(response, &QNetworkReply::finished, this, [this, manager, response, reply] {
+        --reportsInFlight_;
+        manager->deleteLater();
+        const bool sent = response->error() == QNetworkReply::NoError &&
+                          response->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 204;
+        if (reply) reply(sent ? ok() : problem("Could not send error reports. You can still export local events."));
+    });
+    QTimer::singleShot(8000, response, &QNetworkReply::abort);
+}
+
 Desktop::Desktop(const QString& root)
     : settings_(root), history_(root), events_(root),
       dictation_(history_, [this] { return new Provider(&settings_); }), root_(root) {
+    events_.onError = [this](const QJsonObject& event) {
+        const auto id = settings_.values()["diagnosticsProvider"].toString();
+        if (!quitting_ && isWorkProvider(id))
+            sendDiagnostics({event}, id);
+    };
 }
 Desktop::~Desktop() {
     quitting_ = true;
@@ -602,6 +641,10 @@ void Desktop::wire() {
         server_.notify("history");
     });
     connect(&input_, &Insertion::milestone, &dictation_, &DictationQueue::insertionTiming);
+    connect(&input_, &Insertion::milestone, this, [this](quint64, const QString& name) {
+        if (name == "clipboardReplaced")
+            notify("Kol replaced an unsupported clipboard item with your transcript.");
+    });
     connect(&input_, &Insertion::automaticEnterSkipped, this,
             [this] { notify("Auto-enter skipped because the destination changed."); });
     connect(&dictation_, &DictationQueue::retryEnter, this, [this](const QString& id) {
@@ -1458,6 +1501,8 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         reply(ok(events_.diagnostics()));
         return;
     }
+    if (window && cmd == "diagnostics.send")
+        return sendDiagnostics(events_.diagnostics(true)["events"].toArray(), args["provider"].toString(), reply);
     if (window && cmd == "stats.typingSpeed") {
         const auto wpm = args["wpm"].toInt();
         if (wpm < 1 || wpm > 999)

@@ -10,6 +10,7 @@ param(
     [Alias('Org')][string]$Organization,
     [string]$CustomerId,
     [switch]$NoIdentity,
+    [switch]$NoDiagnostics,
     [ValidateSet('Keep','On','Off')][string]$Cleanup = 'Keep',
     [ValidateSet('Auto','Import','Keep','Gateway')][string]$Providers = 'Auto',
     [ValidateSet('Auto','All','Settings','History','None')][string]$Import = 'Auto',
@@ -366,6 +367,7 @@ if ($PSBoundParameters.ContainsKey('Key') -and (!$Key -or $PromptKey)) { throw '
 if ($PSBoundParameters.ContainsKey('ConfigUrl') -and [string]::IsNullOrWhiteSpace($ConfigUrl)) {
     throw 'Supply a trusted organization URL with -ConfigUrl.'
 }
+if ($NoDiagnostics -and !$ConfigUrl) { throw 'Use -NoDiagnostics with -ConfigUrl.' }
 if (!$Gateway -and !$ConfigUrl -and ($Key -or $PromptKey -or $Speech -or $TextModel -or $Organization -or $Name -or $CustomerId -or $NoIdentity -or $Providers -eq 'Gateway')) {
     throw 'Specify -Gateway or -ConfigUrl with gateway options.'
 }
@@ -470,6 +472,10 @@ try {
     if ($ProxyBypass) { $options += @('--proxy-bypass',$ProxyBypass) }
     if (!$KeepKolboo) { $options += @('--disable-kolboo','--wait-seconds',[string]$WaitSeconds) }
     if ($installed.Previous.windowOpen) { $options += '--show' }
+    if ($ConfigUrl -and $installed.Version -ge [version]'4.2.19') {
+        $mode = if ($NoDiagnostics) { 'off' } else { 'auto' }
+        $options += @('--diagnostics', $mode)
+    }
     if ($ConfigUrl -and $installed.Version -ge [version]'4.2.18') { $options += '--optional-config' }
     if ($NoAudio) { $options += '--no-audio' }
     if ($NoIdentity) { $options += '--no-identity' }
@@ -518,7 +524,12 @@ try {
         if ($report.configWarning) {
             Write-Warning "Kol is installed, but could not download organization settings. $($report.configWarning) Rerun this command when access is available."
         }
-        elseif ($report.organizationSync) { Write-KolProgress 'Organization settings connected. Manage updates in Settings > AI providers.' }
+        elseif ($report.organizationSync) {
+            Write-KolProgress 'Organization settings connected. Manage updates in Settings > AI providers.'
+            if ($report.diagnosticsEnabled) {
+                Write-KolProgress 'Kol shares error codes, times, version and OS with your organization. Turn off in Settings > Data & privacy or rerun with -NoDiagnostics.'
+            }
+        }
         elseif ($report.gateway) { Write-KolProgress 'AI gateway configured.' }
         if ($report.skippedTrust) { Write-Warning 'Kol uses system certificate trust. Install any required trusted certificates in Windows.' }
         if ($report.kolbooDisabled) { Write-KolProgress 'Kolboo is closed and its sign-in entry is disabled.' }

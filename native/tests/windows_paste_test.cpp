@@ -180,7 +180,9 @@ class WindowsPaste : public QObject {
         const QStringList ole{"DataObject", "Ole Private Data"};
         QTest::newRow("empty") << QStringList{} << Failure::NoFailure;
         QTest::newRow("cleared-by-ole") << ole << Failure::NoFailure;
-        QTest::newRow("virtual-file") << (ole + QStringList{"FileContents"}) << Failure::ClipboardUnsupported;
+        QTest::newRow("virtual-file") << (ole + QStringList{"FileContents"}) << Failure::NoFailure;
+        QTest::newRow("virtual-protected") << (ole + QStringList{"FileContents", "ExcludeClipboardContentFromMonitorProcessing"})
+                                            << Failure::ClipboardProtected;
         QTest::newRow("protected") << (ole + QStringList{"ExcludeClipboardContentFromMonitorProcessing"})
                                    << Failure::ClipboardProtected;
     }
@@ -219,7 +221,10 @@ class WindowsPaste : public QObject {
             QTRY_VERIFY_WITH_TIMEOUT(!insertion.status()["clipboardRestorePending"].toBool(), 2400);
             QCOMPARE(received(window), QString::fromWCharArray(sample));
             QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(1));
-            QCOMPARE(CountClipboardFormats(), 0);
+            if (formats.contains("FileContents"))
+                QCOMPARE(QGuiApplication::clipboard()->text(), QString::fromWCharArray(sample));
+            else
+                QCOMPARE(CountClipboardFormats(), 0);
         } else {
             QCOMPARE(GetClipboardSequenceNumber(), sequence);
             QCOMPARE(GetClipboardOwner(), owner);
@@ -318,7 +323,7 @@ class WindowsPaste : public QObject {
         QCOMPARE(clipboard->text(), QString("new copy"));
         QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(3));
     }
-    void unreadIsRecoverable() {
+    void unreadDoesNotBlock() {
         target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
         QVERIFY(target.waitForStarted());
         QTRY_VERIFY_WITH_TIMEOUT((window = focusedTarget(target.processId())) != nullptr, 4000);
@@ -329,17 +334,12 @@ class WindowsPaste : public QObject {
         insertion.mode("standard", false);
         QSignalSpy finished(&insertion, &kol::Insertion::finished);
         insertion.deliver(1, "ignored", false, false, [] { return false; }, {});
-        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 3200);
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 1200);
         QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(1));
         QCOMPARE(received(window), QString());
+        QCOMPARE(finished.first()[1].toString(), QString());
+        QCOMPARE(insertion.failure(), kol::DesktopInput::Failure::NoFailure);
         QTRY_COMPARE_WITH_TIMEOUT(clipboard->text(), QString("preserved"), 2400);
-        if (insertion.status()["clipboardRead"] == "unknown") {
-            // A monitor already materialized the data. Windows only reports the first read.
-            QCOMPARE(insertion.failure(), kol::DesktopInput::Failure::NoFailure);
-        } else {
-            QCOMPARE(insertion.failure(), kol::DesktopInput::Failure::ClipboardUnread);
-            QVERIFY(finished.first()[1].toString().contains("Copy instead"));
-        }
     }
     void listenerLocksAfterOffer() {
         target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
@@ -404,14 +404,8 @@ class WindowsPaste : public QObject {
         QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 2200);
         QCOMPARE(received(window), QString());
         QCOMPARE(clipboard->text(), QString("new copy"));
-        if (insertion.status()["clipboardRead"] == "unknown") {
-            // Another program read it during the swap. Windows cannot tell
-            // us whether it reached the destination in this case.
-            QCOMPARE(insertion.failure(), kol::DesktopInput::Failure::NoFailure);
-        } else {
-            QCOMPARE(insertion.failure(), kol::DesktopInput::Failure::ClipboardChanged);
-            QVERIFY(finished.first()[1].toString().contains("Copy instead"));
-        }
+        QCOMPARE(insertion.failure(), kol::DesktopInput::Failure::NoFailure);
+        QCOMPARE(finished.first()[1].toString(), QString());
     }
     void ruleEnterWithoutTextRange() {
         target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
