@@ -5,11 +5,17 @@
 namespace kol {
 using Failure = DesktopInput::Failure;
 Insertion::Insertion(std::unique_ptr<DesktopInput> input) : input_(std::move(input)) {
+    connect(input_.get(), &DesktopInput::deferredRestored, this, &Insertion::deferredRestored);
+    connect(input_.get(), &DesktopInput::milestone, this, [this](const QString& name) {
+        if (token_)
+            emit milestone(token_, name);
+    });
     connect(input_.get(), &DesktopInput::changed, this, &Insertion::changed);
     connect(input_.get(), &DesktopInput::pasted, this, [this](bool accepted, const QString& warning) {
         const auto token = std::exchange(token_, 0);
         if (!token)
             return;
+        emit milestone(token, "settled");
         previousField_ = accepted && warning.isEmpty() && !send_ ? std::move(pendingField_)
                                                                   : std::function<bool()>{};
         if (previousField_)
@@ -35,6 +41,7 @@ Insertion::Insertion(std::unique_ptr<DesktopInput> input) : input_(std::move(inp
 void Insertion::mark(bool maySend) {
     cancel();
     contextValid = {};
+    input_->deliveryId.clear();
     input_->kolFocused = {};
     if (protectFocus_ || maySend)
         input_->mark();
@@ -42,13 +49,15 @@ void Insertion::mark(bool maySend) {
         input_->markFocused();
 }
 void Insertion::deliver(quint64 token, const QString& text, bool send, bool automaticEnter,
-                        std::function<bool()> kolFocused, std::function<bool()> destination, int spacingSeconds) {
+                        std::function<bool()> kolFocused, std::function<bool()> destination, int spacingSeconds,
+                        const QString& id) {
     if (kolFocused && kolFocused()) {
         failure_ = Failure::KolFocused;
         emit finished(token, "Kol has focus. Paste paused.");
         return;
     }
     mark(send || automaticEnter);
+    input_->deliveryId = id;
     input_->kolFocused = std::move(kolFocused);
     contextValid = std::move(destination);
     if (automaticEnter && !protectFocus_ && (!contextValid || !contextValid())) {

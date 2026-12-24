@@ -253,17 +253,19 @@ Outcome parseResult(const Submission& job, int status, const QByteArray& data) {
                            : "No speech was recognized. Play the recording to check the microphone.",
                        job.cleanup ? ProviderFailure::Other : ProviderFailure::NoSpeech);
     Outcome result{text.trimmed(), {}};
-    const auto usage = json["usage"].toObject();
+    result.readUsage(json["usage"].toObject());
+    return result;
+}
+void Outcome::readUsage(const QJsonObject& usage) {
     auto tokens = [&](const char* name, const char* alias) {
         const auto n = usage[name].toInteger(usage[alias].toInteger(-1));
         return n >= 0 && n <= 1000000000 ? n : qint64(-1);
     };
-    result.inputTokens = tokens("input_tokens", "prompt_tokens");
-    result.outputTokens = tokens("output_tokens", "completion_tokens");
-    result.totalTokens = tokens("total_tokens", "total_tokens");
-    if (result.totalTokens < 0 && result.inputTokens >= 0 && result.outputTokens >= 0)
-        result.totalTokens = result.inputTokens + result.outputTokens;
-    return result;
+    inputTokens = tokens("input_tokens", "prompt_tokens");
+    outputTokens = tokens("output_tokens", "completion_tokens");
+    totalTokens = tokens("total_tokens", "total_tokens");
+    if (totalTokens < 0 && inputTokens >= 0 && outputTokens >= 0)
+        totalTokens = inputTokens + outputTokens;
 }
 Provider::Provider(const Settings* settings, QObject* parent) : QObject(parent), settings_(settings) {
 }
@@ -344,17 +346,21 @@ void Provider::start(quint64 token, Submission job) {
                              result.failure =
                                  cleanup ? ProviderFailure::Other : ProviderFailure::NoSpeech;
                          }
-                         finish(token, {text, result.error, result.failure});
+                         Outcome outcome{text, result.error, result.failure};
+                         outcome.readUsage(result.data["usage"].toObject());
+                         finish(token, outcome);
                      });
         return;
     }
     const auto provider = job.provider();
+    emit milestone(token, "wallet");
     auto* watcher = new QFutureWatcher<Credential>(this);
     connect(watcher, &QFutureWatcher<Credential>::finished, this,
             [this, watcher, token, job = std::move(job)] {
                 watcher->deleteLater();
                 if (token != token_)
                     return;
+                emit milestone(token, "credential");
                 const auto credential = watcher->result();
                 if (!credential.ready()) {
                     finish(token, failure(credential.error.isEmpty()
@@ -409,7 +415,9 @@ void Provider::submit(quint64 token, const Submission& job, const QByteArray& ke
         params["stream"] = true;
     if (job.cleanup) {
         request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-        reply_ = transport()->post(request, QJsonDocument(params).toJson(QJsonDocument::Compact));
+        const auto payload = QJsonDocument(params).toJson(QJsonDocument::Compact);
+        emit milestone(token, "post");
+        reply_ = transport()->post(request, payload);
     } else {
         auto* form = new QHttpMultiPart(QHttpMultiPart::FormDataType);
         for (auto it = params.begin(); it != params.end(); ++it) {
@@ -425,12 +433,19 @@ void Provider::submit(quint64 token, const Submission& job, const QByteArray& ke
         file.setHeader(QNetworkRequest::ContentTypeHeader, "audio/wav");
         file.setBody(job.audio);
         form->append(file);
+        emit milestone(token, "post");
         reply_ = transport()->post(request, form);
         form->setParent(reply_);
     }
     auto* reply = reply_.data();
+    connect(reply, &QNetworkReply::metaDataChanged, this, [this, token] { emit milestone(token, "headers"); });
+    connect(reply, &QNetworkReply::socketStartedConnecting, this, [this, token] { emit milestone(token, "connect"); });
+    connect(reply, &QNetworkReply::encrypted, this, [this, token] { emit milestone(token, "tls"); });
+    connect(reply, &QNetworkReply::requestSent, this, [this, token] { emit milestone(token, "sent"); });
     emit progress(token,"Connecting");
     connect(reply,&QNetworkReply::uploadProgress,this,[this,token,reply](qint64 sent,qint64 total) {
+        if (reply_ == reply && token == token_ && total > 0 && sent == total)
+            emit milestone(token, "uploaded");
         if (reply_ == reply && token == token_ && body_.isEmpty())
             emit progress(token,sent < total || total < 0 ? QStringLiteral("Uploading") : QString{});
     });
@@ -438,8 +453,10 @@ void Provider::submit(quint64 token, const Submission& job, const QByteArray& ke
     auto read = [this, token, reply, stream = job.cleanup && openai]() {
         if (reply_ != reply || token != token_)
             return false;
-        if (body_.isEmpty() && reply->bytesAvailable())
+        if (body_.isEmpty() && reply->bytesAvailable()) {
+            emit milestone(token, "first");
             emit progress(token,"Receiving");
+        }
         body_.append(reply->readAll());
         if (stream && body_.size() <= maxResponse) {
             for (;;) {
@@ -476,6 +493,7 @@ void Provider::submit(quint64 token, const Submission& job, const QByteArray& ke
             [this, token, reply, read, clean = job.cleanup, request = job.request] {
                 if (!read())
                     return;
+                emit milestone(token, "received");
                 const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
                 if (!code && (reply->error() == QNetworkReply::HostNotFoundError ||
                               reply->error() == QNetworkReply::ConnectionRefusedError)) {

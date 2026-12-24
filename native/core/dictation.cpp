@@ -15,14 +15,56 @@ const QString storage = "Local storage is unavailable. Check permissions and fre
 } // namespace
 Dictation::Dictation(History& history, Provider& provider, QObject* parent)
     : QObject(parent), history_(history), provider_(provider) {
-    connect(&provider_, &Provider::completed, this, &Dictation::result);
-    connect(&provider_, &Provider::progress, this, [this](quint64 token, const QString& phase) {
-        if (token != token_ || detail_ == phase ||
-            (state_ != State::Transcribing && state_ != State::Cleaning))
+    watch(provider_, false);
+    connect(&provider_, &Provider::preview, this, [this](const QString& text) {
+        // A partial edit from the losing stream may differ from the winning text.
+        if (!racing_)
+            emit preview(text);
+    });
+}
+void Dictation::watch(Provider& provider, bool second) {
+    connect(&provider, &Provider::milestone, this, [this, second](quint64 token, const QString& name) {
+        auto& call = second ? peerCall_ : call_;
+        if (token == token_ && pending_[second] && clock_.isValid() && !call.contains(name))
+            call[name] = clock_.nsecsElapsed() / 1e6;
+    });
+    connect(&provider, &Provider::completed, this, [this, second](quint64 token, const Outcome& response) {
+        result(token, response, second);
+    });
+    connect(&provider, &Provider::progress, this, [this, second](quint64 token, const QString& phase) {
+        if (token != token_ || !pending_[second] || (second && pending_[0]) || detail_ == phase)
             return;
         detail_ = phase;
         emit detailChanged();
     });
+}
+void Dictation::markTiming(const QString& name) {
+    if (clock_.isValid() && !timing_.contains(name))
+        timing_[name] = clock_.nsecsElapsed() / 1e6;
+}
+void Dictation::captureTiming(const QJsonObject& timing) {
+    if (clock_.isValid())
+        timing_["mic"] = timing;
+}
+void Dictation::beginCall(bool cleanup) {
+    if (clock_.isValid())
+        call_ = {{"cleanup", cleanup}, {"start", clock_.nsecsElapsed() / 1e6}};
+}
+// End the sample at the first interruption. Time spent waiting for a person
+// to retry is not network or paste latency.
+void Dictation::saveTiming() {
+    if (!clock_.isValid())
+        return;
+    if (timing_.contains("stop") && state_ != State::Cancelling) {
+        timing_["calls"] = calls_;
+        timing_["platform"] = QSysInfo::kernelType();
+        timing_["version"] = 1;
+        history_.recordLatency(id_, timing_);
+    }
+    clock_.invalidate();
+    timing_ = {};
+    calls_ = {};
+    call_ = {};
 }
 void Dictation::set(State state) {
     detail_.clear();
@@ -30,6 +72,7 @@ void Dictation::set(State state) {
     emit changed(state);
 }
 void Dictation::reset(QString message) {
+    saveTiming();
     if (live_)
         live_->cancel();
     live_ = nullptr;
@@ -67,6 +110,8 @@ QString Dictation::start(const QJsonObject& prefs, Mode mode, bool autoEnter, co
     if (!test && !prefs["paste"].toBool() && !prefs["keepText"].toBool())
         return "History-only dictation requires Save text. Enable it or choose paste or copy in "
                "Shortcuts.";
+    QElapsedTimer startClock;
+    startClock.start();
     auto snapshot = requestSnapshot(prefs);
     if (!test && prefs["keepText"].toBool() && !matchedApp.isEmpty())
         snapshot["matchedApp"]=matchedApp;
@@ -78,6 +123,8 @@ QString Dictation::start(const QJsonObject& prefs, Mode mode, bool autoEnter, co
     if (!comparing(mode) && !history_.start(key, snapshot, QDateTime::currentMSecsSinceEpoch()))
         return storage;
     id_ = key;
+    if (!test && snapshot["keepText"].toBool())
+        clock_ = startClock;
     mode_ = mode;
     request_ = snapshot;
     preferences_ = prefs;
@@ -105,10 +152,17 @@ QString Dictation::start(const QJsonObject& prefs, Mode mode, bool autoEnter, co
 }
 void Dictation::startLive() {
     live_ = new Live(this);
+    markTiming("liveStart");
+    connect(live_, &Live::milestone, this, [this, tag = token_](const QString& name) {
+        if (tag == token_ && live_)
+            markTiming(name);
+    });
     connect(live_, &Live::preview, this, &Dictation::preview);
     connect(live_, &Live::finished, this, [this, tag = token_](QString text, QString error) {
         if (tag != token_ || !live_)
             return;
+        Outcome usage;
+        usage.readUsage(live_->usage());
         live_ = nullptr;
         if (!error.isEmpty()) {
             providerFailure_ = ProviderFailure::Live;
@@ -122,6 +176,9 @@ void Dictation::startLive() {
         }
         if (!error.isEmpty())
             return queued_ ? pause(Issue::Transcription, error) : fail(error);
+        if (request_["keepText"].toBool())
+            history_.recordUsage(id_, false, request_["model"].toString(), usage.inputTokens,
+                                 usage.outputTokens, usage.totalTokens, usage.costUsd);
         parts_.append(text);
         finalizeTranscript();
     });
@@ -136,6 +193,7 @@ QString Dictation::stop(bool send) {
         automaticEnter_ = false;
         send_ = paste_ && !copyOnly_;
     }
+    markTiming("stop");
     set(State::Stopping);
     emit endCapture(token_);
     return {};
@@ -211,7 +269,7 @@ QString Dictation::cancel() {
         set(State::Cancelling);
         if (live_)
             live_->cancel();
-        provider_.cancel();
+        cancelRequests();
         const auto saved = issue == Issue::Cleanup || issue == Issue::Screenshot || selecting
                                ? history_.finish(id_, {}, "Cleanup skipped.")
                                : history_.transition(id_, "failed", bytes_,
@@ -237,6 +295,7 @@ void Dictation::received(quint64 token, const Levels& sample) {
 void Dictation::captured(quint64 token, qint64 bytes, const QString& error) {
     if (token != token_ || (!capturing() && state_ != State::Stopping && state_ != State::Cancelling))
         return;
+    markTiming("captured");
     bytes_ = bytes;
     if (state_ == State::Cancelling || testing(mode_)) {
         const auto message = state_ == State::Cancelling ? QString{}
@@ -359,11 +418,13 @@ QString Dictation::retranscribe(const QString& id, const QJsonObject& preference
     return {};
 }
 void Dictation::finalizeTranscript() {
+    markTiming("transcript");
     const auto raw = parts_.join("\n");
     if (!history_.setRaw(id_, raw)) {
         fail(storage);
         return;
     }
+    markTiming("saved");
     if (!request_["cleanup"].toBool()) {
         complete();
         return;
@@ -381,7 +442,8 @@ void Dictation::clean() {
         return pause(Issue::Screenshot, imageError_.isEmpty() ? "Screenshot not ready" : imageError_);
     providerFailure_ = ProviderFailure::None;
     set(State::Cleaning);
-    provider_.start(++token_, {true, request_, {}, parts_.join("\n"), image_});
+    beginCall(true);
+    submit({true, request_, {}, parts_.join("\n"), image_});
 }
 void Dictation::upload() {
     const auto offset = parts_.size() * ChunkBytes;
@@ -392,19 +454,70 @@ void Dictation::upload() {
         fail("Saved recording changed unexpectedly.");
         return;
     }
+    beginCall(false);
     const auto audio = wavePart(path, offset);
     if (audio.isEmpty()) {
         fail("Cannot read the saved recording.");
         return;
     }
     set(State::Transcribing);
-    provider_.start(++token_, {false, request_, audio, {}});
+    if (clock_.isValid())
+        call_["audio"] = clock_.nsecsElapsed() / 1e6;
+    submit({false, request_, audio, {}});
 }
-void Dictation::result(quint64 token, const Outcome& response) {
-    if (token != token_)
+void Dictation::submit(const Submission& job) {
+    const auto tag = ++token_;
+    const auto key = job.cleanup ? "raceCleanup" : "raceSpeech";
+    racing_ = peer_ && preferences_[key].toBool();
+    pending_[0] = true;
+    pending_[1] = racing_;
+    if (racing_ && clock_.isValid()) {
+        timing_[key] = true;
+        call_["lane"] = 1;
+        peerCall_ = {{"cleanup", job.cleanup}, {"lane", 2}, {"start", call_["start"]}};
+    }
+    provider_.start(tag, job);
+    // Validation and some test transports can complete synchronously.
+    if (token_ == tag && pending_[1]) {
+        if (clock_.isValid())
+            peerCall_["launch"] = clock_.nsecsElapsed() / 1e6;
+        peer_->start(tag, job);
+    }
+}
+void Dictation::cancelRequests() {
+    pending_[0] = pending_[1] = racing_ = false;
+    provider_.cancel();
+    if (peer_)
+        peer_->cancel();
+    call_ = peerCall_ = {};
+}
+void Dictation::result(quint64 token, const Outcome& response, bool second) {
+    if (token != token_ || !pending_[second])
         return;
-    if ((state_ == State::Cleaning || state_ == State::Transcribing) && request_["keepText"].toBool() &&
-        response.error.isEmpty() && !response.text.trimmed().isEmpty()) {
+    pending_[second] = false;
+    const bool valid = response.error.isEmpty() && !response.text.trimmed().isEmpty();
+    const bool raced = racing_;
+    auto& call = second ? peerCall_ : call_;
+    if (clock_.isValid() && !call.isEmpty()) {
+        call["end"] = clock_.nsecsElapsed() / 1e6;
+        call["ok"] = valid;
+        calls_.append(call);
+        call = {};
+    }
+    if (!valid && pending_[!second])
+        return;
+    racing_ = false;
+    if (pending_[!second]) {
+        pending_[!second] = false;
+        auto& loser = second ? call_ : peerCall_;
+        if (clock_.isValid()) {
+            loser["cancelled"] = clock_.nsecsElapsed() / 1e6;
+            calls_.append(loser);
+            loser = {};
+        }
+        (second ? &provider_ : peer_)->cancel();
+    }
+    if (request_["keepText"].toBool() && valid) {
         const bool cleanup = state_ == State::Cleaning;
         history_.recordUsage(id_, cleanup, request_[cleanup ? "cleanupModel" : "model"].toString(),
                              response.inputTokens, response.outputTokens, response.totalTokens, response.costUsd);
@@ -421,7 +534,7 @@ void Dictation::result(quint64 token, const Outcome& response) {
     }
     if (state_ != State::Transcribing)
         return;
-    if (!response.error.isEmpty() || response.text.isEmpty()) {
+    if (!valid) {
         const auto reason =
             response.failure == ProviderFailure::None ? ProviderFailure::Other : response.failure;
         providerFailure_ = reason;
@@ -435,7 +548,8 @@ void Dictation::result(quint64 token, const Outcome& response) {
         // option to short clips and keep the original transcription request.
         const bool retryShortClip =
             unanswered && bytes_ <= BytesPerSecond * 60 && preferences_["retryUnconfirmed"].toBool();
-        if (queued_ && !retriedSpeech_ && !response.deferRetry && (safeRetry || retryShortClip)) {
+        if (queued_ && !raced && !retriedSpeech_ && !response.deferRetry && (safeRetry || retryShortClip)) {
+            markTiming("retry");
             retriedSpeech_ = true;
             // Invalidate a late response immediately. Cancellation also invalidates
             // the pending timer. The job keeps its original place in the queue.
@@ -444,6 +558,7 @@ void Dictation::result(quint64 token, const Outcome& response) {
                     return;
                 if (unanswered && !preferences_["retryUnconfirmed"].toBool())
                     return pause(Issue::Transcription, message);
+                markTiming("retryStart");
                 emit transcriptionRetried(true);
                 upload();
             });
@@ -466,12 +581,14 @@ void Dictation::fail(const QString& error) {
     reset(saved ? error : storage);
 }
 void Dictation::complete(const QString& cleaned, const QString& error) {
+    markTiming("finalize");
     const auto base = cleaned.isEmpty() ? parts_.join("\n") : cleaned;
     const auto text = replaceTerms(base,request_["replacements"].toArray());
     if (!history_.finish(id_, text == base ? cleaned : text, error)) {
         reset(storage);
         return;
     }
+    markTiming("ready");
     if (!paste_) {
         reset(error);
         return;
@@ -495,6 +612,7 @@ void Dictation::waitForClipboard() {
 void Dictation::deliver() {
     if (queued_ && state_ != State::Waiting)
         return;
+    markTiming("insert");
     set(State::Inserting);
     const auto tag = ++token_;
     emit insert(tag, delivery_, send_ && notice_.isEmpty());
@@ -512,12 +630,15 @@ void Dictation::deliver() {
     });
 }
 void Dictation::inserted(quint64 token, const QString& message, bool enterOnly) {
+    if (state_ == State::Inserting && token == token_ && message.isEmpty())
+        markTiming(copyOnly_ ? "copied" : "delivered");
     if (state_ == State::Inserting && token == token_ && queued_ && !message.isEmpty())
         return pause(copyOnly_ ? Issue::Copy : enterOnly ? Issue::Enter : Issue::Paste, message);
     if (state_ == State::Inserting && token == token_)
         reset(notice_.isEmpty() ? message : message.isEmpty() ? notice_ : notice_ + " " + message);
 }
 void Dictation::pause(Issue issue, const QString& message) {
+    saveTiming();
     ++token_;
     issue_ = issue;
     notice_ = message;
@@ -553,7 +674,7 @@ void Dictation::omitScreenshot() {
         // This may still be waiting on a wallet or a broker capability probe.
         // Do not silently submit a second request if dispatch already happened.
         ++token_;
-        provider_.cancel();
+        cancelRequests();
         return pause(Issue::Cleanup, "Screenshot disabled. Retry without it or use the original. The "
                                      "previous request may have been sent.");
     }
@@ -573,7 +694,7 @@ void Dictation::disableCleanup() {
                            issue_ == Issue::Screenshot || issue_ == Issue::Cleanup;
     if (state_ == State::Cleaning) {
         ++token_;
-        provider_.cancel();
+        cancelRequests();
     }
     image_.clear();
     imageError_.clear();

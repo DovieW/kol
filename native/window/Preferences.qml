@@ -271,6 +271,12 @@ Item {
                             Toggle { checked:!!root.cfg.allowQueue; onClicked: root.host.save({allowQueue:checked}) }
                         }
                         Setting {
+                            label:"Race transcription requests"
+                            help:"Send each audio chunk to the same model twice in parallel. Use the first valid transcript. Both requests may be billed. Replaces automatic retry and excludes live transcription."
+                            Toggle { checked:!!root.cfg.raceSpeech; onClicked:root.host.save({raceSpeech:checked}) }
+                        }
+                        Setting {
+                            active:!root.cfg.raceSpeech
                             label:"Retry unanswered dictations"
                             help:"For recordings of 60 seconds or less, try once more if the provider doesn’t confirm a result. Both attempts may be billed. Excludes live transcription."
                             Toggle { checked:!!root.cfg.retryUnconfirmed; onClicked:root.host.save({retryUnconfirmed:checked}) }

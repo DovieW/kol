@@ -28,7 +28,7 @@ class ModsRequest : public QObject {
     ModsRequest* probe_ = nullptr;
     void drain();
     void done(ModsResult result);
-    QProcess process_;
+    QProcess* process_ = nullptr;
     ModsCallback callback_;
     QByteArray response_;
     bool status_ = false;

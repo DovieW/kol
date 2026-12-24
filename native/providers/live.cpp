@@ -21,6 +21,7 @@ Live::Live(QObject* parent) : QObject(parent) {
     connect(&socket_, &QWebSocket::errorOccurred, this, [this] { finish(); });
     connect(&socket_, &QWebSocket::textMessageReceived, this, &Live::eventData);
     connect(&socket_, &QWebSocket::connected, this, [this] {
+        emit milestone("liveConnected");
         QJsonObject transcription{{"model", request_["model"]}};
         if (request_["model"] == "gpt-live-transcribe") {
             if (request_["language"] != "auto")
@@ -85,6 +86,7 @@ void Live::open(QByteArray key) {
         return finish({}, "Check your OpenAI key or Desktop Mods grant.", false);
     QNetworkRequest req(QUrl("wss://api.openai.com/v1/realtime?intent=transcription"));
     req.setRawHeader("Authorization", "Bearer " + key);
+    emit milestone("liveOpen");
     socket_.open(req);
 }
 void Live::cancel() {
@@ -172,6 +174,7 @@ void Live::pump(qint64 finalSize) {
         }
         sent_ = true;
         audio_.close();
+        emit milestone("liveCommit");
         send({{"type", "input_audio_buffer.commit"}});
     }
 }
@@ -205,6 +208,7 @@ void Live::eventData(const QString& message) {
     }
     const auto id = obj["item_id"].toString();
     if (type == "input_audio_buffer.committed") {
+        emit milestone("liveAck");
         if (!sent_ || id.isEmpty())
             return finish();
         commit_ = id;
@@ -219,6 +223,8 @@ void Live::eventData(const QString& message) {
             if (!sent_)
                 return finish();
             completed_ = true;
+            if (!stream_)
+                usage_ = obj["usage"].toObject();
             final_ = obj["transcript"].toString().trimmed();
         }
     } else

@@ -18,8 +18,10 @@ class Live final : public QObject {
     void startStream(QJsonObject request);
     void range(const QString& path, qint64 start, qint64 end, bool commit);
     void cancel();
+    QJsonObject usage() const { return usage_; }
     static QByteArray pcm24(QByteArrayView pcm);
   signals:
+    void milestone(const QString& name);
     void preview(QString text);
     void chunkReady(QString text);
     void finished(QString text, QString error, bool retryable);
@@ -34,7 +36,7 @@ class Live final : public QObject {
     QWebSocket socket_;
     QTimer timer_;
     QFile audio_;
-    QJsonObject request_;
+    QJsonObject request_, usage_;
     QString partial_, item_, final_, commit_;
     bool ready_ = false, closed_ = false, sent_ = false, completed_ = false;
     bool stream_ = false, accessDenied_ = false;

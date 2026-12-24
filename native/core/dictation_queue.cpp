@@ -73,7 +73,6 @@ QString DictationQueue::begin(bool record, bool parallel,
     jobs_.append(job);
     if (record) {
         recording_ = job;
-        job->queueDelivery();
     } else {
         exclusive_ = true;
     }
@@ -94,7 +93,6 @@ QString DictationQueue::begin(bool record, bool parallel,
             emit preview(text);
     };
     connect(job, &Dictation::preview, this, showPreview);
-    connect(provider, &Provider::preview, this, showPreview);
     connect(job, &Dictation::detailChanged, this, [this, job] {
         if (job == current())
             emit changed(state());
@@ -162,7 +160,11 @@ void DictationQueue::blockDelivery(bool blocked) {
 }
 QString DictationQueue::start(const QJsonObject& prefs, Mode mode, bool send, const QString& matchedApp) {
     return begin(true, !Dictation::testing(mode) && prefs["allowQueue"].toBool(true),
-                 [&](Dictation* job) { return job->start(prefs, mode, send, matchedApp); });
+                 [&](Dictation* job) {
+                     const bool race = prefs["raceSpeech"].toBool() || prefs["raceCleanup"].toBool();
+                     job->queueDelivery(!Dictation::testing(mode) && race ? factory_() : nullptr);
+                     return job->start(prefs, mode, send, matchedApp);
+                 });
 }
 QString DictationQueue::stop(bool send) {
     return recording_ ? recording_->stop(send) : "No active recording.";

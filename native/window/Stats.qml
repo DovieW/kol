@@ -13,21 +13,42 @@ FocusScroll {
     property string error: ""
     property int generation: 0
     readonly property bool popupOpen: filterDialog.visible
-    readonly property var series: report.days || []
+    property int wpm: 50
+    property bool editedSpeed: false
+    readonly property bool saved: metric==="saved"
+    readonly property bool latency: metric==="latency"
+    readonly property var timings: report.latency || {}
+    readonly property var stages: timings.rows || []
+    readonly property var waitStages: ["Finish recording","Transcription","Cleanup and text processing",
+                                       "Delivery queue","Insertion to dispatch","After paste"]
+        .map(name=>stages.find(row=>row.label===name)).filter(Boolean)
+    readonly property var waitTotal: stages.find(row=>row.label==="Stop to paste dispatch")
+        || stages.find(row=>row.label==="Stop to copy") || stages.find(row=>row.label==="Stop to text ready")
+    readonly property real longest: waitStages.reduce((max,row)=>Math.max(max,row.p95),1)
+    property bool details: false
+    function slow(row) { return row.count>=20 && row.p95>=1000 && row.p95>=2*row.p50 }
+    readonly property var series: (report.days || []).map(day=>Object.assign({},day,{
+        saved:day.timedCount ? day.timedWords*60/page.wpm-day.seconds : 0
+    }))
+    function milliseconds(ms) {
+        return ms>=1000 ? (ms/1000).toFixed(2)+" s" : ms<1 ? "<1 ms" : Math.round(ms)+" ms"
+    }
     readonly property int span: series.length
     readonly property bool billing: metric==="cost" || metric==="tokens"
-    readonly property var tabs: ["Words","Dictations","Speaking time","Models","Tokens","Cost"]
-    readonly property var keys: ["words","count","seconds","models","tokens","cost"]
+    readonly property var tabs: ["Words","Dictations","Speaking time","Saved","Latency","Models","Tokens","Cost"]
+    readonly property var keys: ["words","count","seconds","saved","latency","models","tokens","cost"]
     readonly property var totals: {
-        let t = {peak:0,best:null}
-        for (const key of ["count","words","seconds","tokens","cost","calls","withTokens","withCost","input","output","withInput","withOutput"])
+        let t = {peak:0,low:0,best:null}
+        for (const key of ["count","words","seconds","saved","timedCount","timedWords","tokens","cost","estimated","estimate","calls","withTokens","withCost","input","output","withInput","withOutput"])
             t[key]=series.reduce((sum,day)=>sum+(day[key] || 0),0)
-        for (const day of series)
+        for (const day of series) {
             if (day[metric]>t.peak) { t.peak=day[metric]; t.best=day }
+            if (day[metric]<t.low) t.low=day[metric]
+        }
         return t
     }
     property bool lookupKolboo: false
-    readonly property bool noUsage: billing && !!report.days && !(metric==="tokens" ? totals.withTokens : totals.withCost)
+    readonly property bool noUsage: billing && !!report.days && !(metric==="tokens" ? totals.withTokens : totals.withCost+totals.estimated)
     readonly property int modelCount: new Set(modelRows.map(row=>row.model).filter(name=>name && name!=="Unknown model (Kolboo)")).size
     readonly property var modelRows: (report.models || []).slice().sort((a,b)=>billing ?
         b[metric]-a[metric] : b.count-a.count || b.calls-a.calls)
@@ -46,13 +67,18 @@ FocusScroll {
     }
     function money(n) { return n>0 && n<.0001 ? "< $0.0001" : "$"+n.toFixed(n<1?4:2) }
     function value(row) {
-        if (metric==="cost") return row.withCost ? money(row.cost) : "—"
+        if (saved) return !row.timedCount ? "—" : (Math.round(row.saved)<0?"−":"")+duration(Math.abs(row.saved))
+        if (metric==="cost") return row.estimated || row.withCost ? (row.estimated ? "≈ " : "")+money(row.cost) : "—"
         if (metric==="tokens") return row.withTokens ? number(row.tokens) : "—"
         return metric==="seconds" ? duration(row.seconds) : number(row[metric])
     }
     function refresh() {
         const id=++generation
-        host.call("history.stats",Object.assign({},filters,{lookupKolboo}),data=>{if (generation===id) {report=data;error=""}},
+        host.call("history.stats",Object.assign({},filters,{lookupKolboo}),data=>{if (generation===id) {
+            if (!editedSpeed) wpm=data.wpm || 50
+            report=data
+            error=""
+        }},
                   reason=>{if (generation===id) error=reason},true)
     }
     function select(options) { filters=options; refresh() }
@@ -61,6 +87,15 @@ FocusScroll {
     Timer { id: reload; interval: 450; onTriggered: page.refresh() }
     Timer { interval: 60000; repeat:true; running: page.visible
         onTriggered: if (page.report.today && page.report.today!==Qt.formatDate(new Date(),"yyyy-MM-dd")) page.refresh()
+    }
+    component Section: ColumnLayout {
+        id: section
+        property string title: ""
+        objectName:title
+        Layout.fillWidth:true
+        Layout.topMargin:6
+        spacing:14
+        Type { visible:!!text; text:section.title; strong:true; size:17 }
     }
     component Cell: Type { Layout.preferredWidth:100; horizontalAlignment:Text.AlignRight }
     StatsFilter {
@@ -98,55 +133,210 @@ FocusScroll {
         TabBar {
             id:navigation; Layout.fillWidth:true; spacing:0; implicitHeight:42
             padding:0
-            background:Item {
-                z:2
-                Rectangle {width:parent.width;height:1;anchors.bottom:parent.bottom;color:Theme.line}
-                Rectangle {
-                    anchors.bottom:parent.bottom; height:3; radius:1.5; color:Theme.accent
-                    width:parent.width/page.tabs.length
-                    x:navigation.currentIndex*width
-                }
-            }
+            background:Item {}
             Repeater {
                 model:page.tabs
                 TabButton {
                     id:tab
                     required property string modelData
                     required property int index
-                    text:modelData; height:42
+                    text:modelData; height:navigation.availableHeight; hoverEnabled:true
                     onCheckedChanged: if (checked) page.metric=page.keys[index]
-                    contentItem:Type { text:tab.text; strong:tab.checked; color:tab.checked?Theme.accent:Theme.muted; horizontalAlignment:Text.AlignHCenter }
+                    contentItem:Type { text:tab.text; fontSizeMode:Text.HorizontalFit; minimumPixelSize:10; strong:tab.checked; color:tab.checked?Theme.accent:Theme.muted; horizontalAlignment:Text.AlignHCenter }
                     background:Rectangle {
-                        color:tab.hovered || tab.visualFocus ? Theme.hover : "transparent"
+                        radius:9
+                        color:tab.checked ? Theme.shade : tab.hovered || tab.visualFocus ? Theme.hover : "transparent"
+                        Behavior on color { enabled:Theme.animate; ColorAnimation { duration:90 } }
                     }
                 }
             }
         }
         Info { visible:!!page.error || !page.report.days; text:page.error || "Reading your history…" }
-        Panel {
+        Section {
             visible:page.noUsage && !page.error
-            title:page.metric==="tokens" ? "No token data" : "No cost data"
+            title:page.metric==="tokens" ? "No saved token counts" : "No cost data"
             Info {
                 Layout.fillWidth:true
                 text:!page.totals.count ? "No saved dictations match these filters." :
                      !page.totals.calls ? "No tracked responses match these filters. Older dictations and Kolboo imports have no usage records." :
-                     "The provider did not report "+page.metric+" for the selected responses."
+                     page.metric==="tokens" ? "Kol tracked "+page.totals.calls+" responses without token counts. "+
+                         (page.totals.estimated ? "GPT-Transcribe is priced by audio minute. See Cost for the estimate." :
+                         "Some speech models report only audio duration.") :
+                         "No prices were saved for these responses and Kol has no matching rate."
+            }
+            RowLayout {
+                visible:page.metric==="tokens" && page.totals.seconds>0
+                Layout.fillWidth:true
+                Type { text:"Recorded audio with known duration"; Layout.fillWidth:true }
+                Type { strong:true; text:page.duration(page.totals.seconds) }
+                Tap { compact:true; visible:page.totals.estimated+page.totals.withCost>0
+                    text:"View cost"; onClicked:navigation.currentIndex=page.keys.indexOf("cost") }
             }
         }
-        Panel {
-            visible:page.metric!=="models" && !page.noUsage
+        Section {
+            visible:page.saved
             RowLayout {
                 Layout.fillWidth:true
-                Type { size:31; strong:true; text:page.value(page.totals) }
-                Type { Layout.fillWidth:true; color:Theme.muted; text:["words","dictations","speaking time","","reported tokens","reported cost (USD)"][navigation.currentIndex] || "" }
+                Type { text:"Typing speed"; strong:true; Layout.fillWidth:true }
+                Field {
+                    id:speed
+                    objectName:"typingSpeed"
+                    Accessible.name:"Typing speed in words per minute"
+                    implicitWidth:75
+                    text:String(page.wpm)
+                    maximumLength:3
+                    inputMethodHints:Qt.ImhDigitsOnly
+                    validator:IntValidator { bottom:1; top:999 }
+                    onTextEdited: {
+                        if (!acceptableInput) return
+                        page.editedSpeed=true
+                        page.wpm=Number(text)
+                        page.host.call("stats.typingSpeed",{wpm:page.wpm},()=>{},reason=>page.error=reason,true)
+                    }
+                    onActiveFocusChanged: if (!activeFocus) text=Qt.binding(()=>String(page.wpm))
+                }
+                Type { text:"WPM"; color:Theme.muted }
+            }
+            Info {
+                Layout.fillWidth:true
+                text:page.totals.timedCount ?
+                    "Estimated typing time ("+page.number(page.totals.timedWords)+" words ÷ "+page.wpm+" WPM) minus "+
+                    page.duration(page.totals.seconds)+" of speaking. Negative values mean typing may have been faster." :
+                    "No dictations with a known duration match these filters. Record a dictation or widen the date range."
+            }
+            Info {
+                Layout.fillWidth:true
+                visible:page.totals.timedCount<page.totals.count
+                text:page.totals.timedCount+" of "+page.totals.count+" included. Entries without a duration, including some imports, are excluded from both times."
+            }
+        }
+        Section {
+            visible:page.latency
+            title:page.timings.count ? page.timings.count+(page.timings.count===1?" timed dictation":" timed dictations") : "No timing data yet"
+            Info {
+                Layout.fillWidth:true
+                visible:!page.timings.count
+                text:"Record a dictation with Save text enabled or change your filters. Older recordings and imports have no timings."
+            }
+            RowLayout {
+                Layout.fillWidth:true
+                visible:!!page.waitTotal
+                Type { size:31; strong:true; text:page.waitTotal ? page.milliseconds(page.waitTotal.p50) : "" }
+                Type { Layout.fillWidth:true; color:Theme.muted
+                    text:(page.waitTotal?.count>1 ? "median  ·  " : "")+(page.waitTotal?.label || "") }
+                Type { visible:page.waitTotal?.count>1; strong:true; size:20
+                    color:page.waitTotal && page.slow(page.waitTotal) ? Theme.red : Theme.accent
+                    text:page.waitTotal ? "P95   "+page.milliseconds(page.waitTotal.p95) : "" }
+            }
+            RowLayout {
+                Layout.fillWidth:true; visible:page.waitStages.length>0
+                Type { Layout.fillWidth:true; strong:true; text:"Where the time went" }
+                Cell { text:"Samples"; color:Theme.muted }
+                Cell { text:page.timings.count>1?"Median":"Time"; color:Theme.muted }
+                Cell { visible:page.timings.count>1; text:"P95"; color:Theme.muted }
+            }
+            Repeater {
+                model:page.latency ? page.waitStages : []
+                RowLayout {
+                    id:phase
+                    required property var modelData
+                    readonly property color tone:page.slow(modelData) ? Theme.red : Theme.accent
+                    Layout.fillWidth:true
+                    Type { Layout.preferredWidth:Math.min(220,layout.width*.26); wrapMode:Text.Wrap; text:phase.modelData.label }
+                    Rectangle {
+                        Layout.fillWidth:true; implicitHeight:10; radius:5; color:Theme.line
+                        Rectangle { height:parent.height; radius:5; color:phase.tone; opacity:.4
+                            width:parent.width*phase.modelData.p95/page.longest }
+                        Rectangle { height:parent.height; radius:5; color:phase.tone
+                            width:parent.width*phase.modelData.p50/page.longest }
+                    }
+                    Cell { text:page.number(phase.modelData.count); color:Theme.muted }
+                    Cell { text:page.milliseconds(phase.modelData.p50); strong:true }
+                    Cell { visible:page.timings.count>1; text:page.milliseconds(phase.modelData.p95); color:phase.tone }
+                }
+            }
+            Info {
+                Layout.fillWidth:true; visible:!!page.timings.count
+                text:"Dispatch is when Kol sends the input. The destination may display it later."+
+                     (page.timings.count>1 ? " Solid bars show the median. Lighter bars extend to P95." : "")+
+                     (page.timings.count>1 && page.timings.count<20 ? " With fewer than 20 samples, P95 is the slowest result." : "")+
+                     (page.stages.some(row=>page.slow(row)) ? " Red marks P95 waits of at least one second and twice the median across 20 or more samples." : "")
+            }
+            RowLayout {
+                Layout.fillWidth:true; visible:!!page.timings.comparison?.length
+                Type { Layout.fillWidth:true; strong:true; text:"Single vs. parallel requests" }
+                Cell { text:"Samples"; color:Theme.muted }
+                Cell { text:"Median"; color:Theme.muted }
+                Cell { text:"P95"; color:Theme.muted }
+            }
+            Repeater {
+                model:page.latency ? page.timings.comparison || [] : []
+                RowLayout {
+                    id:comparison
+                    required property var modelData
+                    Layout.fillWidth:true
+                    Type { Layout.fillWidth:true; text:comparison.modelData.label }
+                    Cell { text:page.number(comparison.modelData.count); color:Theme.muted }
+                    Cell { text:page.milliseconds(comparison.modelData.p50) }
+                    Cell { text:page.milliseconds(comparison.modelData.p95); strong:true; color:Theme.accent }
+                }
+            }
+            Info {
+                Layout.fillWidth:true; visible:!!page.timings.comparison?.length
+                text:"Compare similar recording lengths and models. Speech includes retries and excludes live audio. Both parallel requests may be billed, even when only the winner reports usage."
+            }
+            Tap {
+                visible:!!page.timings.count; compact:true
+                text:page.details ? "Hide stage details" : "Show stage details"
+                onClicked:page.details=!page.details
+            }
+            RowLayout {
+                visible:page.details && !!page.timings.count
+                Layout.fillWidth:true
+                Type { Layout.fillWidth:true; strong:true; text:"Stage" }
+                Cell { text:"Samples"; color:Theme.muted }
+                Cell { text:"P50"; color:Theme.muted }
+                Cell { text:"P95"; color:Theme.muted }
+            }
+            Repeater {
+                model:page.latency && page.details ? page.stages : []
+                RowLayout {
+                    id:stage
+                    required property var modelData
+                    Layout.fillWidth:true
+                    Type { Layout.fillWidth:true; Layout.preferredWidth:1; wrapMode:Text.Wrap; text:stage.modelData.label }
+                    Cell { text:page.number(stage.modelData.count); color:Theme.muted }
+                    Cell { text:page.milliseconds(stage.modelData.p50) }
+                    Cell { text:page.milliseconds(stage.modelData.p95); color:page.slow(stage.modelData)?Theme.red:Theme.accent; strong:true }
+                }
+            }
+            Info {
+                Layout.fillWidth:true; visible:page.details && !!page.timings.count
+                text:"Detailed stages overlap. Speech and cleanup count individual requests, including retries and chunks. Automatic retries: "+(page.timings.retries || 0)+". Timings stay on this device."
+            }
+        }
+        Section {
+            visible:!page.latency && (!page.saved || page.totals.timedCount>0) && page.metric!=="models" && !page.noUsage
+            RowLayout {
+                Layout.fillWidth:true
+                Type { objectName:"metricTotal"; size:31; strong:true; text:page.value(page.totals) }
+                Type { Layout.fillWidth:true; color:Theme.muted; text:["words","dictations","speaking time","estimated time saved","","","reported tokens",page.totals.estimated?"estimated cost (USD)":"reported cost (USD)"][navigation.currentIndex] || "" }
                 Type { color:Theme.muted; text:page.label(page.series[0]?.date)+" – "+page.label(page.series[page.span-1]?.end); visible:!!page.series.length }
             }
             Info { visible:page.billing; Layout.fillWidth:true
-                text:(page.metric==="tokens" ? page.totals.withTokens : page.totals.withCost)+" of "+page.totals.calls+
-                     " tracked model responses reported "+(page.metric==="tokens"?"tokens":"cost")+". Older entries and unreported usage are excluded." }
+                text:page.metric==="cost" && page.totals.estimated ?
+                    page.money(page.totals.estimate)+" estimated for "+page.totals.estimated+
+                    " GPT-Transcribe "+(page.totals.estimated===1?"recording":"recordings")+" at $0.0045/min. "+
+                    (page.totals.withCost ? page.money(page.totals.cost-page.totals.estimate)+" in reported charges. " : "")+
+                    "Estimates cover one pass. Extra parallel requests and other unpriced calls are excluded." :
+                    (page.metric==="tokens" ? page.totals.withTokens : page.totals.withCost)+" of "+page.totals.calls+
+                     " tracked model responses reported "+(page.metric==="tokens"?"tokens":"cost")+". Only winning responses count for parallel requests. Older entries and unreported usage are excluded." }
             Item {
                 id: plot
                 Layout.fillWidth:true; implicitHeight:174
+                readonly property real scaleFactor:height/(page.totals.peak-page.totals.low || 1)
+                readonly property real zeroLine:height+page.totals.low*scaleFactor
+                Rectangle { width:parent.width; height:1; y:plot.zeroLine; color:Theme.muted; visible:page.totals.low<0 }
                 readonly property int selected: hover.hovered ? Math.min(page.span-1,Math.max(0,Math.floor(hover.point.position.x/width*page.span))) : -1
                 HoverHandler { id:hover }
                 Repeater {
@@ -168,11 +358,13 @@ FocusScroll {
                             Accessible.role:Accessible.StaticText
                             Accessible.name:page.label(modelData.date)+" "+page.value(modelData)
                             Rectangle {
-                                anchors.bottom:parent.bottom; anchors.horizontalCenter:parent.horizontalCenter
+                                readonly property real amount:bar.modelData[page.metric] || 0
+                                anchors.horizontalCenter:parent.horizontalCenter
+                                y:plot.zeroLine-(amount>=0 ? height : 0)
                                 width:Math.min(48,parent.width*.72)
-                                height:Math.max(2,plot.height*(bar.modelData[page.metric] || 0)/(page.totals.peak || 1))
+                                height:amount===0 ? 0 : Math.max(2,Math.abs(amount)*plot.scaleFactor)
                                 radius:Math.min(5,width/2)
-                                color:bar.modelData[page.metric] ? Theme.accent : Theme.line
+                                color:amount<0 ? Theme.warn : amount ? Theme.accent : Theme.line
                                 opacity:plot.selected<0 ? (bar.modelData===page.totals.best?1:.78) : plot.selected===bar.index ? 1 : .45
                                 Behavior on height { enabled:Theme.animate; NumberAnimation { duration:150; easing.type:Easing.OutCubic } }
                             }
@@ -199,11 +391,11 @@ FocusScroll {
                 readonly property var day:plot.selected>=0 ? page.series[plot.selected] : page.totals.best
                 color:Theme.accent; strong:true
                 text:day ? (plot.selected<0?"Peak    ":"")+page.label(day.date)+(day.date!==day.end?" – "+page.label(day.end):"")+
-                      "    ·    "+page.value(day)+" "+(page.metric==="seconds" || page.metric==="cost" ? "" : page.metric) :
+                      "    ·    "+page.value(day)+" "+(page.saved || page.metric==="seconds" || page.metric==="cost" ? "" : page.metric) :
                       page.billing?"No reported "+page.metric+" for this period":""
             }
         }
-        Panel {
+        Section {
             visible:page.metric==="models" || (page.billing && !page.noUsage)
             title:page.metric==="models" ? page.modelCount+" known "+(page.modelCount===1?"model":"models") : "By model"
 
@@ -227,7 +419,7 @@ FocusScroll {
                 Layout.fillWidth:true
                 Type { Layout.fillWidth:true; color:Theme.muted; text:"Model" }
                 Cell { color:Theme.muted; text:page.metric==="tokens"?"Input":page.metric==="cost"?"Responses":"Dictations" }
-                Cell { color:Theme.muted; text:page.metric==="tokens"?"Output":page.metric==="cost"?"Priced":"Words" }
+                Cell { color:Theme.muted; text:page.metric==="tokens"?"Output":page.metric==="cost"?"Reported":"Words" }
                 Cell { color:Theme.muted; text:page.metric==="tokens"?"Tokens":page.metric==="cost"?"USD":"Time" }
             }
             Repeater {
@@ -250,10 +442,10 @@ FocusScroll {
                 }
             }
             Info { visible:!page.modelRows.length; text:"No models match these filters." }
-            Info { visible:page.billing; Layout.fillWidth:true; text:"A dash means the provider did not report this value. Totals can be partial. Check your provider for billing." }
+            Info { visible:page.billing; Layout.fillWidth:true; text:"A dash means no data was saved. Totals can be partial. Check your provider for billing." }
         }
-        Panel {
-            visible:!page.billing && page.metric!=="models"
+        Section {
+            visible:!page.billing && !page.saved && !page.latency && page.metric!=="models"
             RowLayout {
                 Layout.fillWidth:true
                 Repeater {
@@ -268,8 +460,8 @@ FocusScroll {
                 }
             }
         }
-        Info { Layout.fillWidth:true; text:"Based on completed dictations with saved text on this device, including imports. Speaking time uses available durations." }
-        Panel {
+        Info { Layout.fillWidth:true; visible:!page.latency; text:"Based on completed dictations with saved text on this device, including imports. Speaking time uses available durations." }
+        Section {
             visible:!!page.report.provider
             RowLayout {
                 Layout.fillWidth:true

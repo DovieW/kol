@@ -19,6 +19,7 @@ class DesktopInput : public QObject {
         EnterUnconfirmed, ClipboardRestore, ClipboardUnread
     };
     Q_ENUM(Failure)
+    QString deliveryId;
     // Recheck after waiting for shortcut release or clipboard access. The
     // library lives in a different process from the tray on Windows.
     std::function<bool()> kolFocused;
@@ -44,6 +45,8 @@ class DesktopInput : public QObject {
     virtual void revoke() {}
     virtual QJsonObject status() const = 0;
   signals:
+    void milestone(const QString& name);
+    void deferredRestored(const QString& id, double elapsedMs);
     void pasted(bool accepted, const QString& warning);
     void changed();
 };
@@ -71,7 +74,8 @@ class Insertion final : public QObject {
     }
     QString pasteMode;
     void deliver(quint64 token, const QString& text, bool send, bool automaticEnter,
-                 std::function<bool()> kolFocused, std::function<bool()> destination, int spacingSeconds = 0);
+                 std::function<bool()> kolFocused, std::function<bool()> destination, int spacingSeconds = 0,
+                 const QString& id = {});
     void paste(quint64 token, const QString& text, bool send, bool automaticEnter = false);
     void cancel();
     void grant() { input_->grant(); }
@@ -79,6 +83,8 @@ class Insertion final : public QObject {
     void revoke();
     QJsonObject status() const { return input_->status(); }
   signals:
+    void deferredRestored(const QString& id, double elapsedMs);
+    void milestone(quint64 token, const QString& name);
     void finished(quint64 token, const QString& warning, bool enterOnly = false);
     void automaticEnterSkipped();
     void changed();

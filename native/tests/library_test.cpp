@@ -304,6 +304,58 @@ class LibraryTest final : public QObject {
         QVERIFY(history.erase(id));
         QVERIFY(history.stats(now, all)["models"].toArray().isEmpty());
     }
+    void speechCostFallback() {
+        QTemporaryDir dir;
+        History history(dir.path());
+        QVERIFY(history.open());
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        auto id = newId();
+        QVERIFY(history.start(id, requestSnapshot(defaults()), now));
+        QVERIFY(history.transition(id, "transcribing", 120 * BytesPerSecond));
+        QVERIFY(history.setRaw(id, "example"));
+        QVERIFY(history.finish(id, {}));
+        auto today = [&] { return history.stats(now)["days"].toArray().last().toObject(); };
+        QCOMPARE(today()["cost"].toDouble(), 0.009);
+        QCOMPARE(today()["estimated"].toInt(), 1);
+        history.recordUsage(id, true, "editor", 5, 2, 7, 0.01);
+        QCOMPARE(today()["cost"].toDouble(), 0.019);
+        history.recordUsage(id, false, "gpt-transcribe", -1, -1, -1, 0);
+        QCOMPARE(today()["estimated"].toInt(), 0);
+        QCOMPARE(today()["cost"].toDouble(), 0.01);
+    }
+    void latencyPercentiles() {
+        QTemporaryDir dir;
+        History history(dir.path());
+        QVERIFY(history.open());
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        const auto request = requestSnapshot(defaults());
+        QString id;
+        for (int i = 1; i <= 20; ++i) {
+            id = newId();
+            QVERIFY(history.start(id, request, now - (i == 20 ? 86400000 : 0)));
+            QVERIFY(history.transition(id, "transcribing", BytesPerSecond));
+            QVERIFY(history.setRaw(id, "one two"));
+            QVERIFY(history.finish(id, {}));
+            QVERIFY(history.recordLatency(id, {{"version", 1}, {"stop", 100}, {"dispatch", 100+i}}));
+        }
+        const auto data = history.stats(now);
+        const auto today = data["days"].toArray().last().toObject();
+        QCOMPARE(today["timedWords"].toInt(), 38);
+        QCOMPARE(today["timedCount"].toInt(), 19);
+        const auto rows = data["latency"].toObject()["rows"].toArray();
+        QCOMPARE(rows.size(), 2);
+        QCOMPARE(rows.first().toObject()["label"].toString(), "Stop to paste dispatch");
+        QCOMPARE(rows.last().toObject()["p95"].toInt(), 119);
+        QCOMPARE(rows.first().toObject()["p50"].toDouble(), 10.5);
+        QCOMPARE(rows.first().toObject()["p95"].toInt(), 19);
+        QCOMPARE(history.stats(now, {{"source", 2}})["latency"].toObject()["count"].toInt(), 0);
+        history.recordDeferredRestore(id, 1500);
+        const auto extra = history.stats(now)["latency"].toObject()["rows"].toArray();
+        QCOMPARE(extra.size(), 3);
+        QCOMPARE(extra.last().toObject()["p95"].toInt(), 1500);
+        QVERIFY(history.erase(id));
+        QCOMPARE(history.stats(now)["latency"].toObject()["count"].toInt(), 19);
+    }
     void dailyStats() {
         QTemporaryDir dir;
         History h(dir.path());

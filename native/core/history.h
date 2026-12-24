@@ -29,6 +29,8 @@ class History final {
     bool edit(const QString& id, const QString& text);
     bool retry(const QString& id, const QJsonObject& request);
     bool erase(const QString& id);
+    void recordDeferredRestore(const QString& id, double elapsedMs);
+    bool recordLatency(const QString& id, const QJsonObject& trace);
     void recordUsage(const QString& id, bool cleanup, const QString& model, qint64 input, qint64 output,
                      qint64 total, double cost);
     QJsonObject stats(qint64 now, const QJsonObject& options = {},

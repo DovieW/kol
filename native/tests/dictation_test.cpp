@@ -77,6 +77,28 @@ struct QueueFixture {
 class DictationTest final : public QObject {
     Q_OBJECT
   private slots:
+    void timingFollowsDeliveryToken() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        f.record();
+        auto* api = f.providers.first();
+        emit api->milestone(api->tokens.last(), "post");
+        emit api->milestone(api->tokens.last(), "first");
+        api->done("example");
+        QTRY_COMPARE(f.insert.size(), 1);
+        const auto tag = f.insert.first()[0].toULongLong();
+        f.q.insertionTiming(tag - 1, "verified");
+        f.q.insertionTiming(tag, "dispatch");
+        f.delivered(0, "example");
+        const auto data = f.history.stats(QDateTime::currentMSecsSinceEpoch())["latency"].toObject();
+        QCOMPARE(data["count"].toInt(), 1);
+        QStringList labels;
+        for (const auto& row : data["rows"].toArray())
+            labels << row.toObject()["label"].toString();
+        QVERIFY(labels.contains("Stop to paste dispatch"));
+        QVERIFY(labels.contains("Speech · post to first response"));
+        QVERIFY(!labels.contains("Dispatch to verified text"));
+    }
     void destinationOnlyChangesPendingWork() {
         Fixture f;
         QVERIFY(f.history.open());
@@ -298,6 +320,87 @@ class DictationTest final : public QObject {
             QCOMPARE(f.insert[i][2].toBool(), i == 2);
         }
         QVERIFY(!f.q.busy());
+    }
+    void raceBothStages() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        auto prefs = defaults();
+        QVERIFY(!prefs["raceSpeech"].toBool() && !prefs["raceCleanup"].toBool());
+        prefs["raceSpeech"] = prefs["raceCleanup"] = prefs["cleanup"] = true;
+        f.record(prefs, true);
+        QCOMPARE(f.providers.size(), 2);
+        auto* a = f.providers[0];
+        auto* b = f.providers[1];
+        QCOMPARE(a->sent.first().audio, b->sent.first().audio);
+        QCOMPARE(a->sent.first().request, b->sent.first().request);
+        const auto id = f.q.id();
+        b->done("winner");
+        QVERIFY(a->stopped);
+        QCOMPARE(a->sent.size(), 2);
+        QCOMPARE(b->sent.size(), 2);
+        QCOMPARE(a->sent.last().input, "winner");
+        QCOMPARE(b->sent.last().input, "winner");
+        emit a->completed(a->tokens.first(), {"stale", {}});
+        QCOMPARE(f.q.state(), Dictation::State::Cleaning);
+        a->done("edited");
+        QVERIFY(b->stopped);
+        b->done("late edit");
+        f.delivered(0, "edited");
+        QVERIFY(f.insert.first()[2].toBool());
+        QCOMPARE(f.history.get(id)["raw"].toString(), "winner");
+        const auto stats = f.history.stats(QDateTime::currentMSecsSinceEpoch());
+        QCOMPARE(stats["days"].toArray().last().toObject()["calls"].toInt(), 2);
+        QCOMPARE(stats["latency"].toObject()["comparison"].toArray().size(), 2);
+        QCOMPARE(f.insert.size(), 1);
+    }
+    void raceCleanupOnly() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        auto prefs = defaults();
+        prefs["cleanup"] = prefs["raceCleanup"] = true;
+        f.record(prefs);
+        auto* a = f.providers[0];
+        auto* b = f.providers[1];
+        QVERIFY(b->sent.isEmpty());
+        a->done("raw");
+        QVERIFY(b->sent.first().cleanup);
+        a->fail(ProviderFailure::Unconfirmed);
+        QCOMPARE(f.q.state(), Dictation::State::Cleaning);
+        b->done("good edit");
+        f.delivered(0, "good edit");
+    }
+    void raceSpeechOnly() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        auto prefs = defaults();
+        prefs["raceSpeech"] = prefs["cleanup"] = true;
+        f.record(prefs);
+        f.providers[1]->done("  ");
+        QCOMPARE(f.q.state(), Dictation::State::Transcribing);
+        f.providers[0]->done("transcript");
+        QCOMPARE(f.providers[1]->sent.size(), 1);
+        f.providers[0]->done("edited");
+        f.delivered(0, "edited");
+    }
+    void raceFailureAndCancel() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        auto prefs = defaults();
+        prefs["raceSpeech"] = true;
+        f.record(prefs);
+        f.providers[0]->fail(ProviderFailure::Unconfirmed);
+        f.providers[1]->fail(ProviderFailure::ConnectionFailed);
+        QCOMPARE(f.q.state(), Dictation::State::NeedsAttention);
+        QCOMPARE(f.providers[0]->sent.size(), 1);
+        QCOMPARE(f.providers[1]->sent.size(), 1);
+        QVERIFY(f.q.resolve(f.q.id(), "retry").isEmpty());
+        QVERIFY(f.q.cancel().isEmpty());
+        for (auto* p : f.providers) {
+            QVERIFY(p->stopped);
+            p->done("too late");
+        }
+        QVERIFY(!f.q.busy());
+        QVERIFY(f.insert.isEmpty());
     }
     void automaticRetryKeepsItsPlaceAndRequest() {
         QueueFixture f;

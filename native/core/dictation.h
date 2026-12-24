@@ -2,6 +2,8 @@
 #include "audio/wave.h"
 #include "providers/provider.h"
 #include <QObject>
+#include <QElapsedTimer>
+#include <QJsonArray>
 
 namespace kol {
 class Live;
@@ -33,6 +35,12 @@ class Dictation final : public QObject {
     enum class Issue { None, Transcription, Cleanup, Screenshot, Paste, Enter, Clipboard, Copy };
     Q_ENUM(Issue)
     Dictation(History& history, Provider& provider, QObject* parent = nullptr);
+    void useTriggerClock(const QElapsedTimer& trigger) {
+        if (clock_.isValid() && trigger.isValid())
+            clock_ = trigger;
+    }
+    void captureTiming(const QJsonObject& timing);
+    void markTiming(const QString& name);
     State state() const { return state_; }
     Mode mode() const { return mode_; }
     QString id() const { return id_; }
@@ -48,7 +56,15 @@ class Dictation final : public QObject {
     QString retryCurrent(const QString& id, const QJsonObject& preferences);
     QString retranscribe(const QString& id, const QJsonObject& preferences);
     // A queued job owns its provider and transient data until final delivery.
-    void queueDelivery() { queued_ = true; }
+    void queueDelivery(Provider* peer) {
+        queued_ = true;
+        if (peer) {
+            peer_ = peer;
+            peer_->setParent(this);
+            watch(*peer, true);
+        }
+    }
+    void disableRace(const QString& key) { preferences_[key] = false; }
     void deliver();
     void waitForClipboard();
     const QJsonObject& preferences() const { return preferences_; }
@@ -101,7 +117,10 @@ class Dictation final : public QObject {
     void startLive();
     void clean();
     void pause(Issue issue, const QString& message);
-    void result(quint64 token, const Outcome& outcome);
+    void watch(Provider& provider, bool second);
+    void submit(const Submission& job);
+    void cancelRequests();
+    void result(quint64 token, const Outcome& outcome, bool second);
     void fail(const QString& error);
     void complete(const QString& cleaned = {}, const QString& error = {});
     void reset(QString message = {});
@@ -110,8 +129,17 @@ class Dictation final : public QObject {
     void finalizeTranscript();
     History& history_;
     Provider& provider_;
+    Provider* peer_ = nullptr;
+    bool racing_ = false;
+    bool pending_[2] = {};
+    QJsonObject peerCall_;
     State state_ = State::Idle;
     Mode mode_ = Mode::Toggle;
+    QElapsedTimer clock_;
+    QJsonObject timing_, call_;
+    QJsonArray calls_;
+    void saveTiming();
+    void beginCall(bool cleanup);
     quint64 token_ = 0;
     QString id_;
     QString notice_, detail_;

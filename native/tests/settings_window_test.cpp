@@ -39,6 +39,7 @@ class TestBridge : public QObject {
     bool systemDark() const { return false; }
     kol::IndicatorPreview* preview = nullptr;
     int saves = 0;
+    int wpm = 50;
     Q_INVOKABLE QVariantList sampleLevels(int environment) const {
         return kol::previewLevels(environment).toVariantList();
     }
@@ -51,11 +52,25 @@ class TestBridge : public QObject {
         window->show();
         window->requestActivate();
     }
-    Q_INVOKABLE bool request(int id, const QString& action, const QVariantMap&) {
+    Q_INVOKABLE bool request(int id, const QString& action, const QVariantMap& args) {
+        if (action == "stats.typingSpeed")
+            wpm = args.value("wpm").toInt();
         if (action == "settings.save")
             ++saves;
         QTimer::singleShot(0, this, [=, this] {
             QVariantMap data;
+            if (action == "history.stats") {
+                data["wpm"] = wpm;
+                data["days"] = QVariantList{QVariantMap{{"date", "2026-01-01"}, {"end", "2026-01-01"},
+                    {"words", 800}, {"count", 2}, {"timedWords", 500}, {"timedCount", 1}, {"seconds", 240}, {"estimated",1}, {"estimate",0.018}, {"cost",0.018}}};
+                data["latency"] = QVariantMap{{"count", 2}, {"retries", 0}, {"rows", QVariantList{
+                    QVariantMap{{"label","Stop to paste dispatch"}, {"count", 2}, {"p50", 1820}, {"p95", 2400}},
+                    QVariantMap{{"label","Finish recording"}, {"count", 2}, {"p50", 3}, {"p95", 5}},
+                    QVariantMap{{"label","Transcription"}, {"count", 2}, {"p50", 1610}, {"p95", 2200}},
+                    QVariantMap{{"label","Cleanup and text processing"}, {"count", 2}, {"p50", 40}, {"p95", 48}},
+                    QVariantMap{{"label","Insertion to dispatch"}, {"count", 2}, {"p50", 160}, {"p95", 180}},
+                    QVariantMap{{"label","After paste"}, {"count", 2}, {"p50", 220}, {"p95", 221}}}}};
+            }
             if (action == "init") {
                 auto prefs = kol::defaults();
                 prefs["onboarded"] = true;
@@ -224,6 +239,42 @@ class SettingsWindowTest : public QObject {
             QVERIFY(frame.pixelColor(pixels.width() - 16, middle).alpha() > 0);
             QCOMPARE(frame.pixelColor(pixels.width() - 1, middle).alpha(), 0);
         }
+    }
+    void dictationStats() {
+        TestBridge bridge;
+        QQmlApplicationEngine engine;
+        engine.addImageProvider("glyph", new kol::GlyphProvider);
+        auto* probe = new PreviewProbe;
+        engine.addImageProvider("indicator", probe);
+        bridge.preview = &probe->renderer;
+        engine.setInitialProperties({{"bridge", QVariant::fromValue(&bridge)}});
+        engine.load(QUrl("qrc:/ui/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(window);
+        auto find = [window](const QString& name) { return visibleItem(window->contentItem(), name); };
+        QTRY_VERIFY(find("Microphone startup"));
+        window->resize(1060, 720);
+        window->setProperty("view", "stats");
+        QTRY_VERIFY(find("Saved"));
+        QTest::qWait(100);
+        QTest::mouseClick(window, Qt::LeftButton, {}, center(find("Saved")));
+        QTRY_VERIFY(find("typingSpeed") && find("metricTotal"));
+        QCOMPARE(find("metricTotal")->property("text").toString(), "6m 0s");
+        find("typingSpeed")->forceActiveFocus();
+        QMetaObject::invokeMethod(find("typingSpeed"), "selectAll");
+        for (int key : {Qt::Key_1, Qt::Key_0, Qt::Key_0})
+            QTest::keyClick(window, Qt::Key(key));
+        QTRY_COMPARE(bridge.wpm, 100);
+        QCOMPARE(find("metricTotal")->property("text").toString(), "1m 0s");
+        QTest::mouseClick(window, Qt::LeftButton, {}, center(find("Latency")));
+        QTRY_VERIFY(find("2 timed dictations"));
+        QTRY_VERIFY(find("Show stage details"));
+        QVERIFY(QMetaObject::invokeMethod(find("Show stage details"), "click"));
+        QTRY_VERIFY(find("Hide stage details"));
+        QTest::mouseClick(window, Qt::LeftButton, {}, center(find("Cost")));
+        QTRY_VERIFY(find("metricTotal"));
+        QCOMPARE(find("metricTotal")->property("text").toString(), "≈ $0.0180");
     }
     void pixels() {
         TestBridge bridge;

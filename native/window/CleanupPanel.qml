@@ -43,6 +43,11 @@ Panel {
         }
     }
     Setting {
+        label: "Race cleanup requests"
+        help: "Send the same transcript and any attached screenshot twice in parallel. Use the first valid edit. Both requests may be billed. Applies to all dictation profiles."
+        Toggle { checked:!!panel.cfg.raceCleanup; onClicked:panel.host.save({raceCleanup:checked}) }
+    }
+    Setting {
         label: "Provider"
         Choice {
             icons: Theme.rewrites.map(id=>Theme.providerIcon(id))

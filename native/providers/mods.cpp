@@ -1,5 +1,6 @@
 #include "mods.h"
 #include "core/settings.h"
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -83,7 +84,7 @@ ModsResult decode(QByteArray bytes, bool status, int version) {
             return {QJsonObject{{"session", data["session"]}}, {}};
         if (!data["text"].isString())
             return failed(false);
-        return {QJsonObject{{"text", data["text"]}}, {}};
+        return {QJsonObject{{"text", data["text"]}, {"usage", data["usage"].toObject()}}, {}};
     }
     if (!data["providers"].isObject())
         return failed(true);
@@ -220,33 +221,34 @@ void ModsRequest::invoke(QJsonObject packet, int version) {
             name == "KOL_NATIVE_EXE")
             env.remove(name);
     }
-    process_.setProcessEnvironment(env);
-    process_.setStandardErrorFile(QProcess::nullDevice());
-    connect(&process_, &QProcess::readyReadStandardOutput, this, &ModsRequest::drain);
-    connect(&process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+    process_ = new QProcess(this);
+    process_->setProcessEnvironment(env);
+    process_->setStandardErrorFile(QProcess::nullDevice());
+    connect(process_, &QProcess::readyReadStandardOutput, this, &ModsRequest::drain);
+    connect(process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart)
             done({{}, unavailable, ProviderFailure::Unavailable});
         else
             done(failed(status_));
     });
-    connect(&process_, &QProcess::finished, this, [this, version](int code, QProcess::ExitStatus status) {
+    connect(process_, &QProcess::finished, this, [this, version](int code, QProcess::ExitStatus status) {
         drain();
         if (callback_)
             done(!code && status == QProcess::NormalExit ? decode(std::move(response_), status_, version)
                                                          : failed(status_));
     });
-    connect(&process_, &QProcess::started, this, [this, bytes = std::move(bytes)] {
-        if (process_.write(bytes) != bytes.size()) {
+    connect(process_, &QProcess::started, this, [this, bytes = std::move(bytes)] {
+        if (process_->write(bytes) != bytes.size()) {
             done(failed(status_));
             return;
         }
-        process_.closeWriteChannel();
+        process_->closeWriteChannel();
     });
     QTimer::singleShot(status_ ? 10000 : 180000, this, [this] { done(failed(status_)); });
-    process_.start(exe, {"provider-bridge", "--stdio"});
+    process_->start(exe, {"provider-bridge", "--stdio"});
 }
 void ModsRequest::drain() {
-    response_.append(process_.readAllStandardOutput());
+    response_.append(process_->readAllStandardOutput());
     while (partial && response_.startsWith('@')) {
         const auto pos = response_.indexOf('\n');
         if (pos < 0)
@@ -270,9 +272,22 @@ void ModsRequest::cancel() {
     if (probe_)
         probe_->cancel();
     pending_ = {};
-    process_.disconnect(this);
-    if (process_.state() != QProcess::NotRunning)
-        process_.kill();
+    if (auto* child = process_) {
+        process_ = nullptr;
+        child->disconnect(this);
+        if (child->state() != QProcess::NotRunning) {
+            // Reap the losing bridge asynchronously so delivery never waits for its exit.
+            auto* app = QCoreApplication::instance();
+            child->setParent(app && app->thread() == thread() ? app : nullptr);
+            connect(child, &QProcess::stateChanged, child, [child](QProcess::ProcessState state) {
+                if (state == QProcess::NotRunning)
+                    child->deleteLater();
+                else if (state == QProcess::Running)
+                    child->kill();
+            });
+            child->kill();
+        }
+    }
     response_.clear();
 }
 } // namespace kol

@@ -263,6 +263,7 @@ void Desktop::finishCapture(Dictation* job) {
         screen_.stopped(job->id());
         return;
     }
+    job->markTiming("targetStart");
     const auto target = destination(base["featureRules"].toBool() &&
                                     settings_.effective()["featureRules"].toBool());
     lastApp_ = target.apps.value(0);
@@ -293,6 +294,7 @@ void Desktop::finishCapture(Dictation* job) {
             lastRoute_["cleanup"] = prefs["cleanup"];
         }
     }
+    job->markTiming("targetEnd");
     screen_.stopped(job->id());
 }
 void Desktop::configureInput() {
@@ -448,6 +450,7 @@ void Desktop::wire() {
     connect(&dictation_, &DictationQueue::beginCapture, this,
             [this](quint64 token, const QString&, const QString& path) {
                 auto* job = dictation_.current();
+                job->useTriggerClock(clock_);
                 auto prefs = job->preferences();
                 if (Dictation::testing(job->mode())) {
                     if (job->mode() == Dictation::Mode::StartupBenchmark) {
@@ -544,6 +547,7 @@ void Desktop::wire() {
             noteMicrophoneUse(id);
         if (job->state() != State::Starting)
             return;
+        dictation_.current()->captureTiming(timing);
         startup_ = timing;
         events_.append({{Code::CaptureDispatched, timing["dispatch"].toInteger()},
                         {Code::DevicesReady, timing["discovery"].toInteger()},
@@ -591,8 +595,13 @@ void Desktop::wire() {
                 input_.deliver(tag, text, send, job->automaticEnter(),
                                [this, copy = job->copyOnly()] { return !copy && inKol(); },
                                targets_.value(job->id()), job->preferences()["autoSpace"].toBool(true)
-                                   ? job->preferences()["autoSpaceSeconds"].toInt(120) : 0);
+                                   ? job->preferences()["autoSpaceSeconds"].toInt(120) : 0, job->id());
             });
+    connect(&input_, &Insertion::deferredRestored, this, [this](const QString& id, double ms) {
+        history_.recordDeferredRestore(id, ms);
+        server_.notify("history");
+    });
+    connect(&input_, &Insertion::milestone, &dictation_, &DictationQueue::insertionTiming);
     connect(&input_, &Insertion::automaticEnterSkipped, this,
             [this] { notify("Auto-enter skipped because the destination changed."); });
     connect(&dictation_, &DictationQueue::retryEnter, this, [this](const QString& id) {
@@ -1275,6 +1284,12 @@ QString Desktop::configure(const QJsonObject& patch) {
     if (before["autoUpdate"] != prefs["autoUpdate"] || before["startupMethod"] != prefs["startupMethod"])
         updateError_.clear();
 #endif
+    for (const auto* key : {"raceSpeech", "raceCleanup"}) {
+        if (before[key].toBool() && !prefs[key].toBool())
+            for (const auto& row : dictation_.status())
+                if (auto* job = dictation_.find(row.toObject()["id"].toString()))
+                    job->disableRace(key);
+    }
     if (before["retryUnconfirmed"].toBool() && !prefs["retryUnconfirmed"].toBool()) {
         for (const auto& row : dictation_.status())
             if (auto* job = dictation_.find(row.toObject()["id"].toString()))
@@ -1431,6 +1446,17 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         reply(ok(events_.diagnostics()));
         return;
     }
+    if (window && cmd == "stats.typingSpeed") {
+        const auto wpm = args["wpm"].toInt();
+        if (wpm < 1 || wpm > 999)
+            return reply(problem("Enter a typing speed from 1 to 999 WPM."));
+        QSettings file(root_ + "/stats.ini", QSettings::IniFormat);
+        file.setValue("wpm", wpm);
+        file.sync();
+        if (file.status() != QSettings::NoError)
+            return reply(problem("Could not save typing speed."));
+        return reply(ok(QJsonObject{{"wpm", wpm}}));
+    }
     if (window && cmd == "stats.sharing") {
         const auto provider = workProvider(settings_.values());
         const auto id = provider["id"].toString();
@@ -1460,6 +1486,8 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
             auto data = reader.stats(now, args, legacy);
             if (data.isEmpty())
                 return problem("Cannot read dictation statistics.");
+            data["wpm"] = qBound(1, QSettings(root + "/stats.ini", QSettings::IniFormat)
+                                        .value("wpm", 50).toInt(), 999);
             const auto provider = workProvider(prefs);
             const auto work = provider["work"].toObject();
             if (work["sync"].toBool() && work["url"].toString().startsWith("https://")) {

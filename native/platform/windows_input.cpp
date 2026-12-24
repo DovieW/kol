@@ -234,6 +234,7 @@ class WindowsInput final : public DesktopInput {
         if (generation != generation_)
             return;
         swap_ = std::move(offer);
+        emit milestone("clipboard");
         if (!requireTarget) {
             // Publishing wakes clipboard listeners. Some terminals only try
             // OpenClipboard once on Ctrl+V. Give listeners a turn and check
@@ -266,6 +267,8 @@ class WindowsInput final : public DesktopInput {
                     SysFreeString(value);
                 }
             }
+            if (verify && confirmed)
+                emit milestone("verified");
             finish(confirmed, 0);
         });
     }
@@ -283,6 +286,7 @@ class WindowsInput final : public DesktopInput {
                 return;
             }
             // Restore the previous clipboard once the other process lets go.
+            deferredId_.clear();
             deferred_ = std::move(swap_);
             restoreRetries_ = 0;
             restoreTimer_.start(20);
@@ -323,6 +327,7 @@ class WindowsInput final : public DesktopInput {
             refuse(Failure::InputBlocked);
             return false;
         }
+        emit milestone("dispatch");
         return true;
     }
     void waitForRead(quint64 generation) {
@@ -339,6 +344,10 @@ class WindowsInput final : public DesktopInput {
                 // Windows Terminal can open the clipboard without a window.
                 // Finish visibly after the read. A monitor may have read
                 // first, so keep the data available for a slow destination.
+                // The next delivery can start before this timer fires.
+                deferredId_ = deliveryId;
+                deferredClock_.start();
+                emit milestone("deferred");
                 deferred_ = std::move(swap_);
                 restoreRetries_ = 0;
                 restoreTimer_.start(readTimeoutMs - int(elapsed_));
@@ -346,11 +355,14 @@ class WindowsInput final : public DesktopInput {
                 emit pasted(true, {});
                 return;
             }
+            if (target)
+                emit milestone("targetRead");
             finish(true, 0);
         });
     }
     void restoreDeferred() {
-        const auto result = deferred_->restore();
+        bool restored = false;
+        const auto result = deferred_->restore(&restored);
         if (result == Failure::ClipboardBusy && restoreRetries_++ < 20) {
             restoreTimer_.start(20);
             return;
@@ -358,11 +370,17 @@ class WindowsInput final : public DesktopInput {
         if (result != Failure::NoFailure)
             failure_ = Failure::ClipboardRestore;
         deferred_.reset();
+        if (restored && !deferredId_.isEmpty())
+            emit deferredRestored(deferredId_, deferredClock_.nsecsElapsed() / 1e6);
+        deferredId_.clear();
         if (auto next = std::exchange(afterRestore_, {}))
             next();
     }
     void finish(bool confirmed, int retries) {
-        const auto result = swap_->restore();
+        if (!retries)
+            emit milestone("restore");
+        bool restored = false;
+        const auto result = swap_->restore(&restored);
         if (result == Failure::ClipboardBusy && retries < 20) {
             QTimer::singleShot(20, this, [this, generation = generation_, confirmed, retries] {
                 if (generation == generation_)
@@ -379,6 +397,8 @@ class WindowsInput final : public DesktopInput {
         }
         if (result != Failure::NoFailure)
             failure_ = Failure::ClipboardRestore;
+        if (restored)
+            emit milestone("restored");
         cancel();
         emit pasted(confirmed, {});
     }
@@ -408,7 +428,8 @@ class WindowsInput final : public DesktopInput {
   private:
     decltype(&SendInput) sendInput_;
     Failure failure_ = Failure::Unknown;
-    QElapsedTimer wait_;
+    QElapsedTimer wait_, deferredClock_;
+    QString deferredId_;
     qint64 elapsed_ = 0;
     int busyRetries_ = 0;
     QString read_;

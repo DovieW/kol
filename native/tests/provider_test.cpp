@@ -7,6 +7,9 @@
 #include "providers/litellm.h"
 #include "audio/wave.h"
 #include "core/settings.h"
+#include "core/dictation_queue.h"
+#include "core/history.h"
+#include <QScopeGuard>
 #include <QtTest>
 #include <iostream>
 #include <QNetworkReply>
@@ -153,6 +156,35 @@ class ProviderTest final : public QObject {
         qunsetenv("FAKE_MODS");
         qunsetenv("DESKTOP_MODS_BIN");
     }
+    void parallelBridgeRequests() {
+        QTemporaryDir dir;
+        History history(dir.path());
+        QVERIFY(history.open());
+        qputenv("DESKTOP_MODS_BIN", QCoreApplication::applicationFilePath().toUtf8());
+        qputenv("KOL_TEST_RACE_DIR", dir.path().toUtf8());
+        const auto reset = qScopeGuard([] {
+            qunsetenv("DESKTOP_MODS_BIN");
+            qunsetenv("KOL_TEST_RACE_DIR");
+        });
+        DictationQueue queue(history);
+        QSignalSpy capture(&queue, &DictationQueue::beginCapture);
+        QSignalSpy insert(&queue, &DictationQueue::insert);
+        auto prefs = defaults();
+        prefs["openaiSource"] = "mods";
+        prefs["raceSpeech"] = prefs["raceCleanup"] = prefs["cleanup"] = true;
+        QVERIFY(queue.start(prefs).isEmpty());
+        QCOMPARE(capture.size(), 1);
+        QVERIFY(queue.stop().isEmpty());
+        WaveWriter writer;
+        QVERIFY(writer.open(capture.first()[2].toString()));
+        QVERIFY(writer.append(QByteArray("abcd")));
+        QVERIFY(writer.finish());
+        queue.captured(capture.first()[0].toULongLong(), 4, {});
+        QTRY_COMPARE(insert.size(), 1);
+        QCOMPARE(insert.first()[1].toString(), "cleaned");
+        queue.inserted(insert.first()[0].toULongLong(), {});
+        QVERIFY(!queue.busy());
+    }
     void mods() {
         qputenv("DESKTOP_MODS_BIN", QCoreApplication::applicationFilePath().toUtf8());
         TestProvider p;
@@ -162,6 +194,9 @@ class ProviderTest final : public QObject {
         p.start(1, job);
         QTRY_COMPARE(done.count(), 1);
         QCOMPARE(done[0][1].value<Outcome>().text, "from bridge");
+        QCOMPARE(done[0][1].value<Outcome>().inputTokens, 21);
+        QCOMPARE(done[0][1].value<Outcome>().totalTokens, 26);
+        QCOMPARE(done[0][1].value<Outcome>().costUsd, -1.0);
         auto cfg = defaults();
         cfg["cleanup"] = true;
         cfg["openaiSource"] = "mods";
@@ -171,6 +206,7 @@ class ProviderTest final : public QObject {
         p.start(2, job);
         QTRY_COMPARE(done.count(), 2);
         QCOMPARE(done[1][1].value<Outcome>().text, "cleaned");
+        QCOMPARE(done[1][1].value<Outcome>().totalTokens, 82);
         job.input = "deny";
         p.start(3, job);
         QTRY_COMPARE(done.count(), 3);
@@ -771,12 +807,34 @@ int main(int argc, char** argv) {
         if (req["v"] != 1 || req["client"] != "kol" || req["provider"] != "openai" || req.contains("key"))
             return 2;
         const auto data = req["data"].toObject();
+        if (qEnvironmentVariableIsSet("KOL_TEST_RACE_DIR")) {
+            // A serial implementation cannot pass this barrier in either stage.
+            QDir dir(qEnvironmentVariable("KOL_TEST_RACE_DIR"));
+            const bool speech = req["op"] == "transcribe";
+            if (speech ? QByteArray::fromBase64(data["audio"].toString().toLatin1()) != example().audio
+                       : req["op"] != "text" || data["input"] != "edit this")
+                return 4;
+            const auto prefix = req["op"].toString() + "-";
+            QFile marker(dir.filePath(prefix + QString::number(QCoreApplication::applicationPid())));
+            if (!marker.open(QIODevice::WriteOnly))
+                return 5;
+            marker.close();
+            for (int i = 0; dir.entryList({prefix + "*"}, QDir::Files).size() < 2; ++i) {
+                if (i >= 300)
+                    return 6;
+                QThread::msleep(10);
+                dir.refresh();
+            }
+            std::cout << (speech ? R"({"v":1,"ok":true,"data":{"text":"edit this"}})"
+                                 : R"({"v":1,"ok":true,"data":{"text":"cleaned"}})");
+            return 0;
+        }
         if (req["op"] == "transcribe" && data["format"] == "wav" &&
             QByteArray::fromBase64(data["audio"].toString().toLatin1()) == example().audio)
-            std::cout << R"({"v":1,"ok":true,"data":{"text":"from bridge"}})";
+            std::cout << R"({"v":1,"ok":true,"data":{"text":"from bridge","usage":{"input_tokens":21,"output_tokens":5}}})";
         else if (req["op"] == "text" && !data["instructions"].toString().isEmpty() &&
                  data["input"] == "edit this")
-            std::cout << R"({"v":1,"ok":true,"data":{"text":"cleaned"}})";
+            std::cout << R"({"v":1,"ok":true,"data":{"text":"cleaned","usage":{"prompt_tokens":80,"completion_tokens":2}}})";
         else if (data["input"] == "deny")
             std::cout << R"({"v":1,"ok":false,"code":"access_denied","why":"secret"})";
         else

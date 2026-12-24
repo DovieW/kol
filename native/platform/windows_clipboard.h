@@ -229,7 +229,7 @@ class ClipboardSwap final {
         return active_ && GetClipboardOwner() == owner_ &&
                (rendered_ || GetClipboardSequenceNumber() == sequence_);
     }
-    Failure restore() {
+    Failure restore(bool* restored = nullptr) {
         if (!active_)
             return Failure::NoFailure;
         if (!OpenClipboard(owner_))
@@ -239,6 +239,8 @@ class ClipboardSwap final {
         active_ = false;
         if (replace && (!EmptyClipboard() || !publishSaved()))
             return Failure::ClipboardRestore;
+        if (restored)
+            *restored = replace;
         return Failure::NoFailure;
     }
 };

@@ -130,6 +130,10 @@ bool History::open() {
            exec("CREATE INDEX IF NOT EXISTS usage_by_dictation ON model_usage(id)") &&
            exec(R"(CREATE TRIGGER IF NOT EXISTS expire_model_usage AFTER UPDATE OF keepText ON dictations
                WHEN NEW.keepText=0 BEGIN DELETE FROM model_usage WHERE id=NEW.id; END)") &&
+           exec(R"(CREATE TABLE IF NOT EXISTS dictation_latency(
+               id TEXT PRIMARY KEY REFERENCES dictations(id) ON DELETE CASCADE, trace TEXT NOT NULL))") &&
+           exec(R"(CREATE TRIGGER IF NOT EXISTS expire_latency AFTER UPDATE OF keepText ON dictations
+               WHEN NEW.keepText=0 BEGIN DELETE FROM dictation_latency WHERE id=NEW.id; END)") &&
            exec("PRAGMA user_version=1") && db_.commit();
 }
 // Keep counts independent of history retention and avoid storing hardware IDs.
@@ -330,6 +334,122 @@ void History::recordUsage(const QString& id, bool cleanup, const QString& model,
         FROM dictations WHERE id=? AND keepText)", {cleanup, nonNull(model), input, output, total, cost, id});
 }
 
+void History::recordDeferredRestore(const QString& id, double elapsedMs) {
+    exec("UPDATE dictation_latency SET trace=json_set(trace,'$.deferredMs',?) WHERE id=?",
+         {elapsedMs, id});
+}
+
+bool History::recordLatency(const QString& id, const QJsonObject& trace) {
+    return exec(R"(INSERT OR IGNORE INTO dictation_latency(id,trace)
+        SELECT id,? FROM dictations WHERE id=? AND keepText)",
+                {QString::fromUtf8(QJsonDocument(trace).toJson(QJsonDocument::Compact)), id});
+}
+
+namespace {
+// Retain individual observations until after filtering. Percentiles of daily
+// percentiles give quiet days disproportionate weight.
+struct Latency {
+    QMap<QString, QList<double>> samples;
+    QStringList order;
+    int count = 0, retries = 0;
+    bool racedSpeech = false, racedCleanup = false;
+    void add(const QJsonObject& trace) {
+        if (trace["version"] != 1)
+            return;
+        ++count;
+        retries += trace.contains("retryStart");
+        auto interval = [this](const QString& label, QJsonValue start, QJsonValue end) {
+            if (!order.contains(label))
+                order.append(label);
+            if (start.isDouble() && end.isDouble() && end.toDouble() >= start.toDouble())
+                samples[label].append(end.toDouble() - start.toDouble());
+        };
+        const auto stop = trace["stop"];
+        interval("Stop to paste dispatch", stop, trace["dispatch"]);
+        interval("Stop to delivery complete", stop, trace["delivered"]);
+        interval("Stop to copy", stop, trace["copied"]);
+        interval("Stop to text ready", stop, trace["ready"]);
+        interval("Stop to transcript", stop, trace["transcript"]);
+        interval("Transcription", trace["captured"], trace["transcript"]);
+        // Compare the wait for the entire batch including retries and chunking.
+        // Streaming starts during capture, so keep it out of this comparison.
+        if (!trace.contains("liveStart")) {
+            const bool pair = trace["raceSpeech"].toBool();
+            racedSpeech |= pair;
+            interval(pair ? "Speech · parallel" : "Speech · single", trace["captured"], trace["transcript"]);
+        }
+        interval("Cleanup and text processing", trace["transcript"], trace["ready"]);
+        interval("After paste", trace["dispatch"], trace["delivered"]);
+        const auto mic = trace["mic"].toObject();
+        interval("Start to first audio", 0, mic["buffer"]);
+        interval("Start to paste dispatch", 0, trace["dispatch"]);
+        interval("Capture dispatch", 0, mic["dispatch"]);
+        interval("Device discovery", mic["dispatch"], mic["discovery"]);
+        interval("Open input", mic["discovery"], mic["opened"]);
+        interval("Wait for audio", mic["opened"], mic["buffer"]);
+        interval("First audio write", mic["buffer"], mic["saved"]);
+        interval("Check destination", trace["targetStart"], trace["targetEnd"]);
+        interval("Save transcript", trace["transcript"], trace["saved"]);
+        interval("Finalize text and history", trace["finalize"], trace["ready"]);
+        interval("Finish recording", stop, trace["captured"]);
+        interval("Live connection", trace["liveOpen"], trace["liveConnected"]);
+        interval("Live commit to acknowledgement", trace["liveCommit"], trace["liveAck"]);
+        interval("Live commit to transcript", trace["liveCommit"], trace["transcript"]);
+        interval("Automatic retry delay", trace["retry"], trace["retryStart"]);
+        interval("Delivery queue", trace["ready"], trace["insert"]);
+        interval("Prepare clipboard", trace["insert"], trace["clipboard"]);
+        interval("Insertion to dispatch", trace["insert"], trace["dispatch"]);
+        interval("Dispatch to target read check", trace["dispatch"], trace["targetRead"]);
+        interval("Dispatch to verified text", trace["dispatch"], trace["verified"]);
+        interval("Deferred clipboard wait and restore", 0, trace["deferredMs"]);
+        interval("Request clipboard restoration", trace["restore"], trace["restoreSent"]);
+        interval("Restore clipboard", trace["restore"], trace["restored"]);
+        interval("Dispatch to paste callback", trace["dispatch"], trace["settled"]);
+        for (const auto& item : trace["calls"].toArray()) {
+            const auto call = item.toObject();
+            if (call.contains("cancelled"))
+                continue;
+            if (call["cleanup"].toBool() && call["ok"].toBool()) {
+                const bool pair = trace["raceCleanup"].toBool();
+                racedCleanup |= pair;
+                interval(pair ? "Cleanup · parallel" : "Cleanup · single", call["start"], call["end"]);
+            }
+            const QString prefix = call["cleanup"].toBool() ? "Cleanup · " : "Speech · ";
+            interval(prefix + "request total", call["start"], call["end"]);
+            interval(prefix + "prepare audio", call["start"], call["audio"]);
+            interval(prefix + "credentials", call["wallet"], call["credential"]);
+            interval(prefix + "prepare request", call["credential"], call["post"]);
+            interval(prefix + "connection through TLS", call["connect"], call["tls"]);
+            interval(prefix + "post to request sent", call["post"], call["sent"]);
+            interval(prefix + "post to upload complete", call["post"], call["uploaded"]);
+            interval(prefix + "post to response headers", call["post"], call["headers"]);
+            interval(prefix + "post to first response", call["post"], call["first"]);
+            interval(prefix + "upload complete to response", call["uploaded"], call["first"]);
+            interval(prefix + "receive response", call["first"], call["received"]);
+            interval(prefix + "parse result", call["received"], call["end"]);
+        }
+    }
+    QJsonObject report() {
+        QJsonArray rows, comparison;
+        const QStringList modes{"Speech · single", "Speech · parallel", "Cleanup · single", "Cleanup · parallel"};
+        for (const auto& label : order) {
+            auto& values = samples[label];
+            if (values.isEmpty())
+                continue;
+            std::sort(values.begin(), values.end());
+            const auto n = values.size();
+            const QJsonObject row{{"label", label}, {"count", n}, {"p50", (values[(n-1)/2]+values[n/2])/2},
+                                  {"p95", values[(95*n-1)/100]}};
+            if (!modes.contains(label))
+                rows.append(row);
+            else if (label.startsWith("Speech") ? racedSpeech : racedCleanup)
+                comparison.append(row);
+        }
+        return {{"rows", rows}, {"comparison", comparison}, {"count", count}, {"retries", retries}};
+    }
+};
+} // namespace
+
 QJsonObject History::stats(qint64 now, const QJsonObject& options,
                            const QHash<QString, QString>& legacy) const {
     const auto today = QDateTime::fromMSecsSinceEpoch(now).date();
@@ -349,7 +469,8 @@ QJsonObject History::stats(qint64 now, const QJsonObject& options,
     struct Usage {
         qint64 input = 0, output = 0, tokens = 0;
         int calls = 0, withInput = 0, withOutput = 0, withTokens = 0, withCost = 0;
-        double cost = 0;
+        double cost = 0, estimate = 0;
+        int estimated = 0;
         void add(const QSqlQuery& q) {
             ++calls;
             if (!q.isNull(3)) { input += q.value(3).toLongLong(); ++withInput; }
@@ -359,23 +480,27 @@ QJsonObject History::stats(qint64 now, const QJsonObject& options,
         }
         QJsonObject json() const {
             return {{"calls", calls}, {"input", input}, {"output", output}, {"tokens", tokens},
-                    {"cost", cost}, {"withInput", withInput}, {"withOutput", withOutput},
+                    {"cost", cost + estimate}, {"estimate", estimate}, {"estimated", estimated}, {"withInput", withInput}, {"withOutput", withOutput},
                     {"withTokens", withTokens}, {"withCost", withCost}};
         }
     };
     struct Bucket {
         int count = 0;
-        qint64 words = 0;
+        qint64 words = 0, timedWords = 0;
+        int timedCount = 0;
         double seconds = 0;
         Usage usage;
         QJsonObject json() const {
             auto row = usage.json();
             row["count"] = count;
             row["words"] = words;
+            row["timedWords"] = timedWords;
+            row["timedCount"] = timedCount;
             row["seconds"] = seconds;
             return row;
         }
     };
+    Latency latency;
     QMap<QDate, Bucket> days;
     QMap<QString, Bucket> speech, cleanup;
     QMap<QString, QDate> matched;
@@ -383,7 +508,10 @@ QJsonObject History::stats(qint64 now, const QJsonObject& options,
     QSqlQuery query(db_);
     query.setForwardOnly(true);
     if (!bind(query, R"(SELECT d.created,coalesce(d.edited,d.cleaned,d.raw,''),d.bytes,e.seconds,
-        e.id,d.id,d.model,d.provider FROM dictations d LEFT JOIN kolboo_entries e ON d.id=e.id
+        e.id,d.id,d.model,d.provider,l.trace,
+        EXISTS(SELECT 1 FROM model_usage u WHERE u.id=d.id AND u.cleanup=0 AND u.usd IS NOT NULL)
+        FROM dictations d LEFT JOIN kolboo_entries e ON d.id=e.id
+        LEFT JOIN dictation_latency l ON d.id=l.id
         WHERE d.status='completed' AND d.keepText AND d.created>=? AND d.created<?)",
               {first.isValid() ? first.startOfDay().toMSecsSinceEpoch() : 0LL,
                qMin(now + 1, last.addDays(1).startOfDay().toMSecsSinceEpoch())}))
@@ -405,12 +533,25 @@ QJsonObject History::stats(qint64 now, const QJsonObject& options,
             (week == 2 && date.dayOfWeek() <= 5) || (length == 1 && (seconds <= 0 || seconds >= 30)) ||
             (length == 2 && (seconds < 30 || seconds >= 120)) || (length == 3 && seconds < 120))
             continue;
+        if (!query.isNull(8))
+            latency.add(QJsonDocument::fromJson(query.value(8).toByteArray()).object());
         matched.insert(query.value(5).toString(), date);
         const auto words = wordCount(query.value(1).toString());
         for (auto* bucket : {&days[date], &speech[model]}) {
             ++bucket->count;
             bucket->words += words;
-            bucket->seconds += seconds;
+            if (seconds > 0) {
+                ++bucket->timedCount;
+                bucket->timedWords += words;
+                bucket->seconds += seconds;
+                // List rate per audio minute, once per recording even for chunked speech.
+                // https://developers.openai.com/api/docs/models/gpt-transcribe
+                if (!imported && query.value(7).toString() == "openai" &&
+                    model == "gpt-transcribe" && !query.value(9).toBool()) {
+                    bucket->usage.estimate += seconds * 0.0045 / 60;
+                    ++bucket->usage.estimated;
+                }
+            }
         }
     }
     if (query.lastError().isValid())
@@ -467,7 +608,7 @@ QJsonObject History::stats(qint64 now, const QJsonObject& options,
     }
     auto choices = names.values();
     std::sort(choices.begin(), choices.end());
-    return {{"days", series}, {"models", models}, {"choices", QJsonArray::fromStringList(choices)},
+    return {{"latency", latency.report()}, {"days", series}, {"models", models}, {"choices", QJsonArray::fromStringList(choices)},
             {"active", int(days.size())}, {"streak", longest}, {"span", span}, {"step", step},
             {"today", today.toString(Qt::ISODate)}};
 }

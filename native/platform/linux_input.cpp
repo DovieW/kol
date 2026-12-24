@@ -44,6 +44,7 @@ class LinuxInput final : public DesktopInput {
                     done(false, protectedClipboard);
                     return;
                 }
+                emit milestone("clipboard");
                 if (!sameTarget() || !wayland_->shortcut(terminal_)) {
                     done(false, blocked);
                     return;
@@ -187,6 +188,7 @@ class LinuxInput final : public DesktopInput {
             w->deleteLater();
             if (epoch != epoch_ || !pending_) return;
             if (w->isError()) return done(false, "Could not copy the dictation. Check Klipper.");
+            emit milestone("clipboard");
             if (!attempt)
                 return done(false, delivery_ == "copy requested" ? QString{}
                                                                  : "Dictation copied to the clipboard.");
@@ -219,6 +221,7 @@ class LinuxInput final : public DesktopInput {
                             delivery_ = ok ? "shortcut sent" : "keyboard helper failed";
                             if (!ok)
                                 return done(false, "Dictation copied. Paste manually.");
+                            emit milestone("dispatch");
                             // Give the terminal time to process bracketed paste.
                             QTimer::singleShot(220, this, [this, epoch] { finishShortcut(epoch, true); });
                         }
@@ -262,6 +265,7 @@ class LinuxInput final : public DesktopInput {
                 done(false, protectedClipboard);
                 return;
             }
+            emit milestone("clipboard");
             if (!sameTarget() || !xPaste()) {
                 done(false, blocked);
                 return;
@@ -274,15 +278,20 @@ class LinuxInput final : public DesktopInput {
         pending_ = false;
         ++epoch_;
         text_.clear();
-        if (wayland_)
-            wayland_->restore();
+        if (wayland_) {
+            emit milestone("restore");
+            if (wayland_->restore())
+                emit milestone("restoreSent");
+        }
         if (old_) {
             auto* clip = QGuiApplication::clipboard();
             if (offer_ && clip->ownsClipboard() && clip->mimeData() == offer_) {
+                emit milestone("restore");
                 if (old_->formats().isEmpty())
                     clip->clear();
                 else
                     clip->setMimeData(old_.release());
+                emit milestone("restored");
             }
             old_.reset();
             offer_.clear();
@@ -329,11 +338,14 @@ class LinuxInput final : public DesktopInput {
         done(delivery_ == "shortcut sent", {});
     }
     void verifyLater() {
+        emit milestone("dispatch");
         const auto epoch = epoch_;
         QTimer::singleShot(260, this, [this, epoch] {
             if (epoch != epoch_ || !pending_)
                 return;
             const auto verified = !verify_ || (sameTarget() && focus_->confirmed(text_));
+            if (verify_ && verified)
+                emit milestone("verified");
             done(verified, {});
         });
     }

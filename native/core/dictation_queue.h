@@ -37,6 +37,10 @@ class DictationQueue final : public QObject {
     QString retranscribe(const QString& id, const QJsonObject& prefs);
     void received(quint64 token, const Levels& sample);
     void captured(quint64 token, qint64 bytes, const QString& error);
+    void insertionTiming(quint64 token, const QString& name) {
+        if (token == deliveryEpoch_ && delivering_)
+            delivering_->markTiming(name);
+    }
     void inserted(quint64 token, const QString& message, bool enterOnly = false);
     void blockDelivery(bool blocked);
   signals:

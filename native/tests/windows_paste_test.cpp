@@ -288,8 +288,9 @@ class WindowsPaste : public QObject {
         kol::Insertion insertion;
         insertion.mode("standard", false);
         QSignalSpy finished(&insertion, &kol::Insertion::finished);
+        QSignalSpy restored(&insertion, &kol::Insertion::deferredRestored);
         const auto deliver = [&](int index, const QString& text) {
-            insertion.deliver(index, text, false, false, [] { return false; }, {});
+            insertion.deliver(index, text, false, false, [] { return false; }, {}, 0, QString::number(index));
         };
         deliver(1, "first");
         QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 1200);
@@ -305,6 +306,9 @@ class WindowsPaste : public QObject {
         QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 2, 3200);
         QCOMPARE(received(window), QString("next"));
         QTRY_COMPARE_WITH_TIMEOUT(clipboard->text(), QString("prior"), 2400);
+        QCOMPARE(restored.size(), 2);
+        QCOMPARE(restored.first().first().toString(), "1");
+        QCOMPARE(restored.last().first().toString(), "3");
         deliver(4, "last");
         QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 3, 1200);
         QCOMPARE(received(window), QString("last"));

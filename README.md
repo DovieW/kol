@@ -45,13 +45,13 @@ replace the URL and model aliases, then enter your virtual key when prompted.
 This imports compatible Kolboo data once and disables Kolboo at sign-in.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.14/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.15/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey
 ```
 
 To update and restart Kol without changing providers, importing data or touching Kolboo, run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.14/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.15/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
 ```
 
 The script version is pinned. Both commands check for the latest stable app.
@@ -67,7 +67,7 @@ your team's gateway and suggested models from a single `.env` file. Connect
 under **Settings → AI providers** or enroll during Windows setup.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.14/install.ps1))) -ConfigUrl 'https://config.example.org' -PromptKey
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.15/install.ps1))) -ConfigUrl 'https://config.example.org' -PromptKey
 ```
 
 With [managed work keys](service/README.md#managed-work-key), omit `-PromptKey` and `-Key`.
@@ -85,7 +85,7 @@ entry and all three executables. The AppImage bundles Qt but relies on modern
 system media and desktop libraries.
 
 ```sh
-sudo apt install ./kol-4.2.14-linux-x86_64.deb
+sudo apt install ./kol-4.2.15-linux-x86_64.deb
 kol desktop
 ```
 
@@ -179,6 +179,37 @@ features stay available. To locate an option, type into **Find a setting**
 and select a result to jump to the highlighted control. Settings save
 automatically. You can enable the Dictate button in **Appearance**.
 
+### Dictation stats
+
+Open the chart icon in Kol. All tabs follow the date range and filters.
+
+* **Saved** estimates typing time at your chosen speed (initially 50 words
+  per minute) and subtracts speaking time. Change WPM to recalculate the
+  chart immediately. Both sides exclude entries without a known duration.
+  This estimate excludes editing and processing time.
+* **Tokens** includes counts returned through Desktop Mods or a direct
+  connection. **Cost** uses reported charges when available. For OpenAI
+  GPT-Transcribe recordings without a reported price, Kol estimates one
+  pass at [the list price](https://developers.openai.com/api/docs/models/gpt-transcribe)
+  of $0.0045 per audio minute. Discounts and extra attempts can change the bill.
+* **Latency** shows the sample count, median and 95th percentile for each
+  observed stage. Start with **Stop to paste dispatch** for the wait after
+  speaking. Paste dispatch measures when Kol finishes sending input.
+  The destination may render later. Text verification appears only when
+  Kol can confirm the inserted text. Delivery can include a settling delay,
+  clipboard handling and Enter. Windows can restore the clipboard later.
+* Durations overlap. Provider times include network travel and local callback
+  delays. Speech and cleanup count each request, including retries and
+  chunks. The total wait counts each dictation once. Manual recovery ends
+  the sample. With fewer than 20 observations P95 is the slowest sample.
+  Red highlights stages with at least 20 observations where P95 reaches
+  one second and at least twice the median.
+
+Timings use a monotonic clock on Linux, Windows and macOS. New recordings
+with saved text keep timing data locally until that text expires or is
+deleted. Only completed dictations appear in stats. Older history and
+imports have no latency samples. Work stats sharing excludes these timings.
+
 ### Microphone startup
 
 The **Starting mic…** indicator stays visible until audio reaches the
@@ -267,6 +298,16 @@ be billed. Turning this off also cancels a pending resend. Kol doesn't
 automatically repeat live audio, cleanup, empty speech results or access
 failures. `kol diagnostics --json` keeps the failure category and retry events
 even when the recording succeeds. These events exclude audio and text.
+
+To try parallel requests, enable **Settings → Dictation → Race transcription
+requests** or **Settings → Cleanup → Race cleanup requests**. Both start off.
+Kol sends each non-live audio chunk twice to the same model when racing
+transcription. This replaces automatic retry. Cleanup can run its own pair
+using the winning transcript or a live transcript and any attached screenshot.
+Each stage takes the first successful, nonempty result and tries to cancel the
+other request. Kol delivers once. Both requests may be billed, and the usage
+totals only include winners. Compare similar models and recording lengths in
+**Stats → Latency** to see whether parallel requests reduce your P95 wait.
 
 On Windows, ordinary dictation with focus protection off sends Ctrl+V once
 to the focused destination, including terminals without accessible text fields.

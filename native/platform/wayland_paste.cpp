@@ -336,19 +336,21 @@ void WaylandPaste::readNext() {
         emit offered(true);
     });
 }
-void WaylandPaste::restore() {
+bool WaylandPaste::restore() {
+    bool sent = false;
     ++epoch_;
     deadline_.stop();
     if (waiting_ || (requested_ && ours_)) {
         current_ = backup_;
         auto msg = message("SetSelection");
         msg << QVariantMap{{"mime_types", QStringList(current_.keys())}};
-        QDBusConnection::sessionBus().send(msg);
+        sent = QDBusConnection::sessionBus().send(msg);
     }
     pending_.clear();
     payload_.clear();
     backup_.clear();
     waiting_ = requested_ = false;
+    return sent;
 }
 void WaylandPaste::transfer(QDBusObjectPath path, QString mime, uint serial) {
     if (!session_.accepts(path))

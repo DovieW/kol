@@ -153,6 +153,8 @@ QJsonObject defaults() {
             {"showDictate", false},
             {"allowQueue", true},
             {"retryUnconfirmed", true},
+            {"raceSpeech", false},
+            {"raceCleanup", false},
             {"micFallback", true},
             {"warmSeconds", 0},
             {"preRoll", false},

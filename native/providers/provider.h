@@ -30,6 +30,7 @@ struct Outcome {
     // Unknown and measured zero must remain distinct.
     qint64 inputTokens = -1, outputTokens = -1, totalTokens = -1;
     double costUsd = -1;
+    void readUsage(const QJsonObject& usage);
     bool uncertain() const { return unconfirmed(failure); }
 };
 Outcome parseResult(const Submission& job, int status, const QByteArray& data);
@@ -42,6 +43,7 @@ class Provider : public QObject {
     virtual void cancel();
   signals:
     void preview(QString text);
+    void milestone(quint64 token, const QString& name);
     void progress(quint64 token, const QString& phase);
     void completed(quint64 token, const kol::Outcome& result);
 

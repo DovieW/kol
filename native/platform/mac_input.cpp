@@ -179,6 +179,7 @@ class MacInput final : public DesktopInput {
                 "Insertion unavailable. Check macOS Accessibility permission and the destination.");
             return;
         }
+        emit milestone("dispatch");
         const auto generation = ++generation_;
         QTimer::singleShot(180, this, [this, start, generation, verify, text] {
             if (generation_ != generation)
@@ -197,6 +198,8 @@ class MacInput final : public DesktopInput {
                 release(data);
                 release(param);
             }
+            if (verify && confirmed)
+                emit milestone("verified");
             emit pasted(confirmed, {});
         });
     }
