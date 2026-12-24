@@ -176,8 +176,8 @@ need. Never distribute your gateway's management key.
   the saved key in Windows Credential Manager. Omit the key on subsequent
   runs with the same gateway URL, or supply a new one to rotate it.
 - **Distribution** — Review [install.ps1](../install.ps1) before running it.
-  The URL fixes the setup script at version 4.2.22. Each run still checks
-  for the latest stable Kol release.
+  The latest release URL retrieves the current stable setup script.
+  Each run checks for the latest stable Kol release.
 
 ## Choose a build
 
@@ -206,7 +206,7 @@ the expected SHA-256 before using it. If verification fails, setup downloads
 a fresh copy. You can delete this cache without changing settings.
 
 To pin a package, add
-`-Installer 'C:\Deploy\kol-4.2.22-windows-x64.exe' -Sha256 '…'`
+`-Installer 'C:\Deploy\kol-<version>-windows-x64.exe' -Sha256 '…'`
 using the original filename and its trusted 64-digit SHA-256. An HTTPS
 installer URL also works. A pin reinstalls even at the same version.
 
