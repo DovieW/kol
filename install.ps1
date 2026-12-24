@@ -24,7 +24,7 @@ param(
     [ValidateSet('Always','First','Tray','Keep')][string]$ShowWindow = 'Keep',
     [ValidateSet('On','Off','Keep')][string]$UpdateOnStartup = 'Keep',
     [ValidateSet('On','Off','Keep')][string]$CloseToTray = 'Keep',
-    [ValidateRange(0,3600)][int]$WaitSeconds = 300,
+    [ValidateRange(0,3600)][int]$WaitSeconds = 5,
     [ValidateSet('Keep','Native','GitBash','Prompt')][string]$StartupMethod = 'Keep',
     [switch]$MigrateStartupShortcut,
     [switch]$Preview,
@@ -507,7 +507,10 @@ try {
     }.GetEnumerator()) {
         if ($item.Value) { $options += @($item.Key,$item.Value) }
     }
-    Write-KolProgress 'Checking Kolboo, applying settings and starting Kol...'
+    if (!$KeepKolboo) {
+        Write-KolProgress 'Setup will force-stop Kolboo if running. Unsaved recordings may be lost.'
+    }
+    Write-KolProgress 'Applying settings and starting Kol...'
     try { $report = Invoke-KolCommand $installed.Path $options $Key }
     catch {
         Resume-Kol $installed $installed.Previous

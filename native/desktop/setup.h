@@ -25,9 +25,9 @@ safely, apply, then launch the installed desktop and verify its response.
   --from DIR          Kolboo data folder (default this user's local folder)
   --no-audio          Skip recording files
   --providers MODE    auto, import, keep or gateway. Provider keys stay in Kolboo
-  --disable-kolboo    Close idle Kolboo and disable its Windows login entry
+  --disable-kolboo    Force-stop Kolboo and disable its Windows login entry
                       after a verified restart. Requires --restart when applying
-  --wait-seconds N    Allow time to quit Kolboo manually if needed (0-3600)
+  --wait-seconds N    Confirm exit after force-stop (1-3600 seconds, 0 uses 5)
   --startup-method MODE  keep, native or gitbash (Windows)
   --start-at-login MODE  keep, on or off (Windows)
   --restart           Start a fresh desktop after applying settings

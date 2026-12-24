@@ -145,7 +145,7 @@ if("$ENV{GITHUB_SHA}" MATCHES "^[0-9a-f]+$")
 endif()
 if(WIN32)
   target_sources(kol PRIVATE native/platform/windows_setup.cpp)
-  target_link_libraries(kol PRIVATE rstrtmgr)
+  target_link_libraries(kol PRIVATE advapi32)
 endif()
 add_custom_target(stage-terminal
   COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/dist/transcribe${CMAKE_EXECUTABLE_SUFFIX}" "$<TARGET_FILE_DIR:kol>/transcribe${CMAKE_EXECUTABLE_SUFFIX}"

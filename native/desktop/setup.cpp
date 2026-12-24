@@ -130,9 +130,9 @@ QString commit(const QString& root, Settings& prefs, SetupPlan& plan, const Setu
 #ifdef Q_OS_WIN
     if (options.disableKolboo) {
         bool wasRunning = false;
-        if (auto error = closeIdleKolboo(options.waitSeconds, wasRunning); !error.isEmpty())
+        if (auto error = forceStopKolboo(options.waitSeconds, wasRunning); !error.isEmpty())
             return error;
-        // The old app may have saved another recording or flushed edits on exit.
+        // Refresh the import plan now that Kolboo cannot change its files.
         if (wasRunning)
             if (auto error = planSetup(root, prefs.values(), options, plan); !error.isEmpty())
                 return error;

@@ -221,11 +221,10 @@ then checks the installed build revision.
 
 1. Setup finds the current user's installation, checks for an update and
    installs only if needed. Finish any active work in Kol before updating.
-2. Kol checks for Kolboo under `%APPDATA%\com.kolboo.app`. If the running
-   Kolboo reports that it is idle, Kol asks Windows to close it normally.
-   While it records or if its state cannot be verified, setup waits up to
-   five minutes. You can finish recording and choose **Quit** from Kolboo's
-   tray menu. Setup never force-quits Kolboo.
+2. Kol checks for Kolboo under `%APPDATA%\com.kolboo.app`.
+   Setup immediately force-stops Kolboo for the current user in this Windows
+   session, even during recording. **Unsaved recordings may be lost.**
+   Use `-KeepKolboo` to leave Kolboo running and preserve its sign-in entry.
 3. On the first migration Kol copies compatible preferences, shortcuts,
    spelling hints, transcripts, corrections and recordings. These preferences
    include language, theme, paste or copy mode, paste protection, ready sound,
@@ -271,7 +270,7 @@ the window. To move old wallet keys, use the explicit key choices under
 | `-ReleaseUrl URL` | Remember the HTTPS base URL for stable downloads and tray updates. |
 | `-ConfigUrl URL` | Follow a trusted organization's work gateway and suggested models. Requires Kol 4.2.7 or later for defaults or 4.2.9 for managed keys. |
 | `-KeepKolboo` | Leave the running Kolboo process and its login entry alone. Shortcuts may conflict. |
-| `-WaitSeconds 0` | Return immediately if Kolboo needs you to quit it. The maximum wait is 3600 seconds. |
+| `-WaitSeconds 0` | Use the default five seconds to confirm exit after force-stop. Values 1–3600 set the timeout in seconds. Termination starts immediately. |
 | `-ShowWindow Always`, `First`, `Tray`, `Keep` | Show on setup and login, only on first install, start in the tray, or keep the saved choice (default). |
 | `-CloseToTray On`, `Off`, `Keep` | Keep Kol running after closing the window (on by default). |
 | `-UpdateOnStartup On`, `Off`, `Keep` | Check shortly after launch when automatic updates are enabled (on by default). |

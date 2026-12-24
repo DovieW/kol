@@ -230,24 +230,19 @@ try {
     $rows = & $cli history list --json | ConvertFrom-Json
     if ($rows.data.Count -ne 1) { throw 'Repeated migration duplicated entries' }
     Set-ItemProperty -Path $run -Name Kolboo -Value $login
+    Write-Host 'Checking explicit opt-out and forced shutdown during a Kolboo recording'
+    $resident = Start-KolbooFixture
+    Write-KolbooPhase recording
     $kept = & $bootstrap -KeepKolboo -Import None -Startup Off -NetworkProxy Direct -Json | ConvertFrom-Json
     if (!(Get-ItemProperty $run).Kolboo -or (Get-ItemProperty $run).Kol -or $kept.setup.startAtLogin -or
         $kept.setup.networkProxy -ne 'direct') {
         throw 'Explicit startup overrides were ignored'
     }
-    Write-Host 'Checking Kolboo recording protection and normal idle shutdown'
-    $resident = Start-KolbooFixture
-    Write-KolbooPhase recording
-    $blocked = $false
-    try { & $bootstrap @flags }
-    catch { if ($_.Exception.Message -notmatch 'Kolboo is still running') { throw }; $blocked = $true }
-    if (!$blocked -or $resident.HasExited -or !(Get-ItemProperty $run).Kolboo) {
-        throw 'Setup interrupted an active recording'
-    }
-    Write-KolbooPhase idle
+    if ($resident.HasExited) { throw '-KeepKolboo interrupted the running fixture' }
     $closed = & $bootstrap @flags | ConvertFrom-Json
-    if (!$closed.setup.kolbooDisabled -or !$resident.WaitForExit(2000) -or (Get-ItemProperty $run).Kolboo) {
-        throw 'Idle Kolboo was left running or enabled'
+    if (!$closed.setup.kolbooDisabled -or !$resident.WaitForExit(2000) -or
+        $resident.ExitCode -ne 1 -or (Get-ItemProperty $run).Kolboo) {
+        throw 'Setup did not force-stop recording Kolboo and disable its sign-in entry'
     }
     Write-Host 'Testing Native and Git Bash first launch, registration and manual shortcut migration'
     $startupDir = [Environment]::GetFolderPath('Startup')

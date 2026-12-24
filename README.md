@@ -42,7 +42,8 @@ if your device requires trusted distribution.
 
 Run as the person who will use Kol. To install or update with a gateway,
 replace the URL and model aliases, then enter your virtual key when prompted.
-This imports compatible Kolboo data once and disables Kolboo at sign-in.
+Setup force-stops Kolboo, imports compatible data once and disables Kolboo at sign-in.
+**Finish recording first.** Unsaved recordings may be lost. Use `-KeepKolboo` to leave Kolboo running.
 
 ```powershell
 & ([scriptblock]::Create([Net.WebClient]::new().DownloadString('https://github.com/DovieW/kol/releases/latest/download/install.ps1'))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey
