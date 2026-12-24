@@ -331,6 +331,9 @@ try {
                     }
                     $body = [IO.File]::ReadAllText("$directory\v1\config")
                     $response = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Type: application/json`r`nConnection: close`r`n`r`n$body")
+                    if ($body -eq 'denied') {
+                        $response = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 403 Forbidden`r`nConnection: close`r`n`r`n")
+                    }
                     $stream.Write($response, 0, $response.Length)
                 } finally { $client.Dispose() }
             }
@@ -358,6 +361,13 @@ try {
     if (!$repeat.setup.restarted -or !$workStatus.data.enabled -or $prefs.model -ne 'next' -or
         $prefs.provider -ne $workId -or ($prefs.customProviders | Where-Object id -eq $workId).base -ne $config.gateway) {
         throw 'Gateway move lost the managed provider or key'
+    }
+    [IO.File]::WriteAllText($configFile, 'denied')
+    $offline = & $bootstrap @workOptions | ConvertFrom-Json
+    $prefs = Get-Content -Raw $settings | ConvertFrom-Json
+    if (!$offline.setup.restarted -or $offline.setup.configWarning -notlike 'Organization access denied*' -or
+        $offline.setup.organizationSync -or $prefs.provider -ne $workId -or $prefs.model -ne 'next') {
+        throw 'Denied config download must preserve the provider and finish local setup with a warning'
     }
     $config['gatewayKey'] = $testKey + 'managed'
     $config | ConvertTo-Json -Compress | Set-Content -Encoding Ascii $configFile

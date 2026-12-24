@@ -29,6 +29,7 @@ QString parseSetup(const QStringList& args, SetupOptions& o) {
                                     {"--start-at-login", &o.startup}};
     QHash<QString, bool*> switches{{"--apply", &o.apply},
                                    {"--key-stdin", &o.keyStdin},
+                                   {"--optional-config", &o.optionalConfig},
                                    {"--no-identity", &o.noIdentity},
                                    {"--no-audio", &o.noAudio},
                                    {"--disable-kolboo", &o.disableKolboo},
@@ -65,6 +66,8 @@ QString parseSetup(const QStringList& args, SetupOptions& o) {
         if (!valid || o.waitSeconds < 0 || o.waitSeconds > 3600 || !o.disableKolboo)
             return "Use --wait-seconds 0 to 3600 with --disable-kolboo.";
     }
+    if (o.optionalConfig && (!o.apply || o.configUrl.isEmpty()))
+        return "Use --optional-config with --config-url and --apply.";
     if (o.show && !o.restart)
         return "Use --show with --restart.";
     if (o.keyStdin && !o.apply)

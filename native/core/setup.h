@@ -8,7 +8,7 @@ namespace kol {
 struct SetupOptions {
     QString folder, gateway, name, speech, text, organization, customer, configUrl;
     QJsonObject organizationConfig;
-    bool managedKey = false;
+    bool managedKey = false, optionalConfig = false;
     QString startupMethod = "keep";
     QString proxy = "auto", bypass;
     QString providers = "auto", migration = "auto", cleanup = "keep", startup = "keep";

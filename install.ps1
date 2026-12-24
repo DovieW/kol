@@ -470,6 +470,7 @@ try {
     if ($ProxyBypass) { $options += @('--proxy-bypass',$ProxyBypass) }
     if (!$KeepKolboo) { $options += @('--disable-kolboo','--wait-seconds',[string]$WaitSeconds) }
     if ($installed.Previous.windowOpen) { $options += '--show' }
+    if ($ConfigUrl -and $installed.Version -ge [version]'4.2.18') { $options += '--optional-config' }
     if ($NoAudio) { $options += '--no-audio' }
     if ($NoIdentity) { $options += '--no-identity' }
     foreach ($item in @{
@@ -514,7 +515,10 @@ try {
                 Write-Warning 'Some source items were unavailable or skipped. Originals remain in Kolboo. Review Import in Settings > Data & privacy.'
             }
         }
-        if ($report.organizationSync) { Write-KolProgress 'Organization settings connected. Manage updates in Settings > AI providers.' }
+        if ($report.configWarning) {
+            Write-Warning "Kol is installed, but could not download organization settings. $($report.configWarning) Rerun this command when access is available."
+        }
+        elseif ($report.organizationSync) { Write-KolProgress 'Organization settings connected. Manage updates in Settings > AI providers.' }
         elseif ($report.gateway) { Write-KolProgress 'AI gateway configured.' }
         if ($report.skippedTrust) { Write-Warning 'Kol uses system certificate trust. Install any required trusted certificates in Windows.' }
         if ($report.kolbooDisabled) { Write-KolProgress 'Kolboo is closed and its sign-in entry is disabled.' }
@@ -522,7 +526,7 @@ try {
         $label = $installed.Version.ToString()
         if ($installed.Revision -match '^[0-9a-f]{40}$') { $label += " ($($installed.Revision.Substring(0,7)))" }
         Write-KolProgress "Kol $label is running."
-        if (!$report.onboarded) { Write-KolProgress 'Finish choosing a provider in the Kol window.' }
+        if (!$report.onboarded -and !$report.configWarning) { Write-KolProgress 'Finish choosing a provider in the Kol window.' }
     }
 } finally {
     $Key = $null

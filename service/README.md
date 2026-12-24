@@ -7,9 +7,9 @@ Run one small Linux container to give everyone the same work gateway and suggest
 On a Linux host with Docker Compose, download the service archive from the Kol release.
 
 ```sh
-curl -fLO https://github.com/DovieW/kol/releases/download/v4.2.17/kol-config-4.2.17.tar.gz
-tar -xzf kol-config-4.2.17.tar.gz
-cd kol-config-4.2.17
+curl -fLO https://github.com/DovieW/kol/releases/download/v4.2.18/kol-config-4.2.18.tar.gz
+tar -xzf kol-config-4.2.18.tar.gz
+cd kol-config-4.2.18
 cp .env.example .env
 ```
 
@@ -64,7 +64,7 @@ For defaults alone, use Kol 4.2.7 or later. Under **Settings â†’ AI providers â†
 For a Windows rollout, replace the example URL and run this as the person using Kol.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.17/install.ps1))) -ConfigUrl 'https://config.example.org' -PromptKey -Cleanup On -Org 'staff'
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.18/install.ps1))) -ConfigUrl 'https://config.example.org' -PromptKey -Cleanup On -Org 'staff'
 ```
 
 This runs the normal Windows setup, including the one-time Kolboo import and disabling Kolboo at sign-in. Add `-Import None -KeepKolboo` to skip both. `-ConfigUrl` supplies the gateway and model aliases. Omit `-Cleanup On` to keep the cleanup switch as it is. Omit `-Org` for classic LiteLLM customer IDs or use `-NoIdentity` for a gateway without customer tracking. The alias in `-Org` is a LiteLLM budget setting, separate from the display name in `.env`.

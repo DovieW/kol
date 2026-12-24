@@ -192,6 +192,7 @@ QJsonObject runSetup(const QString& root, const QString& desktop, const QStringL
             return problem(error);
     Settings settings(root);
     SetupPlan plan;
+    QString configWarning;
     if (!o.configUrl.isEmpty()) {
         // Resolve and validate before asking an existing instance to quit.
         // This process never passes provider credentials to the config service.
@@ -211,21 +212,31 @@ QJsonObject runSetup(const QString& root, const QString& desktop, const QStringL
                               issue = error;
                               o.organizationConfig = document;
                               o.managedKey = !supplied.isEmpty();
-                              if (o.managedKey && o.keyStdin)
-                                  issue = "Your organization supplies the gateway key. Omit --key-stdin.";
-                              else if (o.managedKey && o.apply)
+                              if (o.managedKey && o.apply && !o.keyStdin)
                                   key = std::move(supplied);
                               loop.quit();
                           });
         if (issue.isEmpty() && o.organizationConfig.isEmpty())
             loop.exec();
-        if (!issue.isEmpty())
-            return problem(issue);
-        QJsonObject patch;
-        if (auto error = organizationPatch(settings.values(), o.configUrl, o.organizationConfig, true,
-                                           patch, o.managedKey);
-            !error.isEmpty())
-            return problem(error);
+        if (!issue.isEmpty()) {
+            if (!o.optionalConfig)
+                return problem(issue);
+            // Do not provision a provider, store a supplied key or import legacy credentials.
+            configWarning = issue;
+            key.fill(0);
+            key.clear();
+            o.configUrl.clear();
+            o.providers = "keep";
+            o.cleanup = "keep";
+        } else {
+            if (o.managedKey && o.keyStdin)
+                return problem("Your organization supplies the gateway key. Omit --key-stdin.");
+            QJsonObject patch;
+            if (auto error = organizationPatch(settings.values(), o.configUrl, o.organizationConfig, true,
+                                               patch, o.managedKey);
+                !error.isEmpty())
+                return problem(error);
+        }
     }
     if (!o.apply) {
         if (auto error = settings.load(); !error.isEmpty())
@@ -272,6 +283,8 @@ QJsonObject runSetup(const QString& root, const QString& desktop, const QStringL
         return problem(error);
     key.fill(0);
     plan.summary["applied"] = true;
+    if (!configWarning.isEmpty())
+        plan.summary["configWarning"] = configWarning;
     reopen = false;
     if (o.restart) {
         lock.unlock();
