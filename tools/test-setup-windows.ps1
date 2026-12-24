@@ -132,7 +132,7 @@ try {
         $expected = 'https://nightly.link/DovieW/kol/actions/runs/123/kol-windows-2025.zip'
     }
     Write-Host "Testing Windows installation from $expected with a disposable gateway key"
-    $raw = & $bootstrap @flags @channel -Key $testKey
+    $raw = & $bootstrap @flags @channel -Key $testKey -ShowWindow Tray
     $result = $raw | ConvertFrom-Json
     if (!$result.installed -or $result.revision -ne $revision -or !$result.setup.keySaved -or
         $result.setup.entries -ne 1 -or !$result.setup.kolbooDisabled -or
@@ -144,7 +144,7 @@ try {
     $providerId = $prefs.provider
     if ($config.Contains($testKey) -or $config.Contains('old-secret-never-import') -or $raw.Contains($testKey) -or
         $raw.Contains('Fixture message') -or $config.Contains('old.invalid')) { throw 'Unexpected data in settings or report' }
-    if (!$prefs.onboarded -or $prefs.language -ne 'yi' -or $prefs.theme -ne 'dark' -or !$prefs.startAtLogin -or
+    if ($prefs.showAtLogin -or !$prefs.closeToTray -or !$prefs.onboarded -or $prefs.language -ne 'yi' -or $prefs.theme -ne 'dark' -or !$prefs.startAtLogin -or
         $prefs.customProviders.Count -ne 1 -or $prefs.customProviders[0].litellm.identity -ne 'username' -or
         $prefs.customProviders[0].litellm.organization -ne 'Team A' -or $prefs.customProviders[0].name -ne 'Team Gateway' -or
         $prefs.model -ne 'team-voice' -or !$prefs.cleanup -or $prefs.cleanupModel -ne 'team-text' -or
@@ -308,6 +308,12 @@ try {
     if ((Get-ItemProperty $run).Kol) { throw 'Tray update turned startup back on' }
     $native = & $bootstrap -Startup On -StartupMethod Native -Import None -KeepKolboo -Json | ConvertFrom-Json
     if ($native.setup.startupMethod -ne 'native' -or (Get-ItemProperty $run).Kol -ne $startup.Kol) { throw 'Native switch failed' }
+    & $cli setup --stop --json | Out-Null
+    if ($LASTEXITCODE) { throw 'Could not stop Kol for same-version startup test' }
+    $visible = & $bootstrap -ShowWindow Always -UpdateOnStartup Off -CloseToTray Off -Import None -KeepKolboo -Json | ConvertFrom-Json
+    if ($visible.installed -or !$visible.setup.restarted -or $visible.setup.updateOnStartup -or !$visible.setup.showAtLogin -or $visible.setup.closeToTray -or
+        (Get-ItemProperty $run).Kol -ne ($startup.Kol -replace ' --tray$', '') -or
+        !(& $cli recording status --json | ConvertFrom-Json).data.windowOpen) { throw 'Visible startup failed' }
     Write-Host 'Checking work provider enrollment, isolated keys and a gateway move'
     $configRoot = Join-Path $env:KOL_HOME 'organization'
     $null = New-Item -ItemType Directory "$configRoot\v1" -Force

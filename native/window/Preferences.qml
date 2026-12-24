@@ -211,7 +211,7 @@ Item {
                         }
                         Setting {
                             label:"Remember Enter changes"
-                            help:"Click ↵ on the overlay to change this recording. Rule shortcuts remember the change here. The timer restarts when each recording stops."
+                            help:"Click ↵ on the overlay to change this recording. Click back to the rule to clear the timer immediately. Each stop renews an override."
                             Choice {
                                 readonly property var seconds:[0,30,60,120,300,900,1800]
                                 model:["This recording only","30 seconds","1 minute","2 minutes","5 minutes","15 minutes","30 minutes"]
@@ -378,8 +378,18 @@ Item {
                         title: Qt.platform.os === "windows" ? "Startup and updates" : "Startup"
                         Setting {
                             label: "Start Kol at login"
-                            help: "Keep shortcuts ready without opening a window."
+                            help: "Start Kol automatically when you sign in."
                             Toggle { checked: root.cfg.startAtLogin; onClicked: root.host.save({startAtLogin:checked}) }
+                        }
+                        Setting {
+                            label: "Show main window at login"
+                            help: "Turn off to start in the tray."
+                            Toggle { checked: root.cfg.showAtLogin !== false; onClicked: root.host.save({showAtLogin:checked}) }
+                        }
+                        Setting {
+                            label: "Close to tray"
+                            help: "Keep shortcuts active when you close the main window. Turn off to quit Kol instead."
+                            Toggle { checked: root.cfg.closeToTray !== false; onClicked: root.host.save({closeToTray:checked}) }
                         }
                         Setting {
                             visible: Qt.platform.os === "windows"
@@ -396,6 +406,12 @@ Item {
                             label: "Automatic updates"
                             help: root.host.status.updateError || "Install stable releases while Kol is idle in the tray, even when start at login is off."
                             Toggle { checked:root.cfg.autoUpdate !== false; onClicked:root.host.save({autoUpdate:checked}) }
+                        }
+                        Setting {
+                            visible: Qt.platform.os === "windows" && root.cfg.autoUpdate !== false
+                            label: "Check for updates at startup"
+                            help: "Check shortly after launch, even with the window open. Install only when idle in the tray."
+                            Toggle { checked:root.cfg.updateOnStartup !== false; onClicked:root.host.save({updateOnStartup:checked}) }
                         }
                     }
                     Section { page: 5; sourceComponent: Component { DataPanel { host: root.host } } }

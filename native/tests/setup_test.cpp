@@ -45,10 +45,26 @@ class SetupTest final : public QObject {
         const auto first = plan.settings;
         QCOMPARE(first["startupMethod"].toString(), QString("gitbash"));
         QVERIFY(first["startAtLogin"].toBool());
+        QVERIFY(first["showAtLogin"].toBool());
+        QVERIFY(first["closeToTray"].toBool());
+        QVERIFY(first["updateOnStartup"].toBool());
+        SetupOptions tray;
+        QVERIFY(parseSetup({"--show-at-login", "off", "--close-to-tray", "off",
+                            "--update-on-startup", "off", "--import", "none"}, tray).isEmpty());
+        QVERIFY(planSetup(to.path(), first, tray, plan).isEmpty());
+        const auto hidden = plan.settings;
+        QVERIFY(hidden["startAtLogin"].toBool());
+        QVERIFY(!hidden["showAtLogin"].toBool());
+        QVERIFY(!hidden["closeToTray"].toBool());
+        QVERIFY(!hidden["updateOnStartup"].toBool());
         SetupOptions off;
         QVERIFY(parseSetup({"--start-at-login","off","--import","none"},off).isEmpty());
-        QVERIFY(planSetup(to.path(),first,off,plan).isEmpty());
+        QVERIFY(planSetup(to.path(),hidden,off,plan).isEmpty());
         QVERIFY(!plan.settings["startAtLogin"].toBool());
+        QVERIFY(!plan.settings["showAtLogin"].toBool());
+        QVERIFY(!plan.settings["closeToTray"].toBool());
+        QVERIFY(!parseSetup({"--show-at-login","sometimes"},o).isEmpty());
+        QVERIFY(!parseSetup({"--close-to-tray","sometimes"},o).isEmpty());
         QCOMPARE(plan.settings["startupMethod"].toString(), QString("gitbash"));
         QVERIFY(!parseSetup({"--startup-method","unknown"},o).isEmpty());
     }

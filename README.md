@@ -263,7 +263,8 @@ input. **Retry** sends only Enter. Choose **Skip** if already submitted.
 Starting another recording temporarily hides the delivery prompt. Waiting
 dictations keep their order.
 **Remember Enter changes** sets how long rule shortcuts reuse a change in
-that app or site. The timer starts again at each stop. Choose **This
+that app or site. Clicking back to the rule clears the timer immediately,
+even if you cancel. Each stop renews a temporary change. Choose **This
 recording only** to avoid carrying a change forward. A decision stays
 fixed during a recording unless you change it.
 

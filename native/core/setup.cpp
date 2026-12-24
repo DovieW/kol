@@ -27,6 +27,9 @@ QString parseSetup(const QStringList& args, SetupOptions& o) {
                                     {"--import", &o.migration},
                                     {"--cleanup", &o.cleanup},
                                     {"--startup-method", &o.startupMethod},
+                                    {"--update-on-startup", &o.updateOnStartup},
+                                    {"--show-at-login", &o.showAtLogin},
+                                    {"--close-to-tray", &o.closeToTray},
                                     {"--start-at-login", &o.startup}};
     QHash<QString, bool*> switches{{"--apply", &o.apply},
                                    {"--key-stdin", &o.keyStdin},
@@ -59,6 +62,9 @@ QString parseSetup(const QStringList& args, SetupOptions& o) {
         !QStringList{"auto", "import", "keep", "gateway"}.contains(o.providers) ||
         !QStringList{"keep", "on", "off"}.contains(o.cleanup) ||
         !QStringList{"keep", "native", "gitbash"}.contains(o.startupMethod) ||
+        !QStringList{"keep", "on", "off"}.contains(o.updateOnStartup) ||
+        !QStringList{"keep", "on", "off"}.contains(o.showAtLogin) ||
+        !QStringList{"keep", "on", "off"}.contains(o.closeToTray) ||
         !QStringList{"keep", "on", "off"}.contains(o.startup))
         return "Invalid setup mode. See kol setup --help.";
     if (!wait.isEmpty()) {
@@ -377,6 +383,12 @@ QString planSetup(const QString& root, const QJsonObject& current, const SetupOp
         next["cleanup"] = o.cleanup == "on";
     if (o.cleanup == "on")
         next["featureCleanup"] = true;
+    if (o.updateOnStartup != "keep")
+        next["updateOnStartup"] = o.updateOnStartup == "on";
+    if (o.showAtLogin != "keep")
+        next["showAtLogin"] = o.showAtLogin == "on";
+    if (o.closeToTray != "keep")
+        next["closeToTray"] = o.closeToTray == "on";
     if (o.startupMethod != "keep")
         next["startupMethod"] = o.startupMethod;
     if (o.startup != "keep")
@@ -389,6 +401,9 @@ QString planSetup(const QString& root, const QJsonObject& current, const SetupOp
     report["changed"] = next != current;
     report["import"] = !sel.isEmpty();
     report["onboarded"] = next["onboarded"];
+    report["updateOnStartup"] = next["updateOnStartup"];
+    report["showAtLogin"] = next["showAtLogin"];
+    report["closeToTray"] = next["closeToTray"];
     report["startupMethod"] = next["startupMethod"];
     report["startAtLogin"] = next["startAtLogin"];
     return {};

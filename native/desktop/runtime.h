@@ -12,7 +12,7 @@ bool launchDesktop(const QString& program, const QStringList& arguments, qint64*
                    const QString& bash = {}, const QString& launchId = {});
 QString gitBashPath();
 inline constexpr auto missingGit = "Install Git for Windows or select Native in Appearance.";
-QString loginItem(bool enable, const QString& method);
+QString loginItem(bool enable, const QString& method, bool showWindow);
 void stripCredentials(QProcess& child);
 #ifdef Q_OS_WIN
 // The detached helper must be able to finish after the tray has shut down.

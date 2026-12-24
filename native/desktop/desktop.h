@@ -35,7 +35,7 @@ class Desktop final : public QObject {
     bool idleForProviderChange() const;
     bool idleForUpdate() const;
 #ifdef Q_OS_WIN
-    void checkForUpdates();
+    void checkForUpdates(bool startup = false);
     QString updateError_;
 #endif
     void show(const QString& page = {}, const QString& activation = {});

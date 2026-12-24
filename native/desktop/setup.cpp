@@ -182,7 +182,7 @@ QJsonObject runSetup(const QString& root, const QString& desktop, const QStringL
     if (o.apply && o.disableKolboo && !o.restart)
         return problem("Use --restart to verify Kol before disabling Kolboo.");
 #ifndef Q_OS_WIN
-    if (o.disableKolboo || o.startup != "keep" || o.startupMethod != "keep")
+    if (o.disableKolboo || o.startup != "keep" || o.startupMethod != "keep" || o.showAtLogin != "keep")
         return problem("Automated login switching is only available on Windows.");
 #endif
     QByteArray key;
@@ -289,14 +289,16 @@ QJsonObject runSetup(const QString& root, const QString& desktop, const QStringL
     if (o.restart) {
         lock.unlock();
         if (auto error =
-                launch(root, desktop, show || !settings.values()["onboarded"].toBool(), plan.summary);
+                launch(root, desktop, show || settings.values()["showAtLogin"].toBool() ||
+                       !settings.values()["onboarded"].toBool(), plan.summary);
             !error.isEmpty())
             return problem(error);
     }
 #ifdef Q_OS_WIN
     if (o.startup != "keep" || o.startupMethod != "keep" || settings.values()["startAtLogin"].toBool())
         if (auto error = loginItem(settings.values()["startAtLogin"].toBool(),
-                                   settings.values()["startupMethod"].toString()); !error.isEmpty())
+                                   settings.values()["startupMethod"].toString(),
+                                   settings.values()["showAtLogin"].toBool()); !error.isEmpty())
             return problem(error);
     if (o.disableKolboo) {
         if (auto error = disableKolbooLogin(); !error.isEmpty())

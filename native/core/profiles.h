@@ -29,10 +29,15 @@ class EnterRules {
     void begin(const Destination& target, const Resolution& route, bool usingRules, qint64 now);
     bool enabled() const { return enabled_; }
     bool usingRules() const { return rules_; }
-    void toggle() { enabled_ = !rules_ || !enabled_; rules_ = true; }
+    void toggle(qint64 now) {
+        enabled_ = !rules_ || !enabled_;
+        rules_ = true;
+        // Commit the click even if this recording is cancelled.
+        remember(now);
+    }
     void selectRules() { rules_ = true; }
-    void finish(qint64 now);
-    void clear() { overrides_.clear(); }
+    void remember(qint64 now);
+    void clear() { overrides_.clear(); scope_.clear(); }
   private:
     struct Override { bool enabled; qint64 until; };
     QHash<QString, Override> overrides_;

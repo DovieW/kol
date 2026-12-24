@@ -9,6 +9,9 @@ struct SetupOptions {
     QString folder, gateway, name, speech, text, organization, customer, configUrl, diagnostics;
     QJsonObject organizationConfig;
     bool managedKey = false, optionalConfig = false;
+    QString updateOnStartup = "keep";
+    QString showAtLogin = "keep";
+    QString closeToTray = "keep";
     QString startupMethod = "keep";
     QString proxy = "auto", bypass;
     QString providers = "auto", migration = "auto", cleanup = "keep", startup = "keep";

@@ -59,6 +59,7 @@ QJsonObject schema() {
     return {
         {"version", 1},
         {"product", "kol"},
+        {"windowPreferences", true},
         {"build", KOL_VERSION},
 #ifdef KOL_REVISION
         {"revision", KOL_REVISION},

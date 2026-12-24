@@ -299,7 +299,7 @@ void EnterRules::begin(const Destination& target, const Resolution& route, bool 
     const auto previous = overrides_.constFind(scope_);
     enabled_ = seconds_ && previous != overrides_.cend() ? previous->enabled : baseline_;
 }
-void EnterRules::finish(qint64 now) {
+void EnterRules::remember(qint64 now) {
     if (!rules_ || scope_.isEmpty())
         return;
     if (!seconds_ || enabled_ == baseline_)

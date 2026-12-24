@@ -31,7 +31,10 @@ safely, apply, then launch the installed desktop and verify its response.
   --startup-method MODE  keep, native or gitbash (Windows)
   --start-at-login MODE  keep, on or off (Windows)
   --restart           Start a fresh desktop after applying settings
-  --show              Reopen a previously visible window with --restart
+  --update-on-startup MODE  keep, on or off (requires automatic updates)
+  --show-at-login MODE   keep, on or off for login and setup restart (Windows)
+  --close-to-tray MODE   keep, on or off
+  --show              Open the window once with --restart
   --stop              Quit an idle Kol for an upgrade, used alone
 )";
 QJsonObject runSetup(const QString& root, const QString& desktop, const QStringList& args);

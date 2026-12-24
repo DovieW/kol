@@ -49,13 +49,13 @@ class ProfileTest final : public QObject {
         QVERIFY(!route.enter);
         EnterRules rules;
         rules.begin(first, route, true, 0);
-        rules.toggle();
-        rules.finish(100);
+        rules.toggle(100);
+        rules.remember(100);
         rules.begin(second, route, true, 200);
         QVERIFY(!rules.enabled());
         rules.begin(first, route, true, 300000);
         QVERIFY(rules.enabled());
-        rules.finish(310000);
+        rules.remember(310000);
         rules.begin(first, route, true, 600000);
         QVERIFY(rules.enabled());
         rules.begin(first, route, true, 610000);
@@ -65,6 +65,32 @@ class ProfileTest final : public QObject {
         prefs["appRules"] = QJsonArray{QJsonObject{{"app", "first.exe"}, {"autoEnter", false}}};
         QVERIFY(!resolveDestination(prefs, first).enter);
         QVERIFY(resolveDestination(prefs, second).enter);
+    }
+    void enterClickResetsTimerImmediately() {
+        Destination app;
+        app.apps = QStringList{"editor.exe"};
+        for (bool baseline : {false, true}) {
+            auto route = resolveDestination(defaults(), app);
+            route.enter = baseline;
+            EnterRules rules;
+            rules.begin(app, route, true, 0);
+            rules.toggle(1);
+            rules.begin(app, route, true, 2); // Cancel without a normal stop.
+            QCOMPARE(rules.enabled(), !baseline);
+            rules.toggle(3);
+            rules.begin(app, route, true, 4);
+            QCOMPARE(rules.enabled(), baseline);
+            rules.toggle(5);
+            rules.clear();
+            rules.remember(6);
+            rules.begin(app, route, true, 7);
+            QCOMPARE(rules.enabled(), baseline);
+            route.values["enterOverrideSeconds"] = 0;
+            rules.begin(app, route, true, 8);
+            rules.toggle(9);
+            rules.begin(app, route, true, 10);
+            QCOMPARE(rules.enabled(), baseline);
+        }
     }
     void enterOverrideScope() {
         auto prefs = defaults();
@@ -76,8 +102,8 @@ class ProfileTest final : public QObject {
             rules.begin(chat, resolveDestination(prefs, chat), usingRules, 100);
         };
         begin(true);
-        rules.toggle();
-        rules.finish(100);
+        rules.toggle(100);
+        rules.remember(100);
         chat.context["token"] = "two";
         begin(true);
         QVERIFY(rules.enabled());
@@ -85,14 +111,14 @@ class ProfileTest final : public QObject {
         begin(true);
         QVERIFY(!rules.enabled());
         prefs["enterOverrideSeconds"] = 0;
-        rules.toggle();
-        rules.finish(100);
+        rules.toggle(100);
+        rules.remember(100);
         begin(true);
         QVERIFY(!rules.enabled());
         prefs["ruleEnterDefault"] = true;
         begin(false);
         QVERIFY(!rules.usingRules());
-        rules.toggle();
+        rules.toggle(100);
         QVERIFY(rules.enabled());
     }
     void localSitesMatchAppsAndOverrideBrowserRules() {

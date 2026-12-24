@@ -46,10 +46,11 @@ model in Dictation or Cleanup keeps your preference across updates.
 
 If you have Kol 4.1.0 or earlier, run the [update command](#update-an-existing-installation)
 once. Since 4.2.0, **Settings → Appearance → Automatic updates** is on by
-default. Close the main window and leave Kol running in the tray. Kol first
-checks five minutes after startup. If the window is open or Kol is busy, it
-tries again in 15 minutes. After a check, the next one is due in 24 hours
-or after a restart.
+default. Kol checks 15 seconds after launch even when the window is open.
+Only an idle tray session can install an update. If Kol is busy or visible,
+it retries in 15 minutes. After an idle check, the next check is due in
+24 hours or on restart. Turn off **Check for updates at startup** to use
+the previous schedule, starting with an idle check after five minutes.
 
 Kol uses the bundled PowerShell helper and the system network settings to
 read the latest stable release checksums from GitHub. It only downloads
@@ -67,6 +68,15 @@ automatic updates and use the manual command below.
 fresh installs enable sign-in and upgrades keep the saved preference. Choose
 the launch method separately. Native is the default on a fresh install.
 Setup remembers your choice for restarts, even with sign-in disabled.
+
+Fresh installs open the main window after setup and at login. Use
+`-ShowWindow First` to open it only on initial setup, or `-ShowWindow Tray`
+for background startup. Required onboarding and a previously open window
+still appear. `-ShowWindow Always` restores visible startup. Background
+updates stay in the tray. Opening Kol manually still shows the window.
+
+Closing the window keeps Kol running by default. Use `-CloseToTray Off`
+to make X quit Kol. These preferences are also in Appearance.
 
 To choose interactively before launch, run
 
@@ -230,8 +240,8 @@ then checks the installed build revision.
    settings. A shared key and a username are useful for tracking usage.
    Enforce access and budget limits at your gateway.
 5. Kol restarts and confirms that the new process loaded its settings.
-   A previously open window reopens. A fresh gateway setup starts in the
-   tray. Once Kol responds, setup removes Kolboo's per-user sign-in entry.
+   Rerunning setup starts Kol even if the installed version is current.
+   Once Kol responds, setup removes Kolboo's per-user sign-in entry.
    It leaves the app installed so you can recover its original data.
 
 Setup makes no paid test requests. To check the actual alias, key and
@@ -262,6 +272,9 @@ the window. To move old wallet keys, use the explicit key choices under
 | `-ConfigUrl URL` | Follow a trusted organization's work gateway and suggested models. Requires Kol 4.2.7 or later for defaults or 4.2.9 for managed keys. |
 | `-KeepKolboo` | Leave the running Kolboo process and its login entry alone. Shortcuts may conflict. |
 | `-WaitSeconds 0` | Return immediately if Kolboo needs you to quit it. The maximum wait is 3600 seconds. |
+| `-ShowWindow Always`, `First`, `Tray`, `Keep` | Show on setup and login, only on first install, start in the tray, or keep the saved choice (default). |
+| `-CloseToTray On`, `Off`, `Keep` | Keep Kol running after closing the window (on by default). |
+| `-UpdateOnStartup On`, `Off`, `Keep` | Check shortly after launch when automatic updates are enabled (on by default). |
 | `-Startup On`, `Off`, `Keep` | Change or preserve Kol's own start-at-login setting. The default enables login on new installs and preserves it on upgrades. |
 | `-Name 'Team gateway'` | Change the gateway's display name. |
 | `-Speech 'alias'`, `-TextModel 'alias'` | Use your gateway's model IDs. Speech defaults to `gpt-transcribe`. `-Text` is shorthand for `-TextModel`. |

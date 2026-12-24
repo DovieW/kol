@@ -350,9 +350,10 @@ ApplicationWindow {
         else end()
     }
     onClosing: event => {
-        if (!closingNow && (view==="meeting" || view==="settings" || (view==="library" && currentPage?.locked) || currentPage?.dirty || Object.values(pending).some(cb=>cb.write))) {
+        const quitOnClose = config.closeToTray === false
+        if (!closingNow && (quitOnClose || view==="meeting" || view==="settings" || (view==="library" && currentPage?.locked) || currentPage?.dirty || Object.values(pending).some(cb=>cb.write))) {
             event.accepted = false
-            finish(false)
+            finish(quitOnClose)
         }
     }
     Connections {

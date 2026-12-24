@@ -39,6 +39,7 @@ class TestBridge : public QObject {
     bool systemDark() const { return false; }
     kol::IndicatorPreview* preview = nullptr;
     int saves = 0;
+    int quits = 0;
     int wpm = 50;
     Q_INVOKABLE QVariantList sampleLevels(int environment) const {
         return kol::previewLevels(environment).toVariantList();
@@ -55,6 +56,8 @@ class TestBridge : public QObject {
     Q_INVOKABLE bool request(int id, const QString& action, const QVariantMap& args) {
         if (action == "stats.typingSpeed")
             wpm = args.value("wpm").toInt();
+        if (action == "quit")
+            ++quits;
         if (action == "settings.save")
             ++saves;
         QTimer::singleShot(0, this, [=, this] {
@@ -266,6 +269,34 @@ class SettingsWindowTest : public QObject {
         prefs["provider"] = "openai";
         window->setProperty("config", prefs);
         QTRY_COMPARE(find("changeSpeech")->property("text").toString(), "Use OpenAI");
+    }
+
+    void closeToTray() {
+        for (bool keepRunning : {true, false}) {
+            TestBridge bridge;
+            QQmlApplicationEngine engine;
+            engine.addImageProvider("glyph", new kol::GlyphProvider);
+            auto* probe = new PreviewProbe;
+            engine.addImageProvider("indicator", probe);
+            bridge.preview = &probe->renderer;
+            engine.setInitialProperties({{"bridge", QVariant::fromValue(&bridge)}});
+            engine.load(QUrl("qrc:/ui/Main.qml"));
+            QVERIFY(!engine.rootObjects().isEmpty());
+            auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+            QVERIFY(window);
+            QTRY_VERIFY(visibleItem(window->contentItem(), "Microphone startup"));
+            auto prefs = kol::defaults().toVariantMap();
+            prefs["onboarded"] = true;
+            prefs["closeToTray"] = keepRunning;
+            window->setProperty("config", prefs);
+            window->close();
+            if (keepRunning) {
+                QTRY_VERIFY(!window->isVisible());
+                QCOMPARE(bridge.quits, 0);
+            } else {
+                QTRY_COMPARE(bridge.quits, 1);
+            }
+        }
     }
 
     void dictationStats() {

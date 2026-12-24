@@ -204,7 +204,8 @@ QString Desktop::start(bool trayOnly) {
     if (qEnvironmentVariableIsEmpty("KOL_HOME") &&
         QFileInfo::exists(QCoreApplication::applicationDirPath() + "/install.ps1") &&
         QFileInfo::exists(sibling("unins000")))
-        QTimer::singleShot(5 * 60 * 1000, this, &Desktop::checkForUpdates);
+        // Let the installer finish confirming a restart and release its mutex.
+        QTimer::singleShot(15000, this, [this] { checkForUpdates(true); });
 #endif
     if (settings_.effective()["featureRules"].toBool() && extensionMismatch()) {
         notice_="Update the Kol extension in Settings → Rules → Sites. The last connected version does not match this build.";
@@ -255,13 +256,17 @@ bool Desktop::idleForProviderChange() const {
            !workbench_.busy() && !input_.busy() && !screen_.selecting();
 }
 #ifdef Q_OS_WIN
-void Desktop::checkForUpdates() {
+void Desktop::checkForUpdates(bool startup) {
     // The helper must outlive this process to replace the installed executables.
     // Recheck the PID and idle state in the same event as shutdown after download.
     constexpr int minute = 60000;
     const bool ready = idleForUpdate();
-    QTimer::singleShot(ready ? 24 * 60 * minute : 15 * minute, this, &Desktop::checkForUpdates);
-    if (!ready)
+    const auto& prefs = settings_.values();
+    const bool early = startup && prefs["updateOnStartup"].toBool();
+    // The helper may check while visible, but setup.stop still requires idleForUpdate().
+    const int delay = startup && !early ? 5 : ready ? 24 * 60 : 15;
+    QTimer::singleShot(delay * minute, this, [this] { checkForUpdates(); });
+    if (quitting_ || !prefs["autoUpdate"].toBool() || !(startup ? early : ready))
         return;
     const auto method = settings_.values()["startupMethod"].toString();
     launchUpdateCheck(method, QCoreApplication::applicationDirPath() + "/install.ps1", this,
@@ -575,7 +580,7 @@ void Desktop::wire() {
                                      : cancel ? Capture::AfterStop::ResumeWarm : Capture::AfterStop::Release);
         if (save) {
             if (canEnter_)
-                enterRules_.finish(enterClock_.elapsed());
+                enterRules_.remember(enterClock_.elapsed());
             finishCapture(dictation_.current());
         } else {
             recordingTarget_ = {};
@@ -865,7 +870,7 @@ void Desktop::wire() {
         if (!canEnter_ || !dictation_.capturing())
             return;
         enterClicked_ = true;
-        enterRules_.toggle();
+        enterRules_.toggle(enterClock_.elapsed());
         applyEnterDecision();
     });
     connect(&overlay_, &Overlay::stop, this, [this] {
@@ -1374,12 +1379,14 @@ QString Desktop::configure(const QJsonObject& patch) {
             return problem + " The previous shortcut settings were kept.";
         }
     }
-    if (before["startAtLogin"] != prefs["startAtLogin"] || before["startupMethod"] != prefs["startupMethod"]) {
+    if (before["startAtLogin"] != prefs["startAtLogin"] || before["startupMethod"] != prefs["startupMethod"] ||
+        (prefs["startAtLogin"].toBool() && before["showAtLogin"] != prefs["showAtLogin"])) {
         const auto method = prefs["startupMethod"].toString();
         const bool enabled = prefs["startAtLogin"].toBool();
         const bool missing = method == "gitbash" && (enabled || before["startupMethod"] != method) &&
                              gitBashPath().isEmpty();
-        if (auto error = missing ? QString(missingGit) : loginItem(enabled, method); !error.isEmpty()) {
+        if (auto error = missing ? QString(missingGit) : loginItem(enabled, method, prefs["showAtLogin"].toBool());
+            !error.isEmpty()) {
             settings_.update(raw);
             if (before["onboarded"].toBool())
                 keys_.update(before);

@@ -21,6 +21,9 @@ param(
     [switch]$NoAudio,
     [switch]$KeepKolboo,
     [ValidateSet('Auto','On','Off','Keep')][string]$Startup = 'Auto',
+    [ValidateSet('Always','First','Tray','Keep')][string]$ShowWindow = 'Keep',
+    [ValidateSet('On','Off','Keep')][string]$UpdateOnStartup = 'Keep',
+    [ValidateSet('On','Off','Keep')][string]$CloseToTray = 'Keep',
     [ValidateRange(0,3600)][int]$WaitSeconds = 300,
     [ValidateSet('Keep','Native','GitBash','Prompt')][string]$StartupMethod = 'Keep',
     [switch]$MigrateStartupShortcut,
@@ -160,7 +163,7 @@ function Get-KolInstalled {
     $version = [version]$Matches[1]
     $schema = Invoke-KolCli $cli @('schema') | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0 -or $schema.product -ne 'kol') { throw 'Could not verify the Kol CLI.' }
-    return @{ Path = $cli; Version = $version; Supported = $schema.desktop -contains 'setup'; Revision = $schema.revision }
+    return @{ Path = $cli; Version = $version; Supported = $schema.desktop -contains 'setup'; Revision = $schema.revision; WindowPreferences = $schema.windowPreferences }
 }
 
 function Invoke-KolCommand([string]$Path, [string[]]$Options, [string]$InputKey) {
@@ -368,6 +371,9 @@ if ($PSBoundParameters.ContainsKey('Key') -and (!$Key -or $PromptKey)) { throw '
 if ($PSBoundParameters.ContainsKey('ConfigUrl') -and [string]::IsNullOrWhiteSpace($ConfigUrl)) {
     throw 'Supply a trusted organization URL with -ConfigUrl.'
 }
+if ($ConfigUrl -match '[\r\n]' -or $ConfigUrl -match '\[scriptblock\]::Create') {
+    throw 'The install command appears incomplete or pasted twice. Press Ctrl+C and paste the full command once.'
+}
 if ($NoDiagnostics -and $PSBoundParameters.ContainsKey('Diagnostics')) { throw 'Choose -Diagnostics or -NoDiagnostics.' }
 if ($NoDiagnostics) { $Diagnostics = 'Off' }
 if (($NoDiagnostics -or $PSBoundParameters.ContainsKey('Diagnostics')) -and !$ConfigUrl) {
@@ -476,7 +482,18 @@ try {
     if ($StartupMethod -ne 'Keep') { $options += @('--startup-method',$StartupMethod.ToLowerInvariant()) }
     if ($ProxyBypass) { $options += @('--proxy-bypass',$ProxyBypass) }
     if (!$KeepKolboo) { $options += @('--disable-kolboo','--wait-seconds',[string]$WaitSeconds) }
-    if ($installed.Previous.windowOpen) { $options += '--show' }
+    $firstWindow = $fresh -and $ShowWindow -in @('First','Keep')
+    if ($installed.Previous.windowOpen -or $firstWindow -or $ShowWindow -eq 'Always') { $options += '--show' }
+    if ($installed.WindowPreferences) {
+        if ($ShowWindow -ne 'Keep') {
+            $visible = if ($ShowWindow -eq 'Always') { 'on' } else { 'off' }
+            $options += @('--show-at-login',$visible)
+        }
+        if ($UpdateOnStartup -ne 'Keep') { $options += @('--update-on-startup',$UpdateOnStartup.ToLowerInvariant()) }
+        if ($CloseToTray -ne 'Keep') { $options += @('--close-to-tray',$CloseToTray.ToLowerInvariant()) }
+    } elseif ($ShowWindow -ne 'Keep' -or $CloseToTray -ne 'Keep' -or $UpdateOnStartup -ne 'Keep') {
+        Write-Warning 'This Kol version cannot save window preferences. Upgrade Kol to apply them.'
+    }
     if ($ConfigUrl -and $installed.Version -ge [version]'4.2.19') {
         $mode = $Diagnostics.ToLowerInvariant()
         $options += @('--diagnostics', $mode)

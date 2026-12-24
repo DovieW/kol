@@ -99,23 +99,24 @@ void stripCredentials(QProcess& child) {
 #ifdef Q_OS_WIN
 namespace {
 const QString runKey = QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-QString trayCommand() {
-    return "\"" + QDir::toNativeSeparators(sibling("kol-desktop")) + "\" desktop --tray";
+QString loginCommand(bool showWindow) {
+    return "\"" + QDir::toNativeSeparators(sibling("kol-desktop")) + "\" desktop" + (showWindow ? "" : " --tray");
 }
 const QString gitArgs = QStringLiteral(R"( --hide --no-needs-console --command=usr\bin\bash.exe --login -c "exec \"$@\"" kol )");
 bool ourGitCommand(const QString& entry) {
     const auto split = entry.indexOf('"', 1);
     return entry.startsWith('"') && split > 1 &&
            entry.left(split).endsWith("\\git-bash.exe", Qt::CaseInsensitive) &&
-           !entry.mid(split + 1).compare(gitArgs + trayCommand(), Qt::CaseInsensitive);
+           (!entry.mid(split + 1).compare(gitArgs + loginCommand(false), Qt::CaseInsensitive) ||
+            !entry.mid(split + 1).compare(gitArgs + loginCommand(true), Qt::CaseInsensitive));
 }
 } // namespace
 
 QString migrateGitLogin() {
     QSettings startup(runKey, QSettings::NativeFormat);
-    if (startup.value("Kol").toString().compare(trayCommand() + " --git-bash", Qt::CaseInsensitive))
+    if (startup.value("Kol").toString().compare(loginCommand(false) + " --git-bash", Qt::CaseInsensitive))
         return {}; // Do not add a missing sign-in entry or replace an unrelated one.
-    return loginItem(true, "gitbash");
+    return loginItem(true, "gitbash", false);
 }
 
 void launchUpdateCheck(const QString& method, const QString& script, QObject* owner,
@@ -159,15 +160,16 @@ void launchUpdateCheck(const QString& method, const QString& script, QObject* ow
     });
 }
 #endif
-QString loginItem(bool enable, const QString& method) {
+QString loginItem(bool enable, const QString& method, bool showWindow) {
     Q_UNUSED(method)
     const auto error = "Could not change Start at Login.";
 #ifdef Q_OS_WIN
     QSettings startup(runKey, QSettings::NativeFormat);
-    const auto direct = trayCommand();
+    const auto direct = loginCommand(showWindow);
     const auto old = startup.value("Kol").toString();
-    if (!old.isEmpty() && old.compare(direct, Qt::CaseInsensitive) &&
-        old.compare(direct + " --git-bash", Qt::CaseInsensitive) && !ourGitCommand(old))
+    if (!old.isEmpty() && old.compare(loginCommand(true), Qt::CaseInsensitive) &&
+        old.compare(loginCommand(false), Qt::CaseInsensitive) &&
+        old.compare(loginCommand(false) + " --git-bash", Qt::CaseInsensitive) && !ourGitCommand(old))
         return "Another program owns the Kol sign-in entry. Check Windows startup settings.";
     if (enable) {
         QString command = direct;
@@ -193,9 +195,9 @@ QString loginItem(bool enable, const QString& method) {
     const auto path = dir + "/app.kol.dictation.plist";
     const auto body = QString(R"(<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict><key>Label</key><string>app.kol.dictation</string>
-<key>ProgramArguments</key><array><string>%1</string><string>desktop</string><string>--tray</string></array>
+<key>ProgramArguments</key><array><string>%1</string><string>desktop</string>%2</array>
 <key>RunAtLoad</key><true/></dict></plist>)")
-                          .arg(executable.toHtmlEscaped());
+                          .arg(executable.toHtmlEscaped(), showWindow ? "" : "<string>--tray</string>");
 #else
     const auto dir =
         QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/autostart";
@@ -207,8 +209,8 @@ QString loginItem(bool enable, const QString& method) {
     binary.replace("%", "%%");
     const auto body =
         QString(
-            "[Desktop Entry]\nType=Application\nName=Kol\nExec=\"%1\" desktop --tray\nTerminal=false\n")
-            .arg(binary);
+            "[Desktop Entry]\nType=Application\nName=Kol\nExec=\"%1\" desktop%2\nTerminal=false\n")
+            .arg(binary, showWindow ? "" : " --tray");
 #endif
     if (QFileInfo(path).isSymLink())
         return error;
