@@ -7,6 +7,8 @@ using Failure = DesktopInput::Failure;
 Insertion::Insertion(std::unique_ptr<DesktopInput> input) : input_(std::move(input)) {
     connect(input_.get(), &DesktopInput::deferredRestored, this, &Insertion::deferredRestored);
     connect(input_.get(), &DesktopInput::milestone, this, [this](const QString& name) {
+        if (name == "dispatch")
+            fallbackText_.clear();
         if (token_)
             emit milestone(token_, name);
     });
@@ -14,6 +16,12 @@ Insertion::Insertion(std::unique_ptr<DesktopInput> input) : input_(std::move(inp
     connect(input_.get(), &DesktopInput::pasted, this, [this](bool accepted, const QString& warning) {
         const auto token = std::exchange(token_, 0);
         if (!token)
+            return;
+        // A destination check can fail after preparing the clipboard. Only
+        // downgrade a send before dispatch. Never replay a sent shortcut.
+        const auto fallback = std::exchange(fallbackText_, QString{});
+        if (!fallback.isEmpty() && !accepted && input_->failure() == Failure::DestinationChanged &&
+            tryPasteOnly(token, fallback))
             return;
         emit milestone(token, "settled");
         previousField_ = accepted && warning.isEmpty() && !send_ ? std::move(pendingField_)
@@ -106,7 +114,18 @@ bool Insertion::retryEnter() {
     failure_ = input_->failure();
     return sent;
 }
+bool Insertion::tryPasteOnly(quint64 token, const QString& text) {
+    token_ = token;
+    send_ = false;
+    if (!input_->pasteFocused(text)) {
+        token_ = 0;
+        return false;
+    }
+    emit automaticEnterSkipped();
+    return true;
+}
 void Insertion::cancel() {
+    fallbackText_.clear();
     token_ = 0;
     pendingField_ = {};
     input_->cancel();
@@ -140,7 +159,7 @@ void Insertion::paste(quint64 token, const QString& text, bool send, bool automa
         }
     }
     // A platform may support ordinary paste without an accessible editor.
-    // Keep both manual and automatic submit on their existing guarded paths.
+    // A send still needs its own destination check below.
     if (token && !token_ && !text.trimmed().isEmpty() && !protectFocus_ && !send && !automaticEnter) {
         token_ = token;
         send_ = false;
@@ -150,8 +169,11 @@ void Insertion::paste(quint64 token, const QString& text, bool send, bool automa
     }
     // Guard the destination independently of optional editor text readback.
     const bool confirm = protectFocus_ || automaticEnter;
+    const bool mayDowngrade = send && !protectFocus_ && pasteMode == "standard";
     if (!token || token_ || text.trimmed().isEmpty() || (confirm && contextValid && !contextValid()) ||
         !input_->sameTarget()) {
+        if (mayDowngrade && token && !token_ && !text.trimmed().isEmpty() && tryPasteOnly(token, text))
+            return;
         failure_ = !token || token_ || text.trimmed().isEmpty() ? Failure::InvalidRequest
                                                                : Failure::DestinationChanged;
         emit finished(token, "No paste. Focus changed or the destination could not be verified.");
@@ -160,6 +182,8 @@ void Insertion::paste(quint64 token, const QString& text, bool send, bool automa
     token_ = token;
     checkTarget_ = confirm;
     send_ = send;
+    if (mayDowngrade)
+        fallbackText_ = text;
     input_->paste(text, send && protectFocus_);
 }
 } // namespace kol

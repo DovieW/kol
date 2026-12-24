@@ -95,6 +95,8 @@ class Insertion final : public QObject {
     quint64 token_ = 0;
     QElapsedTimer lastPaste_;
     std::function<bool()> previousField_, pendingField_;
+    QString fallbackText_;
+    bool tryPasteOnly(quint64 token, const QString& text);
     bool send_ = false;
     bool protectFocus_ = false;
     bool checkTarget_ = true;

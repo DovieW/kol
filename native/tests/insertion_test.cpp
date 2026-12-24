@@ -16,6 +16,8 @@ class TestInput final : public DesktopInput {
         value = text;
         return true;
     }
+    Failure reason = Failure::Unknown;
+    Failure failure() const override { return reason; }
     bool target = true;
     int enters = 0;
     bool enabled = false, restore = false;
@@ -114,6 +116,34 @@ class InsertionTest final : public QObject {
         QCOMPARE(platform->focused, 1);
         QCOMPARE(done.count(), 3);
     }
+    void failedSendCheckCanOnlyFallBackBeforeDispatch() {
+        auto* platform = new TestInput;
+        Insertion input{std::unique_ptr<DesktopInput>(platform)};
+        input.mode("standard", false);
+        platform->allowFocused = true;
+        QSignalSpy done(&input, &Insertion::finished);
+        QSignalSpy skipped(&input, &Insertion::automaticEnterSkipped);
+        input.deliver(1, "draft", true, false, {}, {});
+        emit platform->milestone("clipboard");
+        platform->reason = DesktopInput::Failure::DestinationChanged;
+        emit platform->pasted(false, "Cannot verify field");
+        QCOMPARE(skipped.size(), 1);
+        QCOMPARE(platform->focused, 1);
+        QCOMPARE(done.size(), 0);
+        emit platform->pasted(true, {});
+        QCOMPARE(done.size(), 1);
+        QCOMPARE(platform->enters, 0);
+        input.deliver(2, "already dispatched", true, true, {}, [] { return true; });
+        emit platform->milestone("dispatch");
+        emit platform->pasted(false, "Cannot verify field");
+        QCOMPARE(platform->focused, 1);
+        QCOMPARE(done.size(), 2);
+        input.mode("standard", true);
+        input.deliver(3, "protected", true, false, {}, {});
+        emit platform->pasted(false, "Cannot verify field");
+        QCOMPARE(platform->focused, 1);
+        QCOMPARE(done.size(), 3);
+    }
     void ordinaryPasteWithoutAccessibleField() {
         auto* platform = new TestInput;
         Insertion input{std::unique_ptr<DesktopInput>(platform)};
@@ -126,15 +156,17 @@ class InsertionTest final : public QObject {
         emit platform->pasted(false, "Paste was blocked by Windows.");
         QVERIFY(!done.last()[1].toString().isEmpty());
         input.paste(2, "send", true, true);
+        QCOMPARE(platform->focused, 2);
+        emit platform->pasted(true, {});
         input.mode("standard", true);
         input.paste(3, "protected", false);
-        QCOMPARE(platform->focused, 1);
+        QCOMPARE(platform->focused, 2);
         QCOMPARE(platform->enters, 0);
         QCOMPARE(done.size(), 3);
         platform->target = true;
         input.paste(4, "editor", false);
         QCOMPARE(platform->value, "editor");
-        QCOMPARE(platform->focused, 1);
+        QCOMPARE(platform->focused, 2);
     }
     void revokeStopsPendingAndFutureDelivery() {
         auto* platform = new TestInput;

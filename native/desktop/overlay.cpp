@@ -36,6 +36,16 @@ QPointF controlCenter(int id, bool recording, bool image) {
 QString stageName(Dictation::State state) {
     return QString::fromLatin1(QMetaEnum::fromType<Dictation::State>().valueToKey(int(state)));
 }
+QString pasteProblem(const QString& failure) {
+    static const QHash<QString, QString> labels{
+        {"DestinationChanged", "Check focus"}, {"KolFocused", "Kol has focus"},
+        {"ModifiersHeld", "Release keys"}, {"ClipboardBusy", "Clipboard busy"},
+        {"ClipboardProtected", "Protected item"}, {"ClipboardTooLarge", "Item too large"},
+        {"ClipboardUnsupported", "Clipboard format"}, {"ClipboardRead", "Clipboard read"},
+        {"ClipboardWrite", "Clipboard write"}, {"ClipboardChanged", "New clipboard"},
+        {"AccessRevoked", "Check access"}, {"InputBlocked", "Paste blocked"}};
+    return labels.value(failure, "Check paste");
+}
 QString providerProblem(const QString& failure, bool cleanup) {
     if (failure == "MissingKey")
         return "API key missing";
@@ -423,7 +433,8 @@ void Overlay::queue(const QJsonArray& jobs, Dictation::State current, const QStr
                 continue;
             issue_ = issue;
             missingKey_ = job["failure"] == "MissingKey";
-            providerProblem_ = providerProblem(job["failure"].toString(), issue_ == "Cleanup");
+            providerProblem_ = issue_ == "Paste" ? pasteProblem(job["pasteFailure"].toString())
+                                                 : providerProblem(job["failure"].toString(), issue_ == "Cleanup");
             lateImage_ = issue_ == "Screenshot" && job["hasImage"].toBool();
             blockedId_ = id;
         } else if (!active) {
@@ -494,7 +505,6 @@ void Overlay::paintQueue(QPainter& p) const {
                               : issue_ == "Enter"        ? "Enter not sent"
                               : issue_ == "Copy"       ? "Copy failed"
                               : issue_ == "Clipboard"  ? "Next copy ready"
-                              : issue_ == "Paste"      ? "Check paste"
                               : lateImage_             ? "Image ready"
                               : issue_ == "Screenshot" ? "Screenshot"
                                                        : providerProblem_;

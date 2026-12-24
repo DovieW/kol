@@ -45,13 +45,13 @@ replace the URL and model aliases, then enter your virtual key when prompted.
 This imports compatible Kolboo data once and disables Kolboo at sign-in.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.19/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.20/install.ps1))) -Gateway 'https://gateway.example/v1' -Speech 'team-voice' -Text 'team-cleanup' -Cleanup On -PromptKey
 ```
 
 To update and restart Kol without changing providers, importing data or touching Kolboo, run
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.19/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.20/install.ps1))) -Import None -Providers Keep -NetworkProxy Keep -KeepKolboo
 ```
 
 The script version is pinned. Both commands check for the latest stable app.
@@ -67,7 +67,7 @@ your team's gateway and suggested models from a single `.env` file. Connect
 under **Settings → AI providers** or enroll during Windows setup.
 
 ```powershell
-& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.19/install.ps1))) -ConfigUrl 'https://config.example.org' -PromptKey
+& ([scriptblock]::Create((irm -UseBasicParsing https://raw.githubusercontent.com/DovieW/kol/v4.2.20/install.ps1))) -ConfigUrl 'https://config.example.org' -PromptKey
 ```
 
 With [managed work keys](service/README.md#managed-work-key), omit `-PromptKey` and `-Key`.
@@ -85,7 +85,7 @@ entry and all three executables. The AppImage bundles Qt but relies on modern
 system media and desktop libraries.
 
 ```sh
-sudo apt install ./kol-4.2.19-linux-x86_64.deb
+sudo apt install ./kol-4.2.20-linux-x86_64.deb
 kol desktop
 ```
 
@@ -539,7 +539,10 @@ On Windows, ordinary paste sends Ctrl+V once. Kol keeps text available
 for up to 1.8 seconds for slower apps and restores the previous clipboard
 when possible. A newer copy takes precedence. With focus checks off, an
 unsupported item such as a virtual file is replaced by the transcript.
-Protected items still pause paste.
+Protected items still pause paste. With focus checks off, if Windows
+cannot verify a send destination before Ctrl+V, Kol tries ordinary paste
+at the current cursor and skips Enter. Once Ctrl+V is dispatched, Kol
+never sends it a second time automatically.
 
 When the overlay opens under your pointer, move off the pill and back
 to show hover controls. Recovery actions remain visible.

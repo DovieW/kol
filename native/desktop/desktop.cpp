@@ -437,9 +437,14 @@ void Desktop::updatePill() {
         overlay_.configure(job->preferences().isEmpty() ? settings_.effective() : job->preferences());
     }
     QJsonArray visible;
-    for (const auto& row : dictation_.status())
-        if (!quietJobs_.contains(row.toObject()["id"].toString()))
-            visible.append(row);
+    for (const auto& row : dictation_.status()) {
+        auto item = row.toObject();
+        if (quietJobs_.contains(item["id"].toString()))
+            continue;
+        if (item["issue"] == "Paste")
+            item["pasteFailure"] = lastPasteFailure_;
+        visible.append(item);
+    }
     if (quietJobs_.contains(job->id()))
         return overlay_.state(State::Idle);
     overlay_.queue(visible, dictation_.state(), screen_.selectionId());
@@ -646,7 +651,10 @@ void Desktop::wire() {
             notify("Kol replaced an unsupported clipboard item with your transcript.");
     });
     connect(&input_, &Insertion::automaticEnterSkipped, this,
-            [this] { notify("Auto-enter skipped because the destination changed."); });
+            [this] {
+                events_.append(Code::EnterUnconfirmed, int(PasteFailure::DestinationChanged));
+                notify("Enter skipped. Kol could not confirm the destination.");
+            });
     connect(&dictation_, &DictationQueue::retryEnter, this, [this](const QString& id) {
         if (auto* job = dictation_.find(id)) {
             const bool focused = inKol();
