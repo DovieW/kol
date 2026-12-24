@@ -103,7 +103,7 @@ ColumnLayout {
         Setting {
             visible: !!dataPanel.org.diagnosticsAvailable
             label: "Send errors automatically"
-            help: "Share new Kol error codes, times, app version, OS and delivery details (Kol shortcut, action, focus checks and stage) with " + (dataPanel.org.name || "your organization") + ". Reports exclude transcripts, audio, clipboard contents and API keys. Paused when organization sync is off."
+            help: "Share your organization account ID (system username or custom ID, if configured), new Kol error codes, times, app version, OS and delivery details (Kol shortcut, action, focus checks and stage) with " + (dataPanel.org.name || "your organization") + ". Reports exclude transcripts, audio, clipboard contents and API keys. Paused when organization sync is off."
             Toggle {
                 checked: !!dataPanel.org.providerId && dataPanel.cfg.diagnosticsProvider === dataPanel.org.providerId
                 onClicked: dataPanel.host.save({diagnosticsProvider: checked ? dataPanel.org.providerId : "off"})
@@ -117,7 +117,7 @@ ColumnLayout {
                 text: "Send…"
                 onClicked: {
                     const id = dataPanel.org.providerId
-                    dataPanel.host.ask("Send recent errors?", "Share up to 20 recent error codes, times, current Kol version, OS and delivery details including Kol shortcuts with " + dataPanel.org.name + "? No audio, transcripts or clipboard contents.", () => {
+                    dataPanel.host.ask("Send recent errors?", "Share your current organization account ID (system username or custom ID, if configured) and up to 20 recent error codes, times, current Kol version, OS and delivery details including Kol shortcuts with " + dataPanel.org.name + "? No audio, transcripts or clipboard contents.", () => {
                         dataPanel.reportStatus = ""
                         dataPanel.host.call("diagnostics.send", {provider:id}, () => dataPanel.refreshErrors())
                     })

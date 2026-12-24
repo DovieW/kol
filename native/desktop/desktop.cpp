@@ -75,7 +75,7 @@ QJsonObject checked(const QString& error) {
     return error.isEmpty() ? ok() : problem(error);
 }
 } // namespace
-void Desktop::sendDiagnostics(const QJsonArray& events, const QString& id, const Reply& reply, bool basicOnly) {
+void Desktop::sendDiagnostics(const QJsonArray& events, const QString& id, const Reply& reply, ReportFormat format) {
     const auto provider = workProvider(settings_.values());
     const auto work = provider["work"].toObject();
     const auto endpoint = work["url"].toString();
@@ -94,18 +94,25 @@ void Desktop::sendDiagnostics(const QJsonArray& events, const QString& id, const
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setTransferTimeout(5000);
-    const QJsonObject body{{"version", KOL_VERSION}, {"platform", QSysInfo::kernelType()}, {"events", events}};
+    QJsonObject body{{"version", KOL_VERSION}, {"platform", QSysInfo::kernelType()}, {"events", events}};
+    const auto reporter = diagnosticReporter(provider["litellm"].toObject());
+    const bool attributed = format == ReportFormat::Current && !reporter.isEmpty();
+    if (attributed)
+        body["reporter"] = reporter;
     ++reportsInFlight_;
     auto* manager = new QNetworkAccessManager(this);
     auto* response = manager->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
     response->setReadBufferSize(1024);
-    connect(response, &QNetworkReply::finished, this, [this, manager, response, reply, events, id, basicOnly] {
+    connect(response, &QNetworkReply::finished, this, [this, manager, response, reply, events, id, format, attributed] {
         --reportsInFlight_;
         manager->deleteLater();
         const int status = response->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         // The first receiver rejects unknown fields before writing the batch.
         // Never replay after a timeout or an ambiguous server failure.
-        if (!basicOnly && status == 400 && (reply || settings_.values()["diagnosticsProvider"] == id)) {
+        if (format != ReportFormat::Basic && status == 400 &&
+            (reply || settings_.values()["diagnosticsProvider"] == id)) {
+            if (attributed)
+                return sendDiagnostics(events, id, reply, ReportFormat::WithoutReporter);
             QJsonArray basic;
             for (const auto& value : events) {
                 auto event = value.toObject();
@@ -118,11 +125,18 @@ void Desktop::sendDiagnostics(const QJsonArray& events, const QString& id, const
                 }
                 basic.append(event);
             }
-            if (basic != events) return sendDiagnostics(basic, id, reply, true);
+            if (basic != events) return sendDiagnostics(basic, id, reply, ReportFormat::Basic);
         }
         const bool sent = response->error() == QNetworkReply::NoError && status == 204;
-        lastReport_ = QDateTime::currentDateTime().toString("HH:mm:ss") +
-            (sent ? (basicOnly ? " · Basic error codes delivered. Details saved locally." : " · Error report delivered") : " · Delivery failed. Use Send recent errors to retry.");
+        QString result = "Delivery failed. Use Send recent errors to retry.";
+        if (sent) {
+            if (format == ReportFormat::Basic)
+                result = "Basic error codes delivered without account ID. Details saved locally.";
+            else
+                result = attributed ? "Error report delivered with account ID" :
+                                      "Error report delivered without account ID";
+        }
+        lastReport_ = QDateTime::currentDateTime().toString("HH:mm:ss") + " · " + result;
         if (reply) reply(sent ? ok() : problem("Could not send error reports. You can still export local events."));
     });
     QTimer::singleShot(8000, response, &QNetworkReply::abort);

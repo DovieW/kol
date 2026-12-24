@@ -291,6 +291,13 @@ class ProviderTest final : public QObject {
         const QJsonObject custom{{"identity", "custom"}, {"id", "User.Name-A1"}};
         QCOMPARE(applyLiteLLM(request, custom), QString{});
         QCOMPARE(request.rawHeader("x-litellm-customer-id"), "User.Name-A1");
+        QCOMPARE(diagnosticReporter(custom), QString("User.Name-A1"));
+        QVERIFY(diagnosticReporter({}).isEmpty());
+        QVERIFY(diagnosticReporter({{"identity", "custom"}, {"id", "free text"}}).isEmpty());
+        QVERIFY(diagnosticReporter({{"identity", "custom"}, {"id", QString(129, 'a')}}).isEmpty());
+        const auto automatic = diagnosticReporter({{"identity", "username"}});
+        if (!automatic.isEmpty())
+            QCOMPARE(automatic, liteLLMUsername());
     }
     void liteLLMBudgets() {
         QTemporaryDir dir;

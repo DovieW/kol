@@ -50,6 +50,35 @@ func TestDiagnostics(t *testing.T) {
 	}
 }
 
+func TestReporter(t *testing.T) {
+	db, err := openStats(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	handler := diagnosticsHandler(db, "fixture")
+	for _, tc := range []struct {
+		value  string
+		status int
+	}{
+		{"worker-1@example.test", 204}, {"unexpected text", 400}, {strings.Repeat("a", 129), 400},
+	} {
+		body := `{"platform":"winnt","version":"4.2.23","reporter":"` + tc.value + `","events":[{"timestamp":1800000000000,"event":"CaptureFailed","reason":"Unknown"}]}`
+		req := httptest.NewRequest("POST", "/v1/diagnostics", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer fixture")
+		w := httptest.NewRecorder()
+		handler(w, req)
+		if w.Code != tc.status {
+			t.Errorf("got %d want %d", w.Code, tc.status)
+		}
+	}
+	var count int
+	var reporter string
+	if err := db.QueryRow("SELECT count(*),max(reporter) FROM errors").Scan(&count, &reporter); err != nil || count != 1 || reporter != "worker-1@example.test" {
+		t.Fatalf("rows %d reporter %q err %v", count, reporter, err)
+	}
+}
+
 func TestDiagnosticsUpgrade(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "reports.db")
 	old, err := sql.Open("sqlite", path)
@@ -69,7 +98,7 @@ func TestDiagnosticsUpgrade(t *testing.T) {
 	defer db.Close()
 	const detail = "Ctrl+Alt+Shift+Meta+Backspace/ruleStop/ruleSend/focusOff/retry/clipboard/passwordFlag"
 	const item = `{"timestamp":1800000000123,"event":"EnterUnconfirmed","reason":"DestinationChanged","context":"` + detail + `"}`
-	batch := `{"platform":"winnt","version":"4.2.20","events":[` + strings.Repeat(item+",", 19) + item + `]}`
+	batch := `{"platform":"winnt","version":"4.2.20","reporter":"` + strings.Repeat("b", 128) + `","events":[` + strings.Repeat(item+",", 19) + item + `]}`
 	req := httptest.NewRequest("POST", "/v1/diagnostics", strings.NewReader(batch))
 	req.Header.Set("Authorization", "Bearer fixture")
 	w := httptest.NewRecorder()
@@ -78,7 +107,7 @@ func TestDiagnosticsUpgrade(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 	var prior, current int
-	if err := db.QueryRow("SELECT SUM(context=''), SUM(context=?) FROM errors", detail).Scan(&prior, &current); err != nil || prior != 1 || current != 20 {
+	if err := db.QueryRow("SELECT SUM(context='' AND reporter=''), SUM(context=? AND length(reporter)=128) FROM errors", detail).Scan(&prior, &current); err != nil || prior != 1 || current != 20 {
 		t.Fatalf("prior %d current %d err %v", prior, current, err)
 	}
 }

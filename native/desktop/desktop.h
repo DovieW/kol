@@ -63,7 +63,9 @@ class Desktop final : public QObject {
     using Reply = std::function<void(QJsonObject)>;
     void scheduleOrganization(const QJsonObject& before);
     QJsonObject organizationStatus() const;
-    void sendDiagnostics(const QJsonArray& events, const QString& id, const Reply& reply = {}, bool basicOnly = false);
+    enum class ReportFormat { Current, WithoutReporter, Basic };
+    void sendDiagnostics(const QJsonArray& events, const QString& id, const Reply& reply = {},
+                         ReportFormat format = ReportFormat::Current);
     int reportsInFlight_ = 0;
     QString lastReport_;
     void checkOrganization(const Reply& reply = {}, const QString& connectUrl = {});

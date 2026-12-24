@@ -129,8 +129,13 @@ Use the same database and dedicated stats token described above. Expose
 only POST /v1/diagnostics via the trusted proxy, replace Authorization
 with the stats bearer token, limit bodies to 4096 bytes and disable
 request logging. Clients send up to 20 errors per request. The service
-accepts only timestamps, known event and reason codes, version, OS and optional
-delivery context. The slash-separated fields identify the Kol shortcut,
+accepts timestamps, known event and reason codes, version, OS, optional delivery
+context and an optional batch-level `reporter` (ASCII account ID, 1–128
+characters matching `[A-Za-z0-9_.@+-]+`). This is the current sender's
+organization username or custom ID, including for manually resent events.
+It is client supplied. Never use it for authentication or billing.
+Older clients and clients without a supported identity leave it blank.
+Restrict database access to support administrators. The slash-separated fields identify the Kol shortcut,
 stop action, delivery mode, focus setting, retry, last stage and focus check.
 `clipboard` means Kol prepared text, `dispatch` means Windows accepted Ctrl+V,
 `enter` indicates an Enter attempt and `entered` indicates Windows accepted
@@ -140,6 +145,6 @@ A manual submission can repeat previously reported errors. Inspect locally
 with SQLite, for example
 
 ```sql
-SELECT datetime(occurred / 1000, 'unixepoch'), version, platform, event, reason, context
+SELECT datetime(occurred / 1000, 'unixepoch'), NULLIF(reporter, ''), version, platform, event, reason, context
 FROM errors ORDER BY rowid DESC LIMIT 50;
 ```

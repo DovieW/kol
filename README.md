@@ -554,12 +554,14 @@ PowerShell setup with `-ConfigUrl` enables automatic error reports after
 successful HTTPS enrollment. Use `-Diagnostics Off` (or `-NoDiagnostics`) or turn off **Send errors
 automatically** under **Settings → Data & privacy**. Reinstalling preserves
 that choice in the default `-Diagnostics Auto` mode. Use `-Diagnostics On` to re-enable sharing. With sync active, Kol sends new local error events across
-the app to the enrolled organization. Reports include timestamp, event
+the app to the enrolled organization. Automatic and manual reports include
+the current work provider’s account ID (system username or custom ID) when
+configured and supported. Use `-NoIdentity` to omit the ID from both gateway
+requests and reports. Reports include timestamp, event
 and reason codes, current version and OS. Delivery failures can also
 include the registered Kol stop shortcut, action, focus mode, retry state,
 last delivery stage and Windows focus check. Unrecognized bindings appear
-as `custom`. Audio, dictated text, clipboard contents,
-identifiers and keys are excluded. Network infrastructure can see the
+as `custom`. Audio, dictated text, clipboard contents and keys are excluded. Network infrastructure can see the
 source IP. Delivery is best effort. To share up to 20 recent errors
 once, select **Send recent errors**. **Export** saves a fuller local log.
 

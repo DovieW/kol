@@ -92,7 +92,11 @@ budgeted key or bind identity to authenticated claims at the gateway.
    key, then select the gateway in **Dictation** and optionally **Cleanup**.
    **Edit → Disable** stops sending identity headers for this provider.
 
-Kol attaches identity only to direct requests to that provider. This includes
+Kol attaches the account ID to direct requests to that provider. When you
+share error reports with a connected organization, Kol also includes that
+organization’s configured account ID for support. See [Error reports](windows-setup.md#error-reports).
+
+Gateway usage includes
 dictation, meeting transcription, cleanup, sample tests and retries. A retry
 uses the current provider setting. The ID stays out of recording history
 and model prompts. Desktop Mods, built-in providers, Files, YouTube and the

@@ -549,7 +549,7 @@ try {
         elseif ($report.organizationSync) {
             Write-KolProgress 'Organization settings connected. Manage updates in Settings > AI providers.'
             if ($report.diagnosticsEnabled) {
-                Write-KolProgress 'Automatic diagnostics are on. Kol sends error codes, times, version, OS and Kol shortcut and delivery details to your organization. Reports exclude transcripts, audio, clipboard contents and API keys. Turn off in Settings > Data & privacy or rerun with -Diagnostics Off.'
+                Write-KolProgress 'Automatic diagnostics are on. Kol sends the configured organization account ID (system username or custom ID), error codes, times, version, OS and Kol shortcut and delivery details to your organization. Reports exclude transcripts, audio, clipboard contents and API keys. Turn off in Settings > Data & privacy or rerun with -Diagnostics Off.'
             } elseif ($installed.Version -ge [version]'4.2.19') {
                 Write-KolProgress 'Automatic diagnostics are off. You can change this in Settings > Data & privacy.'
             }

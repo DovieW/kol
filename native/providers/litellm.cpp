@@ -1,6 +1,7 @@
 #include "litellm.h"
 
 #include <QNetworkRequest>
+#include <QRegularExpression>
 #ifdef Q_OS_WIN
 #include <windows.h>
 
@@ -69,6 +70,15 @@ QString validateLiteLLM(const QJsonObject& config) {
         (member && !headerValue(config["organization"].toString())))
         return "Check the LiteLLM identity. Use 1–256 printable ASCII characters per field.";
     return {};
+}
+
+QString diagnosticReporter(const QJsonObject& config) {
+    // Never substitute a login when the organization identity was disabled or customized.
+    if (!validateLiteLLM(config).isEmpty())
+        return {};
+    const auto id = config["identity"] == "username" ? liteLLMUsername() : config["id"].toString();
+    static const QRegularExpression supported(QStringLiteral(R"(\A[A-Za-z0-9_.@+-]{1,128}\z)"));
+    return supported.match(id).hasMatch() ? id : QString{};
 }
 
 QString applyLiteLLM(QNetworkRequest& request, const QJsonObject& config) {

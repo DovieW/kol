@@ -12,6 +12,8 @@ import (
 	"time"
 )
 
+// Optional client-supplied support label, never an authenticated principal.
+var reporterID = regexp.MustCompile(`^[A-Za-z0-9_.@+-]{1,128}$`)
 var appVersion = regexp.MustCompile(`^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$`)
 var pasteReasons = strings.Fields("Unknown NoFailure KolFocused AccessRevoked InvalidRequest DestinationChanged ClipboardBusy ClipboardProtected ClipboardUnsupported ClipboardTooLarge ClipboardRead ClipboardWrite ClipboardChanged ModifiersHeld InputBlocked EnterUnconfirmed ClipboardRestore ClipboardUnread")
 var providerReasons = strings.Fields("None NoSpeech ConnectionFailed RateLimited AccessDenied Rejected Unavailable Unconfirmed Live Other PreflightFailed BridgeInterrupted ConnectionLost ServerError InvalidResponse BudgetExceeded BudgetIdentity MissingKey WalletError")
@@ -53,11 +55,13 @@ func diagnosticsHandler(db *sql.DB, token string) http.HandlerFunc {
 		var batch struct {
 			Version  string       `json:"version"`
 			Platform string       `json:"platform"`
+			Reporter string       `json:"reporter,omitempty"`
 			Events   []diagnostic `json:"events"`
 		}
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 		dec.DisallowUnknownFields()
 		if dec.Decode(&batch) != nil || dec.Decode(new(any)) != io.EOF || !appVersion.MatchString(batch.Version) ||
+			(batch.Reporter != "" && !reporterID.MatchString(batch.Reporter)) ||
 			!slices.Contains([]string{"winnt", "linux", "darwin"}, batch.Platform) || len(batch.Events) < 1 || len(batch.Events) > 20 {
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -77,7 +81,7 @@ func diagnosticsHandler(db *sql.DB, token string) http.HandlerFunc {
 		defer tx.Rollback()
 		now := time.Now().UTC()
 		for _, item := range batch.Events {
-			if _, err = tx.ExecContext(ctx, "INSERT INTO errors(received,occurred,version,platform,event,reason,context) VALUES(?,?,?,?,?,?,?)", now.UnixMilli(), item.Timestamp, batch.Version, batch.Platform, item.Event, item.Reason, item.Context); err != nil {
+			if _, err = tx.ExecContext(ctx, "INSERT INTO errors(received,occurred,version,platform,event,reason,context,reporter) VALUES(?,?,?,?,?,?,?,?)", now.UnixMilli(), item.Timestamp, batch.Version, batch.Platform, item.Event, item.Reason, item.Context, batch.Reporter); err != nil {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}

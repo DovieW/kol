@@ -280,7 +280,7 @@ the window. To move old wallet keys, use the explicit key choices under
 | `-Speech 'alias'`, `-TextModel 'alias'` | Use your gateway's model IDs. Speech defaults to `gpt-transcribe`. `-Text` is shorthand for `-TextModel`. |
 | `-Cleanup Keep`, `On`, `Off` | Preserve or set cleanup. Enabling gateway cleanup requires a text model. |
 | `-CustomerId 'ID'` | Supply a stable customer or member ID instead of the username. |
-| `-NoIdentity` | Use a compatible gateway without sending LiteLLM customer headers. |
+| `-NoIdentity` | Use a compatible gateway without sending LiteLLM customer headers or a diagnostic account ID. |
 | `-Json` | Return the version, build revision, install and restart results, migration counts and flags. No transcript text or keys are included. |
 
 ### Network proxy
@@ -323,6 +323,10 @@ to the organization's configuration service. The default `-Diagnostics Auto`
 preserves an earlier opt-out. Add `-Diagnostics Off` (or `-NoDiagnostics`) to
 disable automatic sharing or `-Diagnostics On` to explicitly re-enable it.
 Settings → Data & privacy offers a switch and a one-time send action.
+Both types of report include the current organization account ID by default
+(Windows username or custom LiteLLM ID). `-NoIdentity` omits it. Unavailable
+or unsupported IDs are omitted. The service accepts 1–128 letters or digits
+(ASCII) and `_ . @ + -`. Older servers may receive anonymous reports.
 Reports exclude transcripts, audio, clipboard contents and API keys. Reports contain event and reason codes,
 times, app version, OS and delivery context (Kol shortcut, action, focus
 mode, retry, stage and focus check). Older pinned scripts do not enroll
