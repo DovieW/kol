@@ -406,9 +406,26 @@ QString planSetup(const QString& root, const QJsonObject& current, const SetupOp
         plan.gatewayId = workProviderId(o.configUrl);
         if (plan.gatewayId.isEmpty() || (!work.isEmpty() && work["id"] != plan.gatewayId))
             return "Disconnect the previous organization first.";
-        next["pendingEnrollment"] = QJsonObject{{"url", o.configUrl}, {"organization", o.organization},
+        // Apply an explicit opt-out immediately, including to the retained
+        // work connection. Enrollment can remain pending for a long time.
+        if (o.noIdentity && !work.isEmpty()) {
+            auto providers = next["customProviders"].toArray();
+            for (int i = 0; i < providers.size(); ++i) {
+                auto row = providers.at(i).toObject();
+                if (row["id"] == plan.gatewayId) {
+                    row.remove("litellm");
+                    providers.replace(i, row);
+                }
+            }
+            next["customProviders"] = providers;
+        }
+        const auto previous = current["pendingEnrollment"].toObject();
+        QJsonObject pending{{"url", o.configUrl}, {"organization", o.organization},
             {"customer", o.customer}, {"noIdentity", o.noIdentity}, {"cleanup", o.cleanup},
             {"diagnostics", o.diagnostics}};
+        if (o.keyStdin || (previous["url"] == o.configUrl && previous["stagedKey"].toBool()))
+            pending["stagedKey"] = true;
+        next["pendingEnrollment"] = pending;
         report["pendingEnrollment"] = true;
         report["newEnrollment"] = work.isEmpty();
         mark("gateway");

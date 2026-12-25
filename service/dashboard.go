@@ -367,7 +367,14 @@ func adminHandler(db *sql.DB, name string, policy policy, reader *budgetReader) 
 		if h, _, e := net.SplitHostPort(host); e == nil {
 			host = h
 		}
-		if host != "localhost" && host != "127.0.0.1" && host != "::1" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		// SSH forwards bytes unchanged. Reject requests relayed by an HTTP
+		// proxy even if it rewrites the Host header to its loopback upstream.
+		forwarded := false
+		for _, field := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP"} {
+			forwarded = forwarded || r.Header.Get(field) != ""
+		}
+		localHost := host == "localhost" || host == "127.0.0.1" || host == "::1"
+		if !localHost || forwarded || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 			http.Error(w, "Use the local tunnel.", http.StatusForbidden)
 			return
 		}

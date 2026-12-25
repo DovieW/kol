@@ -35,6 +35,21 @@ KeyUpdate provision(const QString& id, const QByteArray& key) {
 }
 } // namespace
 
+void Desktop::clearEnrollmentKey(const QJsonObject& pending, std::function<void(QString)> finished) {
+    const auto slot = stagedWorkKeyId(pending);
+    if (slot.isEmpty())
+        return finished({});
+    walletBusy_ = true;
+    auto* watcher = new QFutureWatcher<QString>(this);
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, finished] {
+        walletBusy_ = false;
+        watcher->deleteLater();
+        finished(watcher->result().isEmpty() ? QString{} :
+                 QString("Remove the unused pending work key from the system wallet."));
+    });
+    watcher->setFuture(QtConcurrent::run([slot] { return removeCredential(slot); }));
+}
+
 void Desktop::scheduleOrganization(const QJsonObject& before) {
     const auto previous = workProvider(before)["work"].toObject();
     const auto work = workProvider(settings_.values())["work"].toObject();
@@ -175,6 +190,8 @@ void Desktop::checkOrganization(const Reply& reply, const QString& connectUrl) {
                 if ((managed || enrolling) && (generation==organizationGeneration_ ||
                     (issue.isEmpty() && workProvider(settings_.values())["id"] == workProviderId(url))))
                     credentialHealth_=result.error.isEmpty()?"ready":"missing";
+                if (issue.isEmpty() && enrolling)
+                    return clearEnrollmentKey(pending, [finish](const QString& error) { finish(error, true); });
                 if (issue.isEmpty() || !result.changed)
                     return finish(issue, changed || result.changed);
 
@@ -202,7 +219,13 @@ void Desktop::checkOrganization(const Reply& reply, const QString& connectUrl) {
                 apply(watcher->result(), managed);
             });
             watcher->setFuture(
-                QtConcurrent::run([id = workProviderId(url), key = std::move(key)]() mutable {
+                QtConcurrent::run([id = workProviderId(url), key = std::move(key), slot = stagedWorkKeyId(pending)]() mutable {
+                    if (key.isEmpty() && !slot.isEmpty()) {
+                        auto staged = readCredential(slot, false);
+                        if (!staged.ready())
+                            return KeyUpdate{"The pending work key is unavailable. Unlock your wallet or rerun setup.", {}};
+                        key = std::move(staged.key);
+                    }
                     if (key.isEmpty()) {
                         auto existing = readCredential(id);
                         const bool ready = existing.ready();

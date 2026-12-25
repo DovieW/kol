@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { execFile, execFileSync, spawn } from "node:child_process"
 import { once } from "node:events"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:https"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -32,9 +32,10 @@ export async function checkEnrollment(executable, base=process.env, servicePort,
     execFileSync("openssl",["req","-x509","-newkey","rsa:2048","-keyout",key,"-out",cert,"-nodes",
       "-days","1","-subj","/CN=localhost","-addext","subjectAltName=IP:127.0.0.1"],{stdio:"ignore"})
     execFileSync("openssl",["rehash",ca],{stdio:"ignore"})
-    writeFileSync(join(home,"secret-tool"),'#!/bin/sh\numask 077\ncase "$1" in\n'+
-      'lookup) test -f "$HOME/fixture" && cat "$HOME/fixture" ;;\n'+
-      'store) cat > "$HOME/fixture" ;;\nclear) rm -f "$HOME/fixture" ;;\nesac\n',{mode:0o700})
+    writeFileSync(join(home,"secret-tool"),'#!/bin/sh\numask 077\nfile="$HOME/fixture"\n'+
+      'case "$*" in *pending-custom-work-*) file="$HOME/pending" ;; esac\ncase "$1" in\n'+
+      'lookup) test -f "$file" && cat "$file" ;;\n'+
+      'store) cat > "$file" ;;\nclear) rm -f "$file" ;;\nesac\n',{mode:0o700})
     const prefs=join(home,"settings.json")
     writeFileSync(prefs,JSON.stringify({autoCatalog:false,cleanupPrompt:"private fixture prompt",
       paste:false,diagnosticsProvider:"off"}),{mode:0o600})
@@ -78,8 +79,10 @@ export async function checkEnrollment(executable, base=process.env, servicePort,
     server.listen(0,"127.0.0.1")
     await once(server,"listening")
     const cli=async(...args)=>{
-      const {stdout}=await promisify(execFile)("bwrap",[...prefix,...args,"--json"],{env,cwd:home,timeout:15000})
-      assert.ok(!stdout.includes(config.gatewayKey))
+      const request=promisify(execFile)("bwrap",[...prefix,...args,"--json"],{env,cwd:home,timeout:15000})
+      if(args.includes("--key-stdin")) request.child.stdin.end("fixture-replacement\n")
+      const {stdout}=await request
+      assert.ok(!stdout.includes(config.gatewayKey) && !stdout.includes("fixture-replacement"))
       const reply=JSON.parse(stdout)
       assert.ok(reply.ok,reply.error)
       return reply.data
@@ -159,8 +162,83 @@ with sqlite3.connect(sys.argv[1]) as db:
     const repeat=await cli(...setup)
     assert.equal(repeat.sharing,false)
     assert.equal(repeat.diagnosticsEnabled,false)
+    const currentKey=()=>JSON.parse(readFileSync(join(home,"fixture"),"utf8")).key
+    const stageReplacement=async()=>{
+      ready=false
+      const before=JSON.parse(readFileSync(prefs))
+      const pending=await cli(...setup,"--key-stdin")
+      assert.ok(pending.pendingEnrollment)
+      assert.equal(currentKey(),config.gatewayKey)
+      assert.ok(!readFileSync(prefs,"utf8").includes("fixture-replacement"))
+      assert.equal(JSON.parse(readFileSync(join(home,"pending"),"utf8")).key,"fixture-replacement")
+      assert.deepEqual(JSON.parse(readFileSync(prefs)).customProviders,before.customProviders)
+      app=spawn("bwrap",[...prefix,"desktop","--tray"],{env,stdio:["ignore","ignore","inherit"]})
+      for(let i=0;i<70;i++) {
+        if((await cli("recording","status")).state==="Idle") break
+        await delay(100)
+      }
+    }
+    const close=async()=>{
+      await cli("app","quit","--apply","--confirm")
+      if(app.exitCode===null) await once(app,"exit")
+      assert.equal(app.exitCode,0)
+      assert.equal(existsSync(join(home,"pending")),false)
+    }
+    await stageReplacement()
+    await cli("organization","cancel-pending","--apply")
+    await close()
+    assert.equal(currentKey(),config.gatewayKey)
+    // A supplied replacement key cannot affect the old connection until
+    // the configuration is available and accepted.
+    await stageReplacement()
+    ready=true
+    delete config.gatewayKey
+    const repaired=await cli("organization","refresh")
+    assert.equal(repaired.pending,false)
+    assert.equal(currentKey(),"fixture-replacement")
+    await close()
+    // The bootstrap itself can complete a deferred request on a later run.
+    config.gatewayKey="fixture-before-rerun"
+    await cli(...setup)
+    await stageReplacement()
+    await cli("app","quit","--apply","--confirm")
+    if(app.exitCode===null) await once(app,"exit")
+    ready=true
+    delete config.gatewayKey
+    assert.equal((await cli(...setup)).organizationSync,true)
+    assert.equal(existsSync(join(home,"pending")),false)
+    assert.equal(currentKey(),"fixture-replacement")
+    // The old account must disappear immediately when a setup run opts
+    // out, even while the service is unreachable and the old gateway works.
+    ready=false
+    const anonymous=[...setup.slice(0,4),"--no-identity","--sharing","on","--import","none","--apply"]
+    const before=reports.length
+    const anonymousPending=await cli(...anonymous)
+    assert.equal(anonymousPending.pendingEnrollment,true)
+    assert.equal(JSON.parse(readFileSync(prefs)).customProviders[0].litellm,undefined)
+    app=spawn("bwrap",[...prefix,"desktop","--tray"],{env,stdio:["ignore","ignore","inherit"]})
+    for(let i=0;i<120 && reports.length===before;i++) await delay(100)
+    assert.ok(reports.length>before)
+    assert.equal(reports.at(-1).enrollment,"pending")
+    assert.equal(reports.at(-1).account,undefined)
+    assert.equal(reports.at(-1).organization,undefined)
+    assert.notEqual(reports.at(-1).installation,report.installation)
+    await close()
+    // Complete fresh setup even when the server has not supplied the
+    // requested cleanup model yet.
+    ready=true
+    config.gatewayKey="fixture-voice-only"
+    config.cleanup=[]
+    writeFileSync(prefs,JSON.stringify({autoCatalog:false,autoUpdate:false}))
+    const missingModel=await cli(...setup,"--cleanup","on")
+    assert.equal(missingModel.pendingEnrollment,true)
+    assert.match(missingModel.configWarning,/cleanup model/)
+    assert.equal(currentKey(),"fixture-replacement")
+    config.cleanup=["writer"]
+    assert.equal((await cli(...setup,"--cleanup","on")).organizationSync,true)
+    assert.equal(currentKey(),config.gatewayKey)
     assert.ok(requests.every(path=>["/v1/config","/v1/updates","/v1/health"].includes(path)))
-    return "offline enrollment, idle recovery, health, policy, key rotation and preserved opt-out"
+    return "offline enrollment, idle recovery, health, policy, staged and managed key rotation, cancellation and identity opt-out"
   } finally {
     if (app && app.exitCode===null) app.kill()
     server?.closeAllConnections()

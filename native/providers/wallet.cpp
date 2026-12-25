@@ -166,6 +166,10 @@ bool store(Action action, const QString& provider, QByteArray& data) {
     return status == errSecSuccess || (action != Action::Write && status == errSecItemNotFound);
 }
 #endif
+bool stagingSlot(const QString& provider) {
+    return provider.startsWith("pending-") && isWorkProvider(provider.mid(8));
+}
+
 bool validKey(const QByteArray& key) {
     if (key.isEmpty() || key.size() > 2048)
         return false;
@@ -175,6 +179,11 @@ bool validKey(const QByteArray& key) {
     return true;
 }
 } // namespace
+QString stagedWorkKeyId(const QJsonObject& pending) {
+    const auto id = workProviderId(pending["url"].toString());
+    return pending["stagedKey"].toBool() && !id.isEmpty() ? "pending-" + id : QString{};
+}
+
 QString environmentKey(const QString& provider) {
     if (isWorkProvider(provider))
         return "KOL_WORK_" + provider.mid(12).toUpper() + "_KEY";
@@ -207,7 +216,7 @@ QJsonObject Credential::status() const {
 Credential readCredential(const QString& provider, bool allowEnvironment) {
     Credential result;
     const auto env = environmentKey(provider);
-    if (env.isEmpty()) {
+    if (env.isEmpty() && (allowEnvironment || !stagingSlot(provider))) {
         result.error = "Unknown provider.";
         return result;
     }
@@ -240,7 +249,7 @@ Credential readCredential(const QString& provider, bool allowEnvironment) {
     return result;
 }
 QString saveCredential(const QString& provider, const QByteArray& key, const QString& endpoint) {
-    if (environmentKey(provider).isEmpty() || !validKey(key))
+    if ((environmentKey(provider).isEmpty() && !stagingSlot(provider)) || !validKey(key))
         return malformed;
     QJsonObject json{{"key", QString::fromLatin1(key)}};
     if (provider == "microsoft") {
@@ -255,7 +264,7 @@ QString saveCredential(const QString& provider, const QByteArray& key, const QSt
     return store(Action::Write, provider, data) ? QString{} : unavailable;
 }
 QString removeCredential(const QString& provider) {
-    if (environmentKey(provider).isEmpty())
+    if (environmentKey(provider).isEmpty() && !stagingSlot(provider))
         return malformed;
     QByteArray empty;
     return store(Action::Remove, provider, empty) ? QString{} : unavailable;

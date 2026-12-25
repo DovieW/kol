@@ -85,6 +85,15 @@ func TestFleet(t *testing.T) {
 	if w.Code != 403 {
 		t.Fatal("admin host restriction")
 	}
+	for _, header := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP", "Sec-Fetch-Site"} {
+		request := httptest.NewRequest("GET", "http://localhost:8788/api/people", nil)
+		request.Header.Set(header, "cross-site")
+		w := httptest.NewRecorder()
+		admin(w, request)
+		if w.Code != 403 {
+			t.Fatal("admin accepted a forwarded request", header)
+		}
+	}
 }
 func TestPolicy(t *testing.T) {
 	if !below("4.2.10", "4.3.0") || below("4.10.1", "4.9.0") || below("4.3.0", "4.3.0") {

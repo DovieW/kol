@@ -72,6 +72,7 @@ class Desktop final : public QObject {
     QJsonObject lastTest_, lastDelivery_, lastFailure_;
     QMap<QString,QJsonObject> routes_;
     QJsonArray recentJobs_;
+    void clearEnrollmentKey(const QJsonObject& pending, std::function<void(QString)> finished);
     void scheduleOrganization(const QJsonObject& before);
     QJsonObject organizationStatus() const;
     enum class ReportFormat { Current, Legacy, WithoutReporter, Basic };

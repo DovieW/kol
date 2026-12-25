@@ -104,7 +104,7 @@ To disconnect, switch any remaining references to a different provider and remov
 
 ## Managed enrollment and releases
 
-A Windows setup with `-ConfigUrl` can finish while the service is unavailable. Kol saves the enrollment request, keeps any current Kol providers and waits for the work provider on a new installation. Setup skips Kolboo credentials in this mode. The user can retry or cancel in **AI providers**. Running the same command again also retries. A gateway key supplied during setup is kept in the local credential store.
+A Windows setup with `-ConfigUrl` can finish while the service is unavailable. Kol saves the enrollment request, keeps any current Kol providers and waits for the work provider on a new installation. Setup skips Kolboo credentials in this mode. The user can retry or cancel in **AI providers**. Running the same command again also retries. A gateway key supplied during an outage stays in a separate entry in the local credential store until enrollment succeeds. Canceling removes the staged entry. An explicit `-NoIdentity` takes effect immediately even while waiting.
 
 Forward `GET /v1/updates` on the same HTTPS origin to port 8787. This separate endpoint keeps the five-field configuration compatible with older clients. Clients obtain their own installers from the release source. The service only supplies policy.
 

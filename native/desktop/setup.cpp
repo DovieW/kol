@@ -117,16 +117,27 @@ QString commit(const QString& root, Settings& prefs, SetupPlan& plan, const Setu
     if (auto error = planSetup(root, prefs.values(), options, plan); !error.isEmpty())
         return error;
     const auto id = plan.gatewayId;
-    Credential previous;
-    auto scrub = qScopeGuard([&] { previous.key.fill(0); });
-    if (!id.isEmpty() && (!options.pending || !key.isEmpty())) {
+    const auto pending = prefs.values()["pendingEnrollment"].toObject();
+    const auto oldSlot = stagedWorkKeyId(pending);
+    const auto newSlot = stagedWorkKeyId(plan.settings["pendingEnrollment"].toObject());
+    const auto walletId = options.pending ? newSlot : id;
+    Credential previous, staged;
+    auto scrub = qScopeGuard([&] { previous.key.fill(0); staged.key.fill(0); });
+    // A setup rerun may complete enrollment without asking for the supplied key again.
+    if (!options.pending && !oldSlot.isEmpty() && pending["url"] == options.configUrl && key.isEmpty()) {
+        staged = readCredential(oldSlot, false);
+        if (!staged.ready())
+            return "The pending work key is unavailable. Unlock the wallet or supply the key again.";
+    }
+    const auto& supplied = staged.ready() ? staged.key : key;
+    if (!id.isEmpty() && (!options.pending || !supplied.isEmpty())) {
         if (qEnvironmentVariableIsSet(environmentKey(id).toLatin1().constData()) &&
             !qEnvironmentVariableIsEmpty(environmentKey(id).toLatin1().constData()))
             return "An environment variable overrides this gateway key. Unset it before setup.";
-        previous = readCredential(id, false);
+        previous = readCredential(walletId, false);
         if (!previous.error.isEmpty())
             return previous.error;
-        if (key.isEmpty() && !previous.ready())
+        if (supplied.isEmpty() && !previous.ready())
             return "This gateway needs a key. Use --key-stdin.";
     }
 #ifdef Q_OS_WIN
@@ -140,20 +151,20 @@ QString commit(const QString& root, Settings& prefs, SetupPlan& plan, const Setu
                 return error;
     }
 #endif
-    const bool writing = !key.isEmpty() && previous.key != key;
+    const bool writing = !supplied.isEmpty() && previous.key != supplied;
     const auto undo = [&](const QString& message) {
         if (writing) {
-            const auto issue = previous.ready() ? saveCredential(id, previous.key) : removeCredential(id);
+            const auto issue = previous.ready() ? saveCredential(walletId, previous.key) : removeCredential(walletId);
             if (!issue.isEmpty())
                 return message + " Check the gateway key in the system wallet.";
         }
         return message;
     };
     if (writing) {
-        if (auto error = saveCredential(id, key); !error.isEmpty())
+        if (auto error = saveCredential(walletId, supplied); !error.isEmpty())
             return error;
-        auto saved = readCredential(id, false);
-        const bool matches = saved.ready() && saved.key == key;
+        auto saved = readCredential(walletId, false);
+        const bool matches = saved.ready() && saved.key == supplied;
         saved.key.fill(0);
         if (!matches)
             return undo("Cannot verify the gateway key in the system wallet.");
@@ -164,6 +175,8 @@ QString commit(const QString& root, Settings& prefs, SetupPlan& plan, const Setu
         if (auto error = prefs.update(plan.settings); !error.isEmpty())
             return undo(error);
     }
+    if (!oldSlot.isEmpty() && oldSlot != newSlot && !removeCredential(oldSlot).isEmpty())
+        plan.summary["walletWarning"] = "Remove the unused pending work key from the system wallet.";
     if (options.configUrl.startsWith("https://") && (options.pending || workProvider(prefs.values())["id"] == id)) {
         const auto provider=managedProvider(prefs.values());
         if (options.sharing=="on" || options.sharing=="off") {
@@ -239,8 +252,14 @@ QJsonObject runSetup(const QString& root, const QString& desktop, const QStringL
                 return problem("Your organization supplies the gateway key. Omit --key-stdin.");
             QJsonObject patch;
             issue=organizationPatch(settings.values(), o.configUrl, o.organizationConfig, true,patch,o.managedKey);
+            if (issue.isEmpty() && o.optionalConfig && o.cleanup == "on" &&
+                workProvider(patch)["text"].toString().isEmpty())
+                issue = "Waiting for a cleanup model from your organization.";
             if (issue.isEmpty() && o.optionalConfig && key.isEmpty()) {
-                auto existing=readCredential(workProviderId(o.configUrl));
+                const auto pending = settings.values()["pendingEnrollment"].toObject();
+                const auto staged = pending["url"] == o.configUrl ? stagedWorkKeyId(pending) : QString{};
+                auto existing = staged.isEmpty() ? readCredential(workProviderId(o.configUrl))
+                                                 : readCredential(staged, false);
                 if (!existing.ready())
                     issue="Waiting for a work key. Provide a key or ask your administrator.";
                 existing.key.fill(0);

@@ -1551,9 +1551,15 @@ void Desktop::route(const QString& cmd,const QJsonObject& args,bool window,const
     if (cmd == "organization.status")
         return reply(ok(organizationStatus()));
     if (cmd == "organization.cancelPending") {
-        const auto error = configure({{"pendingEnrollment", QJsonObject{}}});
-        if (error.isEmpty()) server_.notify("settings", snapshot());
-        return reply(checked(error));
+        if (walletBusy_)
+            return reply(problem("Wait for the current wallet operation to finish."));
+        const auto pending = settings_.values()["pendingEnrollment"].toObject();
+        if (pending.isEmpty())
+            return reply(problem("No organization enrollment is pending."));
+        if (const auto error = configure({{"pendingEnrollment", QJsonObject{}}}); !error.isEmpty())
+            return reply(problem(error));
+        server_.notify("settings", snapshot());
+        return clearEnrollmentKey(pending, [reply](const QString& error) { reply(checked(error)); });
     }
     if (cmd == "organization.refresh")
         return checkOrganization(reply);

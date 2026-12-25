@@ -37,7 +37,10 @@ JSON output). Existing providers stay in place. Kol 4.3.0 remembers the work req
 minutes while idle. Fresh installs wait for enrollment. With `-ConfigUrl`,
 setup skips Kolboo providers and keys even if the service is unavailable.
 Other eligible imports and the normal Kolboo shutdown still run. A supplied
-key goes in the credential store. **AI providers** shows the pending
+key stays in a separate credential store entry until enrollment completes.
+Canceling removes the pending key and preserves the active one. If you ask
+for cleanup before a model is available, Kol waits for that model too.
+**AI providers** shows the pending
 request and lets you retry or cancel. You can also rerun the command,
 for example to supply a missing key. Direct CLI setup remains strict
 unless you pass `--optional-config`.
