@@ -44,8 +44,9 @@ Popup {
         const palette=key==="recordingColor" ? recordingColor : backgroundColor
         return palette.solids.concat(palette.gradients).find(p=>p[1]===value)?.[0] || value.split(",").join(" · ")
     }
-    // Neither the scroll bar nor a linked field changing size should resize other tracks.
-    readonly property real sliderWidth:width<880 ? 114 : 126
+    // Even the narrowest settings pane fits a 244 px control group. Keep one
+    // width so stacked rows never inherit a different track's layout on resize.
+    readonly property int sliderWidth:126
     readonly property real rowControls:64+6+sliderWidth+48
     readonly property var enabledStages:statusIds.filter(id=>id!=="Recording" && config.statusStages.includes(id))
     readonly property bool reduced: previewConfig.followSystemMotion ? !!host.systemReducedMotion : !!previewConfig.reduceMotion

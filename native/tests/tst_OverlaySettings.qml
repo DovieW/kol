@@ -410,14 +410,14 @@ Item {
                     for (const modified of [false,true]) {
                         if (modified) panel.save({overlaySpeed:170,scale:125,overlayHeight:115,pillShape:"square",
                                                   overlay:"top",borderWidth:2,overlayShadow:false})
-                        // The compact width change takes multiple layout passes on a busy runner.
-                        // Measure against the right inset, spacing and value column, not an
-                        // intermediate frame left over from the wide layout.
-                        const track=panel.contentItem.width-13-6-42-panel.sliderWidth/2
+                        // Keep both sizes on the same track and align with the right inset,
+                        // spacing and value column even when settings wrap to stacked rows.
+                        tryCompare(panel.contentItem,"width",panel.availableWidth)
+                        const track=panel.availableWidth-13-6-42-126/2
                         const speed=item("slider-overlaySpeed")
-                        tryCompare(speed,"width",panel.sliderWidth)
-                        tryVerify(()=>center(speed)===track)
+                        tryCompare(speed,"width",126)
                         waitForPolish(panel.contentItem)
+                        compare(center(speed),track)
                         const reset=center(item("reset-overlay"))
                         const resize=center(item("resize-scale"))
                         verify(resize+29<reset,[resize,reset].join(", "))
