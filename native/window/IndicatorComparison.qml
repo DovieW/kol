@@ -44,7 +44,8 @@ Popup {
         const palette=key==="recordingColor" ? recordingColor : backgroundColor
         return palette.solids.concat(palette.gradients).find(p=>p[1]===value)?.[0] || value.split(",").join(" · ")
     }
-    readonly property real sliderWidth:settingsColumn.width<424 ? 114 : 126
+    // Neither the scroll bar nor a linked field changing size should resize other tracks.
+    readonly property real sliderWidth:width<880 ? 114 : 126
     readonly property real rowControls:64+6+sliderWidth+48
     readonly property var enabledStages:statusIds.filter(id=>id!=="Recording" && config.statusStages.includes(id))
     readonly property bool reduced: previewConfig.followSystemMotion ? !!host.systemReducedMotion : !!previewConfig.reduceMotion
@@ -430,6 +431,7 @@ Popup {
             id:slider
             objectName:"slider-"+adjustment.key
             implicitWidth:panel.sliderWidth; implicitHeight:32
+            Layout.minimumWidth:panel.sliderWidth; Layout.maximumWidth:panel.sliderWidth
             horizontalPadding:1
             background:Rectangle {
                 x:slider.leftPadding; y:slider.topPadding+slider.availableHeight/2-2
@@ -717,7 +719,7 @@ Popup {
                     clip:true; contentWidth:availableWidth; contentHeight:settingsColumn.implicitHeight+8
                     ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
                     ColumnLayout {
-                        id:settingsColumn; spacing:panel.height<750?9:12; x:5; width:options.availableWidth-18
+                        id:settingsColumn; spacing:panel.height<750?9:12; x:5; width:options.width-18
                         GroupHeading { id:layoutGroup; title:"Layout" }
                         OverlaySetting {
                             label:"Position"

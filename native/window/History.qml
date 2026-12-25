@@ -53,7 +53,11 @@ Item {
             recent=recent.filter(row=>row.id!==id)
             if (entry.keepText && entry.status==="completed" && JSON.stringify(entry).length<65536)
                 recent=[entry,...recent.slice(0,5)]
-            if (!entry.id) workspace.refresh(false)
+            // Let the Loader finish assigning its item before a synchronous
+            // expired-ID response asks the list to choose another recording.
+            if (!entry.id) Qt.callLater(function() {
+                if (root && !root.detached && token===root.detailId) root.workspace.refresh(false)
+            })
         }, reason=>{
             if (detached || token!==detailId) return
             if (entry.id!==id) workspace.open(null)
