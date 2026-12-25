@@ -410,7 +410,14 @@ Item {
                     for (const modified of [false,true]) {
                         if (modified) panel.save({overlaySpeed:170,scale:125,overlayHeight:115,pillShape:"square",
                                                   overlay:"top",borderWidth:2,overlayShadow:false})
-                        wait(60)
+                        // The compact width change takes multiple layout passes on a busy runner.
+                        // Measure against the right inset, spacing and value column, not an
+                        // intermediate frame left over from the wide layout.
+                        const track=panel.contentItem.width-13-6-42-panel.sliderWidth/2
+                        const speed=item("slider-overlaySpeed")
+                        tryCompare(speed,"width",panel.sliderWidth)
+                        tryVerify(()=>center(speed)===track)
+                        waitForPolish(panel.contentItem)
                         const reset=center(item("reset-overlay"))
                         const resize=center(item("resize-scale"))
                         verify(resize+29<reset,[resize,reset].join(", "))
@@ -420,15 +427,15 @@ Item {
                             const restore=item("reset-"+key)
                             if (restore.visible) verify(Math.abs(center(restore)-reset)<=1,key+" reset")
                         }
-                        const track=center(item("slider-overlaySpeed"))
+                        compare(center(item("slider-scale")),track)
                         toggleLinks(["overlaySpeed"])
-                        wait(20)
-                        compare(center(item("slider-overlaySpeed")),track)
+                        waitForPolish(panel.contentItem)
+                        compare(center(speed),track)
                         toggleLinks(["overlaySpeed"])
                         if (modified) {
                             item("reset-overlaySpeed").clicked()
-                            wait(20)
-                            compare(center(item("slider-overlaySpeed")),track)
+                            waitForPolish(panel.contentItem)
+                            compare(center(speed),track)
                         }
                     }
                     panel.restore()
