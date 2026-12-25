@@ -141,8 +141,19 @@ QJsonObject localControl(const QString& name, const QJsonObject& options, const 
         return ok(Events(root).diagnostics(true));
     if (name == "organization.reporting")
         return ok(reporting(root, prefs));
-    if (name == "update.status")
-        return ok(releaseStatus(root, prefs));
+    if (name == "update.source") {
+#ifdef Q_OS_WIN
+        const auto e = saveReleaseSource(root, args["url"].toString(), args["reset"].toBool());
+        return e.isEmpty() ? ok(releaseSource(root, options["content"].toBool())) : problem(e);
+#else
+        return problem("Only Windows supports custom release sources.");
+#endif
+    }
+    if (name == "update.status") {
+        auto state = releaseStatus(root, prefs);
+        state["source"] = releaseSource(root, options["content"].toBool());
+        return ok(state);
+    }
     if (name == "doctor.status") {
         auto info = releaseStatus(root, prefs);
         return ok(QJsonObject{

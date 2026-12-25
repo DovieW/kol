@@ -55,7 +55,7 @@ void Desktop::importData(const QString& command, const QJsonObject& args,
     const auto providers = options["providers"].toObject();
     bool transferring = false;
     for (auto it = providers.constBegin(); it != providers.constEnd(); ++it) {
-        const auto action = it.value().toObject()["key"];
+        const auto action = it.value().toObject().value("key");
         if (action == "missing" || action == "replace")
             transferring = true;
     }

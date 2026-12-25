@@ -50,6 +50,7 @@ void Desktop::scheduleOrganization(const QJsonObject& before) {
     reportTimer_.start(10000);
     // Pausing or removing an organization invalidates even a response already on the wire.
     ++organizationGeneration_;
+    policyReady_=false;
     organizationChecking_ = false;
     organizationError_.clear();
     if (previous["url"] != work["url"])

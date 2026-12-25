@@ -511,7 +511,7 @@ try {
             $StartupMethod = 'Native'
         }
     }
-    $releaseFile = Join-Path $env:LOCALAPPDATA 'Kol\release-url.txt'
+    $releaseFile = Join-Path (Split-Path -Parent (Get-KolRestoreDirectory)) 'release-url.txt'
     $saveReleaseUrl = $PSBoundParameters.ContainsKey('ReleaseUrl')
     if ($Preview -and $saveReleaseUrl) { throw 'Choose -Preview or -ReleaseUrl.' }
     $ReleaseUrl = Resolve-KolReleaseUrl $ReleaseUrl $releaseFile $saveReleaseUrl

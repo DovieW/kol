@@ -266,6 +266,7 @@ QJsonObject buildSchema() {
             {"separate", QJsonObject{{"wpm", "stats.typingSpeed (1..999, default 50)"},
                                      {"sharing", "stats.sharing (boolean)"},
                                      {"channel", "update.channel (stable or preview)"},
+                                     {"releaseUrl", "update.source (Windows stable releases)"},
                                      {"file", "forms.file"},
                                      {"youtube", "forms.youtube"}}}};
 }

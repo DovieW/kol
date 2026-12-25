@@ -126,7 +126,7 @@ class WorkbenchTest final : public QObject {
         engine.request("init", {}, receive);
         QTRY_COMPARE_WITH_TIMEOUT(results.size(), 1, 5000);
         QVERIFY(results[0]["ok"].toBool());
-        const auto config = results[0]["data"].toObject()["settings"];
+        const auto config = results[0]["data"].toObject().value("settings");
         QVERIFY(config.isObject());
         engine.request("create", {{"settings", config}, {"input", input.fileName()}}, receive);
         engine.detach();

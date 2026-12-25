@@ -230,7 +230,10 @@ QString Desktop::start(bool trayOnly) {
     updateTimer_.setSingleShot(true);
     connect(&updateTimer_,&QTimer::timeout,this,[this]{checkForUpdates();});
     if (updateInstalled())
-        QTimer::singleShot(15000,this,[this]{checkForUpdates(true);});
+        QTimer::singleShot(15000,this,[this]{
+            if (!updateTimer_.isActive())
+                checkForUpdates(true);
+        });
     if (settings_.effective()["featureRules"].toBool() && extensionMismatch()) {
         notice_="Update the Kol extension in Settings → Rules → Sites. The last connected version does not match this build.";
         notify(notice_);
@@ -269,7 +272,7 @@ QString Desktop::start(bool trayOnly) {
     return {};
 }
 bool Desktop::idleForUpdate() const {
-    const auto info=releaseStatus(root_,settings_.values());
+    const auto info=updateStatus();
     const bool rollback=updateAction_=="rollback";
     const bool allowed=rollback || (info["eligible"].toBool() &&
         (settings_.values()["autoUpdate"].toBool() || updateAction_=="check") &&
@@ -1430,10 +1433,11 @@ QString Desktop::configure(const QJsonObject& patch) {
             return error;
         }
     }
-#ifdef Q_OS_WIN
-    if (before["autoUpdate"] != prefs["autoUpdate"] || before["startupMethod"] != prefs["startupMethod"])
+    if (before["autoUpdate"] != prefs["autoUpdate"] || before["startupMethod"] != prefs["startupMethod"]) {
         updateError_.clear();
-#endif
+        if (prefs["autoUpdate"].toBool() && updateInstalled())
+            updateTimer_.start(10000);
+    }
     for (const auto* key : {"raceSpeech", "raceCleanup"}) {
         if (before[key].toBool() && !prefs[key].toBool())
             for (const auto& row : dictation_.status())
@@ -1577,7 +1581,7 @@ void Desktop::route(const QString& cmd,const QJsonObject& args,bool window,const
                 if (auto error=settings_.update({{"autoUpdate",false}}); !error.isEmpty())
                     return reply(problem(error));
             QSettings file(root_+"/updates.ini",QSettings::IniFormat);
-            file.setValue("pinned",true);
+            file.setValue("restoring",true);
         }
         reply(ok(QJsonObject{{"version", KOL_VERSION}, {"pid", QCoreApplication::applicationPid()},
                             {"windowOpen", windowOpen_}, {"onboarded", settings_.values()["onboarded"]},

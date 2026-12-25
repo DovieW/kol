@@ -76,6 +76,49 @@ class OrganizationTest final : public QObject {
         QVERIFY(!releaseStatus(root.path(),defaults())["belowMinimum"].toBool());
         QVERIFY(!belowVersion("4.10.0","4.9.18"));
     }
+    void updateReceipt() {
+        QTemporaryDir root;
+        QSettings file(root.filePath("updates.ini"),QSettings::IniFormat);
+        initializeUpdates(root.path());
+        file.setValue("installed","99.0.0");
+        file.setValue("restoring",true);
+        initializeUpdates(root.path());
+        QCOMPARE(file.value("lastResult").toString(),QString("rollback"));
+        QVERIFY(file.value("pinned").toBool());
+        file.setValue("pinned",false);
+        file.setValue("restoring",true);
+        initializeUpdates(root.path());
+        QCOMPARE(file.value("lastResult").toString(),QString("failed"));
+        QVERIFY(!file.value("pinned").toBool());
+        file.setValue("installedRevision","other");
+        file.setValue("restoring",true);
+        initializeUpdates(root.path());
+        QCOMPARE(file.value("lastResult").toString(),QString("rollback"));
+        QVERIFY(file.value("pinned").toBool());
+        file.setValue("installed","4.2.23");
+        initializeUpdates(root.path());
+        QCOMPARE(file.value("lastResult").toString(),QString("installed"));
+        QVERIFY(!file.value("pinned").toBool());
+    }
+    void windowsSource() {
+        QTemporaryDir temp;
+        const auto root=temp.path();
+        for (const auto* invalid : {"", "http://mirror.invalid", "https://x:0", "https://user@x/",
+                                    "https://x/?download", "https://x/#", "https://x\\share", "https://x y/"})
+            QVERIFY2(!saveReleaseSource(root,invalid,false).isEmpty(),invalid);
+        QVERIFY(saveReleaseSource(root,"https://EXAMPLE.test/releases/",false).isEmpty());
+        QFile saved(root+"/release-url.txt");
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QCOMPARE(saved.readAll(),QByteArray("https://example.test/releases"));
+        saved.close();
+#ifdef Q_OS_WIN
+        QVERIFY(!releaseSource(root,false).contains("stable"));
+        QCOMPARE(releaseSource(root,true)["stable"].toString(),QString("https://example.test/releases"));
+#endif
+        QVERIFY(!saveReleaseSource(root,"https://x/",true).isEmpty());
+        QVERIFY(saveReleaseSource(root,{},true).isEmpty());
+        QVERIFY(!saved.exists());
+    }
     void trustedSources() {
         QCOMPARE(organizationUrl(" https://CONFIG.example/work/ "), url);
         QCOMPARE(organizationUrl(url + "/"), url);

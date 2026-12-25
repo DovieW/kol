@@ -444,6 +444,7 @@ Item {
                                 if (u.queued) return "Waiting for Kol to be idle in the tray."
                                 if (u.pinned) return "Updates are on hold after a rollback."
                                 if (u.paused) return "Your organization has paused updates."
+                                if (u.policyPending) return "Waiting for the work update policy."
                                 if (!u.eligible) return "Waiting for your turn in the rollout."
                                 const last = u.checkedAt ? " · " + new Date(u.checkedAt).toLocaleString() : ""
                                 return ({"unknown":"No checks yet", "current":"Up to date", "failed":"Last check failed",

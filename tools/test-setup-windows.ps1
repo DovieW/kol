@@ -169,10 +169,18 @@ try {
         !$again.setup.restarted -or $again.setup.pid -eq $first -or (Get-ItemProperty $run).Kolboo) { throw 'Repeat changed settings or failed to restart' }
     if ((Get-Content -Raw -LiteralPath $settings) -cne $config) { throw 'Repeat overwrote preferences' }
     $null = Get-Process -Id $again.setup.pid
+    $updateState = & $cli update status --json | ConvertFrom-Json
+    if (!$updateState.ok -or $updateState.data.source.host -ne 'mirror.invalid' -or
+        $updateState.data.source.stable) { throw 'The default status must show only the stable mirror hostname' }
+    $reset = & $cli update source --reset --apply --confirm --json | ConvertFrom-Json
+    $mirror = & $cli update source --url "$stableBase/" --apply --confirm --content --json | ConvertFrom-Json
+    if (!$reset.ok -or $reset.data.host -ne 'github.com' -or $mirror.data.stable -cne $stableBase) {
+        throw 'The CLI and the bundled updater must share the same Windows release source'
+    }
     # Load the installed helper in a local scope. Exercise the real stable
     # lookup once at the current version, then simulate an older version
     # without substituting any of the download, stop or install code.
-    function Test-TrayUpdate([bool]$ViaGit) {
+    function Test-TrayUpdate([bool]$ViaGit, [bool]$Restore=$false) {
         $helper = Join-Path $installPath 'install.ps1'
         if ((Get-FileHash $helper).Hash -ne (Get-FileHash ./install.ps1).Hash) { throw 'Wrong bundled helper' }
         $trayId = (Get-Process -Name kol-desktop).Id
@@ -184,7 +192,20 @@ try {
             throw 'Current release should check once and leave the tray running'
         }
         $installed = Get-KolInstalled
-        $installed.Version = [version]'0.0.1'
+        $receipt = Read-KolReceipt 'current'
+        if (!$receipt -or $receipt.ExpectedRevision -cne $installed.Revision -or
+            $receipt.Version -ne $installed.Version -or $receipt.Hash -ne $hash) {
+            throw 'The installed package did not produce a verified restore receipt'
+        }
+        if ($Restore) {
+            # Exercise the real local restore path with our own fixture and a simulated newer build.
+            $root = Get-KolRestoreDirectory
+            Copy-Item -LiteralPath "$root\current.json" -Destination "$root\previous.json" -Force
+            $Rollback = $true
+            $installed.Version = [version]'99.1.0'
+        } else {
+            $installed.Version = [version]'0.0.1'
+        }
         if ([bool]$kolCliShell -ne $ViaGit) { throw 'Wrong CLI launcher for the saved method' }
         $cachedInstaller = Join-Path $env:LOCALAPPDATA "Kol\InstallerCache\$filename"
         if ($script:openDuringDownload) {
@@ -193,7 +214,14 @@ try {
         }
         # A branch preview caches a ZIP, so its first stable EXE still needs a download.
         $expectedDownloads = $startCount + [int](!(Test-Path -LiteralPath $cachedInstaller))
+        if ($Restore) { $expectedDownloads = $startCount }
         Update-KolInTray $installed
+        if ($Restore) {
+            if ($script:stableChecks -ne ($checks + 1) -or !(Read-KolReceipt 'current')) {
+                throw 'Rollback must use the verified local copy and work offline'
+            }
+            Remove-Item -LiteralPath "$root\previous.json"
+        }
         if ($script:openDuringDownload) {
             if ($downloaded.Count -ne ($startCount + 1) -or !(Get-Process -Id $trayId) -or
                 !(& $cli recording status --json | ConvertFrom-Json).data.windowOpen) {
@@ -216,6 +244,7 @@ try {
         Assert-KolLauncher (Get-Process -Name kol-desktop).Id $ViaGit
     }
     Test-TrayUpdate $false
+    Test-TrayUpdate $false $true
     # Exercise the normal upgrade and key rotation paths even with an identical version.
     Write-Host 'Updating an open installation'
     $script:openDuringDownload = $true
@@ -344,6 +373,23 @@ try {
     while (!(Test-Path "$configRoot\port") -and [DateTime]::UtcNow -lt $limit) { Start-Sleep -Milliseconds 100 }
     $configUrl = 'http://127.0.0.1:' + (Get-Content -Raw "$configRoot\port")
     $workOptions = @{ConfigUrl=$configUrl;Org='staff';Import='None';KeepKolboo=$true;NetworkProxy='direct';Json=$true}
+    Write-Host 'Checking denied first enrollment and retry from the saved wallet entry'
+    [IO.File]::WriteAllText($configFile, 'denied')
+    $beforeWork = Get-Content -Raw $settings | ConvertFrom-Json
+    $queued = & $bootstrap @workOptions -Key ($testKey + 'work') | ConvertFrom-Json
+    $waiting = Get-Content -Raw $settings | ConvertFrom-Json
+    if (!$queued.setup.restarted -or !$queued.setup.pendingEnrollment -or
+        $waiting.pendingEnrollment.url -ne "$configUrl/v1/config" -or
+        $waiting.provider -ne $beforeWork.provider -or $waiting.model -ne $beforeWork.model -or
+        $waiting.customProviders.Count -ne $beforeWork.customProviders.Count -or
+        (Get-Content -Raw $settings).Contains($testKey)) { throw 'Pending work setup lost existing preferences' }
+    $config | ConvertTo-Json -Compress | Set-Content -Encoding Ascii $configFile
+    $recovered = & $cli organization refresh --json | ConvertFrom-Json
+    $ready = Get-Content -Raw $settings | ConvertFrom-Json
+    if (!$recovered.ok -or $recovered.data.pending -or !$recovered.data.connected -or
+        $ready.pendingEnrollment -or $ready.model -ne 'one' -or $providerId -notin $ready.customProviders.id) {
+        throw 'Work enrollment did not recover from the saved wallet entry'
+    }
     $enrollment = & $bootstrap @workOptions -Key ($testKey + 'work') | ConvertFrom-Json
     $prefs = Get-Content -Raw $settings | ConvertFrom-Json
     $workId = $prefs.provider

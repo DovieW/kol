@@ -10,6 +10,8 @@ QString setSharing(const QString& root, const QJsonObject& provider, bool enable
 QString managementUrl(const QJsonObject& provider, const QString& path);
 bool validPolicy(const QJsonObject& policy);
 bool belowVersion(const QString& version, const QString& target);
+QJsonObject releaseSource(const QString& root, bool content);
+QString saveReleaseSource(const QString& root, const QString& value, bool reset);
 QJsonObject releaseStatus(const QString& root, const QJsonObject& prefs);
 void savePolicy(const QString& root, const QString& provider, const QJsonObject& policy);
 void initializeUpdates(const QString& root);

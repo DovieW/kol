@@ -1,5 +1,6 @@
 #include "control.h"
 #include "control_settings.h"
+#include "core/management.h"
 #include "desktop.h"
 #include <QApplication>
 #include <QClipboard>
@@ -84,6 +85,8 @@ void Desktop::control(const QJsonObject& options, const Reply& reply) {
     };
     if (command == "trace")
         return reply(ok(trace()));
+    if (name == "update.source" && (updating_ || !updateAction_.isEmpty()))
+        return reply(problem("Wait until the current update has finished."));
     if (command == "local" || command == "doctor" || command == "schema") {
         auto result = localControl(name, options, root_, settings_);
         if (result["ok"].toBool() && (name == "doctor.status" || name == "organization.reporting")) {
@@ -174,6 +177,11 @@ void Desktop::control(const QJsonObject& options, const Reply& reply) {
     route(command, args, true, [this, reply, command, content](const QJsonObject& response) {
         if (!response["ok"].toBool())
             return reply(response);
+        if (command == "update.status") {
+            auto state = response["data"].toObject();
+            state["source"] = releaseSource(root_, content);
+            return reply(ok(state));
+        }
         if (command == "provider.add" || command == "organization.defaults" ||
             command == "catalog.refresh") {
             if (server_.hasWindow())

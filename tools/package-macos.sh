@@ -5,6 +5,7 @@ build=${1:-build}
 version=$(node -p 'require("./package.json").version')
 arch=$(uname -m)
 node tools/sign-macos.mjs --test "$build/sparkle/bin/sign_update"
+bash tools/test-rollback-macos.sh
 dist="$(pwd)/dist"
 stage=$(mktemp -d "$dist/kol-dmg.XXXXXXXX")
 trap 'rm -r -- "$stage"' EXIT

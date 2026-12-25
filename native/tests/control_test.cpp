@@ -102,7 +102,7 @@ class ControlTest final : public QObject {
         const auto initial = command("get");
         QVERIFY(!frame(initial).contains("private prompt"));
         QVERIFY(!frame(initial).contains("Private label"));
-        const auto revision = initial["data"].toObject()["revision"];
+        const auto revision = initial["data"].toObject().value("revision");
         QJsonObject change{{"patch", QJsonObject{{"language", "de"}}}, {"ifRevision", revision}};
         QVERIFY(command("patch", change)["ok"].toBool());
         QCOMPARE(settings.effective()["language"].toString(), "he");

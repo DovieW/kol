@@ -74,6 +74,8 @@ QMap<QString, Operation> catalog() {
         "Turn work health and aggregate reports on or off. Enabling requires --confirm.");
     add("update.status", "update.status", "", "offline",
         "Inspect build, channel, rollout, hold and restore state.");
+    add("update.source", "local", "url reset:bool", "offline write confirm",
+        "Windows stable releases only. Set a trusted HTTPS releases URL or --reset to use GitHub.");
     add("update.check", "update.check", "", "write confirm",
         "Queue an update and restart when idle in the tray.");
     add("update.channel", "update.channel", "channel!", "write",

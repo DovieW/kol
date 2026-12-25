@@ -41,6 +41,7 @@ class Desktop final : public QObject {
     void resultOfUpdate(const QString& state,const QString& error={});
     bool updateInstalled() const;
     bool updating_=false;
+    bool policyReady_=false;
     QTimer updateTimer_;
     QString updateError_, updateAction_, updateChannel_;
     void show(const QString& page = {}, const QString& activation = {});
