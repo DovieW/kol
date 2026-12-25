@@ -105,6 +105,8 @@ QMap<QString, Operation> catalog() {
         "Open or close the floating preview with optional overlay overrides.");
     add("overlay.levels", "overlay.levels", "", "content", "Read the last saved meter envelope.");
     add("queue.status", "status", "", "", "Inspect active and waiting jobs.");
+    add("queue.result", "queue.result", "id!", "offline",
+        "Read a job's active state or terminal result. After shutdown, saved metadata is available.");
     add("queue.changeSpeech", "queue.changeSpeech", "id! provider! model! mods:bool", "write confirm",
         "Use the current speech selection for a paused job.");
     add("queue.resolve", "queue.resolve", "id! action!", "write confirm",
@@ -239,6 +241,7 @@ QJsonObject Operation::describe() const {
     }
     const auto flags = split(effects);
     return {{"description", summary},
+            {"method", route},
             {"parameters", parameters},
             {"effects", QJsonArray::fromStringList(flags)},
             {"requiresDesktop", !flags.contains("offline")},

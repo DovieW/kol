@@ -7,6 +7,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { setTimeout as delay } from "node:timers/promises"
 import assert from "node:assert/strict"
+import { auditAgent } from "./agent-audit.mjs"
 
 export async function checkControl(executable,base=process.env) {
   const work=mkdtempSync(join(tmpdir(),"kol-control-"))
@@ -36,6 +37,7 @@ export async function checkControl(executable,base=process.env) {
     writeFileSync(join(work,"settings.json"),JSON.stringify({onboarded:true,autoCatalog:false,featureShared:true,
       featureFiles:true,featureYouTube:true,featureMeetings:true,featureRules:true,paste:false,
       cleanupPrompt:"private fixture prompt",provider:"openai",model:"gpt-transcribe"}),{mode:0o600})
+    const coverage=auditAgent(executable,env)
     const inspect=()=>cli(["settings","get","timerDelaySeconds"])
     assert.equal(inspect().live,false)
     assert.equal(cli(["doctor"]).running,false)
@@ -54,6 +56,8 @@ export async function checkControl(executable,base=process.env) {
     cli([...patch,"--apply"],{timerDelaySeconds:17},false)
     assert.equal(inspect().values.timerDelaySeconds,31)
     assert.equal(cli(["doctor"]).running,true)
+    assert.ok(Array.isArray(cli(["settings","explain","device"]).resolution.microphoneOrder))
+    assert.ok(Array.isArray(cli(["queue","status"]).recent))
     for(const cmd of ["doctor","queue status","recording trace","diagnostics recent","settings get",
       "stats reliability","stats saved","stats latency","organization reporting","migration status",
       "update status","devices list","shortcuts status","meeting status","paste status","providers list"]){
@@ -83,7 +87,7 @@ export async function checkControl(executable,base=process.env) {
     assert.equal(inspect().live,false)
     assert.equal(inspect().values.timerDelaySeconds,31)
     assert.equal(cli([...read,"--content"]).text,"private fixture transcript")
-    return "offline and live settings, stats, forms, redaction and saved content"
+    return {coverage,verified:"offline and live settings, stats, forms, redaction and saved content"}
   } finally {
     if(app && app.exitCode===null) app.kill()
     rmSync(work,{recursive:true,force:true})

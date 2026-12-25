@@ -23,6 +23,7 @@ QJsonObject reporting(const QString& root, const QJsonObject& prefs) {
     const auto provider = managedProvider(prefs);
     const auto errorID = prefs["diagnosticsProvider"].toString();
     const auto url = managementUrl(provider, "health");
+    const auto id = provider["id"].toString();
     return {{"provider", provider["id"]},
             {"domain", QUrl(url).host()},
             {"sharing", sharingStats(root, provider)},
@@ -30,8 +31,8 @@ QJsonObject reporting(const QString& root, const QJsonObject& prefs) {
             {"pending", !prefs["pendingEnrollment"].toObject().isEmpty()},
             {"diagnostics", !url.isEmpty() && !errorID.isEmpty() && errorID == provider["id"]},
             {"diagnosticsProvider", errorID},
-            {"lastHealth", QJsonValue::Null},
-            {"lastDiagnostics", QJsonValue::Null}};
+            {"lastHealth", lastReportResult(root, id, "health")},
+            {"lastDiagnostics", lastReportResult(root, id, "diagnostics")}};
 }
 } // namespace
 
@@ -188,7 +189,7 @@ QJsonObject localControl(const QString& name, const QJsonObject& options, const 
         return readStats(root, prefs, args);
     if (name.startsWith("library."))
         return readLibrary(root, prefs, options);
-    if (name == "history.info" || name == "history.usage") {
+    if (name == "history.info" || name == "history.usage" || name == "queue.result") {
         History history(root);
         const auto now = QDateTime::currentMSecsSinceEpoch();
         if (!history.openReadOnly(prefs, now)) {
@@ -214,6 +215,13 @@ QJsonObject localControl(const QString& name, const QJsonObject& options, const 
                                {"model", "provider", "cleanup", "cleanupProvider", "cleanupModel"});
         info["timing"] = history.timing(id);
         info["outcome"] = outcome;
+        if (name == "queue.result") {
+            info["finished"] = outcome.isEmpty()
+                                   ? QJsonValue(row["status"] == "failed" || row["status"] == "completed")
+                                   : outcome.value("finished");
+            if (!info.contains("status") && outcome["finished"].toBool())
+                info["status"] = outcome["completed"].toBool() ? "completed" : "failed";
+        }
         if (options["content"].toBool() && row["hasAudio"].toBool())
             info["audio"] = history.audioPath(id);
         return ok(info);

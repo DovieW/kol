@@ -116,6 +116,9 @@ void Desktop::sendHealth() {
         if (sent && !groups.isEmpty())
             history_.acknowledgeUsage(installation, groups);
         healthState_ = sent ? "received" : legacyStats_ ? "legacy" : "unavailable";
+        saveReportResult(root_, managedProvider(settings_.values())["id"].toString(), "health",
+                         healthState_, statusCode);
+        server_.notify("status", status());
         reportTimer_.start(sent && !groups.isEmpty() && !history_.pendingUsage(installation, 1).isEmpty()
                                ? 3000
                                : (sent || legacyStats_ ? 15 : 5) * 60000);

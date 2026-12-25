@@ -347,6 +347,26 @@ QJsonObject explain(QJsonObject base, const QStringList& keys, const QJsonObject
         fields[key] = valueFor(key, prefs[key], content);
         sources[key] = raw ? "Global" : route.references.value(key).toString("Global");
     }
+    const auto managed = workProvider(base);
+    const auto workId = managed["id"].toString();
+    const auto work = managed["work"].toObject();
+    QJsonObject organization;
+    if (!workId.isEmpty()) {
+        organization["provider"] = workId;
+        organization["sync"] = work["sync"];
+        for (const bool speech : {true, false}) {
+            const auto key = speech ? "model" : "cleanupModel";
+            const bool selected = prefs[speech ? "provider" : "cleanupProvider"] == workId;
+            const bool follows = selected && !work[speech ? "speechPinned" : "textPinned"].toBool() &&
+                                 (raw || !route.references.contains(key)) &&
+                                 prefs[key] == managed[speech ? "speech" : "text"];
+            if (follows && !raw && sources.contains(key))
+                sources[key] = "Organization default";
+            organization[key] = !selected ? "other provider"
+                                : follows ? "managed default"
+                                          : "local override";
+        }
+    }
     selectDelivery(route.values, base["plasmaPaste"].toString());
     const auto delivery = !route.values["paste"].toBool()         ? "history"
                           : route.values["plasmaPaste"] == "copy" ? "copy"
@@ -358,7 +378,10 @@ QJsonObject explain(QJsonObject base, const QStringList& keys, const QJsonObject
                     {"rules", route.ruleOrder},
                     {"scope", raw ? "global" : "effective"},
                     {"activeProfile", prefs["activeProfile"]},
-                    {"resolution", QJsonObject{{"appRule", !route.app.isEmpty()},
+                    {"resolution", QJsonObject{{"organization", organization},
+                                               {"device", prefs["device"]},
+                                               {"micFallback", prefs["micFallback"]},
+                                               {"appRule", !route.app.isEmpty()},
                                                {"siteRule", route.site},
                                                {"matches", target.context["matches"].toArray().size()},
                                                {"delivery", delivery},

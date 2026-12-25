@@ -1,5 +1,6 @@
 #include "management.h"
 #include "organization.h"
+#include "profiles.h"
 #include "providers/litellm.h"
 #include "settings.h"
 #include <QCryptographicHash>
@@ -145,6 +146,30 @@ QJsonObject releaseSource(const QString& root, bool content) {
 #endif
 }
 
+void saveReportResult(const QString& root, const QString& provider, const QString& kind,
+                      const QString& state, int httpStatus, bool manual) {
+    if (!isWorkProvider(provider))
+        return;
+    QSettings file(root + "/stats.ini", QSettings::IniFormat);
+    QJsonObject result{{"at", QDateTime::currentMSecsSinceEpoch()},
+                       {"state", state},
+                       {"submission", manual ? "manual" : "automatic"}};
+    if (httpStatus > 0)
+        result["httpStatus"] = httpStatus;
+    file.setValue("results/" + provider + "/" + kind,
+                  QJsonDocument(result).toJson(QJsonDocument::Compact));
+}
+QJsonValue lastReportResult(const QString& root, const QString& provider, const QString& kind) {
+    if (!isWorkProvider(provider))
+        return QJsonValue::Null;
+    QSettings file(root + "/stats.ini", QSettings::IniFormat);
+    const auto value =
+        QJsonDocument::fromJson(file.value("results/" + provider + "/" + kind).toByteArray()).object();
+    // Only return the receipt fields Kol writes, even for a manually edited INI file.
+    if (!value.value("at").isDouble() || !value.value("state").isString())
+        return QJsonValue::Null;
+    return subset(value, {"at", "state", "httpStatus", "submission"});
+}
 bool belowVersion(const QString& version, const QString& target) {
     return !target.isEmpty() && QVersionNumber::fromString(version) < QVersionNumber::fromString(target);
 }

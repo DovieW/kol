@@ -145,6 +145,7 @@ void Desktop::sendDiagnostics(const QJsonArray& events, const QString& id, const
                 result = attributed ? "Error report delivered with account ID" :
                                       "Error report delivered without account ID";
         }
+        saveReportResult(root_,id,"diagnostics",sent ? "received" : "unavailable",status,bool(reply));
         lastReport_ = QDateTime::currentDateTime().toString("HH:mm:ss") + " · " + result;
         if (reply) reply(sent ? ok() : problem("Could not send error reports. You can still export local events."));
     });
@@ -835,6 +836,20 @@ void Desktop::wire() {
     });
     connect(&dictation_, &DictationQueue::ended, this,
             [this](const QString& id, const QString& message, bool cancelled) {
+                if (!id.isEmpty() && comparisonId_ != id) {
+                    QJsonObject result{{"id", id}, {"finished", true}, {"cancelled", cancelled},
+                                       {"endedAt", QDateTime::currentMSecsSinceEpoch()},
+                                       {"status", cancelled ? "cancelled" : message.isEmpty() ? "completed" : "failed"}};
+                    if (routes_.contains(id))
+                        result["route"] = routes_.value(id);
+                    if (lastDelivery_.value("id") == id)
+                        result["delivery"] = lastDelivery_;
+                    if (lastFailure_.value("id") == id)
+                        result["lastFailure"] = lastFailure_;
+                    recentJobs_.prepend(result);
+                    while (recentJobs_.size() > 24)
+                        recentJobs_.removeLast();
+                }
                 targets_.remove(id);
                 stopTriggers_.remove(id);
                 routes_.remove(id);

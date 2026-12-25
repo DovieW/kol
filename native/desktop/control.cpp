@@ -45,7 +45,7 @@ void Desktop::control(const QJsonObject& options, const Reply& reply) {
             return reply(problem("Finish the transfer or update first."));
         for (const auto* flag : {"content", "apply", "confirm"})
             args[flag] = options[flag];
-        return reply(settingsCommand(
+        auto response = settingsCommand(
             settings_, name.mid(9), args,
             [this](const QJsonObject& patch) {
                 const auto error = configure(patch);
@@ -53,9 +53,46 @@ void Desktop::control(const QJsonObject& options, const Reply& reply) {
                     server_.notify("settings", snapshot());
                 return error;
             },
-            true));
+            true);
+        if (name == "settings.explain" && response["ok"].toBool()) {
+            auto data = response["data"].toObject();
+            auto resolution = data["resolution"].toObject();
+            auto prefs = settings_.effective();
+            prefs["device"] = resolution["device"];
+            prefs["micFallback"] = resolution["micFallback"];
+            QString automatic;
+            const auto order =
+                Capture::candidates(deviceSnapshot()["devices"].toArray(), prefs, &automatic);
+            resolution["microphoneOrder"] = QJsonArray::fromStringList(order);
+            resolution["automaticMic"] = automatic;
+            resolution["firstAvailable"] = order.value(0);
+            data["resolution"] = resolution;
+            response["data"] = data;
+        }
+        return reply(response);
     }
-    if (command == "library" || name == "history.info") {
+    if (name == "queue.result") {
+        const auto id = args["id"].toString();
+        for (const auto& item : jobStatus(status())["jobs"].toArray()) {
+            auto job = item.toObject();
+            if (job["id"] == id) {
+                job["finished"] = false;
+                job["route"] = safeRoute(routes_.value(id), content);
+                return reply(ok(job));
+            }
+        }
+        for (const auto& item : std::as_const(recentJobs_)) {
+            auto job = item.toObject();
+            if (job["id"] == id) {
+                for (const auto* key : {"route", "delivery", "lastFailure"})
+                    if (job.contains(key))
+                        job[key] = safeRoute(job[key].toObject(), content);
+                job["outcome"] = history_.outcome(id);
+                return reply(ok(job));
+            }
+        }
+    }
+    if (command == "library" || name == "history.info" || name == "queue.result") {
         auto* watcher = new QFutureWatcher<QJsonObject>(this);
         connect(watcher, &QFutureWatcher<QJsonObject>::finished, this, [watcher, reply, name] {
             watcher->deleteLater();
@@ -92,7 +129,7 @@ void Desktop::control(const QJsonObject& options, const Reply& reply) {
         if (result["ok"].toBool() && (name == "doctor.status" || name == "organization.reporting")) {
             auto data = result["data"].toObject();
             data["running"] = true;
-            data["lastDiagnostics"] = lastReport_;
+            data["diagnosticsMessage"] = lastReport_;
             data["health"] = healthState_;
             data["credentials"] = credentialHealth_;
             if (name == "doctor.status") {
@@ -155,6 +192,10 @@ void Desktop::control(const QJsonObject& options, const Reply& reply) {
         auto data = jobStatus(status());
         data["canToggleEnter"] = canEnter_ && dictation_.capturing();
         data["activeMic"] = activeMic_;
+        QJsonArray recent;
+        for (const auto& item : std::as_const(recentJobs_))
+            recent.append(subset(item.toObject(), {"id", "endedAt", "status", "finished", "cancelled"}));
+        data["recent"] = recent;
         data["route"] = safeRoute(lastRoute_, content);
         return reply(ok(data));
     }

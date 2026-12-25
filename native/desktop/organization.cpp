@@ -118,6 +118,12 @@ void Desktop::checkOrganization(const Reply& reply, const QString& connectUrl) {
         if (!connecting || error.isEmpty()) {
             if (idle)
                 organizationError_ = error;
+            if (error.isEmpty() && generation != organizationGeneration_) {
+                // Connecting or completing pending setup changes the generation.
+                // The old policy request can no longer complete for the new connection.
+                refreshPolicy();
+                reportTimer_.start(500);
+            }
             organizationTimer_.start(!idle             ? busyInterval
                                      : error.isEmpty() ? refreshInterval
                                                        : errorInterval);
@@ -166,7 +172,8 @@ void Desktop::checkOrganization(const Reply& reply, const QString& connectUrl) {
                     if (issue.isEmpty() && plan.summary["newEnrollment"].toBool() && url.startsWith("https://"))
                         initializeReporting(root_, plan.gatewayId);
                 }
-                if ((managed || enrolling) && generation==organizationGeneration_)
+                if ((managed || enrolling) && (generation==organizationGeneration_ ||
+                    (issue.isEmpty() && workProvider(settings_.values())["id"] == workProviderId(url))))
                     credentialHealth_=result.error.isEmpty()?"ready":"missing";
                 if (issue.isEmpty() || !result.changed)
                     return finish(issue, changed || result.changed);

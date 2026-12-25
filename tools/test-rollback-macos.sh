@@ -26,7 +26,7 @@ PLIST
 sign_bundle "$target" 2
 sign_bundle "$stage/Kol.app" 1
 seal=$(/usr/bin/codesign -dv --verbose=4 "$stage/Kol.app" 2>&1 | sed -n 's/^CDHash=//p')
-[[ $seal =~ ^[0-9a-fA-F]{40}$ ]]
+[[ $seal =~ ^[0-9a-fA-F]{40}$ ]] || exit 1
 sed 's|^relaunch().*|relaunch() { cat "$target/Contents/Resources/version" > "$target.launched"; }|' \
     packaging/macos/rollback.sh > "$stage/rollback.sh"
 grep -q 'target.launched' "$stage/rollback.sh"
@@ -38,12 +38,16 @@ if /bin/bash "$stage/rollback.sh" "$target" "$exited" 00000000000000000000000000
     exit 1
 fi
 test "$(cat "$target.launched")" = 2
+test "$(cat "$target/Contents/Resources/version")" = 2
+test -d "$stage/Kol.app"
 echo 'changed' > "$stage/Kol.app/Contents/Resources/version"
 if /bin/bash "$stage/rollback.sh" "$target" "$exited" "$seal" 2>/dev/null; then
     echo 'Accepted altered bundle' >&2
     exit 1
 fi
 test "$(cat "$target.launched")" = 2
+test "$(cat "$target/Contents/Resources/version")" = 2
+test -d "$stage/Kol.app"
 echo '1' > "$stage/Kol.app/Contents/Resources/version"
 /bin/bash "$stage/rollback.sh" "$target" "$exited" "$seal"
 test "$(cat "$target.launched")" = 1

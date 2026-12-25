@@ -71,6 +71,7 @@ class Desktop final : public QObject {
     void control(const QJsonObject& options, const Reply& reply);
     QJsonObject lastTest_, lastDelivery_, lastFailure_;
     QMap<QString,QJsonObject> routes_;
+    QJsonArray recentJobs_;
     void scheduleOrganization(const QJsonObject& before);
     QJsonObject organizationStatus() const;
     enum class ReportFormat { Current, Legacy, WithoutReporter, Basic };

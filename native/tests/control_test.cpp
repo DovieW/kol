@@ -164,6 +164,10 @@ class ControlTest final : public QObject {
         const auto cmd = [&](QStringList args) {
             return runControl(args, root.path()).value_or(QJsonObject{});
         };
+        const auto done = cmd({"queue", "result", id});
+        QVERIFY(done["ok"].toBool());
+        QVERIFY(done["data"].toObject()["finished"].toBool());
+        QVERIFY(!frame(done).contains("private"));
         const auto list =
             cmd({"library", "list", "--source", "history", "--limit", "51", "--search", "private"});
         QVERIFY2(list["ok"].toBool(), qPrintable(list["error"].toString()));
