@@ -230,6 +230,11 @@ Individual stage traces stay on the device.
 
 ### Microphone startup
 
+On Ubuntu 26.04 with Qt 6.10.2, Kol prefers the local PulseAudio socket
+when available to avoid a native PipeWire device discovery crash at login.
+This also works with PipeWire's PulseAudio service. An explicit
+`QT_AUDIO_BACKEND` setting takes precedence.
+
 The **Starting mic…** indicator stays visible until audio reaches the
 recording. This measures the first saved samples, which may include silence.
 The microphone menu shows usage by physical input, including automatic

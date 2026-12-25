@@ -15,6 +15,7 @@
 #include <QJsonDocument>
 #include <QLockFile>
 #include <QThread>
+#include <QSysInfo>
 #include <iostream>
 #ifdef Q_OS_WIN
 #include "platform/windows_dpi.h"
@@ -418,6 +419,19 @@ int main(int argc, char** argv) {
     }
 #endif
     if (gui) {
+#ifdef Q_OS_LINUX
+        // On Ubuntu 26.04 with Qt 6.10.2 the native PipeWire monitor can
+        // abort during login while the device graph is still changing.
+        // Use the Pulse socket when available. Both expose the same physical
+        // source IDs, so saved microphones and priority remain valid.
+        if (!qEnvironmentVariableIsSet("QT_AUDIO_BACKEND") &&
+            QByteArrayView(qVersion()) == "6.10.2" && QSysInfo::productType() == "ubuntu" &&
+            QSysInfo::productVersion() == "26.04") {
+            const auto runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
+            if (runtime.startsWith('/') && QFileInfo::exists(runtime + "/pulse/native"))
+                qputenv("QT_AUDIO_BACKEND", "pulseaudio");
+        }
+#endif
 #if defined(Q_OS_LINUX) || QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
         // QMediaDevices and QAudioSource are built into Qt Multimedia.
         // Keep FFmpeg and video plugins out of the long-lived tray. The
