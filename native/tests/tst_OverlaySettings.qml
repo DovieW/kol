@@ -410,14 +410,17 @@ Item {
                     for (const modified of [false,true]) {
                         if (modified) panel.save({overlaySpeed:170,scale:125,overlayHeight:115,pillShape:"square",
                                                   overlay:"top",borderWidth:2,overlayShadow:false})
-                        // Keep both sizes on the same track and align with the right inset,
-                        // spacing and value column even when settings wrap to stacked rows.
-                        tryCompare(panel.contentItem,"width",panel.availableWidth)
-                        const track=panel.availableWidth-13-6-42-126/2
+                        // Compare the actual controls. Platform font metrics can change
+                        // the pane's position, but never the spacing or the alignment.
                         const speed=item("slider-overlaySpeed")
+                        const value=item("value-overlaySpeed")
                         tryCompare(speed,"width",126)
+                        tryCompare(value,"width",42)
                         waitForPolish(panel.contentItem)
-                        compare(center(speed),track)
+                        const track=center(speed)
+                        const column=center(value)
+                        compare(column-track,speed.width/2+6+value.width/2)
+                        verify(column+value.width/2<=panel.contentItem.width)
                         const reset=center(item("reset-overlay"))
                         const resize=center(item("resize-scale"))
                         verify(resize+29<reset,[resize,reset].join(", "))
@@ -427,15 +430,26 @@ Item {
                             const restore=item("reset-"+key)
                             if (restore.visible) verify(Math.abs(center(restore)-reset)<=1,key+" reset")
                         }
-                        compare(center(item("slider-scale")),track)
+                        verify(reset+15<track-speed.width/2)
+                        const aligned=()=>{
+                            for (const key of ["scale","overlayHeight","overlaySpeed","visualSmoothness",
+                                               "visualSensitivity","overlayOpacity","borderWidth","borderOpacity"]) {
+                                const slider=item("slider-"+key)
+                                if (!slider?.visible) continue
+                                tryCompare(slider,"width",126,1000,key+" width")
+                                tryVerify(()=>center(slider)===track,1000,key+" track")
+                                tryVerify(()=>center(item("value-"+key))===column,1000,key+" value")
+                            }
+                        }
+                        aligned()
                         toggleLinks(["overlaySpeed"])
                         waitForPolish(panel.contentItem)
-                        compare(center(speed),track)
+                        aligned()
                         toggleLinks(["overlaySpeed"])
                         if (modified) {
                             item("reset-overlaySpeed").clicked()
                             waitForPolish(panel.contentItem)
-                            compare(center(speed),track)
+                            aligned()
                         }
                     }
                     panel.restore()

@@ -454,7 +454,12 @@ Popup {
             onMoved:panel.save({[adjustment.key]:Math.round(value)})
             onPressedChanged:if (!pressed && panel.liveAdjustment && autosave.running) panel.commit()
         }
-        Type { text:Math.round(slider.value)+adjustment.unit; Layout.preferredWidth:42; horizontalAlignment:Text.AlignRight }
+        Type {
+            objectName:"value-"+adjustment.key
+            text:Math.round(slider.value)+adjustment.unit
+            Layout.minimumWidth:42; Layout.preferredWidth:42; Layout.maximumWidth:42
+            horizontalAlignment:Text.AlignRight
+        }
     }
     component StyleCard: Button {
         id: card
