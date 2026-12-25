@@ -21,11 +21,11 @@ function readPrivate() {
   return privateKey
 }
 
-function item(file, signature, early) {
+function item(file, signature, early, fixtureOrigin) {
   const name = basename(file)
   const version = /^kol-(\d+\.\d+\.\d+)-macos-arm64\.dmg$/.exec(name)?.[1]
   assert.ok(version,"Use the packaged arm64 DMG with its original name")
-  const url = "https://github.com/DovieW/kol/releases/download/v"+version+"/"+name
+  const url = (fixtureOrigin || "https://github.com/DovieW/kol/releases/download/v"+version)+"/"+name
   return [
     "    <item>",
     "      <title>Kol "+version+"</title>",
@@ -37,22 +37,22 @@ function item(file, signature, early) {
   ].join("\n")
 }
 
-function feed(files, signatures) {
+function feed(files, signatures, fixtureOrigin) {
   return Buffer.from([
     '<?xml version="1.0" encoding="utf-8"?>',
     '<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">',
     "  <channel>",
     "    <title>Kol for macOS</title>",
     "    <sparkle:bundleIdentifier>app.kol.dictation</sparkle:bundleIdentifier>",
-    ...files.map((file,i)=>item(file,signatures[i],i>0)).reverse(),
+    ...files.map((file,i)=>item(file,signatures[i],i>0,fixtureOrigin)).reverse(),
     "  </channel>",
     "</rss>",
     "",
   ].join("\n"))
 }
-function publish(files,privateKey) {
+function publish(files,privateKey,fixtureOrigin) {
   const signature = bytes => sign(null,bytes,privateKey).toString("base64")
-  const content = feed(files,files.map(file=>signature(readFileSync(file))))
+  const content = feed(files,files.map(file=>signature(readFileSync(file))),fixtureOrigin)
   const trailer = "<!-- sparkle-signatures:\nedSignature: "+signature(content)+"\nlength: "+content.length+"\n-->\n"
   writeFileSync(join(dirname(files[0]),"appcast.xml"), Buffer.concat([content,Buffer.from(trailer)]))
 }
@@ -69,7 +69,12 @@ function validate(files,publicKey) {
   files.forEach((file,i)=>assert.ok(verify(null,readFileSync(file),publicKey,Buffer.from(signatures[i],"base64")),"Invalid DMG signature"))
   return signatures
 }
-if (action === "--test") {
+if (action === "--test-updater") {
+  const { checkUpdate } = await import("./test-sparkle.mjs")
+  const pair = generateKeyPairSync("ed25519")
+  const publicKey = Buffer.from(pair.publicKey.export({format:"jwk"}).x,"base64url").toString("base64")
+  await checkUpdate(path,publicKey,(file,origin)=>publish([file],pair.privateKey,origin))
+} else if (action === "--test") {
   const folder = mkdtempSync(join(tmpdir(),"kol-signing-"))
   try {
     const files = ["4.3.0","4.3.1"].map(v=>join(folder,"kol-"+v+"-macos-arm64.dmg"))

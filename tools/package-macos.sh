@@ -77,6 +77,7 @@ image="$dist/kol-$version-macos-$arch.dmg"
 hdiutil create -ov -volname Kol -srcfolder "$stage" -format UDZO "$image"
 hdiutil verify "$image"
 if [[ ${RUNNER_ENVIRONMENT:-} = github-hosted ]]; then
+  node tools/sign-macos.mjs --test-updater "$app"
   # Launch from the actual read-only image, including a space in the path.
   mount=$(mktemp -d "$dist/Kol Mount.XXXXXXXX")
   hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$image"
