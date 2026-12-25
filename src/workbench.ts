@@ -1,3 +1,5 @@
+import { configureForm } from "./form-control"
+import { selection } from "./selection"
 import { createInterface } from "node:readline"
 import { searchKey } from "./search"
 import { libraryCursor, matchesLibrary, WordCounter } from "./library-filters"
@@ -169,6 +171,19 @@ export class Workbench {
     const name = text(args.name).trim()
     const kind = args.kind === "file" || args.kind === "youtube" ? args.kind : undefined
     switch (action) {
+      case "forms": return configureForm(args)
+      case "selection": {
+        if (args.source === "shared")
+          return (await import("./transcript-library")).libraryAction({...args,action:"selection"},true)
+        const run = this.library.requireRun(id)
+        const local = this.library.requireSource(run.sourceId).kind === "local"
+        if (args.source !== (local ? "file" : "youtube")) throw Error("Check the selected source.")
+        const file = savedFile(run)
+        if (run.status !== "completed" || !existsSync(file)) throw Error("No saved transcript is available for this run.")
+        if (statSync(file).size > 64*1024*1024) throw Error("Use files export for very large results.")
+        const content = readFileSync(file,"utf8")
+        return selection(content,createHash("sha256").update(content).digest("hex"),args)
+      }
       case "libraryFiles": {
         if (args.kind !== "file" && args.kind !== "youtube") throw new Error("Choose Files or YouTube.")
         const needle = searchKey(text(args.search).trim())

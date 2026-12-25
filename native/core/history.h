@@ -47,6 +47,7 @@ class History final {
     QJsonArray page(const QString& search = {}, int offset = 0, int limit = 50,
                     const QJsonObject& options = {}) const;
     QJsonObject get(const QString& id) const;
+    QJsonObject timing(const QString& id) const;
     QJsonArray lastLevels() const;
     QString lastText() const;
 

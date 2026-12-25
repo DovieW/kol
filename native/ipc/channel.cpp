@@ -73,7 +73,7 @@ Server::Server() {
                 socket->deleteLater();
             });
             QTimer::singleShot(5000, socket, [this, socket] {
-                if (socket != window_)
+                if (socket != window_ && !socket->property("awaitingReply").toBool())
                     socket->disconnectFromServer();
             });
             if (socket->bytesAvailable())
@@ -142,6 +142,16 @@ void Server::read(QLocalSocket* socket) {
             window_ = socket;
             reply(socket, id, ok());
             continue;
+        }
+        if (socket != window_) {
+            // The five-second timer limits clients that never send a complete
+            // request. Wallet prompts and large local reads can take longer.
+            if (socket->property("awaitingReply").toBool()) {
+                socket->abort();
+                return;
+            }
+            socket->setProperty("awaitingReply", true);
+            QTimer::singleShot(185000, socket, &QLocalSocket::disconnectFromServer);
         }
         emit request(socket, id, action, req["params"].toObject(), socket == window_);
         if (socket != window_)

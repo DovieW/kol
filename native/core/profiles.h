@@ -8,6 +8,8 @@ namespace kol {
 struct Resolution {
     QJsonObject values;
     QJsonObject sources;
+    QJsonObject references; // Stable identifiers for support output, independent of private labels.
+    QJsonArray ruleOrder;
     QString app;
     QString error;
     bool enter = false;

@@ -418,7 +418,7 @@ FocusScroll {
             RowLayout {
                 Layout.fillWidth:true
                 Type { objectName:"metricTotal"; size:31; strong:true; text:page.value(page.totals) }
-                Type { Layout.fillWidth:true; color:Theme.muted; text:["words","dictations","speaking time","estimated time saved","","","reported tokens",page.totals.estimated?"estimated cost (USD)":"reported cost (USD)"][navigation.currentIndex] || "" }
+                Type { Layout.fillWidth:true; color:Theme.muted; text:["words","dictations","speaking time","estimated time saved","","","","reported tokens",page.totals.estimated?"estimated cost (USD)":"reported cost (USD)"][navigation.currentIndex] || "" }
                 Type { color:Theme.muted; text:page.label(page.series[0]?.date)+" – "+page.label(page.series[page.span-1]?.end); visible:!!page.series.length }
             }
             Info { visible:page.billing; Layout.fillWidth:true

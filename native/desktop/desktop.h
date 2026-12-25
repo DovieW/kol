@@ -66,6 +66,10 @@ class Desktop final : public QObject {
     bool capturingMeeting_ = false;
     bool transcribingMeeting_ = false;
     using Reply = std::function<void(QJsonObject)>;
+    void route(const QString& cmd, const QJsonObject& args, bool window, const Reply& reply);
+    void control(const QJsonObject& options, const Reply& reply);
+    QJsonObject lastTest_, lastDelivery_, lastFailure_;
+    QMap<QString,QJsonObject> routes_;
     void scheduleOrganization(const QJsonObject& before);
     QJsonObject organizationStatus() const;
     enum class ReportFormat { Current, Legacy, WithoutReporter, Basic };

@@ -106,15 +106,16 @@ QJsonObject named(const QJsonObject& base, const QString& group, const QString& 
         return lookup(builtInOverlays(), id);
     return lookup(base[group].toArray(), id);
 }
-void merge(Resolution& out, const QJsonObject& values, const QString& source) {
+void merge(Resolution& out, const QJsonObject& values, const QString& source, const QString& reference = {}) {
     if (values.contains("screenMode"))
         out.explicitScreen = false;
     for (auto it = values.begin(); it != values.end(); ++it) {
         out.values.insert(it.key(), it.value());
         out.sources.insert(it.key(), source);
+        out.references.insert(it.key(), reference.isEmpty() ? source : reference);
     }
 }
-QString applyValues(const QJsonObject& base, Resolution& out, QJsonObject patch, const QString& source) {
+QString applyValues(const QJsonObject& base, Resolution& out, QJsonObject patch, const QString& source, const QString& reference = {}) {
     if (patch.contains("provider") != patch.contains("model") ||
         patch.contains("cleanupProvider") != patch.contains("cleanupModel"))
         return "Choose a provider and model together.";
@@ -128,15 +129,16 @@ QString applyValues(const QJsonObject& base, Resolution& out, QJsonObject patch,
             continue;
         const auto id = patch[field].toString();
         if (id.isEmpty()) {
-            merge(out, subset(base, overlay ? overlayKeys() : cleanupKeys()), source);
+            merge(out, subset(base, overlay ? overlayKeys() : cleanupKeys()), source, reference);
         } else {
             const auto row = named(base, overlay ? "overlayPresets" : "cleanupProfiles", id);
             if (row.isEmpty())
                 return overlay ? "Select an existing overlay preset."
                                : "Select an existing cleanup profile.";
             const auto keys = overlay ? overlayKeys() : cleanupKeys();
-            merge(out, subset(base, keys), source);
-            merge(out, subset(row["values"].toObject(), keys), row["name"].toString());
+            merge(out, subset(base, keys), source, reference);
+            merge(out, subset(row["values"].toObject(), keys), row["name"].toString(),
+                  (overlay ? QString("overlayPresets/") : QString("cleanupProfiles/")) + id);
         }
     }
     if (patch.contains("cleanupModel")) {
@@ -145,7 +147,7 @@ QString applyValues(const QJsonObject& base, Resolution& out, QJsonObject patch,
         if (!patch.contains("serviceTier"))
             patch["serviceTier"] = "default";
     }
-    merge(out, patch, source);
+    merge(out, patch, source, reference);
     return {};
 }
 QString applyProfile(const QJsonObject& base, Resolution& out, QString id) {
@@ -163,7 +165,8 @@ QString applyProfile(const QJsonObject& base, Resolution& out, QString id) {
         id = row["parent"].toString();
     }
     for (const auto& item : chain) {
-        if (auto error = applyValues(base, out, item["values"].toObject(), item["name"].toString());
+        if (auto error = applyValues(base, out, item["values"].toObject(), item["name"].toString(),
+                                     "profiles/" + item["id"].toString());
             !error.isEmpty())
             return error;
     }
@@ -208,13 +211,15 @@ Resolution resolveSettings(const QJsonObject& base, const QStringList& apps) {
     for (const auto& app : apps) {
         if (app.trimmed().isEmpty())
             continue;
-        for (const auto& entry : base["appRules"].toArray()) {
-            auto rule = entry.toObject();
+        const auto rules = base["appRules"].toArray();
+        for (qsizetype index = 0; index < rules.size(); ++index) {
+            auto rule = rules.at(index).toObject();
             const auto key = rule.value("app").toString().trimmed();
             if (key.compare(app, Qt::CaseInsensitive))
                 continue;
             rule.remove("app");
             out.app = key;
+            out.ruleOrder.append("appRules/" + QString::number(index));
             out.error = applyApp(base, out, rule);
             return out;
         }
@@ -256,20 +261,25 @@ Resolution resolveDestination(const QJsonObject& base, const Destination& target
         if (!out.error.isEmpty())
             return out;
         out.site = true;
+        out.ruleOrder.append("browser");
+        for (auto it = quick.begin(); it != quick.end(); ++it)
+            out.references[it.key()] = "Browser rule";
     }
     // Only locally saved settings may select profiles, devices or screenshots.
     // The extension matches paths without sharing the active tab's address.
     const auto matches = context["matches"].toArray();
     if (matches.isEmpty())
         return out;
-    QMap<int, QJsonObject> ordered;
-    for (const auto& entry : base["siteRules"].toArray()) {
-        auto rule = entry.toObject();
+    QMap<int, QPair<qsizetype, QJsonObject>> ordered;
+    const auto rules = base["siteRules"].toArray();
+    for (qsizetype index = 0; index < rules.size(); ++index) {
+        auto rule = rules.at(index).toObject();
         const auto pattern = sitePattern(rule.take("pattern").toString());
         if (!pattern.isEmpty() && matches.contains(pattern))
-            ordered.insert(pattern.size(), rule);
+            ordered.insert(pattern.size(), {index, rule});
     }
-    for (const auto& rule : ordered) {
+    for (const auto& [index, rule] : ordered) {
+        out.ruleOrder.append("siteRules/" + QString::number(index));
         out.site = true;
         out.error = applyApp(base, out, rule, nullptr, "Site rule");
         if (!out.error.isEmpty())

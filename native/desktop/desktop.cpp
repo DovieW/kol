@@ -1,4 +1,5 @@
 #include "desktop.h"
+#include "control.h"
 #include "core/import.h"
 #include "core/management.h"
 #include "icons.h"
@@ -356,12 +357,14 @@ void Desktop::finishCapture(Dictation* job) {
             lastRoute_["origin"] = route.site ? "Site rule" : !route.app.isEmpty() ? "App rule"
                                     : !prefs["activeProfile"].toString().isEmpty() ? "Profile" : "Defaults";
             lastRoute_["app"] = route.app;
-            lastRoute_["sources"] = route.sources;
+            lastRoute_["sources"] = route.references;
+            lastRoute_["rules"] = route.ruleOrder;
             lastRoute_["provider"] = prefs["provider"];
             lastRoute_["model"] = prefs["model"];
             lastRoute_["cleanup"] = prefs["cleanup"];
         }
     }
+    if (routes_.contains(job->id())) routes_[job->id()] = lastRoute_;
     job->markTiming("targetEnd");
     screen_.stopped(job->id());
 }
@@ -596,6 +599,7 @@ void Desktop::wire() {
         if (!comparisonId_.isEmpty() && token == comparisonToken_) {
             if (result["cue"].toBool())
                 QApplication::beep();
+            lastTest_ = result;
             server_.notify("test.formats", result);
         }
     });
@@ -668,14 +672,23 @@ void Desktop::wire() {
                     (settings_.effective()["protectPasteFocus"].toBool() ? "/focusOn" : "/focusOff") +
                     (retried_.contains(job->id()) ? "/retry" : "/first");
                 deliveryStage_ = "prepare";
+                lastDelivery_ = routes_.value(job->id());
+                lastDelivery_["id"] = job->id();
+                lastDelivery_["stop"] = stopTriggers_.value(job->id(), "app/other");
+                lastDelivery_["action"] = mode;
+                lastDelivery_["protectPasteFocus"] = settings_.effective()["protectPasteFocus"];
                 if (job->copyOnly() && input_.pasteMode != "copy") {
                     auto* clipboard = QApplication::clipboard();
                     clipboard->setText(text);
                     const bool copied = clipboard->text() == text;
                     if (copied)
                         events_.append(Code::Copied);
-                    else
+                    else {
                         events_.append({{Code::CopyFailed, int(PasteFailure::ClipboardWrite)}}, deliveryContext_ + "/prepare/none");
+                        lastFailure_ = lastDelivery_;
+                        lastFailure_["stage"] = deliveryStage_;
+                        lastFailure_["reason"] = "ClipboardWrite";
+                    }
                     dictation_.inserted(tag, copied ? QString{} : "Unable to copy the dictation.");
                     return;
                 }
@@ -731,6 +744,10 @@ void Desktop::wire() {
                     lastPasteFailure_ = QString::fromLatin1(QMetaEnum::fromType<PasteFailure>().valueToKey(int(reason)));
                     if (input_.pasteMode == "simple" && reason == PasteFailure::Unknown)
                         lastPasteFailure_ = input_.status()["lastResult"].toString(lastPasteFailure_);
+                    lastFailure_ = lastDelivery_;
+                    lastFailure_["stage"] = deliveryStage_;
+                    lastFailure_["reason"] = lastPasteFailure_;
+                    lastFailure_["trace"] = deliveryTrace();
                 } else {
                     if (reason == PasteFailure::ClipboardRestore)
                         events_.append({{Code::ClipboardRestoreFailed, -1}}, deliveryTrace());
@@ -817,6 +834,7 @@ void Desktop::wire() {
             [this](const QString& id, const QString& message, bool cancelled) {
                 targets_.remove(id);
                 stopTriggers_.remove(id);
+                routes_.remove(id);
                 retried_.remove(id);
                 const bool quiet = quietJobs_.remove(id);
                 if (!comparisonId_.isEmpty() && id == comparisonId_) {
@@ -1257,6 +1275,8 @@ QString Desktop::action(const QString& command, Dictation::Mode testMode, const 
         deliveryContext_ = binding + QStringLiteral("/pasteLast/paste/") +
             (settings_.effective()["protectPasteFocus"].toBool() ? "focusOn" : "focusOff") + "/first";
         deliveryStage_ = "prepare";
+        lastDelivery_ = {{"trigger", binding}, {"action", "pasteLast"},
+                         {"protectPasteFocus", settings_.effective()["protectPasteFocus"]}};
         input_.paste(lastPaste, text, false);
         return {};
     }
@@ -1316,7 +1336,8 @@ QString Desktop::action(const QString& command, Dictation::Mode testMode, const 
     const bool autoEnter = canEnter_ && enterRules_.usingRules() && enterRules_.enabled();
     overlay_.setEnter(autoEnter, canEnter_);
     lastRoute_ = {{"delivery", delivery},          {"origin", origin},
-                  {"sources", resolved.sources},   {"app", resolved.app},
+                  {"sources", resolved.references}, {"app", resolved.app},
+                  {"rules", resolved.ruleOrder},
                   {"provider", prefs["provider"]}, {"model", prefs["model"]},
                   {"cleanup", prefs["cleanup"]},   {"enter", autoEnter}};
     recordingTarget_ = target;
@@ -1324,6 +1345,11 @@ QString Desktop::action(const QString& command, Dictation::Mode testMode, const 
     const auto error = dictation_.start(prefs, mode, false, resolved.app);
     if (!error.isEmpty() || !dictation_.current())
         return error;
+    lastRoute_["trigger"] = binding;
+    lastRoute_["command"] = command;
+    lastRoute_["id"] = dictation_.id();
+    lastRoute_["protectPasteFocus"] = prefs["protectPasteFocus"];
+    routes_[dictation_.id()] = lastRoute_;
     const bool guard = !prefs["allowCrossAppEnter"].toBool() || prefs["protectPasteFocus"].toBool();
     dictation_.current()->ruleEnter(autoEnter, guard);
     // Bind delivery to the same tab that supplied the rule. A second request
@@ -1483,10 +1509,14 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
     auto reply = [this, socket = QPointer<QLocalSocket>(socket), id](const QJsonObject& result) {
         server_.reply(socket, id, result);
     };
+    route(cmd, args, window, reply);
+}
+void Desktop::route(const QString& cmd,const QJsonObject& args,bool window,const Reply& reply) {
     if (quitting_) {
         reply(problem("Kol is waiting for active requests before quitting."));
         return;
     }
+    if (cmd == "control") return control(args,reply);
     const auto key = args["id"].toString();
     if (window && cmd.startsWith("meeting."))
         return meetingCommand(cmd.mid(8), args, reply);
@@ -1636,26 +1666,7 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
             reply(watcher->result());
         });
         watcher->setFuture(QtConcurrent::run([root = root_, prefs = settings_.values(), args] {
-            History reader(root);
-            const auto now = QDateTime::currentMSecsSinceEpoch();
-            if (!reader.openReadOnly(prefs, now))
-                return problem("Cannot open dictation history.");
-            QHash<QString, QString> legacy;
-            if (args["lookupKolboo"].toBool())
-                legacy = kolbooSpeechModels(kolbooFolder());
-            auto data = reader.stats(now, args, legacy);
-            if (data.isEmpty())
-                return problem("Cannot read dictation statistics.");
-            data["wpm"] = qBound(1, QSettings(root + "/stats.ini", QSettings::IniFormat)
-                                        .value("wpm", 50).toInt(), 999);
-            const auto provider = managedProvider(prefs);
-            const auto work = provider["work"].toObject();
-            if (work["sync"].toBool() && work["url"].toString().startsWith("https://")) {
-                data["provider"] = provider["id"];
-                data["domain"] = QUrl(work["url"].toString()).host();
-                data["sharing"] = sharingStats(root, provider);
-            }
-            return ok(data);
+            return readStats(root,prefs,args);
         }));
         return;
     }

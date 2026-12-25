@@ -5,6 +5,7 @@
 #include "settings.h"
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QTimeZone>
 #include <QSqlError>
 #include <algorithm>
 #include <QMap>
@@ -507,13 +508,14 @@ QJsonArray History::pendingUsage(const QString& installation, int limit) const {
     QSqlQuery q(db_);
     if (!bind(q, R"(SELECT created,data,dirty FROM outcomes WHERE installation=? AND
         created/86400000 IN (SELECT DISTINCT created/86400000 FROM outcomes
-        WHERE installation=? AND dirty=1 ORDER BY 1 LIMIT ?) ORDER BY created)", {installation,installation,limit}))
+        WHERE installation=? AND dirty=1 AND created>=? ORDER BY 1 LIMIT ?) ORDER BY created)",
+        {installation,installation,QDateTime::currentDateTimeUtc().date().addDays(-365).startOfDay(QTimeZone::UTC).toMSecsSinceEpoch(),limit}))
         return {};
     QMap<QString,QJsonObject> groups;
     QSet<QString> dirty;
     while (q.next()) {
         const auto data = QJsonDocument::fromJson(q.value(1).toByteArray()).object();
-        const auto day = QDateTime::fromMSecsSinceEpoch(q.value(0).toLongLong(), Qt::UTC).date().toString(Qt::ISODate);
+        const auto day = QDateTime::fromMSecsSinceEpoch(q.value(0).toLongLong(), QTimeZone::UTC).date().toString(Qt::ISODate);
         const auto key = day + "/" + data["version"].toString() + "/" + data["model"].toString();
         if (q.value(2).toBool())
             dirty.insert(key);
@@ -553,7 +555,7 @@ void History::acknowledgeUsage(const QString& installation, const QJsonArray& gr
         if (!current.contains(group))
             continue;
         const auto data = group.toObject();
-        const auto start = QDate::fromString(data["day"].toString(),Qt::ISODate).startOfDay(Qt::UTC).toMSecsSinceEpoch();
+        const auto start = QDate::fromString(data["day"].toString(),Qt::ISODate).startOfDay(QTimeZone::UTC).toMSecsSinceEpoch();
         QSqlQuery ack(db_);
         bind(ack,R"(UPDATE outcomes SET dirty=0 WHERE installation=? AND created>=? AND created<?
             AND json_extract(data,'$.version')=? AND json_extract(data,'$.model')=?)",
@@ -955,6 +957,12 @@ QJsonArray History::page(const QString& search, int offset, int limit, const QJs
         result.append(row);
     }
     return result;
+}
+QJsonObject History::timing(const QString& id) const {
+    QSqlQuery query(db_);
+    if (!validId(id) || !bind(query, "SELECT trace FROM dictation_latency WHERE id=?", {id}) || !query.next())
+        return {};
+    return QJsonDocument::fromJson(query.value(0).toByteArray()).object();
 }
 QJsonObject History::get(const QString& id) const {
     QSqlQuery query(db_);

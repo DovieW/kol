@@ -1,3 +1,4 @@
+import { selection } from "./selection"
 import { Database } from "bun:sqlite"
 import { createHash } from "node:crypto"
 import { constants, copyFileSync, lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
@@ -413,6 +414,10 @@ export function libraryAction(args: Request, desktop = false) {
         : db.db.query<Row, [string]>("SELECT * FROM transcripts WHERE id=?").get(id)
     if (!row) throw Error("Transcript unavailable")
     const doc = parse(row.body, id)
+    if (desktop && args.action === "selection") {
+      const text = doc.parts.filter(part => part.kind === "speech").map(part => part.text).join("\n")
+      return selection(text,row.revision,args)
+    }
     if (args.action === "get") {
       const base = { scope: row.scope, revision: row.revision }
       if (!desktop) return { ...doc, ...base }

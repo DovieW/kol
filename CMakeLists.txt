@@ -93,7 +93,9 @@ else()
   target_link_libraries(kol_core PRIVATE X11::X11 X11::Xtst)
   target_link_libraries(kol_core PUBLIC Qt6::DBus)
 endif()
-add_library(kol_desktop STATIC native/desktop/updates.cpp native/desktop/management.cpp native/desktop/overlay.cpp native/desktop/desktop.cpp native/desktop/desktop_import.cpp native/desktop/desktop_meeting.cpp native/desktop/runtime.cpp native/desktop/workbench.cpp native/ipc/channel.cpp native/ipc/browser.cpp
+add_library(kol_desktop STATIC native/desktop/control.cpp native/desktop/control_settings.cpp
+  native/desktop/operations.cpp native/desktop/control_read.cpp native/desktop/control_library.cpp
+  native/desktop/updates.cpp native/desktop/management.cpp native/desktop/overlay.cpp native/desktop/desktop.cpp native/desktop/desktop_import.cpp native/desktop/desktop_meeting.cpp native/desktop/runtime.cpp native/desktop/workbench.cpp native/ipc/channel.cpp native/ipc/browser.cpp
   native/desktop/screen_context.cpp native/desktop/organization.cpp native/platform/screen_grab.cpp native/platform/files.cpp)
 # Package only extension files. Chrome requires manifest.json at the ZIP root.
 set(kol_extension manifest.json popup.html popup.js rules.js store.js style.css theme.js worker.js
@@ -153,7 +155,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(kol_desktop PRIVATE LayerShellQt::Interface)
   endif()
 endif()
-add_executable(kol native/main.cpp native/desktop/setup.cpp)
+add_executable(kol native/main.cpp native/desktop/setup.cpp native/desktop/control_cli.cpp)
 target_link_libraries(kol PRIVATE kol_desktop)
 if("$ENV{GITHUB_SHA}" MATCHES "^[0-9a-f]+$")
   target_compile_definitions(kol_core PUBLIC KOL_REVISION="$ENV{GITHUB_SHA}")
@@ -281,6 +283,9 @@ if(BUILD_TESTING)
     add_test(NAME floating_test COMMAND floating_test)
     set_tests_properties(floating_test PROPERTIES TIMEOUT 15)
   endif()
+  kol_test(control_test)
+  target_sources(control_test PRIVATE native/desktop/control_cli.cpp)
+  target_link_libraries(control_test PRIVATE kol_desktop)
   kol_test(channel_test)
   target_link_libraries(channel_test PRIVATE kol_desktop)
   target_compile_definitions(channel_test PRIVATE KOL_CMAKE="${CMAKE_COMMAND}")

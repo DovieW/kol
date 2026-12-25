@@ -1,6 +1,7 @@
 #include "core/import.h"
 #include "core/kolboo_store.h"
 #include "desktop/desktop.h"
+#include "desktop/control.h"
 #ifndef KOL_GUI
 #include "desktop/setup.h"
 #endif
@@ -45,7 +46,15 @@ constexpr auto help = R"(Kol — dictation and transcription
   kol setup --help                 Preview or apply a managed desktop setup
   kol providers status             Check Desktop Mods access for dictation
   kol organization status|refresh  Check or refresh work defaults in the running app
-  kol schema                       Describe available actions as JSON
+  kol schema                       Describe commands, effects and settings as JSON
+  kol settings list | get [KEY] | explain [KEY] [--app NAME] [--site URL]
+  kol settings patch --stdin [--preview | --apply] [--if-revision REV]
+  kol settings reset KEY... | inherit KEY... [--apply]
+  kol stats [TAB] [--days N | --from YYYY-MM-DD --to YYYY-MM-DD] [--model ID]
+  kol library list [--source SOURCE] | read ID --source SOURCE --content
+  kol doctor --json                Inspect desktop health without transcript content
+  kol GROUP --help                 Show parameters and effects for a group
+  kol agent --help                 List settings, lifecycle and library operations
   kol browser install              Register Chrome / Chromium site rules
 
 The dictation commands accept --json. Retry may incur a new provider charge.
@@ -92,6 +101,7 @@ QJsonObject schema() {
                                "browser install"}},
         {"workbench",
          QJsonArray{"run", "resume", "restart", "compare", "export", "settings", "migrate", "doctor"}},
+        {"control", controlSchema()},
         {"models", dictationModels()},
         {"response",
          QJsonObject{{"ok", "boolean"}, {"data", "result on success"}, {"error", "string on failure"}}}};
@@ -244,6 +254,7 @@ int terminal(QStringList args) {
         return 0;
     }
 #ifndef KOL_GUI
+    if (const auto result=runControl(args,dataRoot())) return report(*result,true);
     if (command == "setup") {
         args.removeFirst();
         const bool json = args.removeAll("--json") > 0;
