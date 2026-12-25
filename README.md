@@ -79,6 +79,13 @@ Kol follows these defaults when idle. People can choose other models, keep
 personal profiles and pause updates. Only trust a settings service that
 can choose the destination for your work key and dictation.
 
+If enrollment is temporarily unavailable, Windows setup finishes and Kol
+retries in the background. Existing Kol providers stay available. New
+managed setups enable account health and aggregate work usage by default.
+Use `-Sharing Off` to opt out or change the switch in Dictation stats.
+Read about the [tunnel-only dashboard](service/README.md#optional-dashboard)
+and [staged Windows and macOS updates](docs/release-management.md).
+
 ### Linux
 
 The Linux build targets x86-64 Ubuntu/Kubuntu 26.04. The DEB installs the desktop
@@ -128,6 +135,9 @@ still fails, remove the old Accessibility entry and add `/Applications/Kol.app`
 again. You can also choose **Copy only** and paste manually.
 
 ### Commands
+
+See the [agent and CLI guide](docs/agent.md) for settings, history,
+meetings, files, organization status, reliability and release controls.
 
 ```sh
 kol                           # terminal workbench (same as transcribe)
@@ -193,6 +203,11 @@ Open the chart icon in Kol. All tabs follow the date range and filters.
   GPT-Transcribe recordings without a reported price, Kol estimates one
   pass at [the list price](https://developers.openai.com/api/docs/models/gpt-transcribe)
   of $0.0045 per audio minute. Discounts and extra attempts can change the bill.
+* **Reliability** counts new dictations even when no transcript was
+  saved. Compare first-pass success with automatic and manual recovery,
+  see which stages failed and check how delivery ended. An input event
+  reaching the operating system does not guarantee text reached the editor.
+  The tab excludes canceled jobs, test samples and imports.
 * **Latency** shows the sample count, median and 95th percentile for each
   observed stage. Start with **Stop to paste dispatch** for the wait after
   speaking. Paste dispatch measures when Kol finishes sending input.
@@ -208,8 +223,10 @@ Open the chart icon in Kol. All tabs follow the date range and filters.
 
 Timings use a monotonic clock on Linux, Windows and macOS. New recordings
 with saved text keep timing data locally until that text expires or is
-deleted. Only completed dictations appear in stats. Older history and
-imports have no latency samples. Work stats sharing excludes these timings.
+deleted. Older history and imports have no latency samples. Reliability uses
+separate, content-free outcomes starting in 4.3.0. With work sharing on,
+Kol sends aggregate counts, durations and timing buckets to the organization.
+Individual stage traces stay on the device.
 
 ### Microphone startup
 
@@ -559,7 +576,8 @@ the app to the enrolled organization. Automatic and manual reports include
 the current work provider’s account ID (system username or custom ID) when
 configured and supported. Use `-NoIdentity` to omit the ID from both gateway
 requests and reports. Reports include timestamp, event
-and reason codes, current version and OS. Delivery failures can also
+and reason codes, OS and the version and revision that recorded each error.
+Manual submissions can include an error already sent automatically. Delivery failures can also
 include the registered Kol stop shortcut, action, focus mode, retry state,
 last delivery stage and Windows focus check. Unrecognized bindings appear
 as `custom`. Audio, dictated text, clipboard contents and keys are excluded. Network infrastructure can see the

@@ -4,13 +4,19 @@ set -euo pipefail
 umask 077
 cli=$(realpath "$1")
 temp=$(mktemp -d)
-port=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
+read -r port admin_port < <(python3 -c '
+import socket
+listeners = [socket.socket(), socket.socket()]
+for s in listeners: s.bind(("127.0.0.1", 0))
+print(*(s.getsockname()[1] for s in listeners))')
 url="http://127.0.0.1:$port"
 project="kol-config-test-$$"
 compose=(docker compose --project-name "$project" --file service/compose.yaml --env-file "$temp/.env")
 pid=
 proxy=
-unset KOL_GATEWAY_KEY KOL_CONFIG_TOKEN
+unset KOL_GATEWAY_KEY KOL_CONFIG_TOKEN KOL_GATEWAY_URL KOL_ORG_NAME KOL_SPEECH_MODEL KOL_CLEANUP_MODEL
+unset KOL_CONFIG_PORT KOL_ADMIN_PORT KOL_STATS_DB KOL_STATS_TOKEN KOL_LITELLM_ADMIN_KEY KOL_LITELLM_ADMIN_URL
+unset KOL_UPDATE_MINIMUM KOL_UPDATE_RECOMMENDED KOL_UPDATE_CHANNEL KOL_UPDATE_ROLLOUT KOL_UPDATE_PAUSED
 stop_tray() {
     if [[ -n "$pid" ]]; then
         kill -TERM "$pid" 2>/dev/null || true
@@ -21,7 +27,7 @@ stop_tray() {
 cleanup() {
     if [[ -n "$proxy" ]]; then kill "$proxy" || true; fi
     stop_tray
-    "${compose[@]}" down --rmi local >/dev/null 2>&1 || true
+    "${compose[@]}" down --volumes --rmi local >/dev/null 2>&1 || true
     rm -rf -- "$temp"
 }
 trap cleanup EXIT
@@ -42,6 +48,16 @@ prefs="$temp/data/settings.json"
 echo '{"autoCatalog":false,"autoUpdate":false,"featureRules":false,"paste":false,"startAtLogin":false}' > "$prefs"
 config() {
     printf 'KOL_ORG_NAME=Test\nKOL_GATEWAY_URL=https://%s.invalid/v1\nKOL_SPEECH_MODEL=%s,fast\nKOL_CLEANUP_MODEL=clean\nKOL_CONFIG_PORT=%s\n' "$1" "$1" "$port" > "$temp/.env"
+    cat >> "$temp/.env" <<ENV
+KOL_ADMIN_PORT=$admin_port
+KOL_STATS_DB=/data/stats.sqlite3
+KOL_STATS_TOKEN=fixture-aggregate-test-authorization-only
+KOL_UPDATE_MINIMUM=99.0.0
+KOL_UPDATE_RECOMMENDED=99.1.0
+KOL_UPDATE_ROLLOUT=0
+KOL_UPDATE_CHANNEL=preview
+KOL_UPDATE_PAUSED=true
+ENV
     if [[ -n "${2:-}" ]]; then
         printf 'KOL_GATEWAY_KEY=%s\nKOL_CONFIG_TOKEN=1234567890abcdefghijklmnopqrstuvwxyz\n' "$2" >> "$temp/.env"
     fi
@@ -120,3 +136,9 @@ jq -e '.key=="fixture-managed-b"' "$temp/data/test-key"
 if grep -q fixture-managed "$prefs" "$temp"/{log,preview,apply,refresh,failure}; then exit 1; fi
 stop_tray
 echo "Kol enrollment, key rotation, authenticated refresh and offline fallback passed."
+if command -v bwrap >/dev/null && bwrap --ro-bind / / -- true 2>/dev/null; then
+    config voice-one private-fixture-credential
+    node tools/enrollment-smoke.mjs "$cli" "$port" "$admin_port"
+else
+    echo "Skipping the isolated HTTPS fixture because bubblewrap is unavailable."
+fi

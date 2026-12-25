@@ -70,10 +70,12 @@ class ControlTest final : public QObject {
         QVERIFY(
             run({"settings", "get", "theme"})["data"].toObject()["values"].toObject().contains("theme"));
         for (const auto& command : QStringList{
-                 "stats --days bogus", "stats --from bad", "settings get tyop", "settings reset",
-                 "settings reset timer --preview --apply", "settings get --apply", "settings get --bad",
-                 "agent window.attach", "auth save --key dummy", "library read x --source history",
-                 "history delete foo", "queue resolve --id abc --action skip", "forms file --apply",
+                 "stats typing-speed --wpm --apply 55", "settings get --profile --content foo",
+                 "stats typing-speed --wpm 55 --apply --apply", "stats --days bogus", "stats --from bad",
+                 "settings get tyop", "settings reset", "settings reset timer --preview --apply",
+                 "settings get --apply", "settings get --bad", "agent window.attach",
+                 "auth save --key dummy", "library read x --source history", "history delete foo",
+                 "queue resolve --id abc --action skip", "forms file --apply",
                  "stats sharing --provider a --enabled --apply", "stats typing-speed --wpm 0 --apply"}) {
             const auto response = run(command.split(' '));
             QVERIFY2(response["ok"] == false && response.contains("error"), qPrintable(command));
@@ -134,6 +136,12 @@ class ControlTest final : public QObject {
         QVERIFY(!patch({{"onboarded", true}}));
         QVERIFY(!patch({{"timerDelaySeconds", -1}, {"language", "it"}}));
         QVERIFY(!patch({{"keepText", false}}));
+        const QJsonObject removeRules{{"global", true},
+                                      {"patch", QJsonObject{{"appRules", QJsonArray{}}}}};
+        QVERIFY(command("patch", removeRules)["data"].toObject()["requiresConfirmation"].toBool());
+        auto changeRules = removeRules;
+        changeRules["apply"] = true;
+        QVERIFY(!command("patch", changeRules)["ok"].toBool());
         QVERIFY(!patch({{"language", true}}));
         QCOMPARE(settings.effective()["language"].toString(), "es");
         QVERIFY(command("patch", {{"global", true},

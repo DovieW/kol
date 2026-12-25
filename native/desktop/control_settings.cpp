@@ -87,9 +87,11 @@ const QStringList privateKeys{"cleanupPrompt",     "customProviders", "profiles"
                               "appRules",          "siteRules",       "vocabulary",  "replacements",
                               "pendingEnrollment", "networkProxy",    "microphones", "overlayPresets"};
 const QStringList liveOnly{"startAtLogin", "startupMethod", "showAtLogin", "screenEnabled"};
-const QStringList confirmEdits{"networkProxy",  "customProviders", "diagnosticsProvider", "screenEnabled",
-                               "screenMode",    "raceSpeech",      "raceCleanup",         "startAtLogin",
-                               "startupMethod", "autoUpdate",      "allowCrossAppEnter"};
+const QStringList confirmEdits{
+    "networkProxy",  "customProviders", "diagnosticsProvider", "screenEnabled",
+    "screenMode",    "raceSpeech",      "raceCleanup",         "startAtLogin",
+    "startupMethod", "autoUpdate",      "allowCrossAppEnter",  "appRules",
+    "siteRules",     "profiles",        "ruleEnterDefault",    "cleanupProfiles"};
 const QStringList legacyKeys{"toggle", "send", "hold", "open", "pasteLast"};
 QString typeOf(const QJsonValue& v) {
     if (v.isArray())

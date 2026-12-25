@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url"
 import { setTimeout as delay } from "node:timers/promises"
 import { promisify } from "node:util"
 
-export async function checkEnrollment(executable, base=process.env) {
+export async function checkEnrollment(executable, base=process.env, servicePort, adminPort) {
   const home=mkdtempSync(join(tmpdir(),"kol-enroll-"))
   const ca=join(home,"certs")
   mkdirSync(ca)
@@ -39,7 +39,21 @@ export async function checkEnrollment(executable, base=process.env) {
     writeFileSync(prefs,JSON.stringify({autoCatalog:false,cleanupPrompt:"private fixture prompt",
       paste:false,diagnosticsProvider:"off"}),{mode:0o600})
     const requests=[], reports=[]
-    let ready=false
+    let ready=false, useService = Boolean(servicePort)
+    const forward=async(req,res,body)=>{
+      const headers={}
+      if(req.url==="/v1/config") {
+        headers["x-kol-managed-key"]=req.headers["x-kol-managed-key"] || ""
+        headers.authorization="Bearer 1234567890abcdefghijklmnopqrstuvwxyz"
+      } else if(body) {
+        headers.authorization="Bearer fixture-aggregate-test-authorization-only"
+        headers["content-type"]=req.headers["content-type"]
+      }
+      const reply=await fetch("http://127.0.0.1:"+Number(servicePort)+req.url,
+        {method:req.method, headers, body, redirect:"error"})
+      if(body && reply.status===204) reports.push(JSON.parse(body))
+      res.writeHead(reply.status,{"content-type":"application/json"}).end(await reply.text())
+    }
     const config={version:1,name:"Work",gateway:"https://example.invalid/v1",speech:["voice-one","voice-two"],
       cleanup:["writer"],gatewayKey:"private-fixture-credential"}
     const policy={schema:1,minimum:"99.0.0",recommended:"99.1.0",rollout:0,channel:"preview",paused:true}
@@ -48,12 +62,14 @@ export async function checkEnrollment(executable, base=process.env) {
       assert.equal(req.headers.authorization,undefined)
       assert.equal(req.headers.cookie,undefined)
       if (req.url==="/v1/config" && !ready) return res.writeHead(403).end()
+      if (useService && (req.url==="/v1/config" || req.url==="/v1/updates")) return forward(req,res)
       if (req.url==="/v1/config" || req.url==="/v1/updates")
         return res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify(req.url==="/v1/config"?config:policy))
       if (req.url==="/v1/health") {
         let bytes=""
         for await (const chunk of req) bytes+=chunk
         assert.ok(!bytes.includes("private") && !bytes.includes("example.invalid"))
+        if (useService) return forward(req,res,bytes)
         reports.push(JSON.parse(bytes))
         return res.writeHead(204).end()
       }
@@ -96,6 +112,32 @@ export async function checkEnrollment(executable, base=process.env) {
     assert.ok(release.belowMinimum && release.paused && release.managedChannel && !release.eligible)
     assert.equal(release.channel,"preview")
     const provider=state.providerId
+    if (useService) {
+      // Insert one synthetic, finished, shareable result into the disposable
+      // library. Verify the same counts and latency reach the real Go service.
+      const now=Date.now()
+      const outcome={version:report.version,model:"voice-one",provider,sequence:1,created:now,
+        finished:true,completed:true,firstTry:true,dispatched:true,dispatchMs:680,words:42,audioMs:12000}
+      execFileSync("python3",["-c",`
+import sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as db:
+  db.execute("INSERT INTO outcomes(id,created,data,dirty,installation) VALUES ('fixture',?,?,1,?)",sys.argv[2:])
+`,join(home,"dictations.sqlite3"),String(now),JSON.stringify(outcome),report.installation])
+      await cli("organization","refresh")
+      for(let i=0;i<120 && !reports.some(r=>r.usage.length);i++) await delay(100)
+      const totals=reports.find(r=>r.usage.length)?.usage[0].totals
+      assert.equal(totals?.words,42,JSON.stringify(reports))
+      const admin="http://127.0.0.1:"+Number(adminPort)
+      const people=await (await fetch(admin+"/api/people?days=7&q=demo")).json()
+      assert.equal(people.People[0].Account,"demo")
+      assert.equal(people.People[0].Totals.words,42)
+      assert.equal(people.People[0].Totals.firstTry,1)
+      assert.equal(people.Below,1)
+      const publicUrl="http://127.0.0.1:"+Number(servicePort)
+      assert.equal((await fetch(publicUrl+"/api/people")).status,404)
+      console.log("Verified work enrollment, rollout and daily usage on the isolated Compose dashboard")
+      useService=false
+    }
     await cli("stats","sharing","--provider",provider,"--enabled","false","--apply")
     const count=reports.length
     config.gatewayKey="rotated-fixture-key"
@@ -127,4 +169,4 @@ export async function checkEnrollment(executable, base=process.env) {
   }
 }
 if (process.argv[1]===fileURLToPath(import.meta.url))
-  console.log(await checkEnrollment(resolve(process.argv[2]||"build/kol")))
+  console.log(await checkEnrollment(resolve(process.argv[2]||"build/kol"),process.env,process.argv[3],process.argv[4]))

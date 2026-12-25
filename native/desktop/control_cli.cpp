@@ -41,7 +41,11 @@ QJsonValue parse(const QString& text, const QString& type) {
 } // namespace
 
 std::optional<QJsonObject> runControl(QStringList args, const QString& root) {
-    const bool json = args.removeAll("--json") > 0;
+    const bool json = args.contains("--json");
+    if (args.value(0) == "--json")
+        args.removeFirst();
+    if (args.value(1) == "--json")
+        args.removeAt(1);
     const auto group = args.value(0);
     QString op = args.value(1);
     if (group == "settings" && op.isEmpty())
@@ -77,36 +81,20 @@ std::optional<QJsonObject> runControl(QStringList args, const QString& root) {
     if (args == QStringList{"--help"} || args == QStringList{"-h"})
         return ok(info);
     QJsonObject options{{"name", name}};
-    for (const auto* flag : {"content", "confirm", "apply", "preview", "stdin"}) {
-        const int count = args.removeAll("--" + QString(flag));
-        if (count > 1)
-            return problem("Repeated flag.");
-        options[flag] = count != 0;
-    }
-    if (options["preview"].toBool() &&
-        (options["apply"].toBool() || !info["effects"].toArray().contains("preview")))
-        return problem("Use --preview only for a settings or form change without --apply.");
+    const QStringList flags{"content", "confirm", "apply", "preview", "stdin"};
     QJsonObject values;
-    if (options["stdin"].toBool()) {
-        QFile input;
-        if (!input.open(stdin, QIODevice::ReadOnly))
-            return problem("Cannot read standard input.");
-        auto bytes = input.read(requestLimit + 1);
-        if (bytes.size() > requestLimit)
-            return problem("Input exceeds Kol's 2 MiB request limit.");
-        if (bytes.startsWith("\xEF\xBB\xBF"))
-            bytes.remove(0, 3);
-        const auto json = QJsonDocument::fromJson(bytes);
-        if (!json.isObject())
-            return problem("Expected one UTF-8 JSON object on standard input.");
-        if (name == "settings.patch")
-            values["patch"] = json.object();
-        else
-            values = json.object();
-    }
     QJsonArray keys;
     for (int index = 0; index < args.size(); ++index) {
         const auto arg = args[index];
+        if (arg == "--json")
+            continue;
+        if (arg.startsWith("--") && flags.contains(arg.mid(2))) {
+            const auto flag = arg.mid(2);
+            if (options.contains(flag))
+                return problem("Repeated flag.");
+            options.insert(flag, true);
+            continue;
+        }
         if (!arg.startsWith("--") && fields.contains("keys")) {
             keys.append(arg);
             continue;
@@ -123,9 +111,35 @@ std::optional<QJsonObject> runControl(QStringList args, const QString& root) {
         if (type == "bool" && (index + 1 == args.size() || args[index + 1].startsWith("--"))) {
             values[key] = true;
         } else {
-            if (!positional && ++index >= args.size())
+            if (!positional && (++index >= args.size() || args[index].startsWith("--")))
                 return problem("Missing value for " + key + ".");
             values[key] = parse(args[index], type);
+        }
+    }
+    if (options["preview"].toBool() &&
+        (options["apply"].toBool() || !info["effects"].toArray().contains("preview")))
+        return problem("Use --preview only for a settings or form change without --apply.");
+    if (options["stdin"].toBool()) {
+        QFile input;
+        if (!input.open(stdin, QIODevice::ReadOnly))
+            return problem("Cannot read standard input.");
+        auto bytes = input.read(requestLimit + 1);
+        if (bytes.size() > requestLimit)
+            return problem("Input exceeds Kol's 2 MiB request limit.");
+        if (bytes.startsWith("\xEF\xBB\xBF"))
+            bytes.remove(0, 3);
+        const auto json = QJsonDocument::fromJson(bytes);
+        if (!json.isObject())
+            return problem("Expected one UTF-8 JSON object on standard input.");
+        if (name == "settings.patch")
+            values["patch"] = json.object();
+        else {
+            const auto fieldsFromInput = json.object();
+            for (auto it = fieldsFromInput.begin(); it != fieldsFromInput.end(); ++it) {
+                if (values.contains(it.key()))
+                    return problem("Specify " + it.key() + " only once.");
+                values.insert(it.key(), it.value());
+            }
         }
     }
     if (!keys.isEmpty()) {

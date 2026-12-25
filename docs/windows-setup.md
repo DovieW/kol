@@ -33,9 +33,14 @@ The normal Kolboo migration and startup options below still apply.
 
 If the download fails or access is denied, the Windows installer
 finishes local setup and shows a yellow warning (`setup.configWarning` in
-JSON output). Existing providers stay in place. A new installation still
-needs enrollment for work dictation. Rerun the same command once access is
-available. Direct CLI setup remains strict unless you pass `--optional-config`.
+JSON output). Existing providers stay in place. Kol 4.3.0 remembers the work request and retries on launch and every five
+minutes while idle. Fresh installs wait for enrollment. With `-ConfigUrl`,
+setup skips Kolboo providers and keys even if the service is unavailable.
+Other eligible imports and the normal Kolboo shutdown still run. A supplied
+key goes in the credential store. **AI providers** shows the pending
+request and lets you retry or cancel. You can also rerun the command,
+for example to supply a missing key. Direct CLI setup remains strict
+unless you pass `--optional-config`.
 
 After enrollment, Kol checks at startup and every 15 minutes when idle, keeping the last
 working configuration offline. In **Settings → AI providers** you can
@@ -45,7 +50,7 @@ model in Dictation or Cleanup keeps your preference across updates.
 ## Automatic updates on Windows
 
 If you have Kol 4.1.0 or earlier, run the [update command](#update-an-existing-installation)
-once. Since 4.2.0, **Settings → Appearance → Automatic updates** is on by
+once. Since 4.2.0, **Settings → Appearance → Startup and updates** is on by
 default. Kol checks 15 seconds after launch even when the window is open.
 Only an idle tray session can install an update. If Kol is busy or visible,
 it retries in 15 minutes. After an idle check, the next check is due in
@@ -53,11 +58,16 @@ it retries in 15 minutes. After an idle check, the next check is due in
 the previous schedule, starting with an idle check after five minutes.
 
 Kol uses the bundled PowerShell helper and the system network settings to
-read the latest stable release checksums from GitHub. It only downloads
+read the release checksums from GitHub or your stable mirror. It only downloads
 a newer Windows installer and verifies its SHA-256 before asking the same
 tray process to quit. If you open the window or start dictating during the
 download, Kol defers installation. When an update succeeds, Kol returns to
 the tray without running migration or changing your gateway or startup preferences.
+
+In 4.3.0, use `-UpdateChannel Stable` or `-UpdateChannel Preview` to set
+the ongoing channel. `-Preview` chooses a download for this invocation.
+See [release management](release-management.md) to stage updates, inspect
+the installed build, restore a verified previous version or resume updates.
 
 If your organization manages updates or blocks PowerShell, turn off
 automatic updates and use the manual command below.
@@ -273,6 +283,8 @@ the window. To move old wallet keys, use the explicit key choices under
 | `-WaitSeconds 0` | Use the default five seconds to confirm exit after force-stop. Values 1–3600 set the timeout in seconds. Termination starts immediately. |
 | `-ShowWindow Always`, `First`, `Tray`, `Keep` | Show on setup and login, only on first install, start in the tray, or keep the saved choice (default). |
 | `-CloseToTray On`, `Off`, `Keep` | Keep Kol running after closing the window (on by default). |
+| `-Sharing Auto`, `On`, `Off` | With `-ConfigUrl`, enable account health and aggregate work stats for new managed enrollments while preserving existing choices, or explicitly set the choice. Requires 4.3.0 for On or Off. |
+| `-UpdateChannel Stable`, `Preview` | Save the preferred update channel on 4.3.0 and later. An organization channel takes precedence. |
 | `-UpdateOnStartup On`, `Off`, `Keep` | Check shortly after launch when automatic updates are enabled (on by default). |
 | `-Startup On`, `Off`, `Keep` | Change or preserve Kol's own start-at-login setting. The default enables login on new installs and preserves it on upgrades. |
 | `-Name 'Team gateway'` | Change the gateway's display name. |
@@ -327,6 +339,6 @@ Both types of report include the current organization account ID by default
 or unsupported IDs are omitted. The service accepts 1–128 letters or digits
 (ASCII) and `_ . @ + -`. Older servers may receive anonymous reports.
 Reports exclude transcripts, audio, clipboard contents and API keys. Reports contain event and reason codes,
-times, app version, OS and delivery context (Kol shortcut, action, focus
+times, the version and revision at the time of the error, OS and delivery context (Kol shortcut, action, focus
 mode, retry, stage and focus check). Older pinned scripts do not enroll
 users in reporting. Use the current script for this release.
