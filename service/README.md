@@ -7,9 +7,9 @@ Run one small Linux container to give everyone the same work gateway and suggest
 On a Linux host with Docker Compose, download the service archive from the Kol release.
 
 ```sh
-curl -fLO https://github.com/DovieW/kol/releases/download/v4.2.23/kol-config-4.2.23.tar.gz
-tar -xzf kol-config-4.2.23.tar.gz
-cd kol-config-4.2.23
+curl -fLO https://github.com/DovieW/kol/releases/download/v4.3.0/kol-config-4.3.0.tar.gz
+tar -xzf kol-config-4.3.0.tar.gz
+cd kol-config-4.3.0
 cp .env.example .env
 ```
 

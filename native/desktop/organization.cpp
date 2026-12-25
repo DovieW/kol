@@ -1,5 +1,7 @@
 #include "core/organization.h"
+#include "core/management.h"
 #include "desktop.h"
+#include "core/setup.h"
 #include "providers/wallet.h"
 #include <QDateTime>
 #include <QFutureWatcher>
@@ -36,8 +38,16 @@ KeyUpdate provision(const QString& id, const QByteArray& key) {
 void Desktop::scheduleOrganization(const QJsonObject& before) {
     const auto previous = workProvider(before)["work"].toObject();
     const auto work = workProvider(settings_.values())["work"].toObject();
-    if (previous["url"] == work["url"] && previous["sync"] == work["sync"])
+    const auto pending = settings_.values()["pendingEnrollment"].toObject();
+    if (previous["url"] == work["url"] && previous["sync"] == work["sync"] &&
+        before["pendingEnrollment"].toObject() == pending)
         return;
+    if (healthReply_)
+        healthReply_->abort();
+    legacyStats_=false;
+    healthState_="unknown";
+    credentialHealth_="unknown";
+    reportTimer_.start(10000);
     // Pausing or removing an organization invalidates even a response already on the wire.
     ++organizationGeneration_;
     organizationChecking_ = false;
@@ -45,13 +55,18 @@ void Desktop::scheduleOrganization(const QJsonObject& before) {
     if (previous["url"] != work["url"])
         organizationCheckedAt_ = 0;
     organizationTimer_.stop();
-    if (work["sync"].toBool())
+    if (work["sync"].toBool() || !pending.isEmpty())
         organizationTimer_.start(3000);
 }
 
 QJsonObject Desktop::organizationStatus() const {
     const auto row = workProvider(settings_.values());
-    return {{"connected", !row.isEmpty()},
+    const auto pending = settings_.values()["pendingEnrollment"].toObject();
+    const auto provider = managedProvider(settings_.values());
+    return {{"sharing",sharingStats(root_,provider)},{"reportingProvider",provider["id"]},
+            {"health",healthState_},{"credential",credentialHealth_},
+            {"pending", !pending.isEmpty()}, {"pendingUrl", pending["url"]},
+            {"connected", !row.isEmpty()},
             {"providerId", row["id"]},
             {"diagnosticsAvailable", row["work"].toObject()["url"].toString().startsWith("https://")},
             {"name", row["name"].toString()},
@@ -64,6 +79,8 @@ QJsonObject Desktop::organizationStatus() const {
 
 void Desktop::checkOrganization(const Reply& reply, const QString& connectUrl) {
     const auto work = workProvider(settings_.values())["work"].toObject();
+    const auto pending = settings_.values()["pendingEnrollment"].toObject();
+    const bool enrolling = !pending.isEmpty();
     const bool connecting = !connectUrl.isEmpty();
     const auto reject = [&reply](const QString& message) {
         if (reply)
@@ -71,9 +88,9 @@ void Desktop::checkOrganization(const Reply& reply, const QString& connectUrl) {
     };
     if (organizationChecking_)
         return reject("Kol is already checking organization settings.");
-    if (connecting && !work.isEmpty())
+    if (connecting && (enrolling || !work.isEmpty()))
         return reject("Remove the existing work provider before connecting another organization.");
-    if (!connecting && !work["sync"].toBool())
+    if (!connecting && !enrolling && !work["sync"].toBool())
         return reject(work.isEmpty() ? "Connect an organization first." : "Organization sync is paused.");
     if (!idleForProviderChange()) {
         if (!connecting)
@@ -83,11 +100,12 @@ void Desktop::checkOrganization(const Reply& reply, const QString& connectUrl) {
     organizationTimer_.stop();
     organizationChecking_ = true;
     server_.notify("status", status());
-    const auto url = connecting ? connectUrl : work["url"].toString();
+    const auto url = enrolling ? pending["url"].toString() : connecting ? connectUrl : work["url"].toString();
+    if (!connecting) refreshPolicy();
     const auto generation = organizationGeneration_;
-    const auto finish = [this, generation, connecting, reply](QString error, bool changed) {
+    const auto finish = [this, generation, connecting, enrolling, reply](QString error, bool changed) {
         // A successful initial connection schedules its own first refresh.
-        if (generation != organizationGeneration_ && !(connecting && error.isEmpty())) {
+        if (generation != organizationGeneration_ && !((connecting || enrolling) && error.isEmpty())) {
             if (reply)
                 reply(problem("The organization connection changed. Check its settings."));
             return;
@@ -111,7 +129,7 @@ void Desktop::checkOrganization(const Reply& reply, const QString& connectUrl) {
             reply(error.isEmpty() ? ok(organizationStatus()) : problem(error));
     };
     fetchOrganization(
-        this, url, [this, generation, url, finish](QString error, QJsonObject doc, QByteArray key) {
+        this, url, [this, generation, url, finish, pending, enrolling](QString error, QJsonObject doc, QByteArray key) {
             if (generation != organizationGeneration_ || !idleForProviderChange())
                 return finish("Kol is busy. Check again after recording or processing finishes.", false);
             QJsonObject patch;
@@ -120,13 +138,23 @@ void Desktop::checkOrganization(const Reply& reply, const QString& connectUrl) {
             if (!error.isEmpty())
                 return finish(error, false);
 
-            const auto apply = [this, generation, url, doc, finish](KeyUpdate result, bool managed) {
+            const auto apply = [this, generation, url, doc, finish, pending, enrolling](KeyUpdate result, bool managed) {
                 QString issue = result.error;
                 if (generation != organizationGeneration_ || !idleForProviderChange())
                     issue = "Kol is busy. Check again after recording or processing finishes.";
                 // A wallet request may have taken seconds. Rebuild from current preferences.
                 QJsonObject patch;
-                if (issue.isEmpty())
+                SetupPlan plan;
+                if (issue.isEmpty() && enrolling) {
+                    auto options = resumeEnrollment(pending);
+                    options.managedKey = managed;
+                    options.organizationConfig = doc;
+                    const auto current = settings_.values();
+                    issue = planSetup(root_, current, options, plan);
+                    if (issue.isEmpty())
+                        for (auto it = plan.settings.constBegin(); it != plan.settings.constEnd(); ++it)
+                            if (current[it.key()] != it.value()) patch[it.key()] = it.value();
+                } else if (issue.isEmpty())
                     issue = organizationPatch(settings_.values(), url, doc, false, patch, managed);
                 bool changed = false;
                 if (issue.isEmpty()) {
@@ -134,7 +162,11 @@ void Desktop::checkOrganization(const Reply& reply, const QString& connectUrl) {
                         changed |= settings_.values()[it.key()] != it.value();
                     if (changed)
                         issue = configure(patch);
+                    if (issue.isEmpty() && plan.summary["newEnrollment"].toBool() && url.startsWith("https://"))
+                        initializeReporting(root_, plan.gatewayId);
                 }
+                if ((managed || enrolling) && generation==organizationGeneration_)
+                    credentialHealth_=result.error.isEmpty()?"ready":"missing";
                 if (issue.isEmpty() || !result.changed)
                     return finish(issue, changed || result.changed);
 
@@ -151,17 +183,24 @@ void Desktop::checkOrganization(const Reply& reply, const QString& connectUrl) {
                     return previous.isEmpty() ? removeCredential(id) : saveCredential(id, previous);
                 }));
             };
-            if (key.isEmpty())
+            if (key.isEmpty() && !enrolling)
                 return apply({}, false);
             walletBusy_ = true;
             auto* watcher = new QFutureWatcher<KeyUpdate>(this);
-            connect(watcher, &QFutureWatcher<KeyUpdate>::finished, this, [this, watcher, apply] {
+            const bool managed = !key.isEmpty();
+            connect(watcher, &QFutureWatcher<KeyUpdate>::finished, this, [this, watcher, apply, managed] {
                 walletBusy_ = false;
                 watcher->deleteLater();
-                apply(watcher->result(), true);
+                apply(watcher->result(), managed);
             });
             watcher->setFuture(
                 QtConcurrent::run([id = workProviderId(url), key = std::move(key)]() mutable {
+                    if (key.isEmpty()) {
+                        auto existing = readCredential(id);
+                        const bool ready = existing.ready();
+                        existing.key.fill(0);
+                        return KeyUpdate{ready ? QString() : QString("Waiting for a work key. Rerun setup with a key or contact your administrator."), {}};
+                    }
                     auto result = provision(id, key);
                     key.fill(0);
                     return result;

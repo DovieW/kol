@@ -17,6 +17,7 @@
 #include <QTimer>
 #include <memory>
 #include <atomic>
+#include <QNetworkReply>
 #ifdef KOL_KDE_TRAY
 class KStatusNotifierItem;
 #endif
@@ -34,10 +35,14 @@ class Desktop final : public QObject {
     void setupTray();
     bool idleForProviderChange() const;
     bool idleForUpdate() const;
-#ifdef Q_OS_WIN
     void checkForUpdates(bool startup = false);
-    QString updateError_;
-#endif
+    QJsonObject updateCommand(const QString& command,const QJsonObject& args);
+    QJsonObject updateStatus() const;
+    void resultOfUpdate(const QString& state,const QString& error={});
+    bool updateInstalled() const;
+    bool updating_=false;
+    QTimer updateTimer_;
+    QString updateError_, updateAction_, updateChannel_;
     void show(const QString& page = {}, const QString& activation = {});
     void notify(const QString& message);
     void publish();
@@ -63,13 +68,18 @@ class Desktop final : public QObject {
     using Reply = std::function<void(QJsonObject)>;
     void scheduleOrganization(const QJsonObject& before);
     QJsonObject organizationStatus() const;
-    enum class ReportFormat { Current, WithoutReporter, Basic };
+    enum class ReportFormat { Current, Legacy, WithoutReporter, Basic };
     void sendDiagnostics(const QJsonArray& events, const QString& id, const Reply& reply = {},
                          ReportFormat format = ReportFormat::Current);
     int reportsInFlight_ = 0;
     QString lastReport_;
     void checkOrganization(const Reply& reply = {}, const QString& connectUrl = {});
-    QTimer organizationTimer_;
+    QTimer organizationTimer_, reportTimer_;
+    void refreshPolicy();
+    void sendHealth();
+    QNetworkReply* healthReply_ = nullptr;
+    QString healthState_ = "unknown", credentialHealth_ = "unknown";
+    bool legacyStats_ = false;
     QString organizationError_;
     qint64 organizationCheckedAt_ = 0;
     quint64 organizationGeneration_ = 0;

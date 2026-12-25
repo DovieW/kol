@@ -15,12 +15,15 @@ import (
 // Optional client-supplied support label, never an authenticated principal.
 var reporterID = regexp.MustCompile(`^[A-Za-z0-9_.@+-]{1,128}$`)
 var appVersion = regexp.MustCompile(`^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$`)
+var buildRevision = regexp.MustCompile(`^(local|unknown|[a-f0-9]{7,40})$`)
 var pasteReasons = strings.Fields("Unknown NoFailure KolFocused AccessRevoked InvalidRequest DestinationChanged ClipboardBusy ClipboardProtected ClipboardUnsupported ClipboardTooLarge ClipboardRead ClipboardWrite ClipboardChanged ModifiersHeld InputBlocked EnterUnconfirmed ClipboardRestore ClipboardUnread")
 var providerReasons = strings.Fields("None NoSpeech ConnectionFailed RateLimited AccessDenied Rejected Unavailable Unconfirmed Live Other PreflightFailed BridgeInterrupted ConnectionLost ServerError InvalidResponse BudgetExceeded BudgetIdentity MissingKey WalletError")
 
 var deliveryContext = regexp.MustCompile(`^((Ctrl[+]|Alt[+]|Shift[+]|Meta[+]){0,4}(F[1-9]|F[12][0-9]|F3[0-5]|[A-Z0-9]|Right|Left|Up|Down|Space|Return|Enter|Tab|Insert|Delete|End|Home|Backspace)|custom|overlay|app)/(send|ruleStop|stop|hold|toggle|pasteLast|other)/(paste|send|ruleSend|copy)/(focusOn|focusOff)/(first|retry)/(prepare|clipboard|dispatch|enter|entered)/(none|window|noField|lookup|compare|field|passwordFlag|password|context)$`)
 
 type diagnostic struct {
+	Version   string `json:"version,omitempty"`
+	Revision  string `json:"revision,omitempty"`
 	Context   string `json:"context,omitempty"`
 	Timestamp int64  `json:"timestamp"`
 	Event     string `json:"event"`
@@ -53,21 +56,24 @@ func diagnosticsHandler(db *sql.DB, token string) http.HandlerFunc {
 			return
 		}
 		var batch struct {
-			Version  string       `json:"version"`
-			Platform string       `json:"platform"`
-			Reporter string       `json:"reporter,omitempty"`
-			Events   []diagnostic `json:"events"`
+			Submission string       `json:"submission,omitempty"`
+			Version    string       `json:"version"`
+			Platform   string       `json:"platform"`
+			Reporter   string       `json:"reporter,omitempty"`
+			Events     []diagnostic `json:"events"`
 		}
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 		dec.DisallowUnknownFields()
-		if dec.Decode(&batch) != nil || dec.Decode(new(any)) != io.EOF || !appVersion.MatchString(batch.Version) ||
+		if dec.Decode(&batch) != nil || dec.Decode(new(any)) != io.EOF || (batch.Submission == "" && !appVersion.MatchString(batch.Version)) ||
+			(batch.Submission != "" && (!slices.Contains([]string{"automatic", "manual"}, batch.Submission) || batch.Version != "")) ||
 			(batch.Reporter != "" && !reporterID.MatchString(batch.Reporter)) ||
 			!slices.Contains([]string{"winnt", "linux", "darwin"}, batch.Platform) || len(batch.Events) < 1 || len(batch.Events) > 20 {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		for _, item := range batch.Events {
-			if !item.valid() {
+			if !item.valid() || (batch.Submission != "" && ((item.Version != "unknown" && !appVersion.MatchString(item.Version)) || !buildRevision.MatchString(item.Revision))) ||
+				(batch.Submission == "" && (item.Version != "" || item.Revision != "")) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
@@ -81,7 +87,12 @@ func diagnosticsHandler(db *sql.DB, token string) http.HandlerFunc {
 		defer tx.Rollback()
 		now := time.Now().UTC()
 		for _, item := range batch.Events {
-			if _, err = tx.ExecContext(ctx, "INSERT INTO errors(received,occurred,version,platform,event,reason,context,reporter) VALUES(?,?,?,?,?,?,?,?)", now.UnixMilli(), item.Timestamp, batch.Version, batch.Platform, item.Event, item.Reason, item.Context, batch.Reporter); err != nil {
+			submission := batch.Submission
+			if submission == "" {
+				submission = "legacy"
+				item.Version = batch.Version
+			}
+			if _, err = tx.ExecContext(ctx, "INSERT INTO errors(received,occurred,version,platform,event,reason,context,reporter,revision,submission) VALUES(?,?,?,?,?,?,?,?,?,?)", now.UnixMilli(), item.Timestamp, item.Version, batch.Platform, item.Event, item.Reason, item.Context, batch.Reporter, item.Revision, submission); err != nil {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}

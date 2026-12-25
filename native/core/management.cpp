@@ -1,0 +1,173 @@
+#include "management.h"
+#include "organization.h"
+#include "settings.h"
+#include "providers/litellm.h"
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QFileInfo>
+#include <QFile>
+#include <QJsonDocument>
+#include <QRandomGenerator>
+#include <QRegularExpression>
+#include <QSettings>
+#include <QUrl>
+#include <QVersionNumber>
+
+namespace kol {
+QJsonObject managedProvider(const QJsonObject& prefs) {
+    auto row = workProvider(prefs);
+    const auto pending = prefs["pendingEnrollment"].toObject();
+    if (!row.isEmpty() || pending.isEmpty())
+        return row;
+    const auto url = pending["url"].toString();
+    row = {{"id", workProviderId(url)}, {"work", QJsonObject{{"sync",true},{"url",url}}}};
+    if (!pending["noIdentity"].toBool()) {
+        const auto customer = pending["customer"].toString();
+        QJsonObject identity{{"identity",customer.isEmpty() ? "username" : "custom"}};
+        if (!customer.isEmpty())
+            identity["id"] = customer;
+        if (!pending["organization"].toString().isEmpty())
+            identity["organization"] = pending["organization"];
+        row["litellm"] = identity;
+    }
+    return row;
+}
+
+QString managementUrl(const QJsonObject& provider, const QString& path) {
+    const auto work = provider["work"].toObject();
+    const auto url = work["url"].toString();
+    const auto id = provider["id"].toString();
+    QUrl endpoint(url);
+    if (id.isEmpty() || !work["sync"].toBool() || workProviderId(url)!=id ||
+        endpoint.scheme()!="https" || !endpoint.path().endsWith("/v1/config"))
+        return {};
+    endpoint.setPath(endpoint.path().chopped(6)+path);
+    return endpoint.toString();
+}
+
+bool sharingStats(const QString& root, const QJsonObject& provider) {
+    return !managementUrl(provider, "health").isEmpty() &&
+        QSettings(root+"/stats.ini",QSettings::IniFormat).value("provider").toString()==provider["id"].toString();
+}
+QString reportingID(const QString& root, const QJsonObject& provider) {
+    if (!sharingStats(root,provider))
+        return {};
+    const auto identity = provider["litellm"].toObject();
+    // A new account must never inherit another account's pending reports.
+    const auto scope = QCryptographicHash::hash(provider["id"].toString().toUtf8()+'\0'+
+        QJsonDocument(identity).toJson(QJsonDocument::Compact)+'\0'+diagnosticReporter(identity).toUtf8(),
+        QCryptographicHash::Sha256).toHex();
+    QSettings file(root+"/stats.ini", QSettings::IniFormat);
+    auto id = file.value("installation").toString();
+    if (!validId(id) || file.value("scope").toByteArray()!=scope) {
+        id = newId();
+        file.setValue("installation",id);
+        file.setValue("scope",scope);
+        file.sync();
+        if (file.status()!=QSettings::NoError)
+            return {};
+    }
+    return id;
+}
+QString setSharing(const QString& root, const QJsonObject& provider, bool enabled) {
+    if (managementUrl(provider,"health").isEmpty())
+        return "Check your work connection.";
+    QSettings file(root+"/stats.ini",QSettings::IniFormat);
+    if (!enabled) {
+        file.remove("installation");
+        file.remove("scope");
+    }
+    file.setValue("provider",enabled?provider["id"].toString():QString{});
+    file.sync();
+    return file.status()==QSettings::NoError ? QString{} : QString("Could not save the reporting preference.");
+}
+
+bool belowVersion(const QString& version, const QString& target) {
+    return !target.isEmpty() && QVersionNumber::fromString(version)<QVersionNumber::fromString(target);
+}
+bool validPolicy(const QJsonObject& policy) {
+    static const QRegularExpression version(QStringLiteral(R"(\A[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\z)"));
+    for (const auto* name : {"minimum","recommended"})
+        if (!policy[name].isString() || (!policy[name].toString().isEmpty() &&
+            !version.match(policy[name].toString()).hasMatch()))
+            return false;
+    const auto target = policy["recommended"].toString();
+    const int rollout = policy["rollout"].toInt(-1);
+    return policy.size()==6 && policy["schema"]==1 && policy["paused"].isBool() &&
+        policy["channel"].isString() && QStringList{"","stable","preview"}.contains(policy["channel"].toString()) &&
+        rollout>=0 && rollout<=100 && (target.isEmpty() || !belowVersion(target,policy["minimum"].toString()));
+}
+void savePolicy(const QString& root, const QString& provider, const QJsonObject& policy) {
+    if (provider.isEmpty() || !validPolicy(policy))
+        return;
+    QSettings file(root+"/updates.ini",QSettings::IniFormat);
+    file.setValue("policy/"+provider,QJsonDocument(policy).toJson(QJsonDocument::Compact));
+    file.setValue("policyTime/"+provider,QDateTime::currentMSecsSinceEpoch());
+}
+void initializeUpdates(const QString& root) {
+    QSettings file(root+"/updates.ini",QSettings::IniFormat);
+    if (!file.contains("cohort"))
+        file.setValue("cohort",QRandomGenerator::global()->bounded(100));
+    const auto previous = file.value("installed").toString();
+    if (previous!=KOL_VERSION) {
+        if (!previous.isEmpty()) {
+            file.remove("previous");
+            const bool rollback = belowVersion(KOL_VERSION, previous);
+            file.setValue("pinned",rollback);
+            file.setValue("lastResult",rollback ? "rollback" : "installed");
+        }
+        file.setValue("installed",KOL_VERSION);
+    }
+    file.remove("previous");
+    QFile receipt(root+"/Restore/previous.json");
+    if (receipt.size()<2048 && receipt.open(QIODevice::ReadOnly)) {
+        const auto data=QJsonDocument::fromJson(receipt.readAll()).object();
+        const auto prior=data["version"].toString();
+        const auto hash=data["sha256"].toString();
+        const auto revision=data["revision"].toString();
+        const bool verifiedName=QRegularExpression("^[0-9a-fA-F]{64}$").match(hash).hasMatch();
+        const bool earlier=belowVersion(prior,KOL_VERSION) ||
+            (prior==KOL_VERSION && !revision.isEmpty() && revision!=KOL_REVISION);
+        if (earlier && QRegularExpression("^[0-9]+[.][0-9]+[.][0-9]+$").match(prior).hasMatch() &&
+            verifiedName && QFileInfo::exists(root+"/Restore/"+hash+".exe"))
+            file.setValue("previous",prior);
+    }
+#ifdef Q_OS_MACOS
+    QFile plist(root+"/Restore/Kol.app/Contents/Info.plist");
+    if (plist.exists() && belowVersion(file.value("backupVersion").toString(),KOL_VERSION))
+        file.setValue("previous",file.value("backupVersion"));
+#endif
+}
+QJsonObject releaseStatus(const QString& root, const QJsonObject& prefs) {
+    QSettings file(root+"/updates.ini",QSettings::IniFormat);
+    const auto provider = managedProvider(prefs);
+    const auto id = provider["id"].toString();
+    auto policy=QJsonDocument::fromJson(file.value("policy/"+id).toByteArray()).object();
+    if (managementUrl(provider,"updates").isEmpty() || !validPolicy(policy))
+        policy={};
+    const auto minimum = policy["minimum"].toString();
+    const auto recommended = policy["recommended"].toString();
+    const auto managed = policy["channel"].toString();
+    const auto local = file.value("channel")=="preview" ? "preview" : "stable";
+    const auto cohort = qBound(0,file.value("cohort",99).toInt(),99);
+    const auto rollout = policy["rollout"].toInt(100);
+    const bool priority = belowVersion(KOL_VERSION,minimum);
+    const bool pinned = file.value("pinned").toBool();
+    const bool paused = policy["paused"].toBool();
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    const bool supported = true;
+#else
+    const bool supported = false;
+#endif
+    return {{"version",KOL_VERSION},{"revision",QStringLiteral(KOL_REVISION).left(12)},
+            {"minimum",minimum},{"recommended",recommended},{"belowMinimum",priority},
+            {"behind",belowVersion(KOL_VERSION,recommended)},{"supported",supported},
+            {"pinned",pinned},{"cohort",cohort},{"rollout",rollout},{"paused",paused},
+            {"channel",managed.isEmpty()?QString::fromLatin1(local):managed},
+            {"managedChannel",!managed.isEmpty()},{"previous",file.value("previous").toString()},
+            {"auto",prefs["autoUpdate"].toBool()},{"eligible",supported && !paused && !pinned && (priority || cohort<rollout)},
+            {"policyChecked",policy.isEmpty()?0LL:file.value("policyTime/"+id).toLongLong()},
+            {"checkedAt",file.value("checkedAt").toLongLong()},
+            {"lastResult",file.value("lastResult",supported ? "unknown" : "manual").toString()}};
+}
+} // namespace kol

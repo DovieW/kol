@@ -1,5 +1,6 @@
 #include "desktop.h"
 #include "core/import.h"
+#include "core/management.h"
 #include "icons.h"
 #include "platform/session.h"
 #include "platform/files.h"
@@ -37,13 +38,6 @@
 #endif
 
 namespace kol {
-static bool sharingStats(const QString& root, const QJsonObject& provider) {
-    const auto work = provider["work"].toObject();
-    const auto id = provider["id"].toString();
-    return !id.isEmpty() && work["sync"].toBool() && workProviderId(work["url"].toString()) == id &&
-           QSettings(root + "/stats.ini", QSettings::IniFormat).value("provider").toString() == id;
-}
-
 static void sendStats(QObject* owner, const QJsonObject& provider, const QJsonObject& row) {
     const auto bytes = row["bytes"].toInteger();
     if (row["provider"] != provider["id"] || row["status"] != "completed" || bytes <= 0 ||
@@ -94,9 +88,13 @@ void Desktop::sendDiagnostics(const QJsonArray& events, const QString& id, const
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setTransferTimeout(5000);
-    QJsonObject body{{"version", KOL_VERSION}, {"platform", QSysInfo::kernelType()}, {"events", events}};
+    QJsonObject body{{"platform", QSysInfo::kernelType()}, {"events", events}};
+    if (format == ReportFormat::Current)
+        body["submission"] = reply ? "manual" : "automatic";
+    else
+        body["version"] = KOL_VERSION;
     const auto reporter = diagnosticReporter(provider["litellm"].toObject());
-    const bool attributed = format == ReportFormat::Current && !reporter.isEmpty();
+    const bool attributed = (format == ReportFormat::Current || format == ReportFormat::Legacy) && !reporter.isEmpty();
     if (attributed)
         body["reporter"] = reporter;
     ++reportsInFlight_;
@@ -111,6 +109,16 @@ void Desktop::sendDiagnostics(const QJsonArray& events, const QString& id, const
         // Never replay after a timeout or an ambiguous server failure.
         if (format != ReportFormat::Basic && status == 400 &&
             (reply || settings_.values()["diagnosticsProvider"] == id)) {
+            if (format == ReportFormat::Current) {
+                QJsonArray legacy;
+                for (const auto& value : events) {
+                    auto event = value.toObject();
+                    event.remove("version");
+                    event.remove("revision");
+                    legacy.append(event);
+                }
+                return sendDiagnostics(legacy, id, reply, ReportFormat::Legacy);
+            }
             if (attributed)
                 return sendDiagnostics(events, id, reply, ReportFormat::WithoutReporter);
             QJsonArray basic;
@@ -207,6 +215,9 @@ QString Desktop::start(bool trayOnly) {
     setupTray();
     organizationTimer_.setSingleShot(true);
     connect(&organizationTimer_, &QTimer::timeout, this, [this] { checkOrganization(); });
+    reportTimer_.setSingleShot(true);
+    connect(&reportTimer_,&QTimer::timeout,this,&Desktop::sendHealth);
+    initializeUpdates(root_);
     scheduleOrganization({});
     const auto& prefs = settings_.effective();
 #ifdef Q_OS_WIN
@@ -214,13 +225,11 @@ QString Desktop::start(bool trayOnly) {
         qEnvironmentVariableIsEmpty("KOL_HOME"))
         if (const auto error = migrateGitLogin(); !error.isEmpty())
             notice_ = error;
-    // Only installed builds have the companion script. Never update a test profile.
-    if (qEnvironmentVariableIsEmpty("KOL_HOME") &&
-        QFileInfo::exists(QCoreApplication::applicationDirPath() + "/install.ps1") &&
-        QFileInfo::exists(sibling("unins000")))
-        // Let the installer finish confirming a restart and release its mutex.
-        QTimer::singleShot(15000, this, [this] { checkForUpdates(true); });
 #endif
+    updateTimer_.setSingleShot(true);
+    connect(&updateTimer_,&QTimer::timeout,this,[this]{checkForUpdates();});
+    if (updateInstalled())
+        QTimer::singleShot(15000,this,[this]{checkForUpdates(true);});
     if (settings_.effective()["featureRules"].toBool() && extensionMismatch()) {
         notice_="Update the Kol extension in Settings → Rules → Sites. The last connected version does not match this build.";
         notify(notice_);
@@ -259,7 +268,12 @@ QString Desktop::start(bool trayOnly) {
     return {};
 }
 bool Desktop::idleForUpdate() const {
-    return settings_.values()["autoUpdate"].toBool() && !quitting_ && !windowOpen_ &&
+    const auto info=releaseStatus(root_,settings_.values());
+    const bool rollback=updateAction_=="rollback";
+    const bool allowed=rollback || (info["eligible"].toBool() &&
+        (settings_.values()["autoUpdate"].toBool() || updateAction_=="check") &&
+        (updateChannel_.isEmpty() || updateChannel_==info["channel"]));
+    return allowed && !quitting_ && !windowOpen_ &&
            !server_.hasWindow() && (preparing_ || ui_.state() == QProcess::NotRunning) &&
            !organizationChecking_ && idleForProviderChange();
 }
@@ -269,29 +283,6 @@ bool Desktop::idleForProviderChange() const {
            !dictation_.busy() && !importing_ && !walletBusy_ && !testingProvider_ &&
            !workbench_.busy() && !input_.busy() && !screen_.selecting();
 }
-#ifdef Q_OS_WIN
-void Desktop::checkForUpdates(bool startup) {
-    // The helper must outlive this process to replace the installed executables.
-    // Recheck the PID and idle state in the same event as shutdown after download.
-    constexpr int minute = 60000;
-    const bool ready = idleForUpdate();
-    const auto& prefs = settings_.values();
-    const bool early = startup && prefs["updateOnStartup"].toBool();
-    // The helper may check while visible, but setup.stop still requires idleForUpdate().
-    const int delay = startup && !early ? 5 : ready ? 24 * 60 : 15;
-    QTimer::singleShot(delay * minute, this, [this] { checkForUpdates(); });
-    if (quitting_ || !prefs["autoUpdate"].toBool() || !(startup ? early : ready))
-        return;
-    const auto method = settings_.values()["startupMethod"].toString();
-    launchUpdateCheck(method, QCoreApplication::applicationDirPath() + "/install.ps1", this,
-                      [this, method](const QString& problem) {
-        if (settings_.values()["startupMethod"] != method || !settings_.values()["autoUpdate"].toBool())
-            return;
-        updateError_ = problem;
-        server_.notify("status", status());
-    });
-}
-#endif
 bool Desktop::inKol() const {
 #ifdef Q_OS_WIN
     // The library's activation notification crosses a process boundary and
@@ -755,8 +746,11 @@ void Desktop::wire() {
                 if (tag == lastPaste) {
                     if (!message.isEmpty())
                         notify(message);
-                } else
+                } else {
+                    if (reason == PasteFailure::InputBlocked)
+                        dictation_.insertionTiming(tag,"blocked");
                     dictation_.inserted(tag, message, enterOnly);
+                }
             });
     connect(&dictation_, &DictationQueue::cleanupFailed, this,
             [this](ProviderFailure reason) { events_.append(Code::CleanupFailed, int(reason)); });
@@ -832,10 +826,12 @@ void Desktop::wire() {
                     return;
                 }
                 screen_.cancel(id);
-                if (!cancelled && !quiet) {
-                    const auto provider = workProvider(settings_.values());
-                    if (sharingStats(root_, provider))
-                        sendStats(this, provider, history_.get(id));
+                const auto provider = managedProvider(settings_.values());
+                if (sharingStats(root_,provider)) {
+                    if (legacyStats_ && !quiet && !cancelled)
+                        sendStats(this,provider,history_.get(id));
+                    else if (!legacyStats_ && history_.shareOutcome(id,reportingID(root_,provider),provider["id"].toString()))
+                        reportTimer_.start(5000);
                 }
                 if (!cancelled || !message.isEmpty())
                     events_.append(message.isEmpty() ? Code::Completed : Code::Problem);
@@ -1117,8 +1113,9 @@ QJsonObject Desktop::status() const {
             {"warm", warm_},
             {"startup", startup_},
             {"organization", organizationStatus()},
+            {"update",updateStatus()},
+            {"updateError",updateError_},
 #ifdef Q_OS_WIN
-            {"updateError", updateError_},
             {"overlayDisplay", overlay_.displayMetrics()},
 #endif
             {"test", dictation_.testing()},
@@ -1471,7 +1468,7 @@ QString Desktop::configure(const QJsonObject& patch) {
             return "Settings saved. Some expired items could not be removed.";
         server_.notify("history");
     }
-    if (patch.contains("customProviders"))
+    if (patch.contains("customProviders") || patch.contains("pendingEnrollment"))
         scheduleOrganization(raw);
     if (inputChanged || before["allowQueue"] != prefs["allowQueue"] ||
         before["featureMeetings"] != prefs["featureMeetings"] ||
@@ -1500,8 +1497,15 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         reply(ok(status()));
         return;
     }
+    if (cmd.startsWith("update."))
+        return reply(updateCommand(cmd,args));
     if (cmd == "organization.status")
         return reply(ok(organizationStatus()));
+    if (cmd == "organization.cancelPending") {
+        const auto error = configure({{"pendingEnrollment", QJsonObject{}}});
+        if (error.isEmpty()) server_.notify("settings", snapshot());
+        return reply(checked(error));
+    }
     if (cmd == "organization.refresh")
         return checkOrganization(reply);
     if (window && cmd == "organization.connect") {
@@ -1534,6 +1538,17 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         if (stop && (recordingMeeting() || dictation_.busy() || importing_ || walletBusy_ ||
                      workbench_.busy() || input_.busy() || screen_.selecting()))
             return reply(problem("Kol is busy. Finish recording or processing before updating."));
+        if (stop && args.contains("updatePid") && updateAction_=="rollback") {
+            const auto back=updateStatus()["previous"].toString();
+            if (back.isEmpty() || !settings_.values()["pendingEnrollment"].toObject().isEmpty())
+                return reply(problem("Finish enrollment before restoring a previous version."));
+            // 4.2 does not know the rollback hold in updates.ini.
+            if (belowVersion(back,"4.3.0"))
+                if (auto error=settings_.update({{"autoUpdate",false}}); !error.isEmpty())
+                    return reply(problem(error));
+            QSettings file(root_+"/updates.ini",QSettings::IniFormat);
+            file.setValue("pinned",true);
+        }
         reply(ok(QJsonObject{{"version", KOL_VERSION}, {"pid", QCoreApplication::applicationPid()},
                             {"windowOpen", windowOpen_}, {"onboarded", settings_.values()["onboarded"]},
                             {"startupMethod", settings_.values()["startupMethod"]},
@@ -1602,15 +1617,16 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         return reply(ok(QJsonObject{{"wpm", wpm}}));
     }
     if (window && cmd == "stats.sharing") {
-        const auto provider = workProvider(settings_.values());
+        const auto provider = managedProvider(settings_.values());
         const auto id = provider["id"].toString();
         if (!args["enabled"].isBool() || id.isEmpty() || id != args["provider"].toString())
             return reply(problem("Refresh stats and check your work connection."));
-        QSettings file(root_ + "/stats.ini", QSettings::IniFormat);
-        file.setValue("provider", args["enabled"].toBool() ? id : QString{});
-        file.sync();
-        if (file.status() != QSettings::NoError)
-            return reply(problem("Could not save stats preferences."));
+        if (const auto e=setSharing(root_,provider,args["enabled"].toBool()); !e.isEmpty())
+            return reply(problem(e));
+        if (healthReply_)
+            healthReply_->abort();
+        reportTimer_.start(500);
+        server_.notify("status",status());
         return reply(ok(QJsonObject{{"enabled", sharingStats(root_, provider)}}));
     }
     if (window && cmd == "history.stats") {
@@ -1632,7 +1648,7 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
                 return problem("Cannot read dictation statistics.");
             data["wpm"] = qBound(1, QSettings(root + "/stats.ini", QSettings::IniFormat)
                                         .value("wpm", 50).toInt(), 999);
-            const auto provider = workProvider(prefs);
+            const auto provider = managedProvider(prefs);
             const auto work = provider["work"].toObject();
             if (work["sync"].toBool() && work["url"].toString().startsWith("https://")) {
                 data["provider"] = provider["id"];
@@ -1933,7 +1949,7 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
     }
     if (cmd == "settings.save") {
         auto patch = args;
-        auto error = validWorkEdit(settings_.values(), patch)
+        auto error = !patch.contains("pendingEnrollment") && validWorkEdit(settings_.values(), patch)
                          ? editSettings(settings_.values(), patch)
                          : QString("The work provider changed. Check its settings and try again.");
         if (error.isEmpty())
@@ -2031,8 +2047,10 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         }
         walletBusy_ = true;
         auto* watcher = new QFutureWatcher<QJsonObject>(this);
-        connect(watcher, &QFutureWatcher<QJsonObject>::finished, this, [this, watcher, reply] {
+        connect(watcher, &QFutureWatcher<QJsonObject>::finished, this, [this, watcher, reply, provider] {
             walletBusy_ = false;
+            if (managedProvider(settings_.values())["id"]==provider && watcher->result()["ok"].toBool())
+                credentialHealth_=watcher->result()["data"].toObject()["ready"].toBool()?"ready":"missing";
             reply(watcher->result());
             watcher->deleteLater();
         });

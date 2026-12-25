@@ -1,4 +1,6 @@
 #include "core/organization.h"
+#include "core/management.h"
+#include "providers/litellm.h"
 #include "core/profiles.h"
 #include "core/settings.h"
 #include "core/setup.h"
@@ -33,6 +35,47 @@ QJsonObject newer() {
 class OrganizationTest final : public QObject {
     Q_OBJECT
   private slots:
+    void management() {
+        QTemporaryDir root;
+        auto settings=defaults();
+        settings["pendingEnrollment"]=QJsonObject{{"url",url},{"noIdentity",true}};
+        const auto pending=managedProvider(settings);
+        QVERIFY(diagnosticReporter(pending["litellm"].toObject()).isEmpty());
+        QCOMPARE(managementUrl(pending,"health"),QString("https://config.example/work/v1/health"));
+        QVERIFY(!sharingStats(root.path(),pending));
+        initializeReporting(root.path(),id);
+        auto installation=reportingID(root.path(),pending);
+        QVERIFY(validId(installation));
+        QCOMPARE(reportingID(root.path(),pending),installation);
+        QVERIFY(setSharing(root.path(),pending,false).isEmpty());
+        initializeReporting(root.path(),id);
+        QVERIFY(reportingID(root.path(),pending).isEmpty());
+        QVERIFY(setSharing(root.path(),pending,true).isEmpty());
+        QVERIFY(reportingID(root.path(),pending)!=installation);
+        initializeUpdates(root.path());
+        auto state=releaseStatus(root.path(),settings);
+        const auto cohort=state["cohort"];
+        initializeUpdates(root.path());
+        QJsonObject doc{{"schema",1},{"channel","preview"},{"minimum","4.3.1"},{"recommended","4.4.0"},
+                        {"rollout",0},{"paused",false}};
+        QVERIFY(validPolicy(doc));
+        savePolicy(root.path(),id,doc);
+        state=releaseStatus(root.path(),settings);
+        QCOMPARE(state["cohort"],cohort);
+        QVERIFY(state["belowMinimum"].toBool());
+        QCOMPARE(state["supported"],state["eligible"]);
+        QCOMPARE(state["channel"].toString(),QString("preview"));
+        doc["paused"]=true;
+        savePolicy(root.path(),id,doc);
+        QVERIFY(!releaseStatus(root.path(),settings)["eligible"].toBool());
+        doc["rollout"]=101;
+        QVERIFY(!validPolicy(doc));
+        doc["rollout"]=100;
+        doc["url"]="https://unexpected.invalid";
+        QVERIFY(!validPolicy(doc));
+        QVERIFY(!releaseStatus(root.path(),defaults())["belowMinimum"].toBool());
+        QVERIFY(!belowVersion("4.10.0","4.9.18"));
+    }
     void trustedSources() {
         QCOMPARE(organizationUrl(" https://CONFIG.example/work/ "), url);
         QCOMPARE(organizationUrl(url + "/"), url);

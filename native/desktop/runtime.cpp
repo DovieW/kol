@@ -120,7 +120,7 @@ QString migrateGitLogin() {
 }
 
 void launchUpdateCheck(const QString& method, const QString& script, QObject* owner,
-                       std::function<void(QString)> report) {
+                       std::function<void(QString)> report, const QString& option) {
     const bool viaGit = method == "gitbash";
     const auto bash = viaGit ? gitBashPath() : QString{};
     if (viaGit && bash.isEmpty())
@@ -135,9 +135,12 @@ void launchUpdateCheck(const QString& method, const QString& script, QObject* ow
     QProcess child;
     // Run the installed file under normal policy. Do not evaluate fetched code.
     const auto powershell = QString::fromWCharArray(system) + "/WindowsPowerShell/v1.0/powershell.exe";
-    prepareLaunch(child, powershell, {"-NoLogo", "-NoProfile", "-NonInteractive", "-File",
-                                     QDir::toNativeSeparators(script), "-AutoUpdatePid",
-                                     QString::number(QCoreApplication::applicationPid())}, bash);
+    QStringList args{"-NoLogo", "-NoProfile", "-NonInteractive", "-File",
+                     QDir::toNativeSeparators(script), "-AutoUpdatePid",
+                     QString::number(QCoreApplication::applicationPid())};
+    if (option=="rollback") args << "-Rollback";
+    if (option=="preview") args << "-Preview";
+    prepareLaunch(child,powershell,args,bash);
     stripCredentials(child);
     child.setWorkingDirectory(QDir::tempPath());
     qint64 pid = 0;
@@ -269,6 +272,8 @@ static QJsonObject errorEvent(Events::Code code, qint64 metric, qint64 time, con
     }
     QJsonObject event{{"timestamp", time}, {"event", QString::fromLatin1(QMetaEnum::fromType<Code>().valueToKey(int(code)))},
             {"reason", QString::fromLatin1(reason ? reason : "Unknown")}};
+    event["version"] = KOL_VERSION;
+    event["revision"] = QStringLiteral(KOL_REVISION).left(12);
     if (!context.isEmpty()) event["context"] = context;
     return event;
 }
@@ -288,7 +293,8 @@ void Events::append(std::initializer_list<std::pair<Code, qint64>> metrics, cons
     const auto prefix =
         QByteArray::number(now) + ' ' + session_.toLatin1() + ' ';
     const auto detail = safeContext(context);
-    const auto suffix = detail.isEmpty() ? QByteArray{} : ' ' + detail.toLatin1();
+    const auto suffix = ' ' + (detail.isEmpty() ? QByteArray("-") : detail.toLatin1()) +
+                        " " KOL_VERSION " " + QByteArray(KOL_REVISION).left(12);
     QByteArray record;
     record.reserve(qsizetype(metrics.size()) * 40);
     for (const auto& [code, metric] : metrics)
@@ -310,7 +316,7 @@ QJsonObject Events::diagnostics(bool errorsOnly) const {
             continue;
         while (!file.atEnd()) {
             const auto line = file.readLine(256).trimmed().split(' ');
-            if ((line.size() != 4 && line.size() != 5) || line[1].size() != 8)
+            if ((line.size() != 4 && line.size() != 5 && line.size() != 7) || line[1].size() != 8)
                 continue;
             const auto kind = line[2].toInt();
             const auto code = codes.valueToKey(kind);
@@ -332,6 +338,14 @@ QJsonObject Events::diagnostics(bool errorsOnly) const {
             } else if (!error.isEmpty()) {
                 entry["reason"] = error["reason"];
             }
+            // Unversioned records may predate several upgrades. Never assign the
+            // version of the program exporting the report to an older failure.
+            static const QRegularExpression version(R"(^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$)");
+            static const QRegularExpression revision(R"(^(local|[0-9a-f]{7,40})$)");
+            auto v = QString::fromLatin1(line.value(5));
+            auto rev = QString::fromLatin1(line.value(6));
+            entry["version"] = version.match(v).hasMatch() ? v : QStringLiteral("unknown");
+            entry["revision"] = revision.match(rev).hasMatch() ? rev : QStringLiteral("unknown");
             events.append(entry);
         }
     }

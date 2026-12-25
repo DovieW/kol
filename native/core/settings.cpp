@@ -124,6 +124,7 @@ QJsonObject defaults() {
     return {{"version", 1},
             {"onboarded", false},
             {"setupImports", QJsonArray{}},
+            {"pendingEnrollment", QJsonObject{}},
             {"networkProxy", QJsonObject{}},
             {"appRules", QJsonArray{}},
             {"siteRules", QJsonArray{}},
@@ -439,6 +440,9 @@ QString SettingsValidation::check(const QJsonObject& p) {
     }
     if (spec.size() != p.size() || p["version"] != 1)
         return "Settings format not supported.";
+    const auto pending = p["pendingEnrollment"].toObject();
+    if (!pending.isEmpty() && workProviderId(pending["url"].toString()).isEmpty())
+        return "Invalid pending organization.";
     const auto reports = p["diagnosticsProvider"].toString();
     if (!reports.isEmpty() && reports != "off" && !isWorkProvider(reports))
         return "Invalid organization for error reports.";
@@ -783,6 +787,8 @@ QString Settings::update(const QJsonObject& patch) {
     if (auto error = validate(next); !error.isEmpty())
         return error;
     auto saved = next;
+    if (saved["pendingEnrollment"].toObject().isEmpty())
+        saved.remove("pendingEnrollment");
     if (saved["setupImports"].toArray().isEmpty())
         saved.remove("setupImports");
     if (saved["networkProxy"].toObject().isEmpty())

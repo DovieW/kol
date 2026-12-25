@@ -3,6 +3,7 @@
 #include "core/setup.h"
 #include "desktop/runtime.h"
 #include "core/organization.h"
+#include "core/management.h"
 #include "providers/network_proxy.h"
 #include "ipc/channel.h"
 #include "providers/wallet.h"
@@ -16,6 +17,7 @@
 #include <QLockFile>
 #include <QScopeGuard>
 #include <QThread>
+#include <QSettings>
 #include <algorithm>
 #include <cstdio>
 
@@ -117,7 +119,7 @@ QString commit(const QString& root, Settings& prefs, SetupPlan& plan, const Setu
     const auto id = plan.gatewayId;
     Credential previous;
     auto scrub = qScopeGuard([&] { previous.key.fill(0); });
-    if (!id.isEmpty()) {
+    if (!id.isEmpty() && (!options.pending || !key.isEmpty())) {
         if (qEnvironmentVariableIsSet(environmentKey(id).toLatin1().constData()) &&
             !qEnvironmentVariableIsEmpty(environmentKey(id).toLatin1().constData()))
             return "An environment variable overrides this gateway key. Unset it before setup.";
@@ -161,6 +163,20 @@ QString commit(const QString& root, Settings& prefs, SetupPlan& plan, const Setu
     if (plan.settings != prefs.values()) {
         if (auto error = prefs.update(plan.settings); !error.isEmpty())
             return undo(error);
+    }
+    if (options.configUrl.startsWith("https://") && (options.pending || workProvider(prefs.values())["id"] == id)) {
+        const auto provider=managedProvider(prefs.values());
+        if (options.sharing=="on" || options.sharing=="off") {
+            if (const auto e=setSharing(root,provider,options.sharing=="on"); !e.isEmpty())
+                return e;
+        } else if (plan.summary["newEnrollment"].toBool())
+            initializeReporting(root, id);
+        plan.summary["sharing"]=sharingStats(root,provider);
+    }
+    if (!options.updateChannel.isEmpty()) {
+        QSettings file(root+"/updates.ini",QSettings::IniFormat);
+        file.setValue("channel",options.updateChannel);
+        plan.summary["updateChannel"] = options.updateChannel;
     }
     plan.summary["keySaved"] = writing;
     return {};
@@ -218,24 +234,30 @@ QJsonObject runSetup(const QString& root, const QString& desktop, const QStringL
                           });
         if (issue.isEmpty() && o.organizationConfig.isEmpty())
             loop.exec();
-        if (!issue.isEmpty()) {
-            if (!o.optionalConfig)
-                return problem(issue);
-            // Do not provision a provider, store a supplied key or import legacy credentials.
-            configWarning = issue;
-            key.fill(0);
-            key.clear();
-            o.configUrl.clear();
-            o.providers = "keep";
-            o.cleanup = "keep";
-        } else {
+        if (issue.isEmpty()) {
             if (o.managedKey && o.keyStdin)
                 return problem("Your organization supplies the gateway key. Omit --key-stdin.");
             QJsonObject patch;
-            if (auto error = organizationPatch(settings.values(), o.configUrl, o.organizationConfig, true,
-                                               patch, o.managedKey);
-                !error.isEmpty())
-                return problem(error);
+            issue=organizationPatch(settings.values(), o.configUrl, o.organizationConfig, true,patch,o.managedKey);
+            if (issue.isEmpty() && o.optionalConfig && key.isEmpty()) {
+                auto existing=readCredential(workProviderId(o.configUrl));
+                if (!existing.ready())
+                    issue="Waiting for a work key. Provide a key or ask your administrator.";
+                existing.key.fill(0);
+            }
+            // Never persist a credential returned alongside an invalid configuration.
+            if (!issue.isEmpty() && o.managedKey) {
+                key.fill(0);
+                key.clear();
+                o.managedKey=false;
+            }
+        }
+        if (!issue.isEmpty()) {
+            if (!o.optionalConfig)
+                return problem(issue);
+            // Save enrollment intent only. A supplied key stays in the OS wallet.
+            configWarning = issue;
+            o.pending = true;
         }
     }
     if (!o.apply) {

@@ -11,6 +11,15 @@ Item {
     property bool setup: false
     property int section: setup ? 0 : host.settingsPage
     property var providerAccess: ({})
+    readonly property var release: host.status.update || ({})
+    readonly property bool canUpdate: !release.checking && !release.queued && !!release.installed
+    function requestUpdate(restore) {
+        const title = restore ? "Restore Kol " + release.previous : "Check for updates"
+        const detail = restore ? "Kol will restore your previous app and pause updates. Your data stays in place. Older versions may not understand newer settings."
+                               : "Kol will check the " + release.channel + " channel and restart if an update is available."
+        host.ask(title, detail + " This window will close. Kol waits until dictation is idle.",
+                 () => host.call(restore ? "update.rollback" : "update.check", {}, () => host.finish(false)), restore)
+    }
     Connections {
         target:root.host
         function onActiveChanged(){ if(root.host.active) root.refreshAccess() }
@@ -135,7 +144,7 @@ Item {
                 id:sidebar
                 anchors.fill:parent; anchors.margins:14
                 cfg:Object.assign({},root.cfg,{sharedAvailable:root.sharedAvailable}); portal:root.host.keys.backend==="Wayland portal"
-                section:root.section; version:root.host.status.version || ""
+                section:root.section; version:(root.host.status.version || "") + (root.release.revision ? " · " + root.release.revision.slice(0,7) : "")
                 onSelect:(page,result)=>root.setSection(page,result)
             }
         }
@@ -375,7 +384,7 @@ Item {
                     }
                     Panel {
                         visible: root.section === 4
-                        title: Qt.platform.os === "windows" ? "Startup and updates" : "Startup"
+                        title: root.release.supported ? "Startup and updates" : "Startup"
                         Setting {
                             label: "Start Kol at login"
                             help: "Start Kol automatically when you sign in."
@@ -402,16 +411,56 @@ Item {
                             }
                         }
                         Setting {
-                            visible: Qt.platform.os === "windows"
+                            visible: !!root.release.supported
                             label: "Automatic updates"
-                            help: root.host.status.updateError || "Install stable releases while Kol is idle in the tray, even when start at login is off."
+                            help: "Install releases when Kol is idle in the tray. Updates may restart Kol."
                             Toggle { checked:root.cfg.autoUpdate !== false; onClicked:root.host.save({autoUpdate:checked}) }
                         }
                         Setting {
-                            visible: Qt.platform.os === "windows" && root.cfg.autoUpdate !== false
+                            visible: !!root.release.supported && root.cfg.autoUpdate !== false
                             label: "Check for updates at startup"
-                            help: "Check shortly after launch, even with the window open. Install only when idle in the tray."
+                            help: "Check at the first idle opportunity after launch."
                             Toggle { checked:root.cfg.updateOnStartup !== false; onClicked:root.host.save({updateOnStartup:checked}) }
+                        }
+                        Setting {
+                            visible: !!root.release.supported
+                            label: "Update channel"
+                            help: root.release.managedChannel ? "Set by your organization." : "Preview includes early builds."
+                            Choice {
+                                enabled: !root.release.managedChannel && !root.release.checking && !root.release.queued
+                                model: ["Stable","Preview"]
+                                currentIndex: root.release.channel === "preview" ? 1 : 0
+                                onActivated: index => root.host.call("update.channel",{ channel:index ? "preview" : "stable" })
+                            }
+                        }
+                        Setting {
+                            visible: !!root.release.supported
+                            label: "Kol " + (root.release.version || "") + (root.release.revision ? " · " + root.release.revision : "")
+                            help: {
+                                const u = root.release
+                                if (!u.installed) return "Install the packaged app to use updates."
+                                if (u.error) return u.error
+                                if (u.checking) return "Checking for updates…"
+                                if (u.queued) return "Waiting for Kol to be idle in the tray."
+                                if (u.pinned) return "Updates are on hold after a rollback."
+                                if (u.paused) return "Your organization has paused updates."
+                                if (!u.eligible) return "Waiting for your turn in the rollout."
+                                const last = u.checkedAt ? " · " + new Date(u.checkedAt).toLocaleString() : ""
+                                return ({"unknown":"No checks yet", "current":"Up to date", "failed":"Last check failed",
+                                         "installed":"Update installed", "checking":"Last check interrupted",
+                                         "deferred":"Update deferred", "installing":"Installing", "rollback":"Previous version restored"})[u.lastResult] + last
+                            }
+                            Tap {
+                                enabled: root.canUpdate && (!!root.release.pinned || !!root.release.eligible)
+                                text: root.release.pinned ? "Resume updates" : "Check now"
+                                onClicked: root.release.pinned ? root.host.call("update.resume") : root.requestUpdate(false)
+                            }
+                        }
+                        Setting {
+                            visible: !!root.release.supported && !!root.release.previous
+                            label: "Previous version"
+                            help: "Restore the verified app and hold automatic updates."
+                            Tap { enabled:root.canUpdate; text:"Restore " + (root.release.previous || ""); onClicked:root.requestUpdate(true) }
                         }
                     }
                     Section { page: 5; sourceComponent: Component { DataPanel { host: root.host } } }

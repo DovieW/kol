@@ -53,6 +53,7 @@ class TestBridge : public QObject {
         window->show();
         window->requestActivate();
     }
+    Q_INVOKABLE void watchLibrary(bool,bool) {}
     Q_INVOKABLE bool request(int id, const QString& action, const QVariantMap& args) {
         if (action == "stats.typingSpeed")
             wpm = args.value("wpm").toInt();
@@ -66,6 +67,7 @@ class TestBridge : public QObject {
                 data["wpm"] = wpm;
                 data["days"] = QVariantList{QVariantMap{{"date", "2026-01-01"}, {"end", "2026-01-01"},
                     {"words", 800}, {"count", 2}, {"timedWords", 500}, {"timedCount", 1}, {"seconds", 240}, {"estimated",1}, {"estimate",0.018}, {"cost",0.018}}};
+                data["reliability"] = QVariantMap{{"count",2},{"firstTry",1},{"completed",2},{"manual",1}};
                 data["latency"] = QVariantMap{{"count", 2}, {"retries", 0}, {"rows", QVariantList{
                     QVariantMap{{"label","Stop to paste dispatch"}, {"count", 2}, {"p50", 1820}, {"p95", 2400}},
                     QVariantMap{{"label","Finish recording"}, {"count", 2}, {"p50", 3}, {"p95", 5}},
@@ -331,6 +333,9 @@ class SettingsWindowTest : public QObject {
         QTRY_VERIFY(find("Show stage details"));
         QVERIFY(QMetaObject::invokeMethod(find("Show stage details"), "click"));
         QTRY_VERIFY(find("Hide stage details"));
+        QTest::mouseClick(window, Qt::LeftButton, {}, center(find("Reliability")));
+        QTRY_VERIFY(find("2 dictations tracked"));
+        QTRY_VERIFY(find("Paste verified"));
         QTest::mouseClick(window, Qt::LeftButton, {}, center(find("Cost")));
         QTRY_VERIFY(find("metricTotal"));
         QCOMPARE(find("metricTotal")->property("text").toString(), "≈ $0.0180");

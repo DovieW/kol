@@ -33,6 +33,7 @@ add_library(kol_core STATIC
   native/core/settings.cpp
   native/core/setup.cpp
   native/core/organization.cpp
+  native/core/management.cpp
   native/providers/network_proxy.cpp
   native/core/profiles.cpp
   native/core/import.cpp
@@ -92,7 +93,7 @@ else()
   target_link_libraries(kol_core PRIVATE X11::X11 X11::Xtst)
   target_link_libraries(kol_core PUBLIC Qt6::DBus)
 endif()
-add_library(kol_desktop STATIC native/desktop/overlay.cpp native/desktop/desktop.cpp native/desktop/desktop_import.cpp native/desktop/desktop_meeting.cpp native/desktop/runtime.cpp native/desktop/workbench.cpp native/ipc/channel.cpp native/ipc/browser.cpp
+add_library(kol_desktop STATIC native/desktop/updates.cpp native/desktop/management.cpp native/desktop/overlay.cpp native/desktop/desktop.cpp native/desktop/desktop_import.cpp native/desktop/desktop_meeting.cpp native/desktop/runtime.cpp native/desktop/workbench.cpp native/ipc/channel.cpp native/ipc/browser.cpp
   native/desktop/screen_context.cpp native/desktop/organization.cpp native/platform/screen_grab.cpp native/platform/files.cpp)
 # Package only extension files. Chrome requires manifest.json at the ZIP root.
 set(kol_extension manifest.json popup.html popup.js rules.js store.js style.css theme.js worker.js
@@ -115,7 +116,21 @@ if(WIN32)
   target_link_libraries(kol_desktop PRIVATE gdi32 wtsapi32)
 elseif(APPLE)
   set_target_properties(kol_desktop PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
-  target_sources(kol_desktop PRIVATE native/platform/mac_grab.mm native/platform/mac_session.mm)
+  # Use Sparkle's release binaries, including the separately packaged installer.
+  set(sparkle_dir "${CMAKE_CURRENT_BINARY_DIR}/sparkle")
+  set(sparkle_version "2.11.1")
+  set(sparkle_archive "${CMAKE_CURRENT_BINARY_DIR}/Sparkle-${sparkle_version}.tar.xz")
+  file(DOWNLOAD "https://github.com/sparkle-project/Sparkle/releases/download/${sparkle_version}/Sparkle-${sparkle_version}.tar.xz"
+    "${sparkle_archive}" TLS_VERIFY ON
+    EXPECTED_HASH SHA256=d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98)
+  if(NOT EXISTS "${sparkle_dir}/${sparkle_version}.ok")
+    file(ARCHIVE_EXTRACT INPUT "${sparkle_archive}" DESTINATION "${sparkle_dir}")
+    file(TOUCH "${sparkle_dir}/${sparkle_version}.ok")
+  endif()
+  file(STRINGS packaging/macos/sparkle-public.key KOL_SPARKLE_PUBLIC_KEY LIMIT_COUNT 1)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS packaging/macos/sparkle-public.key)
+  target_sources(kol_desktop PRIVATE native/platform/mac_grab.mm native/platform/mac_session.mm native/platform/mac_updates.mm)
+  set_source_files_properties(native/platform/mac_updates.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc;-F${sparkle_dir}")
   set_source_files_properties(native/platform/mac_grab.mm native/platform/mac_session.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
   target_link_libraries(kol_desktop PRIVATE "-framework ScreenCaptureKit" "-framework AppKit")
 endif()
@@ -141,7 +156,9 @@ endif()
 add_executable(kol native/main.cpp native/desktop/setup.cpp)
 target_link_libraries(kol PRIVATE kol_desktop)
 if("$ENV{GITHUB_SHA}" MATCHES "^[0-9a-f]+$")
-  target_compile_definitions(kol PRIVATE KOL_REVISION="$ENV{GITHUB_SHA}")
+  target_compile_definitions(kol_core PUBLIC KOL_REVISION="$ENV{GITHUB_SHA}")
+else()
+  target_compile_definitions(kol_core PUBLIC KOL_REVISION="local")
 endif()
 if(WIN32)
   target_sources(kol PRIVATE native/platform/windows_setup.cpp)

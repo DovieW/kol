@@ -4,6 +4,7 @@ set -euo pipefail
 build=${1:-build}
 version=$(node -p 'require("./package.json").version')
 arch=$(uname -m)
+node tools/sign-macos.mjs --test "$build/sparkle/bin/sign_update"
 dist="$(pwd)/dist"
 stage=$(mktemp -d "$dist/kol-dmg.XXXXXXXX")
 trap 'rm -r -- "$stage"' EXIT
@@ -14,6 +15,11 @@ install -m 755 "$dist/transcribe" "$bin/transcribe"
 cp LICENSE "$app/Contents/Resources/"
 node tools/notices.mjs "$app/Contents/Resources/notices"
 macdeployqt "$app" -qmldir="$(pwd)/native/window" -executable="$bin/kol-cli" -executable="$bin/kol-window" -no-strip -appstore-compliant
+ditto "$build/sparkle/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
+cp "$build/sparkle/LICENSE" "$app/Contents/Resources/notices/Sparkle.txt"
+cp packaging/macos/rollback.sh "$app/Contents/Resources/"
+test "$(plutil -extract SUPublicEDKey raw -o - "$app/Contents/Info.plist")" = "$(cat packaging/macos/sparkle-public.key)"
+test -x "$app/Contents/Frameworks/Sparkle.framework/Versions/Current/Autoupdate"
 # Kol uses SQLite only. Other optional drivers link to third-party database
 # clients on the build host that are not present on a clean Mac.
 find "$app/Contents/PlugIns/sqldrivers" -name 'libqsql*.dylib' ! -name libqsqlite.dylib -delete

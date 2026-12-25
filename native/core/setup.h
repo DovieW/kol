@@ -6,9 +6,11 @@
 namespace kol {
 // Non-secret settings only. Credentials travel separately.
 struct SetupOptions {
-    QString folder, gateway, name, speech, text, organization, customer, configUrl, diagnostics;
+    QString folder, gateway, name, speech, text, organization, customer, configUrl, diagnostics, sharing;
     QJsonObject organizationConfig;
+    bool pending = false;
     bool managedKey = false, optionalConfig = false;
+    QString updateChannel;
     QString updateOnStartup = "keep";
     QString showAtLogin = "keep";
     QString closeToTray = "keep";
@@ -27,5 +29,7 @@ struct SetupPlan {
 };
 QString planSetup(const QString& root, const QJsonObject& current, const SetupOptions& options,
                   SetupPlan& plan);
+SetupOptions resumeEnrollment(const QJsonObject& pending);
+void initializeReporting(const QString& root, const QString& id);
 QString copySetupHistory(const QString& root, const QJsonObject& current, SetupPlan& plan);
 } // namespace kol

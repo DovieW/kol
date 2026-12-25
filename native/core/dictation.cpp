@@ -1,6 +1,7 @@
 #include "dictation.h"
 #include "profiles.h"
 #include "history.h"
+#include "library_filter.h"
 #include "providers/live.h"
 #include "settings.h"
 #include <QDateTime>
@@ -39,6 +40,17 @@ void Dictation::watch(Provider& provider, bool second) {
     });
 }
 void Dictation::markTiming(const QString& name) {
+    if (!original_.isEmpty()) {
+        if (name == "stop")
+            sinceStop_.start();
+        if (name == "dispatch") {
+            outcome_["dispatched"] = true;
+            if (sinceStop_.isValid() && !outcome_.contains("dispatchMs"))
+                outcome_["dispatchMs"] = sinceStop_.elapsed();
+        } else if (name == "verified" || name == "blocked" || name == "copied") {
+            outcome_[name] = true;
+        }
+    }
     if (clock_.isValid() && !timing_.contains(name))
         timing_[name] = clock_.nsecsElapsed() / 1e6;
 }
@@ -71,7 +83,46 @@ void Dictation::set(State state) {
     state_ = state;
     emit changed(state);
 }
+// Only update an existing failed dictation on a History retry. Creating a
+// new version of a successful recording or importing a clip is not a new job.
+void Dictation::recoverFrom(const QString& id) {
+    const auto prior = history_.outcome(id);
+    if (prior["finished"].toBool() && !prior["completed"].toBool()) {
+        original_ = id;
+        outcome_ = prior;
+        outcome_["historyAttempt"] = true;
+    }
+}
+void Dictation::saveOutcome(bool finished, bool success) {
+    if (original_.isEmpty())
+        return;
+    const bool history = outcome_.value("historyAttempt").toBool();
+    if (!history) {
+        outcome_["audioMs"] = qMax(0LL, qRound64(double(bytes_) * 1000 / BytesPerSecond));
+        outcome_["provider"] = request_["provider"];
+        outcome_["model"] = request_["model"];
+        if (state_ == State::Cancelling && !outcome_.value("issue").toBool()) {
+            history_.recordOutcome(original_, {});
+            return;
+        }
+    } else if (!success) {
+        return;
+    }
+    outcome_["sequence"] = outcome_.value("sequence").toInteger() + 1;
+    outcome_["finished"] = finished;
+    outcome_["completed"] = success;
+    outcome_["firstTry"] = success && !history && !outcome_.value("issue").toBool();
+    outcome_["historyRecovered"] = history && success;
+    outcome_["manualRecovered"] = success && !history && outcome_.value("manual").toBool();
+    outcome_["unconfirmed"] = outcome_.value("dispatched").toBool() && !outcome_.value("verified").toBool();
+    history_.recordOutcome(original_, outcome_);
+}
+
 void Dictation::reset(QString message) {
+    saveOutcome(true, message.isEmpty() && state_ != State::Cancelling && outcome_.value("ready").toBool());
+    outcome_ = {};
+    original_.clear();
+    sinceStop_.invalidate();
     saveTiming();
     if (live_)
         live_->cancel();
@@ -123,6 +174,10 @@ QString Dictation::start(const QJsonObject& prefs, Mode mode, bool autoEnter, co
     if (!comparing(mode) && !history_.start(key, snapshot, QDateTime::currentMSecsSinceEpoch()))
         return storage;
     id_ = key;
+    if (!test) {
+        original_ = key;
+        outcome_ = {{"created",QDateTime::currentMSecsSinceEpoch()},{"version",KOL_VERSION}};
+    }
     if (!test && snapshot["keepText"].toBool())
         clock_ = startClock;
     mode_ = mode;
@@ -165,6 +220,8 @@ void Dictation::startLive() {
         usage.readUsage(live_->usage());
         live_ = nullptr;
         if (!error.isEmpty()) {
+            outcome_["issue"] = true;
+            outcome_["speechFailed"] = true;
             providerFailure_ = ProviderFailure::Live;
             emit transcriptionFailed(providerFailure_);
         }
@@ -306,6 +363,7 @@ void Dictation::captured(quint64 token, qint64 bytes, const QString& error) {
     }
     if (!error.isEmpty() || !bytes || state_ != State::Stopping ||
         bytes != audioBytes(history_.audioPath(id_))) {
+        outcome_["microphoneFailed"] = true;
         fail(!error.isEmpty() ? error : "Recording interrupted. Check the microphone and local storage.");
         return;
     }
@@ -313,6 +371,7 @@ void Dictation::captured(quint64 token, qint64 bytes, const QString& error) {
         fail(storage);
         return;
     }
+    saveOutcome(false);
     if (!liveError_.isEmpty())
         return queued_ ? pause(Issue::Transcription, liveError_) : fail(liveError_);
     if (live_) {
@@ -370,6 +429,7 @@ QString Dictation::resume(const QString& id, const QJsonObject& snapshot) {
         return "Only interrupted or failed recordings can be retried.";
     request_ = snapshot;
     id_ = id;
+    recoverFrom(id);
     bytes_ = bytes;
     parts_ = parts;
     upload();
@@ -392,6 +452,7 @@ QString Dictation::retranscribe(const QString& id, const QJsonObject& preference
     if (!history_.start(next, snapshot, QDateTime::currentMSecsSinceEpoch()))
         return storage;
     id_ = next;
+    recoverFrom(id);
     request_ = snapshot;
     const auto to = history_.audioPath(id_);
     const auto token = ++token_;
@@ -418,6 +479,9 @@ QString Dictation::retranscribe(const QString& id, const QJsonObject& preference
     return {};
 }
 void Dictation::finalizeTranscript() {
+    outcome_["transcribed"] = true;
+    if (outcome_.value("autoRetry").toBool() && !outcome_.value("manual").toBool() && !outcome_.value("historyAttempt").toBool())
+        outcome_["autoRecovered"] = true;
     markTiming("transcript");
     const auto raw = parts_.join("\n");
     if (!history_.setRaw(id_, raw)) {
@@ -523,6 +587,10 @@ void Dictation::result(quint64 token, const Outcome& response, bool second) {
                              response.inputTokens, response.outputTokens, response.totalTokens, response.costUsd);
     }
     if (state_ == State::Cleaning) {
+        if (!valid) {
+            outcome_["issue"] = true;
+            outcome_["cleanupFailed"] = true;
+        }
         if (queued_ && (!response.error.isEmpty() || response.text.trimmed().isEmpty())) {
             providerFailure_ = response.failure;
             return pause(Issue::Cleanup,
@@ -535,6 +603,8 @@ void Dictation::result(quint64 token, const Outcome& response, bool second) {
     if (state_ != State::Transcribing)
         return;
     if (!valid) {
+        outcome_["issue"] = true;
+        outcome_["speechFailed"] = true;
         const auto reason =
             response.failure == ProviderFailure::None ? ProviderFailure::Other : response.failure;
         providerFailure_ = reason;
@@ -559,6 +629,7 @@ void Dictation::result(quint64 token, const Outcome& response, bool second) {
                 if (unanswered && !preferences_["retryUnconfirmed"].toBool())
                     return pause(Issue::Transcription, message);
                 markTiming("retryStart");
+                outcome_["autoRetry"] = true;
                 emit transcriptionRetried(true);
                 upload();
             });
@@ -588,6 +659,9 @@ void Dictation::complete(const QString& cleaned, const QString& error) {
         reset(storage);
         return;
     }
+    outcome_["ready"] = true;
+    outcome_["words"] = wordCount(text);
+    outcome_["historyOnly"] = !paste_ && !outcome_.value("historyAttempt").toBool();
     markTiming("ready");
     if (!paste_) {
         reset(error);
@@ -630,6 +704,8 @@ void Dictation::deliver() {
     });
 }
 void Dictation::inserted(quint64 token, const QString& message, bool enterOnly) {
+    if (state_ == State::Inserting && token == token_ && !message.isEmpty())
+        outcome_[copyOnly_ ? "copyFailed" : enterOnly ? "enterFailed" : "pasteFailed"] = true;
     if (state_ == State::Inserting && token == token_ && message.isEmpty())
         markTiming(copyOnly_ ? "copied" : "delivered");
     if (state_ == State::Inserting && token == token_ && queued_ && !message.isEmpty())
@@ -638,6 +714,21 @@ void Dictation::inserted(quint64 token, const QString& message, bool enterOnly) 
         reset(notice_.isEmpty() ? message : message.isEmpty() ? notice_ : notice_ + " " + message);
 }
 void Dictation::pause(Issue issue, const QString& message) {
+    if (issue != Issue::Clipboard) {
+        outcome_["issue"] = true;
+        outcome_["manual"] = true;
+        switch (issue) {
+        case Issue::Transcription: outcome_["speechFailed"] = true; break;
+        case Issue::Cleanup: outcome_["cleanupFailed"] = true; break;
+        case Issue::Screenshot: outcome_["screenshotFailed"] = true; break;
+        case Issue::Paste: outcome_["pasteFailed"] = true; break;
+        case Issue::Copy: outcome_["copyFailed"] = true; break;
+        case Issue::Enter: outcome_["enterFailed"] = true; break;
+        default: break;
+        }
+        saveOutcome(false);
+    }
+    sinceStop_.invalidate();
     saveTiming();
     ++token_;
     issue_ = issue;

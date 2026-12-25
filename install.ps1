@@ -12,6 +12,7 @@ param(
     [switch]$NoIdentity,
     [ValidateSet('Auto','On','Off')][string]$Diagnostics = 'Auto',
     [switch]$NoDiagnostics,
+    [ValidateSet('Auto','On','Off')][string]$Sharing = 'Auto',
     [ValidateSet('Keep','On','Off')][string]$Cleanup = 'Keep',
     [ValidateSet('Auto','Import','Keep','Gateway')][string]$Providers = 'Auto',
     [ValidateSet('Auto','All','Settings','History','None')][string]$Import = 'Auto',
@@ -28,6 +29,8 @@ param(
     [ValidateSet('Keep','Native','GitBash','Prompt')][string]$StartupMethod = 'Keep',
     [switch]$MigrateStartupShortcut,
     [switch]$Preview,
+    [switch]$Rollback,
+    [ValidateSet('Stable','Preview')][string]$UpdateChannel,
     [string]$Installer,
     [string]$Sha256,
     [ValidateRange(1,2147483647)][int]$AutoUpdatePid,
@@ -261,6 +264,68 @@ function Resume-Kol($Installed, $Previous) {
     } catch { Write-Warning 'Reopen Kol from the Start menu.' }
 }
 
+function Get-KolRestoreDirectory {
+    $base = if ($env:KOL_HOME) { $env:KOL_HOME } else { Join-Path $env:LOCALAPPDATA 'Kol' }
+    return Join-Path $base 'Restore'
+}
+
+function Read-KolReceipt([string]$Name) {
+    $root = Get-KolRestoreDirectory
+    $file = Join-Path $root "$Name.json"
+    if (!(Test-Path -LiteralPath $file -PathType Leaf)) { return }
+    $info = [IO.File]::ReadAllText($file) | ConvertFrom-Json
+    if ($info.version -cnotmatch '^\d+\.\d+\.\d+$' -or $info.sha256 -cnotmatch '^[0-9a-fA-F]{64}$' -or
+        ($info.revision -and $info.revision -cnotmatch '^[0-9a-f]{40}$')) { throw 'Invalid Kol restore record.' }
+    $exe = Join-Path $root "$($info.sha256).exe"
+    if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $info.sha256) {
+        throw 'Rollback installer checksum does not match. Kol has not been stopped.'
+    }
+    return @{Version=[version]$info.version; Hash=$info.sha256; Location=$exe; ExpectedRevision=$info.revision; SupportsSetup=$true}
+}
+
+function Write-KolReceipt([string]$Name, $Package, [string]$Exe, [string]$Revision) {
+    $root = Get-KolRestoreDirectory
+    $null = [IO.Directory]::CreateDirectory($root)
+    $hash = (Get-FileHash -LiteralPath $Exe -Algorithm SHA256).Hash
+    if (!$Package.Revision -and $hash -ne $Package.Hash) { throw 'Invalid installer receipt.' }
+    $target = Join-Path $root "$hash.exe"
+    if ($Exe -ne $target) { Copy-Item -LiteralPath $Exe -Destination $target -Force }
+    $meta = @{version=$Package.Version.ToString(); sha256=$hash; revision=$Revision} | ConvertTo-Json -Compress
+    $temp = Join-Path $root ([guid]::NewGuid().ToString('N') + '.tmp')
+    [IO.File]::WriteAllText($temp,$meta)
+    Move-Item -LiteralPath $temp -Destination (Join-Path $root "$Name.json") -Force
+}
+
+function Save-KolRestorePoint($Installed, $Current, $Package, [string]$Exe) {
+    # Only a verified installer that actually became the installed version qualifies.
+    # Keep a separate copy so preview ZIPs and cache eviction cannot remove the previous build.
+    $root = Get-KolRestoreDirectory
+    $prior = Read-KolReceipt 'current'
+    if ($Installed -and $Installed.Supported -and
+        ($Installed.Version -ne $Current.Version -or $Installed.Revision -ne $Current.Revision)) {
+        if ($prior -and $prior.Version -eq $Installed.Version -and $prior.ExpectedRevision -eq $Installed.Revision) {
+            Write-KolReceipt 'previous' $prior $prior.Location $Installed.Revision
+        } else {
+            # Pre-4.3 installers had no receipt. Adopt a cached stable EXE only
+            # when it agrees with the pinned release manifest.
+            $name = "kol-$($Installed.Version)-windows-x64.exe"
+            $cached = Join-Path $env:LOCALAPPDATA "Kol\InstallerCache\$name"
+            if (Test-Path -LiteralPath $cached -PathType Leaf) {
+                $sums = Invoke-RestMethod -UseBasicParsing -TimeoutSec 15 -Uri "$ReleaseUrl/download/v$($Installed.Version)/SHA256SUMS"
+                if ($sums -is [byte[]]) { $sums = [Text.Encoding]::UTF8.GetString($sums) }
+                $match = [regex]::Matches([string]$sums, ('(?m)^([a-fA-F0-9]{64}) +\*?' + [regex]::Escape($name) + '\r?$'))
+                if ($match.Count -eq 1 -and (Get-FileHash -LiteralPath $cached).Hash -eq $match[0].Groups[1].Value) {
+                    Write-KolReceipt 'previous' @{Version=$Installed.Version;Hash=$match[0].Groups[1].Value} $cached ''
+                }
+            }
+        }
+    }
+    Write-KolReceipt 'current' $Package $Exe $Current.Revision
+    $keep = @(foreach ($record in 'current','previous') { (Read-KolReceipt $record).Location })
+    Get-ChildItem -LiteralPath $root -File | Where-Object { $_.Name -match '^[A-Fa-f0-9]{64}\.exe$' -and $_.FullName -notin $keep } |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
+}
+
 function Install-KolPackage($Package, $Installed) {
     $scratch = Join-Path ([IO.Path]::GetTempPath()) ('kol-' + [guid]::NewGuid().ToString('N'))
     $null = New-Item -ItemType Directory -Path $scratch
@@ -287,9 +352,12 @@ function Install-KolPackage($Package, $Installed) {
         if ($process.ExitCode -ne 0) { throw "Kol installer exited with $($process.ExitCode)." }
         $current = Get-KolInstalled
         if (!$current.Supported -or $current.Version -ne $Package.Version -or
-            ($Package.Revision -and $Package.Revision -ne $current.Revision)) {
+            ($Package.Revision -and $Package.Revision -ne $current.Revision) -or
+            ($Package.ExpectedRevision -and $Package.ExpectedRevision -ne $current.Revision)) {
             throw 'The installed CLI does not match this setup package.'
         }
+        try { Save-KolRestorePoint $Installed $current $Package $exe }
+        catch { Write-Warning 'The new version was installed, but the rollback copy could not be saved.' }
         $current.Previous = $previous
         return $current
     } catch {
@@ -351,8 +419,17 @@ function Update-KolInTray($Installed) {
     if (!$installed.Supported) { return }
     $desktop = Join-Path (Split-Path -Parent $installed.Path) 'kol-desktop.exe'
     if ((Get-Process -Id $AutoUpdatePid -ErrorAction Stop).Path -ne $desktop) { return }
-    $package = Get-KolPackage
-    if (!$package.SupportsSetup -or $package.Version -le $installed.Version) { return }
+    if ($Rollback) {
+        $package = Read-KolReceipt 'previous'
+        if (!$package -or $package.Version -gt $installed.Version -or
+            ($package.Version -eq $installed.Version -and (!$package.ExpectedRevision -or $package.ExpectedRevision -eq $installed.Revision))) {
+            throw 'No earlier verified Kol installer is available.'
+        }
+    } else {
+        $package = Get-KolPackage
+        if (!$package.SupportsSetup -or $package.Version -lt $installed.Version -or
+            ($package.Version -eq $installed.Version -and (!$package.Revision -or $package.Revision -eq $installed.Revision))) { return }
+    }
     try { $installed = Install-KolPackage $package $installed }
     catch {
         # A window or recording that opened during download is normal.
@@ -395,6 +472,7 @@ if ($Gateway -or $ConfigUrl) {
         throw 'Supply an HTTPS URL with no embedded credentials, query or fragment.'
     }
 }
+if (!$ConfigUrl -and $Sharing -ne 'Auto') { throw '-Sharing requires -ConfigUrl.' }
 if ($PromptKey) {
     $secret = Read-Host 'Gateway virtual key' -AsSecureString
     try { $Key = [Net.NetworkCredential]::new('', $secret).Password }
@@ -418,7 +496,8 @@ $locked = $false
 try {
     try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
     if (!$locked) { throw 'Kol setup is already running.' }
-    if ($AutoUpdatePid -and $PSBoundParameters.Count -ne 1) { return }
+    if ($Rollback -and (!$AutoUpdatePid -or $Preview)) { throw 'Use Kol update rollback from the installed app.' }
+    if ($AutoUpdatePid -and $PSBoundParameters.Count -ne (1 + [int][bool]$Preview + [int][bool]$Rollback)) { return }
     $interactive = $StartupMethod -eq 'Prompt'
     if ($interactive) {
         if (Get-KolGitBash) {
@@ -438,7 +517,7 @@ try {
     $ReleaseUrl = Resolve-KolReleaseUrl $ReleaseUrl $releaseFile $saveReleaseUrl
     $kolCliShell = Get-KolCliShell $StartupMethod
     $installed = Get-KolInstalled
-    # The tray only follows stable releases. Never migrate, change settings,
+    # Tray updates never migrate, change preferences,
     # restart an up-to-date app or replace a different installation.
     if ($AutoUpdatePid) {
         Update-KolInTray $installed
@@ -494,11 +573,18 @@ try {
     } elseif ($ShowWindow -ne 'Keep' -or $CloseToTray -ne 'Keep' -or $UpdateOnStartup -ne 'Keep') {
         Write-Warning 'This Kol version cannot save window preferences. Upgrade Kol to apply them.'
     }
+    if ($UpdateChannel) {
+        if ($installed.Version -lt [version]'4.3.0') { throw '-UpdateChannel requires Kol 4.3.0 or later.' }
+        $options += @('--update-channel',$UpdateChannel.ToLowerInvariant())
+    }
     if ($ConfigUrl -and $installed.Version -ge [version]'4.2.19') {
         $mode = $Diagnostics.ToLowerInvariant()
         $options += @('--diagnostics', $mode)
     }
     if ($ConfigUrl -and $installed.Version -ge [version]'4.2.18') { $options += '--optional-config' }
+    if ($ConfigUrl -and $installed.Version -ge [version]'4.3.0') {
+        $options += @('--sharing', $Sharing.ToLowerInvariant())
+    } elseif ($Sharing -ne 'Auto') { throw '-Sharing requires Kol 4.3.0 or later.' }
     if ($NoAudio) { $options += '--no-audio' }
     if ($NoIdentity) { $options += '--no-identity' }
     foreach ($item in @{
@@ -547,7 +633,11 @@ try {
             }
         }
         if ($report.configWarning) {
-            Write-Warning "Kol is installed, but could not download organization settings. $($report.configWarning) Rerun this command when access is available."
+            if ($report.pendingEnrollment) {
+                Write-Warning "Kol is installed. Waiting for organization settings. $($report.configWarning) Kol will retry automatically."
+            } else {
+                Write-Warning "Kol is installed, but could not download organization settings. $($report.configWarning) Rerun this command when access is available."
+            }
         }
         elseif ($report.organizationSync) {
             Write-KolProgress 'Organization settings connected. Manage updates in Settings > AI providers.'
@@ -558,6 +648,9 @@ try {
             }
         }
         elseif ($report.gateway) { Write-KolProgress 'AI gateway configured.' }
+        if ($report.sharing) {
+            Write-KolProgress 'Work health and usage sharing is on. Kol sends account ID if enabled, installation ID, version, setup health and aggregate work metrics. Turn it off in Dictation stats or rerun with -Sharing Off.'
+        }
         if ($report.skippedTrust) { Write-Warning 'Kol uses system certificate trust. Install any required trusted certificates in Windows.' }
         if ($report.kolbooDisabled) { Write-KolProgress 'Kolboo is closed and its sign-in entry is disabled.' }
         if ($report.shortcutError) { Write-Warning $report.shortcutError }
