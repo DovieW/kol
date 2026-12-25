@@ -26,7 +26,7 @@ func openStats(path string) (*sql.DB, error) {
 		return nil, err
 	}
 	// Add columns independently so installations at either earlier schema can upgrade.
-	for _, column := range []string{"context", "reporter"} {
+	for _, column := range []string{"context", "reporter", "revision", "submission"} {
 		var count int
 		err = db.QueryRow("SELECT COUNT(*) FROM pragma_table_info('errors') WHERE name=?", column).Scan(&count)
 		if err == nil && count == 0 {
@@ -36,6 +36,10 @@ func openStats(path string) (*sql.DB, error) {
 			db.Close()
 			return nil, err
 		}
+	}
+	if _, err = db.Exec(fleetSchema); err != nil {
+		db.Close()
+		return nil, err
 	}
 	return db, nil
 }

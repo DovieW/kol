@@ -35,6 +35,28 @@ const QStringList team{"--gateway",  gateway + "/",    "--speech", "team-voice",
 class SetupTest final : public QObject {
     Q_OBJECT
   private slots:
+    void deferredWork() {
+        QTemporaryDir dir, dest;
+        save(dir.filePath("settings.json"), oldSettings);
+        SetupOptions o;
+        QVERIFY(parseSetup({"--apply","--optional-config","--config-url","https://config.example",
+                            "--from",dir.path(),"--organization","staff","--cleanup","on"},o).isEmpty());
+        o.pending=true;
+        SetupPlan waiting;
+        QCOMPARE(planSetup(dest.path(),defaults(),o,waiting), QString{});
+        QVERIFY(waiting.settings["customProviders"].toArray().isEmpty());
+        QVERIFY(!waiting.settings["onboarded"].toBool());
+        auto retry=resumeEnrollment(waiting.settings["pendingEnrollment"].toObject());
+        retry.organizationConfig={{"version",1},{"name","Work"},{"gateway",gateway},
+                                  {"speech",QJsonArray{"voice"}},{"cleanup",QJsonArray{"text"}}};
+        SetupPlan done;
+        QCOMPARE(planSetup(dest.path(),waiting.settings,retry,done),QString{});
+        QVERIFY(done.settings["onboarded"].toBool());
+        QVERIFY(done.settings["cleanup"].toBool());
+        QCOMPARE(done.settings["model"].toString(),QString("voice"));
+        QVERIFY(done.settings["pendingEnrollment"].toObject().isEmpty());
+        QCOMPARE(done.settings["customProviders"].toArray().first().toObject()["litellm"].toObject()["organization"].toString(),QString("staff"));
+    }
     void startupMethod() {
         QTemporaryDir to;
         SetupOptions o;

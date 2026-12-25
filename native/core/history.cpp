@@ -5,6 +5,7 @@
 #include "settings.h"
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QTimeZone>
 #include <QSqlError>
 #include <algorithm>
 #include <QMap>
@@ -134,6 +135,11 @@ bool History::open() {
                id TEXT PRIMARY KEY REFERENCES dictations(id) ON DELETE CASCADE, trace TEXT NOT NULL))") &&
            exec(R"(CREATE TRIGGER IF NOT EXISTS expire_latency AFTER UPDATE OF keepText ON dictations
                WHEN NEW.keepText=0 BEGIN DELETE FROM dictation_latency WHERE id=NEW.id; END)") &&
+           exec(R"(CREATE TABLE IF NOT EXISTS outcomes(
+               id TEXT PRIMARY KEY, created INTEGER NOT NULL, data TEXT NOT NULL,
+               installation TEXT NOT NULL DEFAULT '', dirty INTEGER NOT NULL DEFAULT 0))") &&
+           exec("CREATE INDEX IF NOT EXISTS outcome_dates ON outcomes(created)") &&
+           exec("CREATE INDEX IF NOT EXISTS outcome_pending ON outcomes(installation,dirty,created)") &&
            exec("PRAGMA user_version=1") && db_.commit();
 }
 // Keep counts independent of history retention and avoid storing hardware IDs.
@@ -267,6 +273,11 @@ bool History::applyPrivacy(const QString& id) {
     return audio || (KolbooStore(*this).forgetLast(id) && removeAudio(id));
 }
 bool History::recover() {
+    // A recording left in progress at shutdown has no verified final outcome.
+    QSqlQuery recoverOutcomes(db_);
+    if (!recoverOutcomes.exec(R"(UPDATE outcomes SET data=json_set(data,'$.finished',json('true'),'$.interrupted',json('true'))
+        WHERE json_extract(data,'$.finished')=0)"))
+        return false;
     QSqlQuery query(db_);
     if (!query.exec(
             "SELECT id,status,keepText FROM dictations WHERE status NOT IN "
@@ -451,6 +462,108 @@ struct Latency {
 };
 } // namespace
 
+namespace {
+// Counts represent dictations, never attempts. These are also the only counters
+// allowed on the wire. Keep local status, IDs, prompts and errors out of reports.
+const QStringList outcomeKeys{
+    "completed", "firstTry", "autoRetry", "autoRecovered", "manual", "manualRecovered",
+    "historyRecovered", "microphoneFailed", "speechFailed", "cleanupFailed", "pasteFailed",
+    "copyFailed", "screenshotFailed", "enterFailed", "transcribed", "dispatched", "verified",
+    "copied", "blocked", "unconfirmed", "historyOnly", "interrupted"};
+void accumulate(QJsonObject& totals, const QJsonObject& data) {
+    totals["count"] = totals.value("count").toInt() + 1;
+    for (const auto& key : outcomeKeys)
+        totals[key] = totals.value(key).toInt() + int(data[key].toBool());
+    for (const auto* key : {"words", "audioMs"})
+        totals[key] = totals.value(key).toInteger() + data[key].toInteger();
+}
+} // namespace
+
+QJsonObject History::outcome(const QString& id) const {
+    QSqlQuery q(db_);
+    if (!bind(q, "SELECT data FROM outcomes WHERE id=?", {id}) || !q.next())
+        return {};
+    return QJsonDocument::fromJson(q.value(0).toByteArray()).object();
+}
+bool History::recordOutcome(const QString& id, const QJsonObject& data) {
+    if (data.isEmpty())
+        return exec("DELETE FROM outcomes WHERE id=?", {id});
+    return exec(R"(INSERT INTO outcomes(id,created,data) VALUES(?,?,?)
+        ON CONFLICT(id) DO UPDATE SET data=excluded.data,
+        dirty=CASE WHEN installation='' THEN 0 ELSE 1 END)",
+        {id, data["created"].toInteger(), QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Compact))});
+}
+bool History::shareOutcome(const QString& id, const QString& installation, const QString& provider) {
+    const auto data = outcome(id);
+    if (installation.isEmpty() || provider.isEmpty() || data["provider"] != provider || !data["finished"].toBool())
+        return false;
+    return exec("UPDATE outcomes SET installation=?,dirty=1 WHERE id=? AND installation=''", {installation,id});
+}
+
+// Send complete, replaceable UTC-day snapshots. A response lost after commit,
+// a later recovery and a second dictation while uploading are all safe.
+QJsonArray History::pendingUsage(const QString& installation, int limit) const {
+    if (installation.isEmpty())
+        return {};
+    QSqlQuery q(db_);
+    if (!bind(q, R"(SELECT created,data,dirty FROM outcomes WHERE installation=? AND
+        created/86400000 IN (SELECT DISTINCT created/86400000 FROM outcomes
+        WHERE installation=? AND dirty=1 AND created>=? ORDER BY 1 LIMIT ?) ORDER BY created)",
+        {installation,installation,QDateTime::currentDateTimeUtc().date().addDays(-365).startOfDay(QTimeZone::UTC).toMSecsSinceEpoch(),limit}))
+        return {};
+    QMap<QString,QJsonObject> groups;
+    QSet<QString> dirty;
+    while (q.next()) {
+        const auto data = QJsonDocument::fromJson(q.value(1).toByteArray()).object();
+        const auto day = QDateTime::fromMSecsSinceEpoch(q.value(0).toLongLong(), QTimeZone::UTC).date().toString(Qt::ISODate);
+        const auto key = day + "/" + data["version"].toString() + "/" + data["model"].toString();
+        if (q.value(2).toBool())
+            dirty.insert(key);
+        auto& summary = groups[key];
+        if (summary.isEmpty()) {
+            QJsonArray bins;
+            for (int i=0; i<15; ++i)
+                bins.append(0);
+            summary = {{"day",day}, {"version",data["version"]}, {"model",data["model"]}, {"latency",bins}};
+        }
+        summary["sequence"] = summary.value("sequence").toInteger() + data["sequence"].toInteger();
+        auto totals = summary.value("totals").toObject();
+        accumulate(totals,data);
+        summary["totals"] = totals;
+        if (data.contains("dispatchMs")) {
+            auto bins = summary.value("latency").toArray();
+            int n = 0;
+            for (int bound : {100,250,500,750,1000,1500,2000,3000,5000,7500,10000,15000,30000,60000})
+                n += data["dispatchMs"].toInteger() > bound;
+            bins[n] = bins.at(n).toInt() + 1;
+            summary["latency"] = bins;
+        }
+    }
+    if (q.lastError().isValid())
+        return {};
+    QJsonArray result;
+    for (auto i=groups.cbegin();i!=groups.cend() && result.size()<limit;++i)
+        if (dirty.contains(i.key()))
+            result.append(i.value());
+    return result;
+}
+void History::acknowledgeUsage(const QString& installation, const QJsonArray& groups) {
+    // Only the resident writes. Recheck the generation to avoid clearing an
+    // event received between building the snapshot and getting the response.
+    const auto current = pendingUsage(installation);
+    for (const auto& group : groups) {
+        if (!current.contains(group))
+            continue;
+        const auto data = group.toObject();
+        const auto start = QDate::fromString(data["day"].toString(),Qt::ISODate).startOfDay(QTimeZone::UTC).toMSecsSinceEpoch();
+        QSqlQuery ack(db_);
+        bind(ack,R"(UPDATE outcomes SET dirty=0 WHERE installation=? AND created>=? AND created<?
+            AND json_extract(data,'$.version')=? AND json_extract(data,'$.model')=?)",
+            {installation,start,start+86400000LL,data["version"].toString(),data["model"].toString()});
+    }
+}
+
+
 QJsonObject History::stats(qint64 now, const QJsonObject& options,
                            const QHash<QString, QString>& legacy) const {
     const auto today = QDateTime::fromMSecsSinceEpoch(now).date();
@@ -467,6 +580,12 @@ QJsonObject History::stats(qint64 now, const QJsonObject& options,
     const auto length = options["length"].toInt();
     const auto week = options["week"].toInt();
     const auto filter = options["model"].toString();
+    const auto matches = [&](const QDate& date, const QString& model, double seconds, bool imported) {
+        return !((!filter.isEmpty() && filter != model) || (source == 1 && imported) ||
+            (source == 2 && !imported) || (week == 1 && date.dayOfWeek() > 5) ||
+            (week == 2 && date.dayOfWeek() <= 5) || (length == 1 && (seconds <= 0 || seconds >= 30)) ||
+            (length == 2 && (seconds < 30 || seconds >= 120)) || (length == 3 && seconds < 120));
+    };
     struct Usage {
         qint64 input = 0, output = 0, tokens = 0;
         int calls = 0, withInput = 0, withOutput = 0, withTokens = 0, withCost = 0;
@@ -529,10 +648,7 @@ QJsonObject History::stats(qint64 now, const QJsonObject& options,
             model = legacy.value(query.value(5).toString(), "Unknown model (Kolboo)");
         if (!model.isEmpty())
             names.insert(model);
-        if ((!filter.isEmpty() && filter != model) || (source == 1 && imported) ||
-            (source == 2 && !imported) || (week == 1 && date.dayOfWeek() > 5) ||
-            (week == 2 && date.dayOfWeek() <= 5) || (length == 1 && (seconds <= 0 || seconds >= 30)) ||
-            (length == 2 && (seconds < 30 || seconds >= 120)) || (length == 3 && seconds < 120))
+        if (!matches(date,model,seconds,imported))
             continue;
         if (!query.isNull(8))
             latency.add(QJsonDocument::fromJson(query.value(8).toByteArray()).object());
@@ -570,8 +686,37 @@ QJsonObject History::stats(qint64 now, const QJsonObject& options,
     }
     if (query.lastError().isValid())
         return {};
-    if (!first.isValid())
+    query.finish();
+    QMap<QDate,QJsonObject> results;
+    QJsonObject reliability;
+    // Older read-only databases have no measurements. Never infer delivery
+    // from a saved transcript, which is written before paste.
+    if (source != 2 && db_.tables().contains("outcomes")) {
+        if (!bind(query, "SELECT created,data FROM outcomes WHERE created>=? AND created<?",
+                  {first.isValid() ? first.startOfDay().toMSecsSinceEpoch() : 0LL,
+                   qMin(now + 1, last.addDays(1).startOfDay().toMSecsSinceEpoch())}))
+            return {};
+        while (query.next()) {
+            const auto date = QDateTime::fromMSecsSinceEpoch(query.value(0).toLongLong()).date();
+            const auto data = QJsonDocument::fromJson(query.value(1).toByteArray()).object();
+            const auto model = data["model"].toString();
+            if (!data["finished"].toBool())
+                continue;
+            if (!model.isEmpty())
+                names.insert(model);
+            if (!matches(date,model,data["audioMs"].toDouble()/1000,false))
+                continue;
+            accumulate(results[date],data);
+            accumulate(reliability,data);
+        }
+        if (query.lastError().isValid())
+            return {};
+    }
+    if (!first.isValid()) {
         first = days.isEmpty() ? last : days.firstKey();
+        if (!results.isEmpty())
+            first = qMin(first,results.firstKey());
+    }
     const int span = int(first.daysTo(last)) + 1;
     const int step = (span + 89) / 90;
     QJsonArray series, models;
@@ -583,6 +728,7 @@ QJsonObject History::stats(qint64 now, const QJsonObject& options,
         longest = qMax(longest, run);
     }
     auto it = days.cbegin();
+    auto result = results.cbegin();
     for (int i = 0; i < span; i += step) {
         const auto start = first.addDays(i);
         const auto end = qMin(start.addDays(step - 1), last);
@@ -595,6 +741,13 @@ QJsonObject History::stats(qint64 now, const QJsonObject& options,
         }
         if (row.isEmpty())
             row = Bucket{}.json();
+        QJsonObject counts;
+        while (result != results.cend() && result.key() <= end) {
+            for (auto field = result.value().begin(); field != result.value().end(); ++field)
+                counts[field.key()] = counts.value(field.key()).toInteger() + field.value().toInteger();
+            ++result;
+        }
+        row["reliability"] = counts;
         row["date"] = start.toString(Qt::ISODate);
         row["end"] = end.toString(Qt::ISODate);
         series.append(row);
@@ -609,7 +762,7 @@ QJsonObject History::stats(qint64 now, const QJsonObject& options,
     }
     auto choices = names.values();
     std::sort(choices.begin(), choices.end());
-    return {{"latency", latency.report()}, {"days", series}, {"models", models}, {"choices", QJsonArray::fromStringList(choices)},
+    return {{"reliability",reliability}, {"latency", latency.report()}, {"days", series}, {"models", models}, {"choices", QJsonArray::fromStringList(choices)},
             {"active", int(days.size())}, {"streak", longest}, {"span", span}, {"step", step},
             {"today", today.toString(Qt::ISODate)}};
 }
@@ -804,6 +957,12 @@ QJsonArray History::page(const QString& search, int offset, int limit, const QJs
         result.append(row);
     }
     return result;
+}
+QJsonObject History::timing(const QString& id) const {
+    QSqlQuery query(db_);
+    if (!validId(id) || !bind(query, "SELECT trace FROM dictation_latency WHERE id=?", {id}) || !query.next())
+        return {};
+    return QJsonDocument::fromJson(query.value(0).toByteArray()).object();
 }
 QJsonObject History::get(const QString& id) const {
     QSqlQuery query(db_);

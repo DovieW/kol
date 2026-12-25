@@ -138,6 +138,11 @@ func main() {
 	}
 	routes := http.NewServeMux()
 	routes.Handle("/", handler(c))
+	p, err := loadPolicy(os.Getenv)
+	if err != nil {
+		log.Fatal(err)
+	}
+	routes.HandleFunc("GET /v1/updates", p.serve)
 	if path := os.Getenv("KOL_STATS_DB"); path != "" {
 		token := os.Getenv("KOL_STATS_TOKEN")
 		if !regexp.MustCompile(`^[A-Za-z0-9_-]{32,256}$`).MatchString(token) || token == c.token || token == c.gatewayKey {
@@ -148,6 +153,17 @@ func main() {
 			log.Fatal("cannot open stats database")
 		}
 		defer db.Close()
+		reader, err := newBudgetReader(os.Getenv, c, token)
+		if err != nil {
+			log.Fatal(err)
+		}
+		adminAddr := "127.0.0.1:8081"
+		if os.Getenv("KOL_ADMIN_CONTAINER") == "1" {
+			adminAddr = ":8081"
+		}
+		admin := &http.Server{Addr: adminAddr, Handler: adminHandler(db, c.Name, p, reader), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 8 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
+		go func() { log.Fatal(admin.ListenAndServe()) }()
+		routes.HandleFunc("POST /v1/health", healthHandler(db, token))
 		routes.HandleFunc("POST /v1/stats", statsHandler(db, token))
 		routes.HandleFunc("POST /v1/diagnostics", diagnosticsHandler(db, token))
 	}

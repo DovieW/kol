@@ -59,6 +59,25 @@ try {
     try { Save-KolInstaller @{Version='4.0.0';Location='https://example.invalid/bad';Hash=('0'*64)} $root }
     catch { if ($_.Exception.Message -notmatch 'checksum') { throw }; $failed = $true }
     if (!$failed -or (Test-Path (Join-Path $cache 'kol-4.0.0-windows-x64.exe'))) { throw 'Bad download cached' }
+    $one = @{Version=[version]'4.3.0';Supported=$true;Revision='a'*40}
+    $two = @{Version=[version]'4.3.1';Supported=$true;Revision='b'*40}
+    [IO.File]::WriteAllText($sample,'one')
+    $pkg = @{Version=$one.Version;Hash=(Get-FileHash $sample).Hash}
+    Save-KolRestorePoint $null $one $pkg $sample
+    [IO.File]::WriteAllText($sample,'two')
+    $pkg = @{Version=$two.Version;Hash=(Get-FileHash $sample).Hash}
+    Save-KolRestorePoint $one $two $pkg $sample
+    $prior = Read-KolReceipt 'previous'
+    if ($prior.Version -ne $one.Version -or $prior.ExpectedRevision -ne $one.Revision) { throw 'Lost rollback version' }
+    foreach ($legacy in '4.2.17','4.2.21','4.2.22','4.2.23') {
+        Write-KolReceipt 'previous' @{ Version=[version]$legacy; Hash=$prior.Hash } $prior.Location ''
+        if ([bool](Read-KolReceipt 'previous') -ne ($legacy -in '4.2.22','4.2.23')) {
+            throw "Incorrect restore compatibility for $legacy"
+        }
+    }
+    [IO.File]::WriteAllText($prior.Location,'corrupt')
+    try { Read-KolReceipt 'previous'; throw 'Accepted a changed restore point' }
+    catch { if ($_.Exception.Message -notlike 'Rollback installer checksum*') { throw } }
     Write-Host 'Installer cache checks passed'
 } finally {
     $env:LOCALAPPDATA = $oldLocal

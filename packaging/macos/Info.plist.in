@@ -10,6 +10,13 @@
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${PROJECT_VERSION}</string>
   <key>CFBundleVersion</key><string>${PROJECT_VERSION}</string>
+  <key>SUFeedURL</key><string>https://github.com/DovieW/kol/releases/latest/download/appcast.xml</string>
+  <key>SUPublicEDKey</key><string>${KOL_SPARKLE_PUBLIC_KEY}</string>
+  <key>SURequireSignedFeed</key><true/>
+  <key>SURequireFeedBundleIdentifier</key><true/>
+  <key>SUVerifyUpdateBeforeExtraction</key><true/>
+  <key>SUEnableAutomaticChecks</key><false/>
+  <key>SUSendProfileInfo</key><false/>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Record dictations and meetings or test your microphone. Tests stay on this Mac.</string>

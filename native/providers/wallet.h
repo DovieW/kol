@@ -11,6 +11,8 @@ struct Credential {
     QJsonObject status() const;
 };
 QString environmentKey(const QString& provider);
+// The pending slot is wallet-only and cannot be selected as a provider.
+QString stagedWorkKeyId(const QJsonObject& pending);
 // Blocking calls: use from a worker, never the window or capture thread.
 Credential readCredential(const QString& provider, bool allowEnvironment = true);
 QString saveCredential(const QString& provider, const QByteArray& key, const QString& endpoint = {});

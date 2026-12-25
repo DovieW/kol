@@ -55,7 +55,7 @@ void Desktop::importData(const QString& command, const QJsonObject& args,
     const auto providers = options["providers"].toObject();
     bool transferring = false;
     for (auto it = providers.constBegin(); it != providers.constEnd(); ++it) {
-        const auto action = it.value().toObject()["key"];
+        const auto action = it.value().toObject().value("key");
         if (action == "missing" || action == "replace")
             transferring = true;
     }
@@ -112,7 +112,7 @@ void Desktop::importData(const QString& command, const QJsonObject& args,
             summary["cancelled"] = true;
         if (!apply || result.transfers.isEmpty() || stop->load())
             return finish(ok(summary));
-        // Only the authenticated window can approve this work, and only
+        // The window or an explicitly confirmed CLI import can approve this work, and only
         // after the selected endpoints are committed to local settings.
         if (walletBusy_)
             return finish(problem("Settings imported. The wallet is busy. Retry the selected keys."));

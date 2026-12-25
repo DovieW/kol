@@ -186,3 +186,46 @@ test("file provider picker excludes live-only accounts", async () => {
     expect(result.defaults.transcribe).toBeUndefined()
   } finally { status.mockRestore() }
 })
+
+test("agent form changes use the UI defaults, remain separate and never echo prompts by default", async () => {
+  const command = (args: Record<string,unknown>) => ui.dispatch("forms", {kind:"file",...args})
+  const changes = {language:"fa",prompt:"sensitive example",chunkSeconds:121}
+  const schema=await command({kind:"schema"}) as {fields:Record<string,unknown>}
+  expect(Object.keys(schema.fields)).toEqual(expect.arrayContaining(Object.keys(DEFAULT_SETTINGS)))
+  expect(JSON.stringify(await command({changes}))).not.toContain("sensitive example")
+  expect(loadSettings("file").language).toBe("auto")
+  expect(await command({changes,apply:true})).toMatchObject({values:{language:"fa",prompt:{redacted:true}}})
+  expect(loadSettings("file").prompt).toBe("sensitive example")
+  expect(loadSettings("youtube").language).toBe("auto")
+  expect(await ui.dispatch("init",{kind:"file"})).toMatchObject({settings:changes})
+  await ui.dispatch("settings",{kind:"youtube",settings:{...DEFAULT_SETTINGS,language:"he"}})
+  expect(await command({kind:"youtube"})).toMatchObject({values:{language:"he"}})
+  expect(await command({content:true})).toMatchObject({values:changes})
+  for(const bad of [{maxRetries:51},{chunkConcurrency:"3"},{newOption:true},{chunkOverlapSeconds:122},{access:"x"}])
+    await expect(command({changes:bad,apply:true})).rejects.toThrow()
+  expect(loadSettings("file").prompt).toBe("sensitive example")
+  await command({reset:["prompt","language"],apply:true})
+  expect(loadSettings("file")).toMatchObject({language:"auto",prompt:"",chunkSeconds:121})
+  await command({kind:"terminal",changes:{language:"fr"},apply:true})
+  expect(loadSettings().language).toBe("fr")
+  expect(loadSettings("youtube").language).toBe("he")
+})
+test("saved artifact selections keep Unicode boundaries and refuse mixed revisions",async()=>{
+  const input=join(work,"sample.wav")
+  writeFileSync(input,"fixture")
+  await ui.dispatch("create",{input,kind:"file",settings:DEFAULT_SETTINGS})
+  const run = db.listRuns()[0]!
+  const contents="a".repeat(1024*1024-1)+"🎉end"
+  const file=join(run.artifactDir,"transcript.txt")
+  writeFileSync(file,contents)
+  db.updateRun(run.id,{status:"completed"})
+  const read=(args:Record<string,unknown>)=>ui.dispatch("selection",{id:run.id,source:"file",...args})
+  const first=await read({}) as {text:string,more:boolean,revision:string}
+  expect(first.more).toBeTrue()
+  expect(first.text.length).toBe(1024*1024-1)
+  const next={offset:first.text.length,revision:first.revision}
+  expect(await read(next)).toMatchObject({text:"🎉end",more:false})
+  writeFileSync(file,"updated")
+  await expect(read(next)).rejects.toThrow("changed")
+  await expect(read({source:"youtube"})).rejects.toThrow("source")
+})

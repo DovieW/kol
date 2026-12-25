@@ -17,7 +17,7 @@ void stripCredentials(QProcess& child);
 #ifdef Q_OS_WIN
 // The detached helper must be able to finish after the tray has shut down.
 void launchUpdateCheck(const QString& method, const QString& script, QObject* owner,
-                       std::function<void(QString)> report);
+                       std::function<void(QString)> report, const QString& option = {});
 QString migrateGitLogin();
 #endif
 class Events {

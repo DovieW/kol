@@ -1,10 +1,5 @@
 *
 !go.mod
-!main.go
-!main_test.go
-
 !go.sum
-!stats.go
-!stats_test.go
-!diagnostics.go
-!diagnostics_test.go
+!*.go
+!dashboard.html

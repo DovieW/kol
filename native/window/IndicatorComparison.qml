@@ -44,7 +44,9 @@ Popup {
         const palette=key==="recordingColor" ? recordingColor : backgroundColor
         return palette.solids.concat(palette.gradients).find(p=>p[1]===value)?.[0] || value.split(",").join(" · ")
     }
-    readonly property real sliderWidth:settingsColumn.width<424 ? 114 : 126
+    // Even the narrowest settings pane fits a 244 px control group. Keep one
+    // width so stacked rows never inherit a different track's layout on resize.
+    readonly property int sliderWidth:126
     readonly property real rowControls:64+6+sliderWidth+48
     readonly property var enabledStages:statusIds.filter(id=>id!=="Recording" && config.statusStages.includes(id))
     readonly property bool reduced: previewConfig.followSystemMotion ? !!host.systemReducedMotion : !!previewConfig.reduceMotion
@@ -430,6 +432,7 @@ Popup {
             id:slider
             objectName:"slider-"+adjustment.key
             implicitWidth:panel.sliderWidth; implicitHeight:32
+            Layout.minimumWidth:panel.sliderWidth; Layout.maximumWidth:panel.sliderWidth
             horizontalPadding:1
             background:Rectangle {
                 x:slider.leftPadding; y:slider.topPadding+slider.availableHeight/2-2
@@ -451,7 +454,12 @@ Popup {
             onMoved:panel.save({[adjustment.key]:Math.round(value)})
             onPressedChanged:if (!pressed && panel.liveAdjustment && autosave.running) panel.commit()
         }
-        Type { text:Math.round(slider.value)+adjustment.unit; Layout.preferredWidth:42; horizontalAlignment:Text.AlignRight }
+        Type {
+            objectName:"value-"+adjustment.key
+            text:Math.round(slider.value)+adjustment.unit
+            Layout.minimumWidth:42; Layout.preferredWidth:42; Layout.maximumWidth:42
+            horizontalAlignment:Text.AlignRight
+        }
     }
     component StyleCard: Button {
         id: card
@@ -717,7 +725,7 @@ Popup {
                     clip:true; contentWidth:availableWidth; contentHeight:settingsColumn.implicitHeight+8
                     ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
                     ColumnLayout {
-                        id:settingsColumn; spacing:panel.height<750?9:12; x:5; width:options.availableWidth-18
+                        id:settingsColumn; spacing:panel.height<750?9:12; x:5; width:options.width-18
                         GroupHeading { id:layoutGroup; title:"Layout" }
                         OverlaySetting {
                             label:"Position"

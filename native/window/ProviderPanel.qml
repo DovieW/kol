@@ -255,7 +255,7 @@ ColumnLayout {
         }
     }
     Panel {
-        visible: !root.organization
+        visible: !root.organization && !root.syncStatus.pending
         title: "Connect an organization"
         Info {
             Layout.fillWidth: true

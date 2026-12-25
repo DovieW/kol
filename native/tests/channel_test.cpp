@@ -21,12 +21,28 @@ class ChannelTest final : public QObject {
             log.append(Events::Code::PasteRefused, int(DesktopInput::Failure::ClipboardUnsupported));
         QCOMPARE(sent.size(), 21);
         const auto last = sent.last().toObject();
-        QCOMPARE(last.size(), 3);
+        QCOMPARE(last.size(), 5);
+        QCOMPARE(last["version"].toString(), QStringLiteral(KOL_VERSION));
+        QCOMPARE(last["revision"].toString(), QStringLiteral(KOL_REVISION).left(12));
         QVERIFY(last["timestamp"].toInteger() > 0);
         QCOMPARE(last["reason"].toString(), "ClipboardUnsupported");
         QCOMPARE(last["event"].toString(), "PasteRefused");
         sent.removeFirst();
         QCOMPARE(log.diagnostics(true)["events"].toArray(), sent);
+    }
+    void originFollowsTheEvent() {
+        QTemporaryDir root;
+        QFile file(root.filePath("events.log"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        for (auto suffix : {"", " - 4.2.19 abcdef123456", " - content unsafe"})
+            file.write("1800000000000 abcdef01 " + QByteArray::number(int(Events::Code::Problem)) + " -1" + suffix + "\n");
+        file.close();
+        const auto list=Events(root.path()).diagnostics(true)["events"].toArray();
+        QCOMPARE(list.size(),3);
+        QCOMPARE(list.at(0).toObject()["version"].toString(),"unknown");
+        QCOMPARE(list.at(1).toObject()["version"].toString(),"4.2.19");
+        QCOMPARE(list.at(1).toObject()["revision"].toString(),"abcdef123456");
+        QCOMPARE(list.at(2).toObject()["revision"].toString(),"unknown");
     }
     void deliveryContextSurvivesRetry() {
         QTemporaryDir root;

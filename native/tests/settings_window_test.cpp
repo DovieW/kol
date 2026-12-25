@@ -41,6 +41,17 @@ class TestBridge : public QObject {
     int saves = 0;
     int quits = 0;
     int wpm = 50;
+    int pages = 0;
+    bool holdDetails = false;
+    QMap<QString, int> requests;
+    Q_INVOKABLE bool fitsEdit(const QString&) const { return true; }
+    static QVariantMap entry(const QString& key) {
+        return {{"id",key},{"preview",key},{"text",key},{"keepText",true},{"keepAudio",false},
+                {"created",1700000000000LL-key.toInt()},{"status","completed"}};
+    }
+    void detail(const QString& key) {
+        emit message({{"id",requests.take(key)}, {"ok",true}, {"data",entry(key)}});
+    }
     Q_INVOKABLE QVariantList sampleLevels(int environment) const {
         return kol::previewLevels(environment).toVariantList();
     }
@@ -53,7 +64,15 @@ class TestBridge : public QObject {
         window->show();
         window->requestActivate();
     }
+    Q_INVOKABLE void watchLibrary(bool,bool) {}
     Q_INVOKABLE bool request(int id, const QString& action, const QVariantMap& args) {
+        if (action == "history.get") {
+            const auto key = args.value("id").toString();
+            requests[key] = id;
+            if (!holdDetails)
+                QTimer::singleShot(0, this, [this,key] { detail(key); });
+            return true;
+        }
         if (action == "stats.typingSpeed")
             wpm = args.value("wpm").toInt();
         if (action == "quit")
@@ -62,10 +81,21 @@ class TestBridge : public QObject {
             ++saves;
         QTimer::singleShot(0, this, [=, this] {
             QVariantMap data;
+            if (action == "history.page" || action == "workbench.library") {
+                QVariantList rows;
+                if (action == "history.page") {
+                    ++pages;
+                    for (int index=1; index<=36; ++index)
+                        rows.append(entry(QString::number(index)));
+                }
+                emit message({{"id",id},{"ok",true},{"data",rows}});
+                return;
+            }
             if (action == "history.stats") {
                 data["wpm"] = wpm;
                 data["days"] = QVariantList{QVariantMap{{"date", "2026-01-01"}, {"end", "2026-01-01"},
                     {"words", 800}, {"count", 2}, {"timedWords", 500}, {"timedCount", 1}, {"seconds", 240}, {"estimated",1}, {"estimate",0.018}, {"cost",0.018}}};
+                data["reliability"] = QVariantMap{{"count",2},{"firstTry",1},{"completed",2},{"manual",1}};
                 data["latency"] = QVariantMap{{"count", 2}, {"retries", 0}, {"rows", QVariantList{
                     QVariantMap{{"label","Stop to paste dispatch"}, {"count", 2}, {"p50", 1820}, {"p95", 2400}},
                     QVariantMap{{"label","Finish recording"}, {"count", 2}, {"p50", 3}, {"p95", 5}},
@@ -299,6 +329,62 @@ class SettingsWindowTest : public QObject {
         }
     }
 
+    void historyStaysMounted() {
+        TestBridge bridge;
+        QQmlApplicationEngine engine;
+        engine.addImageProvider("glyph", new kol::GlyphProvider);
+        auto* probe = new PreviewProbe;
+        engine.addImageProvider("indicator", probe);
+        bridge.preview = &probe->renderer;
+        engine.setInitialProperties({{"bridge", QVariant::fromValue(&bridge)}});
+        engine.load(QUrl("qrc:/ui/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(window);
+        auto find = [window](const QString& name) { return visibleItem(window->contentItem(), name); };
+        QTRY_VERIFY(find("Microphone startup"));
+        window->resize(1060,720);
+        window->setProperty("view","library");
+        QTRY_VERIFY(find("historyDetail"));
+        QPointer<QQuickItem> detail = find("historyDetail");
+        QPointer<QQuickItem> list = find("libraryRows");
+        QPointer<QQuickItem> search = find("librarySearch");
+        auto* panel = find("speechLibrary");
+        QVERIFY(detail && list && search && panel);
+        QTRY_COMPARE(detail->property("shown").toString(),"1");
+        bridge.holdDetails = true;
+        auto select = [panel](const QString& key) {
+            const QVariant row = QVariantMap{{"source","history"},{"id",key}};
+            return QMetaObject::invokeMethod(panel, "activate", Q_ARG(QVariant,row));
+        };
+        QVERIFY(select("2"));
+        QVERIFY(select("3"));
+        QVERIFY(bridge.requests.contains("2") && bridge.requests.contains("3"));
+        QCOMPARE(find("historyDetail"),detail.data());
+        QCOMPARE(detail->property("shown").toString(),"1");
+        bridge.detail("3");
+        bridge.detail("2");
+        QTRY_COMPARE(detail->property("shown").toString(),"3");
+        QVERIFY(select("1"));
+        QCOMPARE(detail->property("shown").toString(),"1");
+        bridge.detail("1");
+        bridge.holdDetails = false;
+        search->forceActiveFocus();
+        list->setProperty("contentY",440);
+        const auto pages = bridge.pages;
+        emit bridge.libraryChanged(false);
+        QTRY_VERIFY(bridge.pages>pages && !panel->property("loading").toBool());
+        QCOMPARE(list->property("contentY").toInt(),440);
+        QVERIFY(search->hasActiveFocus());
+        window->setProperty("view","settings");
+        QTRY_VERIFY(find("Microphone startup"));
+        QVERIFY(detail && list && !detail->isVisible());
+        window->setProperty("view","library");
+        QTRY_COMPARE(find("historyDetail"),detail.data());
+        QCOMPARE(find("libraryRows"),list.data());
+        QCOMPARE(list->property("contentY").toInt(),440);
+        QCOMPARE(detail->property("shown").toString(),"1");
+    }
     void dictationStats() {
         TestBridge bridge;
         QQmlApplicationEngine engine;
@@ -331,6 +417,9 @@ class SettingsWindowTest : public QObject {
         QTRY_VERIFY(find("Show stage details"));
         QVERIFY(QMetaObject::invokeMethod(find("Show stage details"), "click"));
         QTRY_VERIFY(find("Hide stage details"));
+        QTest::mouseClick(window, Qt::LeftButton, {}, center(find("Reliability")));
+        QTRY_VERIFY(find("2 dictations tracked"));
+        QTRY_VERIFY(find("Paste verified"));
         QTest::mouseClick(window, Qt::LeftButton, {}, center(find("Cost")));
         QTRY_VERIFY(find("metricTotal"));
         QCOMPARE(find("metricTotal")->property("text").toString(), "≈ $0.0180");

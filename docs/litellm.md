@@ -166,3 +166,15 @@ When the gateway reports an exhausted budget, Kol shows **Budget reached**
 and pauses without automatically retrying. If only cleanup was refused,
 **Use original** keeps the transcript. After a reset or budget increase,
 choose **Retry** to submit again.
+
+## Show budgets in the organization dashboard
+
+On the [configuration service](../service/README.md#litellm-budgets), set
+`KOL_LITELLM_ADMIN_URL` to the HTTPS proxy root and supply a separate
+`KOL_LITELLM_ADMIN_KEY` authorized to read customer information. Restart
+Compose. Open **People** over the local SSH tunnel after the next health
+report. Kol matches the reported customer ID or organization member ID and
+displays the spend, available limit and reset date returned by LiteLLM.
+Allow five minutes for the cache to refresh. Keep the administrative key
+on the server. A client with account reporting disabled cannot be matched
+to a budget.

@@ -16,6 +16,7 @@ FocusScroll {
     property int wpm: 50
     property bool editedSpeed: false
     readonly property bool saved: metric==="saved"
+    readonly property bool reliable: metric==="reliability"
     readonly property bool latency: metric==="latency"
     readonly property var timings: report.latency || {}
     readonly property var stages: timings.rows || []
@@ -35,8 +36,8 @@ FocusScroll {
     }
     readonly property int span: series.length
     readonly property bool billing: metric==="cost" || metric==="tokens"
-    readonly property var tabs: ["Words","Dictations","Speaking time","Saved","Latency","Models","Tokens","Cost"]
-    readonly property var keys: ["words","count","seconds","saved","latency","models","tokens","cost"]
+    readonly property var tabs: ["Words","Dictations","Speaking time","Saved","Latency","Reliability","Models","Tokens","Cost"]
+    readonly property var keys: ["words","count","seconds","saved","latency","reliability","models","tokens","cost"]
     readonly property var totals: {
         let t = {peak:0,low:0,best:null}
         for (const key of ["count","words","seconds","saved","timedCount","timedWords","tokens","cost","estimated","estimate","calls","withTokens","withCost","input","output","withInput","withOutput"])
@@ -211,6 +212,103 @@ FocusScroll {
             }
         }
         Section {
+            id: reliability
+            visible:page.reliable
+            readonly property var dataSet:page.report.reliability || {}
+            readonly property int count:dataSet.count || 0
+            function ratio(a,b) { return b ? Math.round(100*(a || 0)/b)+"%" : "—" }
+            title:count ? page.number(count)+(count===1?" dictation tracked":" dictations tracked") : "No reliability data yet"
+            Info {
+                Layout.fillWidth:true
+                text:reliability.count ?
+                    "Each dictation counts once, including retries. First try means Kol finished without a failure or manual intervention." :
+                    "Record a new dictation or change your filters. Older versions, imports, microphone tests and canceled recordings have no results."
+            }
+            GridLayout {
+                visible:reliability.count>0; Layout.fillWidth:true
+                columns:page.width>=740 ? 4 : 2; columnSpacing:16; rowSpacing:16
+                Repeater {
+                    model:[
+                        ["First try","firstTry","count"],
+                        ["Eventually completed","completed","count"],
+                        ["Auto retry recovered","autoRecovered","autoRetry"],
+                        ["Needed help","manual","count"]
+                    ]
+                    ColumnLayout {
+                        id:kpi
+                        required property var modelData
+                        Layout.fillWidth:true; Layout.preferredWidth:1
+                        spacing:4
+                        Type { text:kpi.modelData[0]; strong:true; Layout.fillWidth:true; wrapMode:Text.Wrap }
+                        Type { size:28; color:Theme.accent; strong:true
+                            text:reliability.ratio(reliability.dataSet[kpi.modelData[1]],reliability.dataSet[kpi.modelData[2]]) }
+                        Info { text:reliability.dataSet[kpi.modelData[2]] ? (reliability.dataSet[kpi.modelData[1]] || 0)+" of "+reliability.dataSet[kpi.modelData[2]] : "No retries" }
+                    }
+                }
+            }
+            Type { visible:reliability.count>0; text:"First try over time"; strong:true }
+            Row {
+                id:trend
+                visible:reliability.count>0
+                Layout.fillWidth:true; Layout.preferredHeight:72
+                spacing:Math.min(5,width / (Math.max(page.span,1)*3))
+                Repeater {
+                    model:page.reliable ? page.series : []
+                    Rectangle {
+                        id:column
+                        required property var modelData
+                        readonly property var r:modelData.reliability || {}
+                        width:Math.max(1,(trend.width+trend.spacing)/Math.max(1,page.span)-trend.spacing)
+                        height:trend.height; color:r.count ? Theme.red : Theme.shade
+                        radius:Math.min(4,width/2); clip:true
+                        readonly property string hint:page.label(modelData.date)+(modelData.date===modelData.end?"":" – "+page.label(modelData.end))+
+                            (r.count ? "   "+(r.firstTry || 0)+" of "+r.count+" on first try" : "   No data")
+                        Accessible.name:hint
+                        Rectangle {
+                            anchors.bottom:parent.bottom
+                            width:parent.width; height:column.r.count ? parent.height*(column.r.firstTry || 0)/column.r.count : 0
+                            color:Theme.accent; radius:column.radius
+                        }
+                        HoverHandler { id:inspectDay; onHoveredChanged: if (hovered) trendLabel.inspected=column.hint; else if (trendLabel.inspected===column.hint) trendLabel.inspected="" }
+                    }
+                }
+            }
+            Info { id:trendLabel; visible:reliability.count>0; property string inspected:""; Layout.fillWidth:true
+                text:trendLabel.inspected || "Red shows the share that needed a retry or failed. Gray means no data." }
+            GridLayout {
+                Layout.fillWidth:true; columns:page.width>=740?2:1; columnSpacing:36; rowSpacing:18
+                visible:reliability.count>0
+                Repeater {
+                    model:[
+                        ["Failures by stage",[["Microphone","microphoneFailed"],["Transcription","speechFailed"],["Cleanup","cleanupFailed"],
+                            ["Screenshot","screenshotFailed"],["Paste","pasteFailed"],["Blocked input","blocked"],["Copy","copyFailed"],
+                            ["Enter","enterFailed"],["Interrupted","interrupted"]]],
+                        ["Results and recovery",[["Transcribed","transcribed"],["Paste sent","dispatched"],["Paste verified","verified"],
+                            ["Sent without confirmation","unconfirmed"],["Copied","copied"],["Saved to History only","historyOnly"],
+                            ["Recovered manually","manualRecovered"],["Recovered from History","historyRecovered"]]]
+                    ]
+                    ColumnLayout {
+                        id:detail
+                        required property var modelData
+                        Layout.fillWidth:true; Layout.preferredWidth:1; Layout.alignment:Qt.AlignTop; spacing:9
+                        Type { text:detail.modelData[0]; strong:true; size:16 }
+                        Repeater {
+                            model:detail.modelData[1]
+                            RowLayout {
+                                id:outcomeRow
+                                required property var modelData
+                                Layout.fillWidth:true
+                                Type { objectName:text; text:outcomeRow.modelData[0]; Layout.fillWidth:true; wrapMode:Text.Wrap }
+                                Type { text:page.number(reliability.dataSet[outcomeRow.modelData[1]] || 0); strong:true }
+                            }
+                        }
+                    }
+                }
+            }
+            Info { Layout.fillWidth:true; visible:reliability.count>0
+                text:"Failures include recovered attempts. Sending paste does not guarantee the receiving app inserted the text. Some apps cannot confirm it. Counts are kept locally even when Save text is off." }
+        }
+        Section {
             visible:page.latency
             title:page.timings.count ? page.timings.count+(page.timings.count===1?" timed dictation":" timed dictations") : "No timing data yet"
             Info {
@@ -316,11 +414,11 @@ FocusScroll {
             }
         }
         Section {
-            visible:!page.latency && (!page.saved || page.totals.timedCount>0) && page.metric!=="models" && !page.noUsage
+            visible:!page.latency && !page.reliable && (!page.saved || page.totals.timedCount>0) && page.metric!=="models" && !page.noUsage
             RowLayout {
                 Layout.fillWidth:true
                 Type { objectName:"metricTotal"; size:31; strong:true; text:page.value(page.totals) }
-                Type { Layout.fillWidth:true; color:Theme.muted; text:["words","dictations","speaking time","estimated time saved","","","reported tokens",page.totals.estimated?"estimated cost (USD)":"reported cost (USD)"][navigation.currentIndex] || "" }
+                Type { Layout.fillWidth:true; color:Theme.muted; text:["words","dictations","speaking time","estimated time saved","","","","reported tokens",page.totals.estimated?"estimated cost (USD)":"reported cost (USD)"][navigation.currentIndex] || "" }
                 Type { color:Theme.muted; text:page.label(page.series[0]?.date)+" – "+page.label(page.series[page.span-1]?.end); visible:!!page.series.length }
             }
             Info { visible:page.billing; Layout.fillWidth:true
@@ -445,7 +543,7 @@ FocusScroll {
             Info { visible:page.billing; Layout.fillWidth:true; text:"A dash means no data was saved. Totals can be partial. Check your provider for billing." }
         }
         Section {
-            visible:!page.billing && !page.saved && !page.latency && page.metric!=="models"
+            visible:!page.billing && !page.saved && !page.latency && !page.reliable && page.metric!=="models"
             RowLayout {
                 Layout.fillWidth:true
                 Repeater {
@@ -460,12 +558,12 @@ FocusScroll {
                 }
             }
         }
-        Info { Layout.fillWidth:true; visible:!page.latency; text:"Based on completed dictations with saved text on this device, including imports. Speaking time uses available durations." }
+        Info { Layout.fillWidth:true; visible:!page.latency && !page.reliable; text:"Based on completed dictations with saved text on this device, including imports. Speaking time uses available durations." }
         Section {
             visible:!!page.report.provider
             RowLayout {
                 Layout.fillWidth:true
-                Type { strong:true; Layout.fillWidth:true; text:"Share work stats with "+(page.report.domain || "") }
+                Type { strong:true; Layout.fillWidth:true; text:"Share work stats and device health with "+(page.report.domain || "") }
                 Toggle {
                     Accessible.name:"Share work stats"; enabled:!page.saving
                     checked:page.report.sharing===true
@@ -476,7 +574,7 @@ FocusScroll {
                     }
                 }
             }
-            Info { Layout.fillWidth:true; text:"Send word count and duration after each new work dictation with saved text. No transcript, audio or personal dictations are sent. Requires a stats-enabled organization service." }
+            Info { Layout.fillWidth:true; text:"Share your work account ID if enabled, a random installation ID, version, setup health and daily work totals by model, including failures and timing. No audio, text, keys, computer name or personal dictations. Error reports have a separate switch." }
         }
     }
 }

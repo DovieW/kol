@@ -140,6 +140,11 @@ class Dictation final : public QObject {
     Mode mode_ = Mode::Toggle;
     QElapsedTimer clock_;
     QJsonObject timing_, call_;
+    QJsonObject outcome_;
+    QString original_;
+    QElapsedTimer sinceStop_;
+    void saveOutcome(bool finished, bool success = false);
+    void recoverFrom(const QString& id);
     QJsonArray calls_;
     void saveTiming();
     void beginCall(bool cleanup);

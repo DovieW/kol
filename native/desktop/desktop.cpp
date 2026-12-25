@@ -1,5 +1,7 @@
 #include "desktop.h"
+#include "control.h"
 #include "core/import.h"
+#include "core/management.h"
 #include "icons.h"
 #include "platform/session.h"
 #include "platform/files.h"
@@ -37,13 +39,6 @@
 #endif
 
 namespace kol {
-static bool sharingStats(const QString& root, const QJsonObject& provider) {
-    const auto work = provider["work"].toObject();
-    const auto id = provider["id"].toString();
-    return !id.isEmpty() && work["sync"].toBool() && workProviderId(work["url"].toString()) == id &&
-           QSettings(root + "/stats.ini", QSettings::IniFormat).value("provider").toString() == id;
-}
-
 static void sendStats(QObject* owner, const QJsonObject& provider, const QJsonObject& row) {
     const auto bytes = row["bytes"].toInteger();
     if (row["provider"] != provider["id"] || row["status"] != "completed" || bytes <= 0 ||
@@ -94,9 +89,13 @@ void Desktop::sendDiagnostics(const QJsonArray& events, const QString& id, const
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setTransferTimeout(5000);
-    QJsonObject body{{"version", KOL_VERSION}, {"platform", QSysInfo::kernelType()}, {"events", events}};
+    QJsonObject body{{"platform", QSysInfo::kernelType()}, {"events", events}};
+    if (format == ReportFormat::Current)
+        body["submission"] = reply ? "manual" : "automatic";
+    else
+        body["version"] = KOL_VERSION;
     const auto reporter = diagnosticReporter(provider["litellm"].toObject());
-    const bool attributed = format == ReportFormat::Current && !reporter.isEmpty();
+    const bool attributed = (format == ReportFormat::Current || format == ReportFormat::Legacy) && !reporter.isEmpty();
     if (attributed)
         body["reporter"] = reporter;
     ++reportsInFlight_;
@@ -111,6 +110,16 @@ void Desktop::sendDiagnostics(const QJsonArray& events, const QString& id, const
         // Never replay after a timeout or an ambiguous server failure.
         if (format != ReportFormat::Basic && status == 400 &&
             (reply || settings_.values()["diagnosticsProvider"] == id)) {
+            if (format == ReportFormat::Current) {
+                QJsonArray legacy;
+                for (const auto& value : events) {
+                    auto event = value.toObject();
+                    event.remove("version");
+                    event.remove("revision");
+                    legacy.append(event);
+                }
+                return sendDiagnostics(legacy, id, reply, ReportFormat::Legacy);
+            }
             if (attributed)
                 return sendDiagnostics(events, id, reply, ReportFormat::WithoutReporter);
             QJsonArray basic;
@@ -136,6 +145,7 @@ void Desktop::sendDiagnostics(const QJsonArray& events, const QString& id, const
                 result = attributed ? "Error report delivered with account ID" :
                                       "Error report delivered without account ID";
         }
+        saveReportResult(root_,id,"diagnostics",sent ? "received" : "unavailable",status,bool(reply));
         lastReport_ = QDateTime::currentDateTime().toString("HH:mm:ss") + " · " + result;
         if (reply) reply(sent ? ok() : problem("Could not send error reports. You can still export local events."));
     });
@@ -207,6 +217,9 @@ QString Desktop::start(bool trayOnly) {
     setupTray();
     organizationTimer_.setSingleShot(true);
     connect(&organizationTimer_, &QTimer::timeout, this, [this] { checkOrganization(); });
+    reportTimer_.setSingleShot(true);
+    connect(&reportTimer_,&QTimer::timeout,this,&Desktop::sendHealth);
+    initializeUpdates(root_);
     scheduleOrganization({});
     const auto& prefs = settings_.effective();
 #ifdef Q_OS_WIN
@@ -214,13 +227,14 @@ QString Desktop::start(bool trayOnly) {
         qEnvironmentVariableIsEmpty("KOL_HOME"))
         if (const auto error = migrateGitLogin(); !error.isEmpty())
             notice_ = error;
-    // Only installed builds have the companion script. Never update a test profile.
-    if (qEnvironmentVariableIsEmpty("KOL_HOME") &&
-        QFileInfo::exists(QCoreApplication::applicationDirPath() + "/install.ps1") &&
-        QFileInfo::exists(sibling("unins000")))
-        // Let the installer finish confirming a restart and release its mutex.
-        QTimer::singleShot(15000, this, [this] { checkForUpdates(true); });
 #endif
+    updateTimer_.setSingleShot(true);
+    connect(&updateTimer_,&QTimer::timeout,this,[this]{checkForUpdates();});
+    if (updateInstalled())
+        QTimer::singleShot(15000,this,[this]{
+            if (!updateTimer_.isActive())
+                checkForUpdates(true);
+        });
     if (settings_.effective()["featureRules"].toBool() && extensionMismatch()) {
         notice_="Update the Kol extension in Settings → Rules → Sites. The last connected version does not match this build.";
         notify(notice_);
@@ -259,7 +273,12 @@ QString Desktop::start(bool trayOnly) {
     return {};
 }
 bool Desktop::idleForUpdate() const {
-    return settings_.values()["autoUpdate"].toBool() && !quitting_ && !windowOpen_ &&
+    const auto info=updateStatus();
+    const bool rollback=updateAction_=="rollback";
+    const bool allowed=rollback || (info["eligible"].toBool() &&
+        (settings_.values()["autoUpdate"].toBool() || updateAction_=="check") &&
+        (updateChannel_.isEmpty() || updateChannel_==info["channel"]));
+    return allowed && !quitting_ && !windowOpen_ &&
            !server_.hasWindow() && (preparing_ || ui_.state() == QProcess::NotRunning) &&
            !organizationChecking_ && idleForProviderChange();
 }
@@ -269,29 +288,6 @@ bool Desktop::idleForProviderChange() const {
            !dictation_.busy() && !importing_ && !walletBusy_ && !testingProvider_ &&
            !workbench_.busy() && !input_.busy() && !screen_.selecting();
 }
-#ifdef Q_OS_WIN
-void Desktop::checkForUpdates(bool startup) {
-    // The helper must outlive this process to replace the installed executables.
-    // Recheck the PID and idle state in the same event as shutdown after download.
-    constexpr int minute = 60000;
-    const bool ready = idleForUpdate();
-    const auto& prefs = settings_.values();
-    const bool early = startup && prefs["updateOnStartup"].toBool();
-    // The helper may check while visible, but setup.stop still requires idleForUpdate().
-    const int delay = startup && !early ? 5 : ready ? 24 * 60 : 15;
-    QTimer::singleShot(delay * minute, this, [this] { checkForUpdates(); });
-    if (quitting_ || !prefs["autoUpdate"].toBool() || !(startup ? early : ready))
-        return;
-    const auto method = settings_.values()["startupMethod"].toString();
-    launchUpdateCheck(method, QCoreApplication::applicationDirPath() + "/install.ps1", this,
-                      [this, method](const QString& problem) {
-        if (settings_.values()["startupMethod"] != method || !settings_.values()["autoUpdate"].toBool())
-            return;
-        updateError_ = problem;
-        server_.notify("status", status());
-    });
-}
-#endif
 bool Desktop::inKol() const {
 #ifdef Q_OS_WIN
     // The library's activation notification crosses a process boundary and
@@ -365,12 +361,14 @@ void Desktop::finishCapture(Dictation* job) {
             lastRoute_["origin"] = route.site ? "Site rule" : !route.app.isEmpty() ? "App rule"
                                     : !prefs["activeProfile"].toString().isEmpty() ? "Profile" : "Defaults";
             lastRoute_["app"] = route.app;
-            lastRoute_["sources"] = route.sources;
+            lastRoute_["sources"] = route.references;
+            lastRoute_["rules"] = route.ruleOrder;
             lastRoute_["provider"] = prefs["provider"];
             lastRoute_["model"] = prefs["model"];
             lastRoute_["cleanup"] = prefs["cleanup"];
         }
     }
+    if (routes_.contains(job->id())) routes_[job->id()] = lastRoute_;
     job->markTiming("targetEnd");
     screen_.stopped(job->id());
 }
@@ -605,6 +603,7 @@ void Desktop::wire() {
         if (!comparisonId_.isEmpty() && token == comparisonToken_) {
             if (result["cue"].toBool())
                 QApplication::beep();
+            lastTest_ = result;
             server_.notify("test.formats", result);
         }
     });
@@ -677,14 +676,23 @@ void Desktop::wire() {
                     (settings_.effective()["protectPasteFocus"].toBool() ? "/focusOn" : "/focusOff") +
                     (retried_.contains(job->id()) ? "/retry" : "/first");
                 deliveryStage_ = "prepare";
+                lastDelivery_ = routes_.value(job->id());
+                lastDelivery_["id"] = job->id();
+                lastDelivery_["stop"] = stopTriggers_.value(job->id(), "app/other");
+                lastDelivery_["action"] = mode;
+                lastDelivery_["protectPasteFocus"] = settings_.effective()["protectPasteFocus"];
                 if (job->copyOnly() && input_.pasteMode != "copy") {
                     auto* clipboard = QApplication::clipboard();
                     clipboard->setText(text);
                     const bool copied = clipboard->text() == text;
                     if (copied)
                         events_.append(Code::Copied);
-                    else
+                    else {
                         events_.append({{Code::CopyFailed, int(PasteFailure::ClipboardWrite)}}, deliveryContext_ + "/prepare/none");
+                        lastFailure_ = lastDelivery_;
+                        lastFailure_["stage"] = deliveryStage_;
+                        lastFailure_["reason"] = "ClipboardWrite";
+                    }
                     dictation_.inserted(tag, copied ? QString{} : "Unable to copy the dictation.");
                     return;
                 }
@@ -740,6 +748,10 @@ void Desktop::wire() {
                     lastPasteFailure_ = QString::fromLatin1(QMetaEnum::fromType<PasteFailure>().valueToKey(int(reason)));
                     if (input_.pasteMode == "simple" && reason == PasteFailure::Unknown)
                         lastPasteFailure_ = input_.status()["lastResult"].toString(lastPasteFailure_);
+                    lastFailure_ = lastDelivery_;
+                    lastFailure_["stage"] = deliveryStage_;
+                    lastFailure_["reason"] = lastPasteFailure_;
+                    lastFailure_["trace"] = deliveryTrace();
                 } else {
                     if (reason == PasteFailure::ClipboardRestore)
                         events_.append({{Code::ClipboardRestoreFailed, -1}}, deliveryTrace());
@@ -755,8 +767,11 @@ void Desktop::wire() {
                 if (tag == lastPaste) {
                     if (!message.isEmpty())
                         notify(message);
-                } else
+                } else {
+                    if (reason == PasteFailure::InputBlocked)
+                        dictation_.insertionTiming(tag,"blocked");
                     dictation_.inserted(tag, message, enterOnly);
+                }
             });
     connect(&dictation_, &DictationQueue::cleanupFailed, this,
             [this](ProviderFailure reason) { events_.append(Code::CleanupFailed, int(reason)); });
@@ -821,8 +836,23 @@ void Desktop::wire() {
     });
     connect(&dictation_, &DictationQueue::ended, this,
             [this](const QString& id, const QString& message, bool cancelled) {
+                if (!id.isEmpty() && comparisonId_ != id) {
+                    QJsonObject result{{"id", id}, {"finished", true}, {"cancelled", cancelled},
+                                       {"endedAt", QDateTime::currentMSecsSinceEpoch()},
+                                       {"status", cancelled ? "cancelled" : message.isEmpty() ? "completed" : "failed"}};
+                    if (routes_.contains(id))
+                        result["route"] = routes_.value(id);
+                    if (lastDelivery_.value("id") == id)
+                        result["delivery"] = lastDelivery_;
+                    if (lastFailure_.value("id") == id)
+                        result["lastFailure"] = lastFailure_;
+                    recentJobs_.prepend(result);
+                    while (recentJobs_.size() > 24)
+                        recentJobs_.removeLast();
+                }
                 targets_.remove(id);
                 stopTriggers_.remove(id);
+                routes_.remove(id);
                 retried_.remove(id);
                 const bool quiet = quietJobs_.remove(id);
                 if (!comparisonId_.isEmpty() && id == comparisonId_) {
@@ -832,10 +862,12 @@ void Desktop::wire() {
                     return;
                 }
                 screen_.cancel(id);
-                if (!cancelled && !quiet) {
-                    const auto provider = workProvider(settings_.values());
-                    if (sharingStats(root_, provider))
-                        sendStats(this, provider, history_.get(id));
+                const auto provider = managedProvider(settings_.values());
+                if (sharingStats(root_,provider)) {
+                    if (legacyStats_ && !quiet && !cancelled)
+                        sendStats(this,provider,history_.get(id));
+                    else if (!legacyStats_ && history_.shareOutcome(id,reportingID(root_,provider),provider["id"].toString()))
+                        reportTimer_.start(5000);
                 }
                 if (!cancelled || !message.isEmpty())
                     events_.append(message.isEmpty() ? Code::Completed : Code::Problem);
@@ -1117,8 +1149,9 @@ QJsonObject Desktop::status() const {
             {"warm", warm_},
             {"startup", startup_},
             {"organization", organizationStatus()},
+            {"update",updateStatus()},
+            {"updateError",updateError_},
 #ifdef Q_OS_WIN
-            {"updateError", updateError_},
             {"overlayDisplay", overlay_.displayMetrics()},
 #endif
             {"test", dictation_.testing()},
@@ -1260,6 +1293,8 @@ QString Desktop::action(const QString& command, Dictation::Mode testMode, const 
         deliveryContext_ = binding + QStringLiteral("/pasteLast/paste/") +
             (settings_.effective()["protectPasteFocus"].toBool() ? "focusOn" : "focusOff") + "/first";
         deliveryStage_ = "prepare";
+        lastDelivery_ = {{"trigger", binding}, {"action", "pasteLast"},
+                         {"protectPasteFocus", settings_.effective()["protectPasteFocus"]}};
         input_.paste(lastPaste, text, false);
         return {};
     }
@@ -1319,7 +1354,8 @@ QString Desktop::action(const QString& command, Dictation::Mode testMode, const 
     const bool autoEnter = canEnter_ && enterRules_.usingRules() && enterRules_.enabled();
     overlay_.setEnter(autoEnter, canEnter_);
     lastRoute_ = {{"delivery", delivery},          {"origin", origin},
-                  {"sources", resolved.sources},   {"app", resolved.app},
+                  {"sources", resolved.references}, {"app", resolved.app},
+                  {"rules", resolved.ruleOrder},
                   {"provider", prefs["provider"]}, {"model", prefs["model"]},
                   {"cleanup", prefs["cleanup"]},   {"enter", autoEnter}};
     recordingTarget_ = target;
@@ -1327,6 +1363,11 @@ QString Desktop::action(const QString& command, Dictation::Mode testMode, const 
     const auto error = dictation_.start(prefs, mode, false, resolved.app);
     if (!error.isEmpty() || !dictation_.current())
         return error;
+    lastRoute_["trigger"] = binding;
+    lastRoute_["command"] = command;
+    lastRoute_["id"] = dictation_.id();
+    lastRoute_["protectPasteFocus"] = prefs["protectPasteFocus"];
+    routes_[dictation_.id()] = lastRoute_;
     const bool guard = !prefs["allowCrossAppEnter"].toBool() || prefs["protectPasteFocus"].toBool();
     dictation_.current()->ruleEnter(autoEnter, guard);
     // Bind delivery to the same tab that supplied the rule. A second request
@@ -1407,10 +1448,11 @@ QString Desktop::configure(const QJsonObject& patch) {
             return error;
         }
     }
-#ifdef Q_OS_WIN
-    if (before["autoUpdate"] != prefs["autoUpdate"] || before["startupMethod"] != prefs["startupMethod"])
+    if (before["autoUpdate"] != prefs["autoUpdate"] || before["startupMethod"] != prefs["startupMethod"]) {
         updateError_.clear();
-#endif
+        if (prefs["autoUpdate"].toBool() && updateInstalled())
+            updateTimer_.start(10000);
+    }
     for (const auto* key : {"raceSpeech", "raceCleanup"}) {
         if (before[key].toBool() && !prefs[key].toBool())
             for (const auto& row : dictation_.status())
@@ -1471,7 +1513,7 @@ QString Desktop::configure(const QJsonObject& patch) {
             return "Settings saved. Some expired items could not be removed.";
         server_.notify("history");
     }
-    if (patch.contains("customProviders"))
+    if (patch.contains("customProviders") || patch.contains("pendingEnrollment"))
         scheduleOrganization(raw);
     if (inputChanged || before["allowQueue"] != prefs["allowQueue"] ||
         before["featureMeetings"] != prefs["featureMeetings"] ||
@@ -1486,10 +1528,14 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
     auto reply = [this, socket = QPointer<QLocalSocket>(socket), id](const QJsonObject& result) {
         server_.reply(socket, id, result);
     };
+    route(cmd, args, window, reply);
+}
+void Desktop::route(const QString& cmd,const QJsonObject& args,bool window,const Reply& reply) {
     if (quitting_) {
         reply(problem("Kol is waiting for active requests before quitting."));
         return;
     }
+    if (cmd == "control") return control(args,reply);
     const auto key = args["id"].toString();
     if (window && cmd.startsWith("meeting."))
         return meetingCommand(cmd.mid(8), args, reply);
@@ -1500,8 +1546,21 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         reply(ok(status()));
         return;
     }
+    if (cmd.startsWith("update."))
+        return reply(updateCommand(cmd,args));
     if (cmd == "organization.status")
         return reply(ok(organizationStatus()));
+    if (cmd == "organization.cancelPending") {
+        if (walletBusy_)
+            return reply(problem("Wait for the current wallet operation to finish."));
+        const auto pending = settings_.values()["pendingEnrollment"].toObject();
+        if (pending.isEmpty())
+            return reply(problem("No organization enrollment is pending."));
+        if (const auto error = configure({{"pendingEnrollment", QJsonObject{}}}); !error.isEmpty())
+            return reply(problem(error));
+        server_.notify("settings", snapshot());
+        return clearEnrollmentKey(pending, [reply](const QString& error) { reply(checked(error)); });
+    }
     if (cmd == "organization.refresh")
         return checkOrganization(reply);
     if (window && cmd == "organization.connect") {
@@ -1534,6 +1593,17 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         if (stop && (recordingMeeting() || dictation_.busy() || importing_ || walletBusy_ ||
                      workbench_.busy() || input_.busy() || screen_.selecting()))
             return reply(problem("Kol is busy. Finish recording or processing before updating."));
+        if (stop && args.contains("updatePid") && updateAction_=="rollback") {
+            const auto back=updateStatus()["previous"].toString();
+            if (back.isEmpty() || !settings_.values()["pendingEnrollment"].toObject().isEmpty())
+                return reply(problem("Finish enrollment before restoring a previous version."));
+            // 4.2 does not know the rollback hold in updates.ini.
+            if (belowVersion(back,"4.3.0"))
+                if (auto error=settings_.update({{"autoUpdate",false}}); !error.isEmpty())
+                    return reply(problem(error));
+            QSettings file(root_+"/updates.ini",QSettings::IniFormat);
+            file.setValue("restoring",true);
+        }
         reply(ok(QJsonObject{{"version", KOL_VERSION}, {"pid", QCoreApplication::applicationPid()},
                             {"windowOpen", windowOpen_}, {"onboarded", settings_.values()["onboarded"]},
                             {"startupMethod", settings_.values()["startupMethod"]},
@@ -1602,15 +1672,16 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         return reply(ok(QJsonObject{{"wpm", wpm}}));
     }
     if (window && cmd == "stats.sharing") {
-        const auto provider = workProvider(settings_.values());
+        const auto provider = managedProvider(settings_.values());
         const auto id = provider["id"].toString();
         if (!args["enabled"].isBool() || id.isEmpty() || id != args["provider"].toString())
             return reply(problem("Refresh stats and check your work connection."));
-        QSettings file(root_ + "/stats.ini", QSettings::IniFormat);
-        file.setValue("provider", args["enabled"].toBool() ? id : QString{});
-        file.sync();
-        if (file.status() != QSettings::NoError)
-            return reply(problem("Could not save stats preferences."));
+        if (const auto e=setSharing(root_,provider,args["enabled"].toBool()); !e.isEmpty())
+            return reply(problem(e));
+        if (healthReply_)
+            healthReply_->abort();
+        reportTimer_.start(500);
+        server_.notify("status",status());
         return reply(ok(QJsonObject{{"enabled", sharingStats(root_, provider)}}));
     }
     if (window && cmd == "history.stats") {
@@ -1620,26 +1691,7 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
             reply(watcher->result());
         });
         watcher->setFuture(QtConcurrent::run([root = root_, prefs = settings_.values(), args] {
-            History reader(root);
-            const auto now = QDateTime::currentMSecsSinceEpoch();
-            if (!reader.openReadOnly(prefs, now))
-                return problem("Cannot open dictation history.");
-            QHash<QString, QString> legacy;
-            if (args["lookupKolboo"].toBool())
-                legacy = kolbooSpeechModels(kolbooFolder());
-            auto data = reader.stats(now, args, legacy);
-            if (data.isEmpty())
-                return problem("Cannot read dictation statistics.");
-            data["wpm"] = qBound(1, QSettings(root + "/stats.ini", QSettings::IniFormat)
-                                        .value("wpm", 50).toInt(), 999);
-            const auto provider = workProvider(prefs);
-            const auto work = provider["work"].toObject();
-            if (work["sync"].toBool() && work["url"].toString().startsWith("https://")) {
-                data["provider"] = provider["id"];
-                data["domain"] = QUrl(work["url"].toString()).host();
-                data["sharing"] = sharingStats(root, provider);
-            }
-            return ok(data);
+            return readStats(root,prefs,args);
         }));
         return;
     }
@@ -1933,7 +1985,7 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
     }
     if (cmd == "settings.save") {
         auto patch = args;
-        auto error = validWorkEdit(settings_.values(), patch)
+        auto error = !patch.contains("pendingEnrollment") && validWorkEdit(settings_.values(), patch)
                          ? editSettings(settings_.values(), patch)
                          : QString("The work provider changed. Check its settings and try again.");
         if (error.isEmpty())
@@ -2031,8 +2083,10 @@ void Desktop::handle(QLocalSocket* socket, int id, const QString& cmd, const QJs
         }
         walletBusy_ = true;
         auto* watcher = new QFutureWatcher<QJsonObject>(this);
-        connect(watcher, &QFutureWatcher<QJsonObject>::finished, this, [this, watcher, reply] {
+        connect(watcher, &QFutureWatcher<QJsonObject>::finished, this, [this, watcher, reply, provider] {
             walletBusy_ = false;
+            if (managedProvider(settings_.values())["id"]==provider && watcher->result()["ok"].toBool())
+                credentialHealth_=watcher->result()["data"].toObject()["ready"].toBool()?"ready":"missing";
             reply(watcher->result());
             watcher->deleteLater();
         });

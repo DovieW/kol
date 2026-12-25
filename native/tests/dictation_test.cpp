@@ -77,6 +77,51 @@ struct QueueFixture {
 class DictationTest final : public QObject {
     Q_OBJECT
   private slots:
+    void outcomePrivacyAndSnapshots() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        auto prefs = defaults();
+        prefs["keepText"] = prefs["keepAudio"] = false;
+        f.record(prefs);
+        const auto id = f.q.id();
+        f.providers.first()->done("private words");
+        QTRY_COMPARE(f.insert.size(), 1);
+        const auto tag=f.insert.first()[0].toULongLong();
+        f.q.insertionTiming(tag,"dispatch");
+        f.q.insertionTiming(tag,"verified");
+        f.delivered(0,"private words");
+        QVERIFY(f.history.get(id).isEmpty());
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        const auto totals = f.history.stats(now)["reliability"].toObject();
+        QCOMPARE(totals["count"].toInt(),1);
+        QCOMPARE(totals["verified"].toInt(),1);
+        QCOMPARE(totals["firstTry"].toInt(),1);
+        QCOMPARE(totals["words"].toInt(),2);
+        QVERIFY(f.history.stats(now,{{"source",2}})["reliability"].toObject().isEmpty());
+        QVERIFY(f.history.stats(now,{{"model","other"}})["reliability"].toObject().isEmpty());
+        QVERIFY(!f.history.shareOutcome(id,"a","other"));
+        QVERIFY(f.history.shareOutcome(id,"a",prefs["provider"].toString()));
+        const auto first = f.history.pendingUsage("a");
+        QCOMPARE(first.size(),1);
+        QVERIFY(!QJsonDocument(first).toJson().contains("private"));
+        QVERIFY(!QJsonDocument(first).toJson().contains(id.toUtf8()));
+        QVERIFY(f.history.pendingUsage("b").isEmpty());
+        QVERIFY(f.q.start(prefs).isEmpty());
+        const auto failed = f.q.id();
+        f.q.captured(f.capture.last()[0].toULongLong(),0,"No mic");
+        QVERIFY(f.history.shareOutcome(failed,"a",prefs["provider"].toString()));
+        f.history.acknowledgeUsage("a",first);
+        const auto changed=f.history.pendingUsage("a");
+        QVERIFY(!changed.isEmpty());
+        f.history.acknowledgeUsage("a",changed);
+        QVERIFY(f.history.pendingUsage("a").isEmpty());
+        QVERIFY(f.q.start(prefs).isEmpty());
+        QVERIFY(f.q.cancel().isEmpty());
+        f.q.captured(f.capture.last()[0].toULongLong(),0,{});
+        auto latest = f.history.stats(now+1000)["reliability"].toObject();
+        QCOMPARE(latest["microphoneFailed"].toInt(),1);
+        QCOMPARE(latest["count"].toInt(),2);
+    }
     void timingFollowsDeliveryToken() {
         QueueFixture f;
         QVERIFY(f.history.open());
@@ -95,6 +140,9 @@ class DictationTest final : public QObject {
         QStringList labels;
         for (const auto& row : data["rows"].toArray())
             labels << row.toObject()["label"].toString();
+        const auto totals=f.history.stats(QDateTime::currentMSecsSinceEpoch())["reliability"].toObject();
+        QCOMPARE(totals["unconfirmed"].toInt(),1);
+        QCOMPARE(totals["verified"].toInt(),0);
         QVERIFY(labels.contains("Stop to paste dispatch"));
         QVERIFY(labels.contains("Speech · post to first response"));
         QVERIFY(!labels.contains("Dispatch to verified text"));
@@ -456,6 +504,11 @@ class DictationTest final : public QObject {
         f.delivered(1, "second");
         QVERIFY(!f.q.busy());
         QCOMPARE(f.insert.size(), 2);
+        const auto totals=f.history.stats(QDateTime::currentMSecsSinceEpoch())["reliability"].toObject();
+        QCOMPARE(totals["count"].toInt(),2);
+        QCOMPARE(totals["firstTry"].toInt(),1);
+        QCOMPARE(totals["autoRecovered"].toInt(),1);
+        QCOMPARE(totals["speechFailed"].toInt(),1);
     }
     void oneAutomaticAttemptThenManual() {
         QueueFixture f;
@@ -808,6 +861,8 @@ class DictationTest final : public QObject {
         QCOMPARE(f.api.sent.last().request["cleanupPrompt"].toString(), "Updated instructions");
         f.api.done("recovered");
         QCOMPARE(f.history.lastText(), "recovered");
+        const auto counts=f.history.stats(QDateTime::currentMSecsSinceEpoch())["reliability"].toObject();
+        QVERIFY(counts.isEmpty()); // The initial recording was deliberately canceled.
     }
     void automaticEnter() {
         for (auto mode : {Dictation::Mode::Toggle, Dictation::Mode::Hold}) {
@@ -997,6 +1052,9 @@ class DictationTest final : public QObject {
         QCOMPARE(f.api.sent.last().request["model"].toString(), "gpt-transcribe");
         f.api.done("recovered");
         QCOMPARE(f.history.lastText(), "recovered");
+        const auto counts=f.history.stats(QDateTime::currentMSecsSinceEpoch())["reliability"].toObject();
+        QCOMPARE(counts["count"].toInt(),1);
+        QCOMPARE(counts["historyRecovered"].toInt(),1);
         QVERIFY(f.history.get(id)["hasAudio"].toBool());
         QVERIFY(f.insert.isEmpty());
     }

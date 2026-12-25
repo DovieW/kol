@@ -6,6 +6,7 @@ import QtQuick.Layouts
 
 Item {
     id: root
+    objectName: "historyDetail"
     required property var host
     required property var workspace
     readonly property string searchText: workspace.query
@@ -24,6 +25,23 @@ Item {
         ? !Theme.options(host.config.provider,"transcribe").includes(host.config.model)
         : host.checkedKeys[host.config.provider]===false
     readonly property var guide: Guide.guide(host.config,host.keys,host.bridge)
+    // Cache only a few recent, small entries for instant navigation.
+    property var recent: []
+    function leave() {
+        sound.item?.stop()
+        if (editing) { editing=false; editor.text=shown }
+    }
+    function selectEntry(id) {
+        leave()
+        ++detailId
+        version="Latest"
+        editor.deselect()
+        editor.cursorPosition=0
+        if (!id) { entry={}; return }
+        const cached=recent.find(row=>row.id===id)
+        if (cached) entry=cached
+        choose(id,true)
+    }
     function choose(id, optional=false) {
         const token = ++detailId
         host.call("history.get", {id,optional}, data => {
@@ -32,7 +50,18 @@ Item {
             if (!data?.keepText) editing=false
             if (entry.id !== id || !data?.keepText) version = "Latest"
             entry = data || {}
-            if (!entry.id) workspace.refresh(false)
+            recent=recent.filter(row=>row.id!==id)
+            if (entry.keepText && entry.status==="completed" && JSON.stringify(entry).length<65536)
+                recent=[entry,...recent.slice(0,5)]
+            // Let the Loader finish assigning its item before a synchronous
+            // expired-ID response asks the list to choose another recording.
+            if (!entry.id) Qt.callLater(function() {
+                if (root && !root.detached && token===root.detailId) root.workspace.refresh(false)
+            })
+        }, reason=>{
+            if (detached || token!==detailId) return
+            if (entry.id!==id) workspace.open(null)
+            host.notice=reason
         })
     }
     function refreshRow(row) {
@@ -51,8 +80,8 @@ Item {
     readonly property bool processing: ["capturing","transcribing","cleaning"].includes(entry.status)
     readonly property var compatible: host.models.filter(m=>!m.live)
     readonly property bool canRetry: !!host.config.keepText && compatible.some(m=>m.provider===host.config.provider && m.id===host.config.model)
-    Shortcut { sequences:[StandardKey.Save]; enabled:saveEdit.visible && saveEdit.enabled; onActivated:saveEdit.clicked() }
-    Shortcut { sequence:"Escape"; enabled:root.editing && !root.saving; onActivated:cancelEdit.clicked() }
+    Shortcut { sequences:[StandardKey.Save]; enabled:root.visible && saveEdit.visible && saveEdit.enabled; onActivated:saveEdit.clicked() }
+    Shortcut { sequence:"Escape"; enabled:root.visible && root.editing && !root.saving; onActivated:cancelEdit.clicked() }
     function clean() {
         const id=entry.id, cfg=host.config
         const field=version==="Original"?"raw":version==="Cleaned"?"cleaned":"text"
@@ -112,6 +141,7 @@ Item {
     Connections {
         target: root.host
         function onRefreshHistory() {
+            root.recent=[]
             const id = root.workspace.selected?.id
             if (!root.saving && id) root.choose(id,true)
         }
@@ -119,7 +149,7 @@ Item {
     Item {
         anchors.fill: parent
         ColumnLayout {
-            visible: !root.entry.id
+            visible: !root.entry.id && !root.workspace.selected?.id && !root.workspace.loading
             width: Math.min(360, parent.width - 48)
             anchors.centerIn: parent
             spacing: 14
@@ -161,6 +191,8 @@ Item {
         }
         ColumnLayout {
             visible: !!root.entry.id
+            enabled: root.entry.id===root.workspace.selected?.id
+            opacity: enabled ? 1 : 0.65
             anchors.fill: parent
             anchors.margins: root.width < 650 ? 18 : 30
             spacing: 16
@@ -341,6 +373,7 @@ Item {
                             : "Permanently delete the saved audio and all text for this dictation?", () => {
                             sound.removing = true
                             root.host.call("history.delete", {id,confirmed:true}, () => {
+                                root.recent=[]
                                 root.entry = {}
                                 sound.removing = false
                                 root.reload()

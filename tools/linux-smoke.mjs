@@ -545,6 +545,8 @@ try {
       assert.equal(app.signalCode,null)
       assert.equal(app.exitCode,0)
       data.shutdown="clean"
+      const { checkControl } = await import("./control-smoke.mjs")
+      data.agent = await checkControl(executable,env)
     } finally { db.close() }
   }
   console.log(JSON.stringify(data))

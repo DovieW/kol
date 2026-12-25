@@ -29,6 +29,12 @@ class History final {
     bool edit(const QString& id, const QString& text);
     bool retry(const QString& id, const QJsonObject& request);
     bool erase(const QString& id);
+    // Content-free measurements are independent of history retention.
+    QJsonObject outcome(const QString& id) const;
+    bool recordOutcome(const QString& id, const QJsonObject& data);
+    bool shareOutcome(const QString& id, const QString& installation, const QString& provider);
+    QJsonArray pendingUsage(const QString& installation, int limit = 8) const;
+    void acknowledgeUsage(const QString& installation, const QJsonArray& groups);
     void recordDeferredRestore(const QString& id, double elapsedMs);
     bool recordLatency(const QString& id, const QJsonObject& trace);
     void recordUsage(const QString& id, bool cleanup, const QString& model, qint64 input, qint64 output,
@@ -41,6 +47,7 @@ class History final {
     QJsonArray page(const QString& search = {}, int offset = 0, int limit = 50,
                     const QJsonObject& options = {}) const;
     QJsonObject get(const QString& id) const;
+    QJsonObject timing(const QString& id) const;
     QJsonArray lastLevels() const;
     QString lastText() const;
 

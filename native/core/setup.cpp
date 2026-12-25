@@ -10,6 +10,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSet>
+#include <QSettings>
 
 namespace kol {
 QString parseSetup(const QStringList& args, SetupOptions& o) {
@@ -18,6 +19,7 @@ QString parseSetup(const QStringList& args, SetupOptions& o) {
                                     {"--gateway", &o.gateway},
                                     {"--config-url", &o.configUrl},
                                     {"--diagnostics", &o.diagnostics},
+                                    {"--sharing", &o.sharing},
                                     {"--name", &o.name},
                                     {"--speech", &o.speech},
                                     {"--text", &o.text},
@@ -27,6 +29,7 @@ QString parseSetup(const QStringList& args, SetupOptions& o) {
                                     {"--import", &o.migration},
                                     {"--cleanup", &o.cleanup},
                                     {"--startup-method", &o.startupMethod},
+                                    {"--update-channel", &o.updateChannel},
                                     {"--update-on-startup", &o.updateOnStartup},
                                     {"--show-at-login", &o.showAtLogin},
                                     {"--close-to-tray", &o.closeToTray},
@@ -76,6 +79,10 @@ QString parseSetup(const QStringList& args, SetupOptions& o) {
     if (!o.diagnostics.isEmpty() && (o.configUrl.isEmpty() ||
                                      (o.diagnostics != "auto" && o.diagnostics != "on" && o.diagnostics != "off")))
         return "Use --diagnostics auto, on or off with --config-url.";
+    if (!o.updateChannel.isEmpty() && o.updateChannel!="stable" && o.updateChannel!="preview")
+        return "Choose stable or preview for --update-channel.";
+    if (!o.sharing.isEmpty() && (o.configUrl.isEmpty() || (o.sharing!="on" && o.sharing!="off" && o.sharing!="auto")))
+        return "Use --sharing auto, on or off with --config-url.";
     if (o.optionalConfig && (!o.apply || o.configUrl.isEmpty()))
         return "Use --optional-config with --config-url and --apply.";
     if (o.show && !o.restart)
@@ -211,6 +218,7 @@ QString installWorkProvider(const SetupOptions& o, SetupPlan& plan) {
         next["cleanup"] = o.cleanup == "on";
     plan.summary["gateway"] = true;
     plan.summary["organizationSync"] = true;
+    plan.summary["newEnrollment"] = first;
     if ((o.diagnostics == "on" || (o.diagnostics == "auto" && next["diagnosticsProvider"].toString().isEmpty())) &&
         o.configUrl.startsWith("https://", Qt::CaseInsensitive))
         next["diagnosticsProvider"] = plan.gatewayId;
@@ -282,6 +290,26 @@ void copyCounts(QJsonObject& into, const QJsonObject& summary) {
 }
 } // namespace
 
+void initializeReporting(const QString& root, const QString& id) {
+    QSettings file(root + "/stats.ini", QSettings::IniFormat);
+    if (isWorkProvider(id) && !file.contains("provider"))
+        file.setValue("provider", id);
+}
+
+SetupOptions resumeEnrollment(const QJsonObject& pending) {
+    SetupOptions o;
+    o.configUrl = pending["url"].toString();
+    o.diagnostics = pending["diagnostics"].toString();
+    o.cleanup = pending["cleanup"].toString("keep");
+    o.organization = pending["organization"].toString();
+    o.customer = pending["customer"].toString();
+    o.noIdentity = pending["noIdentity"].toBool();
+    o.migration = "none";
+    o.proxy = "keep";
+    o.providers = "gateway";
+    return o;
+}
+
 QString planSetup(const QString& root, const QJsonObject& current, const SetupOptions& o,
                   SetupPlan& plan) {
     plan = {};
@@ -320,7 +348,7 @@ QString planSetup(const QString& root, const QJsonObject& current, const SetupOp
         if (prefs) {
             sel["settings"] = true;
             sel["desktopPreferences"] = true;
-            sel["cleanupChoice"] = providers || !o.gateway.isEmpty() || !o.configUrl.isEmpty();
+            sel["cleanupChoice"] = providers || (!o.pending && (!o.gateway.isEmpty() || !o.configUrl.isEmpty()));
             sel["networkProxy"] = o.proxy == "auto";
             sel["shortcuts"] = true;
             sel["words"] = true;
@@ -373,7 +401,36 @@ QString planSetup(const QString& root, const QJsonObject& current, const SetupOp
     if (o.diagnostics == "off")
         next["diagnosticsProvider"] = "off";
     report["networkProxy"] = next["networkProxy"].toObject()["mode"].toString("default");
-    if (!o.gateway.isEmpty() || !o.configUrl.isEmpty()) {
+    if (o.pending) {
+        const auto work = workProvider(current);
+        plan.gatewayId = workProviderId(o.configUrl);
+        if (plan.gatewayId.isEmpty() || (!work.isEmpty() && work["id"] != plan.gatewayId))
+            return "Disconnect the previous organization first.";
+        // Apply an explicit opt-out immediately, including to the retained
+        // work connection. Enrollment can remain pending for a long time.
+        if (o.noIdentity && !work.isEmpty()) {
+            auto providers = next["customProviders"].toArray();
+            for (int i = 0; i < providers.size(); ++i) {
+                auto row = providers.at(i).toObject();
+                if (row["id"] == plan.gatewayId) {
+                    row.remove("litellm");
+                    providers.replace(i, row);
+                }
+            }
+            next["customProviders"] = providers;
+        }
+        const auto previous = current["pendingEnrollment"].toObject();
+        QJsonObject pending{{"url", o.configUrl}, {"organization", o.organization},
+            {"customer", o.customer}, {"noIdentity", o.noIdentity}, {"cleanup", o.cleanup},
+            {"diagnostics", o.diagnostics}};
+        if (o.keyStdin || (previous["url"] == o.configUrl && previous["stagedKey"].toBool()))
+            pending["stagedKey"] = true;
+        next["pendingEnrollment"] = pending;
+        report["pendingEnrollment"] = true;
+        report["newEnrollment"] = work.isEmpty();
+        mark("gateway");
+    } else if (!o.gateway.isEmpty() || !o.configUrl.isEmpty()) {
+        next["pendingEnrollment"] = QJsonObject{};
         const auto issue = o.configUrl.isEmpty() ? installGateway(o, plan) : installWorkProvider(o, plan);
         if (!issue.isEmpty())
             return issue;
@@ -381,7 +438,7 @@ QString planSetup(const QString& root, const QJsonObject& current, const SetupOp
         next["onboarded"] = true;
     } else if (o.cleanup != "keep")
         next["cleanup"] = o.cleanup == "on";
-    if (o.cleanup == "on")
+    if (!o.pending && o.cleanup == "on")
         next["featureCleanup"] = true;
     if (o.updateOnStartup != "keep")
         next["updateOnStartup"] = o.updateOnStartup == "on";

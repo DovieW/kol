@@ -6,6 +6,7 @@ import "LibraryPage.mjs" as Pages
 
 Item {
     id: panel
+    objectName: "speechLibrary"
     required property var host
     property bool partial: false
     ListModel { id: entries }
@@ -69,9 +70,11 @@ Item {
     function open(item) {
         if (selected && selected.source!=="history" && (!item || item.source==="history"))
             host.call("workbench.detach")
-        detail.active=false
+        const reuse=detail.active && (!selected || selected.source==="history") && (!item || item.source==="history")
+        if (!reuse) detail.active=false
         selected=item ? {id:item.id,source:item.source,scope:item.scope} : null
-        detail.active=true
+        if (reuse) detail.item.selectEntry(item?.id || "")
+        else detail.active=true
         resultList.currentIndex=indexOf(item)
     }
     function navigate(action) {
@@ -166,7 +169,11 @@ Item {
         reloadPending=false
         refresh(false)
     }
-    readonly property bool minimized: host?.visibility === Window.Minimized
+    readonly property bool minimized: !visible || host?.visibility === Window.Minimized
+    onVisibleChanged: {
+        if (!visible && selected?.source==="history") detail.item?.leave()
+        if (visible && selected && !allowed(selected.source)) open(null)
+    }
     function watchSources() {
         host.bridge.watchLibrary(!minimized && (!!host.config.featureFiles || !!host.config.featureYouTube),
                                  !minimized && !!host.config.featureShared)
@@ -236,7 +243,7 @@ Item {
             } else panel.refresh()
         }
     }
-    Shortcut { sequences:[StandardKey.Find]; onActivated:{search.forceActiveFocus();search.selectAll()} }
+    Shortcut { enabled:panel.visible; sequences:[StandardKey.Find]; onActivated:{search.forceActiveFocus();search.selectAll()} }
     RowLayout {
         anchors.fill: parent
         spacing: 0
@@ -254,6 +261,7 @@ Item {
                     Layout.fillWidth:true
                     Field {
                         id: search
+                        objectName: "librarySearch"
                         Layout.fillWidth:true
                         Layout.minimumWidth:100
                         leftPadding:32; rightPadding:28
@@ -262,7 +270,7 @@ Item {
                         maximumLength: 256
                         enabled: !panel.locked && !panel.dirty
                         onTextEdited: { panel.version++; panel.appending=false; panel.loading=true; delay.restart() }
-                        Keys.onReturnPressed: if (!panel.loading && panel.rowCount) panel.activate(panel.rowAt(Math.max(0,resultList.currentIndex)))
+                        Keys.onReturnPressed: if (!delay.running && panel.rowCount) panel.activate(panel.rowAt(Math.max(0,resultList.currentIndex)))
                         Keys.onDownPressed:resultList.forceActiveFocus()
                         Glyph { name:"search"; width:16; x:9; anchors.verticalCenter:parent.verticalCenter }
                         Tap {
@@ -296,6 +304,7 @@ Item {
                 }
                 ListView {
                     id:resultList
+                    objectName:"libraryRows"
                     Component.onCompleted: {
                         if ("acceptedButtons" in resultList) resultList["acceptedButtons"]=Qt.NoButton
                     }
@@ -311,7 +320,7 @@ Item {
                         Info { anchors.centerIn:parent; visible:panel.appending; text:"Loading more…" }
                     }
                     spacing:3
-                    Keys.onReturnPressed:if (currentItem && !panel.loading) panel.activate(panel.rowAt(currentIndex))
+                    Keys.onReturnPressed:if (currentItem && !delay.running) panel.activate(panel.rowAt(currentIndex))
                     ScrollBar.vertical: ScrollBar {}
                     delegate:ItemDelegate {
                         id:cell
@@ -351,7 +360,7 @@ Item {
                             }
                             Type { Layout.fillWidth:true; size:12; color:Theme.muted; text:cell.stats }
                         }
-                        enabled:!panel.locked && !panel.loading
+                        enabled:!panel.locked && !delay.running
                         onClicked:panel.activate(record)
                     }
                     Info {

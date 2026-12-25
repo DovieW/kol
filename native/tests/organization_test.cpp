@@ -1,4 +1,6 @@
 #include "core/organization.h"
+#include "core/management.h"
+#include "providers/litellm.h"
 #include "core/profiles.h"
 #include "core/settings.h"
 #include "core/setup.h"
@@ -33,6 +35,108 @@ QJsonObject newer() {
 class OrganizationTest final : public QObject {
     Q_OBJECT
   private slots:
+    void management() {
+        QTemporaryDir root;
+        auto settings=defaults();
+        settings["pendingEnrollment"]=QJsonObject{{"url",url},{"noIdentity",true}};
+        const auto pending=managedProvider(settings);
+        QVERIFY(diagnosticReporter(pending["litellm"].toObject()).isEmpty());
+        QCOMPARE(managementUrl(pending,"health"),QString("https://config.example/work/v1/health"));
+        QVERIFY(!sharingStats(root.path(),pending));
+        initializeReporting(root.path(),id);
+        auto installation=reportingID(root.path(),pending);
+        QVERIFY(validId(installation));
+        QCOMPARE(reportingID(root.path(),pending),installation);
+        QVERIFY(setSharing(root.path(),pending,false).isEmpty());
+        initializeReporting(root.path(),id);
+        QVERIFY(reportingID(root.path(),pending).isEmpty());
+        QVERIFY(setSharing(root.path(),pending,true).isEmpty());
+        QVERIFY(reportingID(root.path(),pending)!=installation);
+        initializeUpdates(root.path());
+        auto state=releaseStatus(root.path(),settings);
+        const auto cohort=state["cohort"];
+        initializeUpdates(root.path());
+        QJsonObject doc{{"schema",1},{"channel","preview"},{"minimum","4.3.1"},{"recommended","4.4.0"},
+                        {"rollout",0},{"paused",false}};
+        QVERIFY(validPolicy(doc));
+        savePolicy(root.path(),id,doc);
+        state=releaseStatus(root.path(),settings);
+        QCOMPARE(state["cohort"],cohort);
+        QVERIFY(state["belowMinimum"].toBool());
+        QCOMPARE(state["supported"],state["eligible"]);
+        QCOMPARE(state["channel"].toString(),QString("preview"));
+        doc["paused"]=true;
+        savePolicy(root.path(),id,doc);
+        QVERIFY(!releaseStatus(root.path(),settings)["eligible"].toBool());
+        doc["rollout"]=101;
+        QVERIFY(!validPolicy(doc));
+        doc["rollout"]=100;
+        doc["url"]="https://unexpected.invalid";
+        QVERIFY(!validPolicy(doc));
+        QVERIFY(!releaseStatus(root.path(),defaults())["belowMinimum"].toBool());
+        QVERIFY(!belowVersion("4.10.0","4.9.18"));
+    }
+    void updateReceipt() {
+        QTemporaryDir root;
+        QSettings file(root.filePath("updates.ini"),QSettings::IniFormat);
+        initializeUpdates(root.path());
+        file.setValue("installed","99.0.0");
+        file.setValue("restoring",true);
+        initializeUpdates(root.path());
+        QCOMPARE(file.value("lastResult").toString(),QString("rollback"));
+        QVERIFY(file.value("pinned").toBool());
+        file.setValue("pinned",false);
+        file.setValue("restoring",true);
+        initializeUpdates(root.path());
+        QCOMPARE(file.value("lastResult").toString(),QString("failed"));
+        QVERIFY(!file.value("pinned").toBool());
+        file.setValue("installedRevision","other");
+        file.setValue("restoring",true);
+        initializeUpdates(root.path());
+        QCOMPARE(file.value("lastResult").toString(),QString("rollback"));
+        QVERIFY(file.value("pinned").toBool());
+        file.setValue("installed","4.2.23");
+        initializeUpdates(root.path());
+        QCOMPARE(file.value("lastResult").toString(),QString("installed"));
+        QVERIFY(!file.value("pinned").toBool());
+    }
+    void restoreSettingsCompatibility() {
+        QTemporaryDir root;
+        QVERIFY(QDir(root.path()).mkdir("Restore"));
+        const QString hash(64,'a');
+        QFile installer(root.filePath("Restore/"+hash+".exe"));
+        QVERIFY(installer.open(QIODevice::WriteOnly));
+        installer.close();
+        for (const auto* prior:{"4.2.23","4.2.22","4.2.21","4.2.17"}) {
+            QFile receipt(root.filePath("Restore/previous.json"));
+            QVERIFY(receipt.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QVERIFY(receipt.write(QJsonDocument(QJsonObject{{"version",prior},{"sha256",hash}}).toJson())>0);
+            receipt.close();
+            initializeUpdates(root.path());
+            const auto restored=releaseStatus(root.path(),defaults())["previous"].toString();
+            const bool compatible = QString(prior)=="4.2.23" || QString(prior)=="4.2.22";
+            QCOMPARE(restored,compatible ? QString(prior) : QString{});
+        }
+    }
+    void windowsSource() {
+        QTemporaryDir temp;
+        const auto root=temp.path();
+        for (const auto* invalid : {"", "http://mirror.invalid", "https://x:0", "https://user@x/",
+                                    "https://x/?download", "https://x/#", "https://x\\share", "https://x y/"})
+            QVERIFY2(!saveReleaseSource(root,invalid,false).isEmpty(),invalid);
+        QVERIFY(saveReleaseSource(root,"https://EXAMPLE.test/releases/",false).isEmpty());
+        QFile saved(root+"/release-url.txt");
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QCOMPARE(saved.readAll(),QByteArray("https://example.test/releases"));
+        saved.close();
+#ifdef Q_OS_WIN
+        QVERIFY(!releaseSource(root,false).contains("stable"));
+        QCOMPARE(releaseSource(root,true)["stable"].toString(),QString("https://example.test/releases"));
+#endif
+        QVERIFY(!saveReleaseSource(root,"https://x/",true).isEmpty());
+        QVERIFY(saveReleaseSource(root,{},true).isEmpty());
+        QVERIFY(!saved.exists());
+    }
     void trustedSources() {
         QCOMPARE(organizationUrl(" https://CONFIG.example/work/ "), url);
         QCOMPARE(organizationUrl(url + "/"), url);

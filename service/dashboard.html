@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title .Tab}} · {{.Name}} · Kol</title>
+<style>
+:root{color-scheme:light dark;--paper:#f7faf9;--panel:#fff;--ink:#142d28;--muted:#546863;--line:#d8e4e0;--accent:#006b4c;--bar:#198860;--tint:#def4eb;--warn:#a23e20;--amber:#e59453}
+@media(prefers-color-scheme:dark){:root{--paper:#10191c;--panel:#162326;--ink:#e6f1f1;--muted:#a1b5b6;--line:#314145;--accent:#65e1ac;--bar:#4cc28e;--tint:#193930;--warn:#ffac83;--amber:#e99d63}}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:3px}
+a:hover{text-decoration:underline}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+header{background:var(--panel);border-bottom:1px solid var(--line)}
+main,.mast{width:min(1190px,92%);margin:auto}
+.mast,.row,nav,form,.period,.brand,.legend{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.mast,.row{justify-content:space-between}
+.mast{padding:14px 0}.brand{font-weight:700;font-size:21px;overflow-wrap:anywhere}
+.brand svg{width:33px;height:33px;fill:var(--accent)}
+.brand span{border-left:1px solid var(--line);padding-left:14px;font-size:15px;color:var(--muted);font-weight:500}
+nav{gap:5px}nav a,.period a,button{display:block;border-radius:7px;padding:9px 15px;text-decoration:none;font-weight:600;color:var(--muted);font-size:14px}
+nav a[aria-current],.period a[aria-current]{background:var(--tint);color:var(--accent)}
+h1,h2,p,dl,dd,figure{margin:0}
+h1{font-size:clamp(1.8rem,4vw,2.35rem);letter-spacing:-.035em;line-height:1.2}
+h2,caption{font-weight:650;font-size:19px;letter-spacing:-.015em}
+h2+p,h1+p{margin-top:5px}
+main{padding:34px 0 48px}
+p,small,dt,footer,.legend{color:var(--muted);font-size:14px}
+small{letter-spacing:normal;display:block;font-size:13px;font-weight:400;white-space:normal}
+.period{background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:3px;gap:2px}
+.period a{padding:6px 13px}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,148px),1fr));gap:20px;padding:24px 0;border-block:1px solid var(--line);margin:24px 0}
+dd{font-size:clamp(1.4rem,2.5vw,2rem);font-weight:640;letter-spacing:-.035em}
+.feature{color:var(--accent)}.attention{color:var(--warn);font-weight:600}
+section,form,footer{margin-top:26px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;min-width:0}
+.chart{display:flex;align-items:flex-end;gap:clamp(1px,.4vw,7px);height:183px;border-bottom:1px solid var(--line);background:linear-gradient(to bottom,var(--line) 1px,transparent 1px) 0 0/100% 33.333%;margin:20px 0 8px}
+.chart div{flex:1;height:100%;display:flex;justify-content:flex-end;flex-direction:column;gap:1px}
+.chart i,.legend i{background:var(--bar);border-radius:3px;max-height:100%;display:inline-block}
+.chart .other,.legend .other{background:var(--amber)}
+.legend i{width:11px;height:11px;margin-right:5px}
+summary{color:var(--accent);cursor:pointer;padding:6px 0;font-weight:550}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:0 24px}
+.scroll{overflow:auto;max-height:70vh;scrollbar-color:var(--muted) transparent;overscroll-behavior-inline:contain}
+table{width:100%;border-spacing:0;text-align:left;white-space:nowrap;font-size:14px}
+th,td{padding:13px 13px;border-bottom:1px solid var(--line);vertical-align:top}
+th:first-child,td:first-child{padding-left:0}
+th:last-child,td:last-child{padding-right:0}
+th{font-weight:600}
+td,tbody th{text-align:left}
+thead th{position:sticky;top:0;background:var(--panel);z-index:1;font-size:13px;color:var(--muted);font-weight:500}
+tbody tr:last-child>*{border-bottom:0}
+tbody tr:hover{background:var(--paper)}
+caption{text-align:left;margin-bottom:4px}
+form{gap:8px}input,button{font:inherit;background:var(--panel);padding:9px 14px;color:inherit;border:1px solid var(--line);border-radius:8px}
+input{max-width:100%;width:26rem}button{cursor:pointer;color:var(--panel);background:var(--accent);font-weight:600}
+code{font-size:13px}
+.empty{padding-block:20px}
+@media(max-width:680px){nav{gap:0;width:100%;justify-content:space-between}nav a{font-size:13px;padding-inline:6px}main{padding-top:24px}section{padding:15px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.chart{gap:1px}.legend{font-size:12px}}
+</style>
+</head>
+<body>
+<header><div class="mast">
+<div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect x="12" y="2" width="12" height="20" rx="6"/><path d="M7 16v2a11 11 0 0 0 22 0v-2M18 29v4M13 33h10" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3"/></svg>Kol<span>{{.Name}}</span></div>
+<nav aria-label="Dashboard">{{range tabs}}<a href="/{{.}}?days={{$.Days}}" {{if eq $.Tab .}}aria-current="page"{{end}}>{{title .}}</a>{{end}}</nav>
+</div></header>
+<main>
+<div class="row">
+<div><h1>{{title .Tab}}</h1><p>{{.Since}} – {{.Today}} · UTC</p></div>
+<nav aria-label="Period" class="period">{{range periods}}<a href="?days={{.}}&amp;q={{$.Query}}" {{if eq . $.Days}}aria-current="true"{{end}}>{{.}} days</a>{{end}}</nav>
+</div>
+{{if ne .Tab "overview"}}
+<form role="search">
+<input name="days" type="hidden" value="{{.Days}}">
+<input name="q" type="search" maxlength="128" aria-label="Search {{.Tab}}" value="{{.Query}}" placeholder="{{if eq .Tab "errors"}}Account, error, reason or build{{else}}Account, platform, status or build{{end}}">
+<button>Search</button>{{if .Query}}<a href="?days={{.Days}}">Clear</a>{{end}}
+</form>
+{{end}}
+{{if eq .Tab "overview"}}
+<dl class="metrics">
+<div><dt>Active accounts</dt><dd>{{.Active}} <small style="display:inline">of {{len .People}}</small></dd></div>
+<div><dt>Dictations</dt><dd>{{number .Overview.Totals.count}}</dd></div>
+<div><dt>Words</dt><dd>{{number .Overview.Totals.words}}</dd></div>
+<div><dt>Est. time saved</dt><dd class="feature">{{.Overview.Saved}}</dd></div>
+<div><dt>First try</dt><dd>{{.Overview.First}}</dd></div>
+<div><dt>P95 to paste</dt><dd>{{.Overview.P95}}</dd></div>
+</dl>
+<div class="row"><p>{{len .Devices}} reporting installations · {{.NeedsHelp}} needing attention · {{.Below}} below minimum</p><a href="/releases?days={{.Days}}">Review installations →</a></div>
+<section>
+<div class="row"><h2>Daily dictations</h2><div class="legend"><span><i></i>First try</span><span><i class="other"></i>Retried or failed</span></div></div>
+{{if .Peak}}
+<figure><div class="chart" aria-hidden="true">{{range .Series}}<div title="{{.Label}} · {{.Totals.count}} dictations · {{.First}} first try"><i class="other" style="height:{{height (sub .Totals.count .Totals.firstTry) $.Peak}}%"></i><i style="height:{{height .Totals.firstTry $.Peak}}%"></i></div>{{end}}</div>
+<figcaption class="row"><p>{{.Since}}</p><p>Peak of {{number .Peak}} per day</p><p>{{.Today}}</p></figcaption></figure>
+<details><summary>Daily results</summary>{{template "groups" .Series}}</details>
+{{else}}<p class="empty">No work dictations reported in this period. New managed installations appear after their first check-in.</p>{{end}}
+</section>
+<div class="grid">
+<section><h2>Reliability</h2>
+{{with .Overview}}
+<dl class="metrics"><div><dt>Unresolved</dt><dd>{{.Failures}}</dd></div><div><dt>Needed help</dt><dd>{{.Help}}</dd></div><div><dt>Recovered</dt><dd>{{sub .Totals.completed .Totals.firstTry}}</dd></div></dl>
+<p>{{.Totals.microphoneFailed}} microphone · {{.Totals.speechFailed}} transcription · {{.Totals.cleanupFailed}} cleanup · {{.Totals.pasteFailed}} paste failures</p>
+<p>{{.Totals.dispatched}} pastes sent · {{.Totals.verified}} confirmed · {{.Totals.copied}} copied</p>
+{{end}}</section>
+<section><h2>Speech models</h2>{{template "groups" .Models}}</section>
+</div>
+<section><h2>By release</h2>{{template "groups" .Versions}}</section>
+{{if .Legacy.count}}<section><h2>Earlier clients</h2><p>{{.Legacy.count}} additional anonymous dictations and {{.Legacy.words}} words. Earlier clients did not report delivery or timing.</p></section>{{end}}
+<footer>Time saved uses 50 typed words per minute minus speaking time. P95 uses combined stop-to-paste histograms. Only reporting installations are included. Anonymous installations count separately.</footer>
+{{end}}
+{{if eq .Tab "people"}}
+<section>
+<div class="scroll" tabindex="0" role="region" aria-label="Accounts">
+<table>
+<caption>Accounts and usage</caption>
+<thead><tr><th scope="col">Account</th><th scope="col">Versions</th><th scope="col">Dictations</th><th scope="col">First try</th><th scope="col">Failed</th><th scope="col">P95 to paste</th><th scope="col">Time saved</th><th scope="col">LiteLLM spend / limit</th><th scope="col">Last contact</th></tr></thead>
+<tbody>{{range .People}}<tr>
+<th scope="row">{{or .Account "Anonymous"}}<small>{{.Organization}}</small></th><td>{{range .Devices}}<div {{if .Below}}class="attention"{{end}}>{{.Version}} · {{short .ID}}</div>{{end}}</td>
+<td>{{number .Totals.count}}<small>{{number .Totals.words}} words</small></td><td>{{.First}}</td><td>{{.Failed}}</td><td>{{.P95}}</td><td>{{.Saved}}</td>
+<td {{if near .Budget}}class="attention"{{end}}>{{money .Budget.Spend}}{{if .Budget.Spend}} / {{money .Budget.Limit}}{{end}}{{if .Budget.Reset}}<small>Resets {{.Budget.Reset}}</small>{{end}}</td>
+<td>{{utc .Last}}</td>
+</tr>{{else}}<tr><td colspan="9">No matching accounts.</td></tr>{{end}}</tbody>
+</table></div></section>
+<footer>Spend and limits come from the current LiteLLM budget window, independently of the selected dates. Values refresh every five minutes. An unavailable value is unknown.</footer>
+{{end}}
+{{if eq .Tab "releases"}}
+<dl class="metrics">
+<div><dt>Minimum</dt><dd>{{or .Policy.Minimum "—"}}</dd></div>
+<div><dt>Recommended</dt><dd>{{or .Policy.Recommended "—"}}</dd></div>
+<div><dt>Channel</dt><dd>{{or .Policy.Channel "Local"}}</dd></div>
+<div><dt>Rollout</dt><dd>{{if .Policy.Paused}}Paused{{else}}{{.Policy.Rollout}}%{{end}}</dd></div>
+<div><dt>Below minimum</dt><dd {{if .Below}}class="attention"{{end}}>{{.Below}}</dd></div>
+</dl>
+<p>Below-minimum versions get priority at the next idle opportunity. A pause or rollback hold takes precedence. Dictation stays available.</p>
+{{end}}
+{{if or (eq .Tab "releases") (eq .Tab "people")}}
+<section><div class="scroll" tabindex="0" role="region" aria-label="Device details">
+<table><caption>Reporting installations</caption>
+<thead><tr><th scope="col">Account</th><th scope="col">Build</th><th scope="col">Channel</th><th scope="col">Update</th><th scope="col">Policy</th><th scope="col">Setup</th><th scope="col">Mic</th><th scope="col">Shortcuts</th><th scope="col">Key</th><th scope="col">Last contact</th></tr></thead>
+<tbody>{{range .Devices}}
+<tr><th scope="row">{{or .Account "Anonymous"}}<small>{{short .ID}} · {{.Platform}}</small></th>
+<td {{if .Below}}class="attention"{{end}}>{{.Version}}<small>{{short .Revision}}{{if .Below}} · Below minimum{{else if .Behind}} · Behind{{end}}</small></td>
+<td>{{.Channel}}</td><td>{{.Update}}</td><td>{{.Eligibility}}</td><td>{{.Enrollment}}</td>
+{{template "check" .Microphone}}{{template "check" .Shortcuts}}{{template "check" .Credential}}<td>{{utc .Last}}</td>
+</tr>{{else}}<tr><td colspan="10">No matching installations.</td></tr>{{end}}</tbody>
+</table></div></section>
+{{if eq .Tab "releases"}}<section><h2>Results by version during this period</h2>{{template "groups" .Versions}}</section>{{end}}
+{{end}}
+{{if eq .Tab "errors"}}
+<section><div class="scroll" tabindex="0" role="region" aria-label="Error reports">
+<table><caption>Recent errors</caption>
+<thead><tr><th scope="col">Occurred</th><th scope="col">Account</th><th scope="col">Origin build</th><th scope="col">Error</th><th scope="col">Reason</th><th scope="col">Submitted</th><th scope="col">Received</th></tr></thead>
+<tbody>{{range .Errors}}<tr>
+<td>{{stamp .Occurred}}</td><td>{{or .Reporter "Anonymous"}}</td>
+<td>{{if eq .Submission "legacy"}}Unknown<small>Sent by {{.Version}}</small>{{else}}{{.Version}}<small>{{.Revision}}</small>{{end}}<small>{{.Platform}}</small></td>
+<th scope="row">{{.Event}}</th><td>{{.Reason}}{{if .Context}}<details><summary>Delivery details</summary><code>{{.Context}}</code></details>{{end}}</td><td>{{.Submission}}</td><td>{{stamp .Received}}</td>
+</tr>{{else}}<tr><td colspan="7">No matching errors.</td></tr>{{end}}</tbody>
+</table></div></section>
+<footer>Up to 250 reports by time received. Manual reports may repeat automatic ones. Reliability uses dictation outcomes, so extra copies do not change the failure rate. Older clients only reported the submitting version.</footer>
+{{end}}
+</main></body></html>
+{{define "check"}}<td {{if eq . "missing"}}class="attention"{{end}}>{{.}}</td>{{end}}
+{{define "groups"}}
+<div class="scroll" tabindex="0" role="region" aria-label="Performance by group"><table>
+<thead><tr><th scope="col">Group</th><th scope="col">Dictations</th><th scope="col">First try</th><th scope="col">Failed</th><th scope="col">P95 to paste</th></tr></thead>
+<tbody>{{range .}}<tr><th scope="row">{{.Label}}</th><td>{{number .Totals.count}}</td><td>{{.First}}</td><td>{{.Failed}}</td><td>{{.P95}}</td></tr>{{else}}<tr><td colspan="5">No measurements in this period.</td></tr>{{end}}</tbody>
+</table></div>{{end}}

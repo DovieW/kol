@@ -160,7 +160,7 @@ ApplicationWindow {
     readonly property bool copyOnly: config.plasmaPaste === "copy"
     readonly property string delivery: Guide.delivery(config)
     property string notice: ""
-    readonly property var currentPage: body.item
+    readonly property var currentPage: view==="library" ? library.item : body.item
     property string hint: ""
     property int seq: 1
     property var pending: ({})
@@ -307,7 +307,12 @@ ApplicationWindow {
             if (app.view==="settings") app.currentPage.flush()
             app.whenSaved(()=>{
                 app.opening=item
+                const returning=destination==="library" && !!library.item
                 app.view=destination
+                if (returning && item) {
+                    if (item.id) library.item.activate(item)
+                    else library.item.create(item.source)
+                }
                 app.opening=null
             })
         }
@@ -371,7 +376,10 @@ ApplicationWindow {
             case "test.formats": app.formatReport=data; break
             case "import.progress": app.importProgress=data; break
             case "history": app.refreshHistory(); break
-            case "settings": app.setSnapshot(data); break
+            case "settings":
+                app.setSnapshot(data)
+                if (app.view==="setup" && app.config.onboarded) app.switchTo("library")
+                break
             case "shortcuts": app.keys = data; break
             case "shortcuts.taken": app.shortcutCaptured(data); break
             case "devices": app.setDevices(data); break
@@ -648,6 +656,29 @@ ApplicationWindow {
                 Tap { glyph: "close"; compact: true; tip: "Dismiss"; kind: "quiet"; onClicked: { app.notice = ""; app.call("notice.clear") } }
             }
         }
+        Info {
+            visible: !!app.status.update?.belowMinimum
+            Layout.fillWidth:true
+            Layout.leftMargin:16; Layout.rightMargin:16
+            text: "Your organization requests Kol " + (app.status.update?.minimum || "") + " or later. " +
+                (!app.status.update?.supported ? "Update your Linux package." :
+                 app.status.update.eligible && app.status.update.auto ? "Kol will prioritize the next idle update." :
+                 "Check update settings under Features.") + " You can keep dictating."
+        }
+        RowLayout {
+            visible: !!app.status.organization?.pending
+            Layout.fillWidth:true
+            Layout.leftMargin:16; Layout.rightMargin:16
+            Info {
+                Layout.fillWidth:true
+                text:"Waiting for organization settings · " + (app.status.organization?.pendingUrl || "") +
+                    (app.status.organization?.error ? " · "+app.status.organization.error : "")
+            }
+            Tap { text:"Stop sharing health"; visible:!!app.status.organization?.sharing
+                onClicked:app.call("stats.sharing",{enabled:false,provider:app.status.organization.reportingProvider}) }
+            Tap { text:"Retry"; enabled:!app.status.organization?.checking; onClicked:app.call("organization.refresh") }
+            Tap { text:"Stop waiting"; onClicked:app.ask("Cancel enrollment","Stop checking for these organization settings?",()=>app.call("organization.cancelPending")) }
+        }
         Rectangle {
             visible: !!app.blocked
             Layout.fillWidth:true; implicitHeight:recovery.implicitHeight+14
@@ -720,10 +751,28 @@ ApplicationWindow {
             }
         }
         Loader {
-            id: body
+            id: library
             Layout.fillHeight: true
             Layout.fillWidth: true
-            sourceComponent: app.view === "stats" ? statsPage : app.view === "library" ? speechLibrary : app.view === "meeting" ? meetingPage : app.view ? settings : null
+            visible: app.view==="library"
+            active: false
+            function syncView() {
+                if (app.view==="library") active=true
+                else if (!app.config.onboarded || item?.selected?.source!=="history") active=false
+            }
+            Component.onCompleted: syncView()
+            Connections {
+                target: app
+                function onViewChanged() { library.syncView() }
+            }
+            sourceComponent: speechLibrary
+        }
+        Loader {
+            id: body
+            visible: app.view!=="library"
+            Layout.fillHeight: true
+            Layout.fillWidth: true
+            sourceComponent: app.view === "stats" ? statsPage : app.view === "library" ? null : app.view === "meeting" ? meetingPage : app.view ? settings : null
         }
     }
     Component { id: meetingPage; MeetingPage { host:app } }
