@@ -6,6 +6,7 @@ import QtQuick.Layouts
 
 Item {
     id: root
+    objectName: "historyDetail"
     required property var host
     required property var workspace
     readonly property string searchText: workspace.query

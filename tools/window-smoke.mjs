@@ -22,6 +22,14 @@ let sharedRevision = 1, fileRevision = 1
 const env = { ...process.env, HOME:work, XDG_RUNTIME_DIR: work, XDG_STATE_HOME: work, XDG_CACHE_HOME: work, XDG_CONFIG_HOME: work,
   TRANSCRIBE_STATE_DIR: join(work, "transcribe"),
   QT_QUICK_BACKEND:"software", QT_QPA_PLATFORM:"xcb", WAYLAND_DISPLAY:"", QT_MEDIA_BACKEND:"ffmpeg", PULSE_SERVER:"unix:" + work + "/none" }
+if (!packaged && process.platform === "linux") {
+  // The Xvfb interaction sequence targets fixed coordinates. Pin the test
+  // font so a user's larger default line spacing cannot move the controls.
+  env.FONTCONFIG_FILE = join(work, "test-fonts.conf")
+  writeFileSync(env.FONTCONFIG_FILE, `<fontconfig><include>/etc/fonts/fonts.conf</include>
+    <match target="pattern"><test name="family" compare="eq"><string>sans-serif</string></test>
+    <edit name="family" mode="assign" binding="strong"><string>DejaVu Sans</string></edit></match></fontconfig>`)
+}
 if (packaged) {
   // A build-machine Qt installation can mask missing plugins in the bundle.
   for (const key of ["QML2_IMPORT_PATH","QML_IMPORT_PATH","QT_PLUGIN_PATH","QT_QPA_PLATFORM_PLUGIN_PATH",
@@ -278,7 +286,7 @@ async function exerciseWindow() {
   await setFeatures(false)
   const before = events.length
   await click(36,31)
-  await until(()=>events.slice(before).includes("history.get"),"back to dictations")
+  await until(()=>events.slice(before).includes("history.page"),"refresh the retained dictation list")
   assert.ok(!events.slice(before).some(a=>a.startsWith("workbench.")))
   await shot("only-dictations")
   await click(93,215)

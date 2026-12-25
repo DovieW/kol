@@ -755,7 +755,16 @@ ApplicationWindow {
             Layout.fillHeight: true
             Layout.fillWidth: true
             visible: app.view==="library"
-            active: visible || (!!app.config.onboarded && !!item && item.selected?.source==="history")
+            active: false
+            function syncView() {
+                if (app.view==="library") active=true
+                else if (!app.config.onboarded || item?.selected?.source!=="history") active=false
+            }
+            Component.onCompleted: syncView()
+            Connections {
+                target: app
+                function onViewChanged() { library.syncView() }
+            }
             sourceComponent: speechLibrary
         }
         Loader {

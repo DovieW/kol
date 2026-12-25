@@ -250,7 +250,7 @@ FocusScroll {
             Row {
                 id:trend
                 visible:reliability.count>0
-                Layout.fillWidth:true; height:72
+                Layout.fillWidth:true; Layout.preferredHeight:72
                 spacing:Math.min(5,width / (Math.max(page.span,1)*3))
                 Repeater {
                     model:page.reliable ? page.series : []
@@ -295,11 +295,11 @@ FocusScroll {
                         Repeater {
                             model:detail.modelData[1]
                             RowLayout {
-                                id:line
+                                id:outcomeRow
                                 required property var modelData
                                 Layout.fillWidth:true
-                                Type { objectName:text; text:line.modelData[0]; Layout.fillWidth:true; wrapMode:Text.Wrap }
-                                Type { text:page.number(reliability.dataSet[line.modelData[1]] || 0); strong:true }
+                                Type { objectName:text; text:outcomeRow.modelData[0]; Layout.fillWidth:true; wrapMode:Text.Wrap }
+                                Type { text:page.number(reliability.dataSet[outcomeRow.modelData[1]] || 0); strong:true }
                             }
                         }
                     }

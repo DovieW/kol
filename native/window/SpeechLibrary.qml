@@ -6,6 +6,7 @@ import "LibraryPage.mjs" as Pages
 
 Item {
     id: panel
+    objectName: "speechLibrary"
     required property var host
     property bool partial: false
     ListModel { id: entries }
@@ -260,6 +261,7 @@ Item {
                     Layout.fillWidth:true
                     Field {
                         id: search
+                        objectName: "librarySearch"
                         Layout.fillWidth:true
                         Layout.minimumWidth:100
                         leftPadding:32; rightPadding:28
@@ -302,6 +304,7 @@ Item {
                 }
                 ListView {
                     id:resultList
+                    objectName:"libraryRows"
                     Component.onCompleted: {
                         if ("acceptedButtons" in resultList) resultList["acceptedButtons"]=Qt.NoButton
                     }
