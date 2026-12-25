@@ -234,8 +234,11 @@ void initializeUpdates(const QString& root) {
         const bool verifiedName = QRegularExpression("^[0-9a-fA-F]{64}$").match(hash).hasMatch();
         const bool earlier = belowVersion(prior, KOL_VERSION) ||
                              (prior == KOL_VERSION && !revision.isEmpty() && revision != KOL_REVISION);
+        // 4.2.22 is the first release that can load the startup preferences
+        // in a 4.3 settings file. Keep this in sync with Read-KolReceipt.
         if (earlier && QRegularExpression("^[0-9]+[.][0-9]+[.][0-9]+$").match(prior).hasMatch() &&
-            verifiedName && QFileInfo::exists(root + "/Restore/" + hash + ".exe"))
+            !belowVersion(prior, "4.2.22") && verifiedName &&
+            QFileInfo::exists(root + "/Restore/" + hash + ".exe"))
             file.setValue("previous", prior);
     }
 #ifdef Q_OS_MACOS

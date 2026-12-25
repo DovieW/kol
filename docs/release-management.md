@@ -42,7 +42,7 @@ Pause a bad rollout first. On the affected computer, choose **Previous version â
 kol update rollback --apply --confirm --json
 ```
 
-Kol keeps one previous verified package or app bundle when available. It verifies the restore point again before replacing the running application. A missing or damaged copy requires a manual installation. Allow outstanding enrollment and active work to finish first. The restore replaces the application. Settings, audio and history remain in the current data directory. Back up that directory before going back across a data format change.
+Kol keeps one previous verified package or app bundle when available. Windows can reuse the verified cached installer for 4.2.22 or later. Older builds cannot read the current startup preferences. It verifies the restore point again before replacing the running application. A missing or damaged copy requires a manual installation. Allow outstanding enrollment and active work to finish first. The restore replaces the application. Settings, audio and history remain in the current data directory. Back up that directory before going back across a data format change.
 
 Kol holds updates after a rollback. When the fixed release is available, use **Resume updates** or `kol update resume --apply --json` and check the Automatic updates switch. Older Windows releases lack these controls. Use the [Windows setup command](windows-setup.md#update-an-existing-installation) to move forward from an older release.
 

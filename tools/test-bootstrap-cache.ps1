@@ -69,6 +69,12 @@ try {
     Save-KolRestorePoint $one $two $pkg $sample
     $prior = Read-KolReceipt 'previous'
     if ($prior.Version -ne $one.Version -or $prior.ExpectedRevision -ne $one.Revision) { throw 'Lost rollback version' }
+    foreach ($legacy in '4.2.17','4.2.21','4.2.22','4.2.23') {
+        Write-KolReceipt 'previous' @{ Version=[version]$legacy; Hash=$prior.Hash } $prior.Location ''
+        if ([bool](Read-KolReceipt 'previous') -ne ($legacy -in '4.2.22','4.2.23')) {
+            throw "Incorrect restore compatibility for $legacy"
+        }
+    }
     [IO.File]::WriteAllText($prior.Location,'corrupt')
     try { Read-KolReceipt 'previous'; throw 'Accepted a changed restore point' }
     catch { if ($_.Exception.Message -notlike 'Rollback installer checksum*') { throw } }

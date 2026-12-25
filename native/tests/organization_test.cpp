@@ -100,6 +100,24 @@ class OrganizationTest final : public QObject {
         QCOMPARE(file.value("lastResult").toString(),QString("installed"));
         QVERIFY(!file.value("pinned").toBool());
     }
+    void restoreSettingsCompatibility() {
+        QTemporaryDir root;
+        QVERIFY(QDir(root.path()).mkdir("Restore"));
+        const QString hash(64,'a');
+        QFile installer(root.filePath("Restore/"+hash+".exe"));
+        QVERIFY(installer.open(QIODevice::WriteOnly));
+        installer.close();
+        for (const auto* prior:{"4.2.23","4.2.22","4.2.21","4.2.17"}) {
+            QFile receipt(root.filePath("Restore/previous.json"));
+            QVERIFY(receipt.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QVERIFY(receipt.write(QJsonDocument(QJsonObject{{"version",prior},{"sha256",hash}}).toJson())>0);
+            receipt.close();
+            initializeUpdates(root.path());
+            const auto restored=releaseStatus(root.path(),defaults())["previous"].toString();
+            const bool compatible = QString(prior)=="4.2.23" || QString(prior)=="4.2.22";
+            QCOMPARE(restored,compatible ? QString(prior) : QString{});
+        }
+    }
     void windowsSource() {
         QTemporaryDir temp;
         const auto root=temp.path();

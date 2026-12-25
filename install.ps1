@@ -276,6 +276,9 @@ function Read-KolReceipt([string]$Name) {
     $info = [IO.File]::ReadAllText($file) | ConvertFrom-Json
     if ($info.version -cnotmatch '^\d+\.\d+\.\d+$' -or $info.sha256 -cnotmatch '^[0-9a-fA-F]{64}$' -or
         ($info.revision -and $info.revision -cnotmatch '^[0-9a-f]{40}$')) { throw 'Invalid Kol restore record.' }
+    # Older builds reject settings containing updateOnStartup and showAtLogin. Never stop a
+    # working installation for a restore that cannot read its preferences.
+    if ($Name -eq 'previous' -and [version]$info.version -lt [version]'4.2.22') { return }
     $exe = Join-Path $root "$($info.sha256).exe"
     if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $info.sha256) {
         throw 'Rollback installer checksum does not match. Kol has not been stopped.'
@@ -301,7 +304,7 @@ function Save-KolRestorePoint($Installed, $Current, $Package, [string]$Exe) {
     # Keep a separate copy so preview ZIPs and cache eviction cannot remove the previous build.
     $root = Get-KolRestoreDirectory
     $prior = Read-KolReceipt 'current'
-    if ($Installed -and $Installed.Supported -and
+    if ($Installed -and $Installed.Supported -and $Installed.Version -ge [version]'4.2.22' -and
         ($Installed.Version -ne $Current.Version -or $Installed.Revision -ne $Current.Revision)) {
         if ($prior -and $prior.Version -eq $Installed.Version -and $prior.ExpectedRevision -eq $Installed.Revision) {
             Write-KolReceipt 'previous' $prior $prior.Location $Installed.Revision
