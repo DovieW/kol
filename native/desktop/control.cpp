@@ -15,7 +15,7 @@ QJsonObject jobStatus(const QJsonObject& state) {
     auto data =
         subset(state, {"state", "windowOpen", "meetingRecording", "canStart", "capacity", "busy",
                        "importing", "recording", "warm", "startup", "test", "comparing", "pasteMode",
-                       "pasteStatus", "lastPasteFailure", "canSend", "id", "version"});
+                       "pasteStatus", "overlayDesktopWarning", "lastPasteFailure", "canSend", "id", "version"});
     QJsonArray jobs;
     for (const auto& entry : state["jobs"].toArray()) {
         auto row = entry.toObject();

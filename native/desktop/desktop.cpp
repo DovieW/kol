@@ -4,6 +4,7 @@
 #include "core/management.h"
 #include "icons.h"
 #include "platform/session.h"
+#include "platform/overlay_desktops.h"
 #include "platform/files.h"
 #include <QScopedValueRollback>
 #include "ipc/browser.h"
@@ -490,6 +491,11 @@ QString Desktop::deliveryTrace() const {
     return deliveryContext_ + "/" + deliveryStage_ + "/" + check;
 }
 void Desktop::wire() {
+    followDesktops(&overlay_, [this](const QString& warning) {
+        if (warning == overlayDesktopWarning_) return;
+        overlayDesktopWarning_ = warning;
+        publish();
+    });
     connect(&server_, &Server::request, this, &Desktop::handle);
     connect(&server_, &Server::windowClosed, &workbench_, &Workbench::detach);
     connect(&server_, &Server::windowClosed, &example_, &Overlay::closeExample);
@@ -1159,6 +1165,7 @@ QJsonObject Desktop::status() const {
             {"lastApp", lastApp_},
             {"pasteMode", settings_.effective()["plasmaPaste"]},
             {"pasteStatus", input_.status()},
+            {"overlayDesktopWarning", overlayDesktopWarning_},
             {"lastPasteFailure", lastPasteFailure_},
             {"canSend", send_ && send_->isEnabled()},
             {"id", dictation_.id()},

@@ -1,3 +1,4 @@
+#include "platform/overlay_desktops.h"
 #include "core/appearance.h"
 #include "core/profiles.h"
 #include "desktop/overlay.h"
@@ -54,6 +55,25 @@ void measureFrames(QJsonObject prefs) {
 class OverlayTest final : public QObject {
     Q_OBJECT
   private slots:
+    void plasmaDesktops() {
+        if (!QGuiApplication::platformName().startsWith("wayland") ||
+            !qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains("KDE"))
+            QSKIP("Requires a live Plasma Wayland session");
+        QStringList reports;
+        Overlay pill;
+        followDesktops(&pill, [&](const QString& warning) { reports.append(warning); });
+        auto prefs = defaults();
+        prefs["reduceMotion"] = true;
+        pill.configure(prefs);
+        for (int i = 0; i < 2; ++i) {
+            reports.clear();
+            pill.state(Dictation::State::Recording);
+            QTRY_VERIFY_WITH_TIMEOUT(!reports.isEmpty(), 3000);
+            QCOMPARE(reports.last(), QString{});
+            pill.state(Dictation::State::Idle);
+            QTRY_VERIFY(!pill.isVisible());
+        }
+    }
     void bundledIcons() {
         const auto assets = QDir(":/glyphs").entryList({"*.svg"}, QDir::Files);
         QVERIFY(assets.contains("settings.svg") && assets.contains("brand-openai.svg"));

@@ -139,6 +139,7 @@ class Desktop final : public QObject {
 #endif
     QSystemTrayIcon tray_;
     Overlay overlay_, example_;
+    QString overlayDesktopWarning_;
     ScreenContext screen_;
     QElapsedTimer clock_;
     qint64 lastTimerSecond_ = -1;

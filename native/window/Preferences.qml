@@ -371,6 +371,12 @@ Item {
                             help: root.cfg.overlay==="off" ? "Off" : "Presets, colors, motion and controls."
                             Tap { text:"Style overlay"; glyph:"wave"; onClicked:{ comparison.active=true; (comparison.item as IndicatorComparison).open() } }
                         }
+                        Info {
+                            Layout.fillWidth:true
+                            color:Theme.warn
+                            text:root.host.status.overlayDesktopWarning || ""
+                            visible:root.cfg.overlay!=="off" && !!text
+                        }
                         Setting {
                             label:"Show Dictate button"
                             help:"Stop and Cancel always appear while recording."

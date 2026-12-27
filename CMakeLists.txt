@@ -95,7 +95,7 @@ else()
   target_link_libraries(kol_core PRIVATE X11::X11 X11::Xtst)
   target_link_libraries(kol_core PUBLIC Qt6::DBus)
 endif()
-add_library(kol_desktop STATIC native/desktop/control.cpp native/desktop/control_settings.cpp
+add_library(kol_desktop STATIC native/platform/overlay_desktops.cpp native/desktop/control.cpp native/desktop/control_settings.cpp
   native/desktop/operations.cpp native/desktop/control_read.cpp native/desktop/control_library.cpp
   native/desktop/updates.cpp native/desktop/management.cpp native/desktop/overlay.cpp native/desktop/desktop.cpp native/desktop/desktop_import.cpp native/desktop/desktop_meeting.cpp native/desktop/runtime.cpp native/desktop/workbench.cpp native/ipc/channel.cpp native/ipc/browser.cpp
   native/desktop/screen_context.cpp native/desktop/organization.cpp native/platform/screen_grab.cpp native/platform/files.cpp)
