@@ -7,6 +7,8 @@
 #include <qt_windows.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
+#elif defined(Q_OS_MACOS)
+#include "session.h"
 #elif defined(Q_OS_LINUX)
 #include "plasma_script.h"
 #include <X11/Xlib.h>
@@ -19,7 +21,9 @@ using Report = std::function<void(QString)>;
 #ifdef Q_OS_WIN
 // The public shell interface has no permanent pin operation. Move only
 // Kol's panel, using the foreground window as a verified desktop reference.
-bool followForeground(HWND panel) {
+const auto warning = QStringLiteral("Kol could not follow the active desktop. Focus a window on this desktop. If the overlay stays hidden, return to the original desktop with Win + Tab.");
+bool onDesktop(QWindow* window) {
+    const auto panel = reinterpret_cast<HWND>(window->winId());
     Microsoft::WRL::ComPtr<IVirtualDesktopManager> manager;
     if (FAILED(CoCreateInstance(CLSID_VirtualDesktopManager, nullptr, CLSCTX_ALL,
                                 IID_PPV_ARGS(manager.GetAddressOf()))))
@@ -36,6 +40,12 @@ bool followForeground(HWND panel) {
         FAILED(manager->MoveWindowToDesktop(panel, desktop)))
         return false;
     return SUCCEEDED(manager->IsWindowOnCurrentVirtualDesktop(panel, &here)) && here;
+}
+#elif defined(Q_OS_MACOS)
+const auto warning = QStringLiteral("Kol could not show the overlay in this Space. Exit full screen or switch Spaces in Mission Control, then reopen Kol when idle.");
+bool onDesktop(QWindow* window) {
+    // showFloatingWindow already restores the panel. Report persistent failures only.
+    return macPanelOnActiveSpace(window);
 }
 #elif defined(Q_OS_LINUX)
 class PlasmaOverlay final : public PlasmaScript {
@@ -56,7 +66,11 @@ class PlasmaOverlay final : public PlasmaScript {
                 callDBus("%1", "/KolOverlay", "app.kol.Overlay", "Pinned", ok);
             }
             function pin(w) {
-                if (w.pid !== %2 || !w.skipTaskbar || w.layer !== 9) return;
+                if (w.pid !== %2) return;
+                // XWayland can expose just one EWMH desktop across multiple
+                // Plasma desktops. Match the Qt tool window there as well.
+                if (!(w.skipTaskbar && w.layer === 9) &&
+                    !(w.utility && w.caption === "Kol dictation")) return;
                 if (!w.onAllDesktops) w.desktops = [];
                 reportOverlay(w.onAllDesktops);
             }
@@ -117,15 +131,19 @@ void pinX11(QWindow* panel, Report report) {
 void followDesktops(QWindow* panel, Report report) {
 #ifdef Q_OS_WIN
     if (QGuiApplication::platformName() != "windows") return;
+#elif defined(Q_OS_MACOS)
+    if (QGuiApplication::platformName() != "cocoa") return;
+#endif
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     auto* timer = new QTimer(panel);
     timer->setInterval(500);
     QObject::connect(timer, &QTimer::timeout, panel, [panel, report, misses = 0]() mutable {
         if (!panel->isVisible() || !panel->handle()) return;
-        if (followForeground(reinterpret_cast<HWND>(panel->winId()))) {
+        if (onDesktop(panel)) {
             misses = 0;
             report({});
         } else if (++misses == 3) {
-            report("Kol could not follow the active desktop. Focus a window on this desktop. If the overlay stays hidden, return to the original desktop with Win + Tab.");
+            report(warning);
         }
     });
     QObject::connect(panel, &QWindow::visibleChanged, timer, [timer](bool visible) {
@@ -134,7 +152,8 @@ void followDesktops(QWindow* panel, Report report) {
     });
 #elif defined(Q_OS_LINUX)
     const auto platform = QGuiApplication::platformName();
-    if (platform.startsWith("wayland") && qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains("KDE"))
+    if ((platform.startsWith("wayland") || platform == "xcb") &&
+        qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains("KDE"))
         new PlasmaOverlay(panel, std::move(report));
     else if (platform == "xcb")
         QObject::connect(panel, &QWindow::visibleChanged, panel, [panel, report](bool visible) {

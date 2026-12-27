@@ -25,6 +25,12 @@ void presentMacLibrary(QWindow* window) {
     [library makeKeyAndOrderFront:nil];
     window->requestActivate();
 }
+bool macPanelOnActiveSpace(QWindow* window) {
+    NSView* view = (__bridge NSView*)reinterpret_cast<void*>(window->winId());
+    NSWindow* panel = view.window;
+    return panel && panel.visible && panel.onActiveSpace;
+}
+
 void showFloatingWindow(QWindow* window) {
     if (QGuiApplication::platformName() != "cocoa") {
         window->show();

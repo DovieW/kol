@@ -4,6 +4,7 @@
 class QWindow;
 namespace kol {
 #ifdef Q_OS_MACOS
+bool macPanelOnActiveSpace(QWindow* window);
 void prepareMacLibrary();
 void presentMacLibrary(QWindow* window);
 #endif

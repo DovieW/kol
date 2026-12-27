@@ -56,9 +56,9 @@ class OverlayTest final : public QObject {
     Q_OBJECT
   private slots:
     void plasmaDesktops() {
-        if (!QGuiApplication::platformName().startsWith("wayland") ||
+        if ((!QGuiApplication::platformName().startsWith("wayland") && QGuiApplication::platformName() != "xcb") ||
             !qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains("KDE"))
-            QSKIP("Requires a live Plasma Wayland session");
+            QSKIP("Requires a live Plasma session");
         QStringList reports;
         Overlay pill;
         followDesktops(&pill, [&](const QString& warning) { reports.append(warning); });
