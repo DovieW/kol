@@ -1,4 +1,5 @@
 #include "insertion.h"
+#import <AppKit/AppKit.h>
 #include <ApplicationServices/ApplicationServices.h>
 #include <QDesktopServices>
 #include <QFileInfo>
@@ -145,6 +146,85 @@ class MacInput final : public DesktopInput {
         const bool password = role && CFEqual(role, kAXSecureTextFieldSubrole);
         release(role);
         return same && !password;
+    }
+    // Ordinary paste follows the cursor. Some editors expose no stable AX
+    // element, so address Command-V to the current app without requiring one.
+    bool pasteFocused(const QString& text) override {
+        if (!AXIsProcessTrusted()) {
+            emit pasted(false, "Allow Kol in Accessibility to paste.");
+            return true;
+        }
+        auto app = NSWorkspace.sharedWorkspace.frontmostApplication;
+        const pid_t pid = app.processIdentifier;
+        if (pid <= 0 || pid == getpid() || [app.bundleIdentifier isEqualToString:@"app.kol.dictation"] ||
+            (kolFocused && kolFocused())) {
+            emit pasted(false, "Select a destination outside Kol.");
+            return true;
+        }
+        auto field = focused(system_);
+        auto role = attribute(field, kAXSubroleAttribute);
+        const bool password = role && CFEqual(role, kAXSecureTextFieldSubrole);
+        release(role);
+        release(field);
+        if (password) {
+            emit pasted(false, "Select a field outside the password box.");
+            return true;
+        }
+
+        NSPasteboard* board = NSPasteboard.generalPasteboard;
+        const NSInteger before = board.changeCount;
+        NSMutableArray<NSPasteboardItem*>* saved = [NSMutableArray array];
+        NSUInteger bytes = 0;
+        for (NSPasteboardItem* item in board.pasteboardItems) {
+            NSPasteboardItem* copy = [[NSPasteboardItem alloc] init];
+            for (NSString* type in item.types) {
+                NSData* data = [item dataForType:type];
+                bytes += data.length;
+                if (!data || bytes > 16 * 1024 * 1024 || ![copy setData:data forType:type])
+                    return false; // Keep the clipboard intact and try AX insertion.
+            }
+            [saved addObject:copy];
+        }
+        if (board.changeCount != before || !app.active || (kolFocused && kolFocused()))
+            return false;
+        auto down = CGEventCreateKeyboardEvent(nullptr, 9, true);
+        auto up = CGEventCreateKeyboardEvent(nullptr, 9, false);
+        if (!down || !up) {
+            release(down);
+            release(up);
+            return false;
+        }
+        [board clearContents];
+        const bool written = [board setString:text.toNSString() forType:NSPasteboardTypeString];
+        const NSInteger stamp = board.changeCount;
+        auto restore = [board, stamp, saved] {
+            if (board.changeCount == stamp) {
+                [board clearContents];
+                if (saved.count)
+                    [board writeObjects:saved];
+            }
+        };
+        const bool dispatch = written && app.active;
+        if (dispatch) {
+            CGEventSetFlags(down, kCGEventFlagMaskCommand);
+            CGEventSetFlags(up, kCGEventFlagMaskCommand);
+            CGEventPostToPid(pid, down);
+            CGEventPostToPid(pid, up);
+        }
+        release(down);
+        release(up);
+        if (!dispatch) {
+            restore();
+            return false;
+        }
+        const auto generation = ++generation_;
+        emit milestone("dispatch");
+        QTimer::singleShot(300, this, [this, generation, restore] {
+            restore();
+            if (generation_ == generation)
+                emit pasted(true, {});
+        });
+        return true;
     }
     void paste(const QString& text, bool verify) override {
         if (!sameTarget()) {

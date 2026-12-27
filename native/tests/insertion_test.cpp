@@ -92,6 +92,29 @@ class InsertionTest final : public QObject {
         QCOMPARE(start(4), "word");
         emit editor->pasted(true, {});
     }
+    void currentCursorWithoutAccessibleElement() {
+        auto* platform = new TestInput;
+        Insertion input{std::unique_ptr<DesktopInput>(platform)};
+        platform->allowFocused = true;
+        QSignalSpy done(&input, &Insertion::finished);
+        for (bool protect : {false, true}) {
+            input.mode("standard", protect);
+            input.mark(false);
+            platform->target = false;
+            input.paste(1, "two\nlines", false, false);
+            if (!protect) {
+                QCOMPARE(platform->focused, 1);
+                QCOMPARE(platform->value, "two\nlines");
+                emit platform->pasted(true, {});
+                QVERIFY(done.last()[1].toString().isEmpty());
+            } else {
+                QCOMPARE(input.failure(), DesktopInput::Failure::DestinationChanged);
+                QCOMPARE(platform->focused, 1);
+            }
+            QCOMPARE(platform->enters, 0);
+            QVERIFY(!input.busy());
+        }
+    }
     void automaticDelivery() {
         auto* platform = new TestInput;
         Insertion input{std::unique_ptr<DesktopInput>(platform)};
