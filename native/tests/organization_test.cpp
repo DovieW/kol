@@ -9,6 +9,7 @@
 #include <QNetworkProxy>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QVersionNumber>
 #include <QtTest>
 
 using namespace kol;
@@ -56,11 +57,21 @@ class OrganizationTest final : public QObject {
         auto state=releaseStatus(root.path(),settings);
         const auto cohort=state["cohort"];
         initializeUpdates(root.path());
-        QJsonObject doc{{"schema",1},{"channel","preview"},{"minimum","4.3.1"},{"recommended","4.4.0"},
+        const auto installed = state["version"].toString();
+        const auto current = QVersionNumber::fromString(installed);
+        const auto next = QVersionNumber(current.majorVersion(), current.minorVersion(),
+                                         current.microVersion() + 1).toString();
+        QJsonObject doc{{"schema",1},{"channel","preview"},{"minimum",installed},{"recommended",next},
                         {"rollout",0},{"paused",false}};
         QVERIFY(validPolicy(doc));
         savePolicy(root.path(),id,doc);
         state=releaseStatus(root.path(),settings);
+        QVERIFY(!state["belowMinimum"].toBool());
+        QVERIFY(state["behind"].toBool());
+        QVERIFY(!state["eligible"].toBool());
+        doc["minimum"] = next;
+        savePolicy(root.path(),id,doc);
+        state = releaseStatus(root.path(),settings);
         QCOMPARE(state["cohort"],cohort);
         QVERIFY(state["belowMinimum"].toBool());
         QCOMPARE(state["supported"],state["eligible"]);
