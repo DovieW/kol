@@ -93,7 +93,7 @@ class Overlay final : public QRasterWindow {
     bool waitForPointerExit_ = false;
     bool overPill(QPointF point) const;
     bool hoverControls_ = true, inside_ = false;
-    QTimer transparentPointer_, startupDelay_;
+    QTimer pointerFallback_, startupDelay_;
     QImage frame_, previousFrame_;
     QElapsedTimer transition_;
     void endTransition();

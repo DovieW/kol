@@ -164,12 +164,12 @@ Overlay::Overlay() {
         if (status_ == Dictation::State::Starting)
             state(status_);
     });
-    // A layered Windows window gets no mouse events on zero-alpha pixels.
-    // Sample the cursor only while an interactive transparent pill is visible.
-    transparentPointer_.setInterval(16);
-    connect(&transparentPointer_, &QTimer::timeout, this, [this] {
+    // Inactive Cocoa panels and zero-alpha Windows pixels can miss mouse
+    // movement. Only sample the cursor while showing interactive controls.
+    pointerFallback_.setInterval(16);
+    connect(&pointerFallback_, &QTimer::timeout, this, [this] {
         if (!isVisible() || exit_.isValid() || status_ == Dictation::State::Idle) {
-            transparentPointer_.stop();
+            pointerFallback_.stop();
             return;
         }
         pointer(mapFromGlobal(QCursor::pos()));
@@ -250,16 +250,21 @@ bool Overlay::recording() const {
     return status_ == Dictation::State::Recording || status_ == Dictation::State::Starting;
 }
 void Overlay::animation() {
-#ifdef Q_OS_WIN
-    const bool track = !demo_ && isVisible() && !exit_.isValid() && problem_.isEmpty() &&
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+#ifdef Q_OS_MACOS
+    const bool needsTracking = QGuiApplication::platformName() == "cocoa";
+#else
+    const bool needsTracking = design_.values["overlayOpacity"].toInt(100) == 0 &&
+                               QGuiApplication::platformName() == "windows";
+#endif
+    const bool track = needsTracking && !demo_ && isVisible() && !exit_.isValid() && problem_.isEmpty() &&
                        status_ != Dictation::State::Idle && status_ != Dictation::State::NeedsAttention &&
-                       (hoverControls_ || imageAction_) && design_.values["overlayOpacity"].toInt(100) == 0 &&
-                       QGuiApplication::platformName() == "windows";
-    if (track != transparentPointer_.isActive()) {
+                       (hoverControls_ || imageAction_);
+    if (track != pointerFallback_.isActive()) {
         if (track)
-            transparentPointer_.start();
+            pointerFallback_.start();
         else
-            transparentPointer_.stop();
+            pointerFallback_.stop();
     }
 #endif
     if (exit_.isValid())
@@ -833,7 +838,7 @@ bool Overlay::event(QEvent* event) {
     }
     if (event->type() == QEvent::Leave) {
         // Moving between opaque buttons can generate Leave inside the pill.
-        if (waitForPointerExit_ || transparentPointer_.isActive())
+        if (waitForPointerExit_ || pointerFallback_.isActive())
             pointer(mapFromGlobal(QCursor::pos()));
         else
             pointer({-1, -1});
