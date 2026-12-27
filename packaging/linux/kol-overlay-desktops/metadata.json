@@ -1,0 +1,12 @@
+{
+  "KPackageStructure": "KWin/Script",
+  "KPlugin": {
+    "Id": "kol-overlay-desktops",
+    "Name": "Kol recording overlay on all desktops",
+    "Description": "Keep the Kol dictation panel visible when switching Plasma virtual desktops.",
+    "License": "MIT",
+    "Version": "1.0"
+  },
+  "X-Plasma-API": "javascript",
+  "X-Plasma-MainScript": "code/main.js"
+}
