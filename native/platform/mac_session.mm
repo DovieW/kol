@@ -51,7 +51,7 @@ void showFloatingWindow(QWindow* window) {
     }
     window->show();
     // Raising via QWindow::raise() would also activate the process.
-    if (!NSApp.active)
+    if (!NSApp.active || !panel.visible || !panel.onActiveSpace)
         [panel orderFrontRegardless];
 
     // AppKit can order a panel out while the QWindow still considers it
