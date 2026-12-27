@@ -85,33 +85,34 @@ int main(int argc, char** argv) {
     if (!verify(overlay))
         qFatal("Remapping the recording overlay changed its native flags");
 #ifdef Q_OS_MACOS
-    // Exercise the real nonactivating panel without relying on Cocoa to
-    // deliver pointer events. Move the window, leaving the user's mouse alone.
-    struct IgnoreMotion final : QObject {
-        bool eventFilter(QObject*, QEvent* event) override {
-            return event->type() == QEvent::Enter || event->type() == QEvent::Leave ||
-                   event->type() == QEvent::MouseMove;
-        }
-    } filter;
-    overlay.installEventFilter(&filter);
-    auto expectHover = [&](bool hovering) {
-        QElapsedTimer timeout;
-        timeout.start();
-        while ((overlay.cursor().shape() == Qt::PointingHandCursor) != hovering) {
-            if (timeout.elapsed() > 1500)
+    // Only move the cursor in the disposable hosted desktop. Test the
+    // nonactivating panel at its real position without native mouse events.
+    if (qEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted") {
+        struct IgnoreMotion final : QObject {
+            bool eventFilter(QObject*, QEvent* event) override {
+                return event->type() == QEvent::Enter || event->type() == QEvent::Leave ||
+                       event->type() == QEvent::MouseMove;
+            }
+        } filter;
+        overlay.installEventFilter(&filter);
+        const auto original = QCursor::pos();
+        auto expectHover = [&](QPoint point, bool hovering) {
+            QCursor::setPos(overlay.mapToGlobal(point));
+            QEventLoop loop;
+            QTimer::singleShot(300, &loop, &QEventLoop::quit);
+            loop.exec();
+            if ((overlay.cursor().shape() == Qt::PointingHandCursor) != hovering) {
+                qWarning() << "Hover probe" << point << overlay.mapFromGlobal(QCursor::pos())
+                           << overlay.geometry() << overlay.cursor().shape() << overlay.isVisible();
                 qFatal("Inactive panel failed to update hover without mouse events");
-            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-        }
-    };
-    overlay.setPosition(QCursor::pos() + QPoint(30, 30));
-    QEventLoop settlePointer;
-    QTimer::singleShot(100, &settlePointer, &QEventLoop::quit);
-    settlePointer.exec();
-    overlay.setPosition(QCursor::pos() - QPoint(121, 30));
-    expectHover(true);
-    overlay.setPosition(QCursor::pos() + QPoint(30, 30));
-    expectHover(false);
-    overlay.removeEventFilter(&filter);
+            }
+        };
+        expectHover({-30, -30}, false);
+        expectHover({121, 30}, true);
+        expectHover({-30, -30}, false);
+        QCursor::setPos(original);
+        overlay.removeEventFilter(&filter);
+    }
 #endif
     overlay.hide();
     QQuickWindow meeting;
