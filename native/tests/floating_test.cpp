@@ -22,6 +22,11 @@ bool verify(QWindow& window) {
     NSView* view = (__bridge NSView*)reinterpret_cast<void*>(window.winId());
     NSWindow* panel = view.window;
     const auto mode = panel.collectionBehavior;
+    if (@available(macOS 13.0, *)) {
+        if (!(mode & NSWindowCollectionBehaviorCanJoinAllApplications) ||
+            (mode & (NSWindowCollectionBehaviorPrimary | NSWindowCollectionBehaviorAuxiliary)))
+            return false;
+    }
     return [panel isKindOfClass:NSPanel.class] && !panel.hidesOnDeactivate && !panel.keyWindow &&
            (panel.styleMask & NSWindowStyleMaskNonactivatingPanel) &&
            (mode & NSWindowCollectionBehaviorCanJoinAllSpaces) &&
@@ -85,6 +90,13 @@ int main(int argc, char** argv) {
     if (!verify(overlay))
         qFatal("Remapping the recording overlay changed its native flags");
 #ifdef Q_OS_MACOS
+    NSView* pillView = (__bridge NSView*)reinterpret_cast<void*>(overlay.winId());
+    [pillView.window orderOut:nil];
+    QEventLoop recovery;
+    QTimer::singleShot(1200, &recovery, &QEventLoop::quit);
+    recovery.exec();
+    if (!pillView.window.visible || !verify(overlay))
+        qFatal("Recording panel did not recover after being ordered out");
     // Only move the cursor in the disposable hosted desktop. Test the
     // nonactivating panel at its real position without native mouse events.
     if (qEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted") {

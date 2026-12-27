@@ -3,6 +3,7 @@
 #include "session.h"
 #import <AppKit/AppKit.h>
 #include <QGuiApplication>
+#include <QTimer>
 
 namespace kol {
 // The resident and library executables share an LSUIElement bundle.
@@ -39,6 +40,12 @@ void showFloatingWindow(QWindow* window) {
         auto mode = panel.collectionBehavior;
         mode &= ~(NSWindowCollectionBehaviorMoveToActiveSpace |
                   NSWindowCollectionBehaviorFullScreenPrimary | NSWindowCollectionBehaviorFullScreenNone);
+        // Joining desktop Spaces alone does not opt a floating panel into
+        // another application's full-screen Space or Stage Manager set.
+        if (@available(macOS 13.0, *)) {
+            mode &= ~(NSWindowCollectionBehaviorPrimary | NSWindowCollectionBehaviorAuxiliary);
+            mode |= NSWindowCollectionBehaviorCanJoinAllApplications;
+        }
         panel.collectionBehavior = mode | NSWindowCollectionBehaviorCanJoinAllSpaces |
                                    NSWindowCollectionBehaviorFullScreenAuxiliary;
     }
@@ -46,6 +53,29 @@ void showFloatingWindow(QWindow* window) {
     // Raising via QWindow::raise() would also activate the process.
     if (!NSApp.active)
         [panel orderFrontRegardless];
+
+    // AppKit can order a panel out while the QWindow still considers it
+    // visible. Recover only live panels, without activating the application.
+    if (!window->findChild<QTimer*>("kolPanelVisibility", Qt::FindDirectChildrenOnly)) {
+        auto* timer = new QTimer(window);
+        timer->setObjectName("kolPanelVisibility");
+        timer->setInterval(500);
+        QObject::connect(window, &QWindow::visibleChanged, timer, [timer](bool visible) {
+            if (visible)
+                timer->start();
+            else
+                timer->stop();
+        });
+        QObject::connect(timer, &QTimer::timeout, window, [window] {
+            if (!window->isVisible() || !window->handle() || NSApp.hidden)
+                return;
+            NSView* current = (__bridge NSView*)reinterpret_cast<void*>(window->winId());
+            NSWindow* native = current.window;
+            if (native && !native.miniaturized && (!native.visible || !native.onActiveSpace))
+                showFloatingWindow(window);
+        });
+        timer->start();
+    }
 }
 
 bool systemReducedMotion() {
