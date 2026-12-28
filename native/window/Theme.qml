@@ -41,7 +41,8 @@ QtObject {
     readonly property color paper: backgroundStops.length ? mix(canvas,1,dark?.048:.55) :
         tone(dark?"#161b22":"#ffffff",baseAccent,linked?(dark?.034:.017):0)
     readonly property color line: mix(paper,dark?1:0,dark?.124:.115)
-    readonly property color hover: mix(paper,dark?1:0,.062)
+    readonly property color buttonFill: mix(paper,dark?1:0,.055)
+    readonly property color hover: mix(paper,dark?1:0,.10)
     function foregroundTone(i) {
         const value=foregroundStops.length ? Qt.color(foregroundStops[Math.min(i,foregroundStops.length-1)]) :
             tone(dark?"#e6edf3":"#1c1b29",baseAccent,linked?.066:0)

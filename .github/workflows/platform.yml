@@ -1,0 +1,245 @@
+name: Platform checks
+on:
+  workflow_call:
+    inputs:
+      os:
+        required: true
+        type: string
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 40
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build qt6-base-dev qt6-multimedia-dev qt6-websockets-dev qt6-declarative-dev qt6-wayland qt6-svg-dev qt6-svg-plugins qt6-qpa-plugins \
+            libqt6sql6-sqlite libxtst-dev libxcomposite-dev libatspi2.0-dev libglib2.0-dev liblayershellqtinterface-dev kwayland-dev libkf6statusnotifieritem-dev libkf6windowsystem-dev \
+            qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-workerscript qml6-module-qtcore \
+            qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-templates \
+            qml6-module-qttest qml6-module-qtquick-window qml6-module-qtquick-shapes qml6-module-qtquick-dialogs qml6-module-qtmultimedia \
+            qml6-module-qtnetwork xvfb xauth x11-utils x11-xserver-utils xdotool dbus-daemon at-spi2-core \
+            pulseaudio pulseaudio-utils desktop-file-utils fonts-dejavu-core squashfs-tools patchelf dpkg-dev ffmpeg
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        if: runner.os == 'Windows'
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        if: runner.os != 'Linux'
+        with:
+          version: '6.10.2'
+          modules: 'qtmultimedia qtshadertools qtwebsockets'
+          arch: ${{ runner.os == 'Windows' && 'win64_msvc2022_64' || 'clang_64' }}
+          cache: true
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - name: Offline terminal, media and provider tests
+        if: runner.os == 'Linux'
+        run: |
+          npm --prefix sdk run build
+          npm --prefix sdk test
+          npm test
+          node --test tools/rules.test.mjs
+          bash -n install.sh
+          /usr/lib/qt6/bin/qmllint -W 0 -I native/window native/window/*.qml
+      - run: npm run build
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.23.0
+      - name: Build desktop, terminal and tests
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+          cmake --build build --parallel 3
+          cmake --build build --target workbench_test --parallel 3
+          sccache --show-stats
+      - name: Native offline tests
+        run: ctest --test-dir build --output-on-failure
+      - name: Report Windows settings assertions when CTest has no console output
+        if: failure() && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          if (Test-Path build/settings_window_test.exe) {
+            ./build/settings_window_test.exe -o build/settings-details.txt,txt
+            $result = $LASTEXITCODE
+            Get-Content build/settings-details.txt
+            exit $result
+          }
+      - name: Paste into a separate Windows editor and text-range-free target
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
+        shell: pwsh
+        env:
+          KOL_TEST_WINDOWS_DESKTOP: 1
+        run: |
+          ./build/windows_paste_test.exe -o build/paste.txt,txt
+          $result = $LASTEXITCODE
+          Get-Content build/paste.txt
+          exit $result
+      - name: Measure system wheel input and overlay pixels in the full Windows app
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
+        shell: pwsh
+        env:
+          KOL_TEST_WINDOWS_DESKTOP: 1
+          KOL_MEASURE_WHEEL: 1
+          QT_QPA_PLATFORM: windows
+        run: |
+          foreach ($scale in @("1","1.25","1.5","2")) {
+            $env:QT_SCALE_FACTOR = $scale
+            $env:KOL_CAPTURE_OVERLAY = (New-Item -ItemType Directory -Force "build/overlay-samples/$scale").FullName
+            ./build/settings_window_test.exe -o build/native-window.txt,txt
+            $result = $LASTEXITCODE
+            Get-Content build/native-window.txt
+            if ($result -ne 0) { exit $result }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted' && always()
+        with:
+          name: synthetic-overlay-samples
+          path: build/overlay-samples/*/*.png
+          retention-days: 5
+      - name: Exercise fractional raster overlay scaling
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          for scale in 1 1.25 1.5 2; do
+            QT_SCALE_FACTOR=$scale ./build/overlay_test physicalFrame displayChangeWhileVisible -o build/scale.txt,txt || { cat build/scale.txt; exit 1; }
+            cat build/scale.txt
+            QT_SCALE_FACTOR=$scale ./build/scroll_test settingsWheel -o build/wheel.txt,txt || { cat build/wheel.txt; exit 1; }
+            cat build/wheel.txt
+          done
+          QT_SCALE_FACTOR=1.5 KOL_MEASURE_WHEEL=1 ./build/scroll_test settingsWheel -o build/metrics.txt,txt || { cat build/metrics.txt; exit 1; }
+          cat build/metrics.txt
+      - name: Measure recording and loading frames at 1x and 2x
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+          KOL_MEASURE_OVERLAY: 1
+        run: |
+          ./build/overlay_test indicators staticLoading -o build/frames.txt,txt || { cat build/frames.txt; exit 1; }
+          cat build/frames.txt
+      - name: Record a meeting on isolated microphone and monitor sources
+        if: runner.os == 'Linux'
+        run: KOL_TEST_MEETING_AUDIO=1 dbus-run-session -- build/meeting_test virtualAudio
+      - name: Test the real file engine
+        shell: bash
+        run: |
+          # A Windows console process can lose redirected Qt Test output.
+          ./build/workbench_test -o build/workbench.txt,txt || { cat build/workbench.txt; exit 1; }
+          cat build/workbench.txt
+      - name: Exercise settings, editors and library controls
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_QUICK_BACKEND: software
+          QSG_RENDER_LOOP: basic
+          QSG_USE_SIMPLE_ANIMATION_DRIVER: 1
+          QT_QUICK_CONTROLS_STYLE: Basic
+        run: |
+          if [[ "$RUNNER_OS" = Linux ]]; then export PATH="/usr/lib/qt6/bin:$PATH"; fi
+          qmltestrunner -style Basic -input native/tests -import native/window -o build/qml.txt,txt || { cat build/qml.txt; exit 1; }
+          cat build/qml.txt
+      - name: Package and exercise Linux
+        if: runner.os == 'Linux'
+        run: |
+          node tools/package-linux.mjs build
+          cp dist/transcribe dist/transcribe-linux-x64
+          dpkg-deb -x dist/*.deb build/installed
+          xvfb-run -a dbus-run-session -- bash tools/organization-smoke.sh build/installed/usr/bin/kol
+          KOL_IMPORT_SAMPLES=1000 node tools/import-smoke.mjs build/installed/usr/bin/kol
+          KOL_IMPORT_SOURCE_PARENT=/dev/shm node tools/import-smoke.mjs build/installed/usr/bin/kol
+          xvfb-run -a dbus-run-session -- node tools/tray-smoke.mjs build/installed/usr/bin/kol build/installed/usr/bin/kol
+          KOL_TEST_WINDOW=xvfb xvfb-run -a -s "-screen 0 1280x880x24" dbus-run-session -- node tools/window-smoke.mjs build/installed/usr/bin/kol-window
+          KOL_TEST_CAPTURE=1 KOL_PREROLL=1 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/installed/usr/bin/kol
+          KOL_TEST_QUEUE_EDITOR=build/x11_test KOL_INTEGRATION=1 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/installed/usr/bin/kol
+          images=("$PWD"/dist/*.AppImage)
+          test "${#images[@]}" = 1
+          (cd build && "${images[0]}" --appimage-extract >/dev/null)
+          KOL_TEST_WINDOW=package node tools/window-smoke.mjs build/squashfs-root/usr/bin/kol-window
+          node tools/meetings-smoke.mjs build/squashfs-root/AppRun
+          KOL_INTEGRATION=1 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/squashfs-root/AppRun
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        env:
+          KOL_IMPORT_SAMPLES: '1000'
+        run: bash tools/package-macos.sh build
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:PATH += ";$env:ProgramFiles\Inno Setup 6;${env:ProgramFiles(x86)}\Inno Setup 6"
+          ./tools/package-windows.ps1 -BuildDir build
+      - name: Package Kol site rules
+        if: runner.os == 'Linux'
+        run: |
+          extension_version=$(node -p 'require("./extension/manifest.json").version')
+          cp build/kol-chrome.zip "dist/kol-chrome-$extension_version.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          compression-level: 0
+          name: kol-${{ inputs.os }}
+          if-no-files-found: error
+          path: |
+            dist/kol-*.deb
+            dist/kol-*.AppImage
+            dist/kol-chrome-*.zip
+            dist/kol-*.exe
+            dist/kol-*.dmg
+            dist/transcribe-linux-x64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: runner.os == 'Windows'
+        with:
+          name: window-paint-helper
+          path: build/window_paint_test.exe
+          if-no-files-found: error
+
+  windows-check:
+    if: inputs.os == 'windows-2025'
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [installer, rollout]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: kol-windows-2025
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: matrix.check == 'installer'
+        with:
+          name: window-paint-helper
+          path: build
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: matrix.check == 'installer'
+        with:
+          node-version: 24
+      - name: Install, launch and remove the Windows package on the fresh runner
+        if: matrix.check == 'installer'
+        shell: pwsh
+        env:
+          KOL_IMPORT_SAMPLES: '1000'
+        run: ./tools/test-installer-windows.ps1
+      - name: Exercise the managed rollout with Windows PowerShell 5.1
+        if: matrix.check == 'rollout'
+        timeout-minutes: 7
+        shell: powershell
+        run: ./tools/test-setup-windows.ps1

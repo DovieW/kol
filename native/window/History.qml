@@ -238,11 +238,6 @@ Item {
                     glyph: "save"; tip: "Export text"; enabled: !root.editing && !!root.shown
                     onClicked: root.host.exportAs("kol-" + root.entry.created + ".txt", root.shown)
                 }
-                Tap {
-                    text: "Copy"; glyph: "copy"; kind: "active"
-                    enabled: !!editor.text
-                    onClicked: root.host.copy(editor.text)
-                }
             }
             Loader {
                 id: sound
@@ -293,6 +288,11 @@ Item {
                             visible: !root.editing && !root.oversized && root.entry.status === "completed" && root.version === "Latest"
                             enabled: !root.saving
                             onClicked: { root.editing = true; editor.forceActiveFocus() }
+                        }
+                        Tap {
+                            text: "Copy"; glyph: "copy"; kind: "active"; compact: true
+                            enabled: !!editor.text
+                            onClicked: root.host.copy(editor.text)
                         }
                         Tap {
                             id:cancelEdit; text: "Cancel"; kind: "quiet"; compact: true; visible: root.editing

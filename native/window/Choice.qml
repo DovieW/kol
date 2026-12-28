@@ -66,9 +66,9 @@ ComboBox {
         y: (root.height - height) / 2
     }
     background: Rectangle {
-        color: Theme.paper
+        color: root.hovered ? Theme.hover : Theme.buttonFill
         radius: 9
-        border.width: root.visualFocus ? 2 : 1
+        border.width: root.visualFocus || root.down ? 2 : 0
         border.color: root.visualFocus || root.down ? Theme.accent : Theme.line
     }
     popup: Popup {

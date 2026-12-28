@@ -46,6 +46,7 @@ Item {
     signal profileSaved()
     function ask(label,message,action,destructive=false) { question=message; confirm=action }
     function flash(message) {}
+    function copy(text) { savedCopy=text }
     function exportAs(name,text) { savedCopy=text }
     function call(action,params,done,failed,quiet) {
         if (action==="workbench.detach") return
@@ -108,6 +109,13 @@ Item {
             tryVerify(()=>view.item?.selected?.id==="entry-0")
         }
         function cleanup() { view.active=false }
+        function test_copyBesideEdit() {
+            const edit=control("Edit"), copy=control("Copy")
+            tryVerify(()=>copy.x>edit.x+edit.width && copy.y===edit.y)
+            compare(copy.parent,edit.parent)
+            copy.clicked()
+            compare(fixture.savedCopy,"text 0")
+        }
         function test_archiveAndRestore() {
             const panel=view.item
             control("Archive dictation").clicked()
@@ -244,7 +252,7 @@ Item {
             const history=find(view,item=>item instanceof History)
             tryVerify(()=>history.audioOnly)
             compare(history.shown,"")
-            verify(!control("Copy").enabled)
+            verify(!find(view,item=>item instanceof Tap && item.visible && item.text==="Copy"))
             control("Transcribe").click()
             compare(fixture.pending.action,"history.retranscribe")
             compare(fixture.pending.params.id,"entry-0")
@@ -260,7 +268,7 @@ Item {
             fixture.rows=[Object.assign({},fixture.rows[0],{status:"completed",keepText:0,keepAudio:1,text:"",raw:null,preview:null})]
             fixture.refreshHistory()
             compare(history.shown,"")
-            verify(!control("Copy").enabled)
+            verify(!find(view,item=>item instanceof Tap && item.visible && item.text==="Copy"))
             fixture.rows=[]
             fixture.refreshHistory()
             tryVerify(()=>!view.item.selected)

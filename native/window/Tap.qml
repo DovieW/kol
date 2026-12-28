@@ -44,9 +44,9 @@ Button {
             if (root.kind === "primary") return root.down ? Qt.darker(Theme.solid,1.3) : root.hovered ? Qt.darker(Theme.solid,1.1) : Theme.solid
             if (root.kind === "active" || root.down) return Theme.shade
             if (root.hovered) return Theme.hover
-            return root.kind === "normal" ? Theme.paper : "transparent"
+            return root.kind === "normal" ? Theme.buttonFill : "transparent"
         }
-        border.width: root.visualFocus ? 2 : root.kind === "normal" ? 1 : 0
-        border.color: root.visualFocus ? Theme.accent : Theme.line
+        border.width: root.visualFocus ? 2 : 0
+        border.color: Theme.accent
     }
 }
