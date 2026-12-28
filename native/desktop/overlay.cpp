@@ -117,10 +117,10 @@ void drawControls(QPainter& p, bool recording, int hover, int pressed, bool ente
         // while hovering. Keep one raster per button on the painting thread.
         const auto matrix = p.deviceTransform();
         const auto side = qBound(1, qRound(22 * matrix.m11()), 512);
-        static thread_local QImage bin, stop;
-        QImage& glyph = id == 2 ? bin : stop;
+        static thread_local QImage cancelIcon, stop;
+        QImage& glyph = id == 2 ? cancelIcon : stop;
         if (glyph.width() != side)
-            glyph = iconImage(id == 2 ? "trash-2" : "square", color, side);
+            glyph = iconImage(id == 2 ? "x" : "square", color, side);
         const QPointF origin = matrix.map(QPointF()) - QPointF(side / 2., side / 2.);
         const QRect pixels(origin.toPoint(), glyph.size());
         p.setRenderHint(QPainter::SmoothPixmapTransform, false);
