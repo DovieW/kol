@@ -40,6 +40,8 @@ QString DictationQueue::quitReason() const {
     case Dictation::Issue::Clipboard:
         return "A dictation is waiting. Paste the last result, then copy the next one or skip it before "
                "quitting.";
+    case Dictation::Issue::WeakSignal:
+        return "Audio is paused. Choose Transcribe anyway or Skip before quitting.";
     case Dictation::Issue::Transcription:
         return "Transcription is paused. Retry or skip this dictation before quitting.";
     default:

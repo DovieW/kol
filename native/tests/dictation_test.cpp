@@ -77,6 +77,30 @@ struct QueueFixture {
 class DictationTest final : public QObject {
     Q_OBJECT
   private slots:
+    void weakSignalNeedsConfirmation() {
+        for (const auto action : {QString("skip"), QString("retry")}) {
+            QueueFixture f;
+            QVERIFY(f.history.open());
+            QVERIFY(f.q.start(defaults()).isEmpty());
+            const auto tag = f.capture.last()[0].toULongLong();
+            QVERIFY(f.q.stop().isEmpty());
+            WaveWriter writer;
+            QVERIFY(writer.open(f.capture.last()[2].toString()));
+            QByteArray pcm(BytesPerSecond * 2, 0);
+            for (int i=0; i<pcm.size(); i+=4)
+                pcm[i]=1;
+            QVERIFY(writer.append(pcm));
+            QVERIFY(writer.finish());
+            f.q.captured(tag,pcm.size(),{});
+            QCOMPARE(f.q.front()->issue(), Dictation::Issue::WeakSignal);
+            QVERIFY(f.providers.first()->sent.isEmpty());
+            QVERIFY(f.q.resolve(f.q.id(),action).isEmpty());
+            if (action == "retry")
+                QCOMPARE(f.providers.first()->sent.size(),1);
+            else
+                QVERIFY(!f.q.busy());
+        }
+    }
     void outcomePrivacyAndSnapshots() {
         QueueFixture f;
         QVERIFY(f.history.open());

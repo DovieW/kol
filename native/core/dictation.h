@@ -32,7 +32,7 @@ class Dictation final : public QObject {
         return mode == Mode::CompareFormats || mode == Mode::StartupBenchmark;
     }
     static bool testing(Mode mode) { return mode == Mode::Test || comparing(mode); }
-    enum class Issue { None, Transcription, Cleanup, Screenshot, Paste, Enter, Clipboard, Copy };
+    enum class Issue { None, Transcription, Cleanup, Screenshot, Paste, Enter, Clipboard, Copy, WeakSignal };
     Q_ENUM(Issue)
     Dictation(History& history, Provider& provider, QObject* parent = nullptr);
     void useTriggerClock(const QElapsedTimer& trigger) {

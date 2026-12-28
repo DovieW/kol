@@ -507,6 +507,7 @@ void Overlay::paintQueue(QPainter& p) const {
         p.drawRoundedRect(QRectF(2, 2, 364, 42), 17, 17);
         p.setPen(QColor("#ffcc80"));
         const QString title = issue_ == "Enter" && !retryHint_.isEmpty() ? retryHint_
+                              : issue_ == "WeakSignal" ? "Little speech"
                               : issue_ == "Enter"        ? "Enter not sent"
                               : issue_ == "Copy"       ? "Copy failed"
                               : issue_ == "Clipboard"  ? "Next copy ready"
@@ -522,7 +523,7 @@ void Overlay::paintQueue(QPainter& p) const {
             p.setPen(ink);
             p.drawText(QRectF(left, 8, width, 30), Qt::AlignCenter, label);
         };
-        action(5, 134, 68, issue_ == "Clipboard" ? "Copy" : lateImage_ ? "Use image" :
+        action(5, 134, issue_ == "WeakSignal" ? 166 : 68, issue_ == "WeakSignal" ? "Transcribe anyway" : issue_ == "Clipboard" ? "Copy" : lateImage_ ? "Use image" :
                missingKey_ ? "Set up" : "Retry");
         if (issue_ == "Paste" || issue_ == "Screenshot" || issue_ == "Cleanup")
             action(6, 202, 104,
@@ -716,7 +717,7 @@ int Overlay::button(QPointF point) const {
     if (!issue_.isEmpty()) {
         auto pt = point - QPointF(width() / design_.scale / 2. - 184, stacked_.size() * 22);
         if (pt.y() >= 7 && pt.y() <= 39) {
-            if (pt.x() >= 134 && pt.x() < 202)
+            if (pt.x() >= 134 && pt.x() < (issue_ == "WeakSignal" ? 300 : 202))
                 return 5;
             if (pt.x() >= 202 && pt.x() < 306 &&
                 (issue_ == "Paste" || issue_ == "Screenshot" || issue_ == "Cleanup"))

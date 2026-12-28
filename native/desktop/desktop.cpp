@@ -267,7 +267,8 @@ QString Desktop::start(bool trayOnly) {
         restoringAccess_ = input_.status()["pending"].toBool();
         checkAccess();
     }
-    if (!trayOnly)
+    const QSettings mics(root_ + "/microphones.ini", QSettings::IniFormat);
+    if (!trayOnly || !mics.value("setupShown",false).toBool())
         show();
     else
         prepareWindow();

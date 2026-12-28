@@ -69,6 +69,12 @@ ApplicationWindow {
     readonly property var micCounts: [defaultMic ? micUsage(defaultMic) : ""]
         .concat(enabledMics.map(d=>micUsage(d)))
     readonly property int micIndex: config.device ? enabledMics.findIndex(d=>d.id===config.device) : -1
+    function findMic() { micFinder.open() }
+    MicFinder {
+        id:micFinder
+        host:app
+        onOpened:if (app.bridge.micSetupShown) app.bridge.micSetupShown()
+    }
     function selectMic(index) {
         if (index < 0 || index > enabledMics.length) return
         const device=index ? enabledMics[index - 1] : null
@@ -406,6 +412,8 @@ ApplicationWindow {
         if (Theme.modsInstalled && config.onboarded && (Theme.managed(config.provider) || Theme.managed(config.cleanupProvider)))
             call("mods.status",{},result=>Theme.discover(result),null,true)
         present(config.onboarded ? (inMeeting ? "meeting:"+meeting.id : (data.page || "history")) : "setup")
+        if (bridge.firstMicSetup && bridge.firstMicSetup() && !inMeeting && !status.recording)
+            Qt.callLater(app.findMic)
     }, () => Qt.exit(1))
     Shortcut { sequences: [StandardKey.Close]; onActivated: app.close() }
     Shortcut { sequences: [StandardKey.Quit]; onActivated: app.finish(true) }
@@ -541,7 +549,8 @@ ApplicationWindow {
                     Layout.maximumWidth: 268
                     Layout.minimumWidth: 62
                     Accessible.name: "Microphone · " + app.micLabel
-                    model: app.micOptions
+                    model: app.micOptions.concat(["Find my microphone…"])
+                    dividerBefore:app.micOptions.length
                     details: app.micCounts
                     currentIndex: !app.config.device ? 0 : app.micIndex < 0 ? -1 : app.micIndex + 1
                     leftPadding: 32
@@ -551,7 +560,12 @@ ApplicationWindow {
                     popup.x: width - popup.width
                     tip: app.status.recording ? "Recording with "+app.micLabel+". Changes apply to the next recording." :
                                   (app.config.device ? "Microphone · " : "Automatic · ")+app.micLabel
-                    onActivated: index => app.selectMic(index)
+                    onActivated: index => {
+                        if (index===app.micOptions.length) {
+                            currentIndex=Qt.binding(()=>!app.config.device ? 0 : app.micIndex<0 ? -1 : app.micIndex+1)
+                            app.findMic()
+                        } else app.selectMic(index)
+                    }
                 }
                 Tap {
                     visible: !!app.status.warm && !app.status.recording
@@ -660,6 +674,10 @@ ApplicationWindow {
                 anchors.centerIn: parent
                 width: parent.width - 48
                 Info { text: app.notice; color: Theme.ink; Layout.fillWidth: true }
+                Tap {
+                    visible:/only silence|no speech|no audio received/i.test(app.notice)
+                    text:"Find my microphone"; compact:true; onClicked:app.findMic()
+                }
                 Tap { glyph: "close"; compact: true; tip: "Dismiss"; kind: "quiet"; onClicked: { app.notice = ""; app.call("notice.clear") } }
             }
         }
@@ -699,6 +717,11 @@ ApplicationWindow {
                     text:(app.blocked?.message || "") + (app.retryInEditor ? " Focus your editor and click Retry on the recording bar." : "")
                 }
                 Tap {
+                    visible:app.blocked?.issue==="WeakSignal" || app.blocked?.failure==="NoSpeech"
+                    text:"Find my microphone"; compact:true
+                    onClicked:app.findMic()
+                }
+                Tap {
                     visible:app.blocked?.failure==="MissingKey"
                     text:"AI providers"; compact:true
                     onClicked:app.configurePage(7)
@@ -721,7 +744,8 @@ ApplicationWindow {
                     }
                 }
                 Tap {
-                    text:app.retryInEditor ? "Minimize Kol" :
+                    text:app.blocked?.issue==="WeakSignal" ? "Transcribe anyway" :
+                         app.retryInEditor ? "Minimize Kol" :
                          app.blocked?.canChangeSpeech ? "Retry " + Theme.provider(app.blocked.missingProvider) :
                          app.blocked?.issue==="Clipboard" ? "Copy next" :
                          app.blocked?.hasImage && app.blocked?.issue==="Screenshot" ? "Use screenshot" : "Retry"

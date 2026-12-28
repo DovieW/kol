@@ -104,6 +104,11 @@ Panel {
             onClicked: form.host.call("record", {command:form.testing ? "stop" : "test"})
         }
     }
+    Tap {
+        text:"Find my microphone"; glyph:"mic"; kind:"quiet"
+        enabled:!form.host.status.recording
+        onClicked:{ form.flush(); form.host.findMic() }
+    }
     Rectangle {
         color: Theme.line; radius: 3; implicitHeight: 6
         Layout.fillWidth: true

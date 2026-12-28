@@ -1,4 +1,5 @@
 #include "dictation.h"
+#include "audio/signal_quality.h"
 #include "profiles.h"
 #include "history.h"
 #include "library_filter.h"
@@ -330,7 +331,7 @@ QString Dictation::cancel() {
         const auto saved = issue == Issue::Cleanup || issue == Issue::Screenshot || selecting
                                ? history_.finish(id_, {}, "Cleanup skipped.")
                                : history_.transition(id_, "failed", bytes_,
-                                                     issue == Issue::Transcription
+                                                     (issue == Issue::Transcription || issue == Issue::WeakSignal)
                                                          ? notice_
                                                          : "Stopped locally. A request already received "
                                                            "by the provider may still be charged.");
@@ -378,6 +379,13 @@ void Dictation::captured(quint64 token, qint64 bytes, const QString& error) {
         set(State::Transcribing);
         live_->pump(bytes);
         return;
+    }
+    // Limit work on the UI thread. Never judge a long recording by its opening.
+    if (queued_ && bytes >= BytesPerSecond && bytes <= 60 * BytesPerSecond) {
+        const auto wav = wavePart(history_.audioPath(id_), 0);
+        if (wav.size() == bytes + WaveHeaderSize &&
+            analyzeSignal(QByteArrayView(wav).sliced(WaveHeaderSize)).weak())
+            return pause(Issue::WeakSignal, "Little speech detected. Audio has not been sent. Check your mic or transcribe anyway.");
     }
     upload();
 }

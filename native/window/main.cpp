@@ -1,3 +1,5 @@
+#include "mic_comparison.h"
+#include <QSettings>
 #include "core/settings.h"
 #include "core/profiles.h"
 #include "audio/wave.h"
@@ -65,6 +67,31 @@ class Bridge final : public QObject {
     Q_PROPERTY(bool systemDark READ systemDark NOTIFY schemeChanged)
     Q_PROPERTY(qreal windowScale READ windowScale NOTIFY windowScaleChanged)
   public:
+    MicComparison comparison;
+    Q_INVOKABLE bool firstMicSetup() const {
+        QSettings file(dataRoot()+"/microphones.ini",QSettings::IniFormat);
+        return !file.value("setupShown",false).toBool();
+    }
+    Q_INVOKABLE void micSetupShown() {
+        QSettings file(dataRoot()+"/microphones.ini",QSettings::IniFormat);
+        file.setValue("setupShown",true);
+    }
+    Q_INVOKABLE QString compareMics(const QStringList& ids) {
+#ifdef Q_OS_MACOS
+        QMicrophonePermission permission;
+        if (qApp->checkPermission(permission)==Qt::PermissionStatus::Undetermined) {
+            qApp->requestPermission(permission,this,[](const QPermission&) {});
+            return "Allow microphone access, then start again.";
+        }
+        if (qApp->checkPermission(permission)!=Qt::PermissionStatus::Granted)
+            return "Allow microphone access in System Settings.";
+#endif
+        comparison.start(ids);
+        return {};
+    }
+    Q_INVOKABLE QVariantMap micProgress() { return comparison.poll(); }
+    Q_INVOKABLE void listenMic(const QString& id) { comparison.play(id); }
+    Q_INVOKABLE void endMicSetup() { comparison.clear(); }
     QPointer<QWindow> window;
     qreal windowScale() const { return window ? window->devicePixelRatio() : 0; }
     ScrollFilter scroll;
