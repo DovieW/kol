@@ -425,6 +425,9 @@ class SettingsWindowTest : public QObject {
                    qRound(settings->mapToScene(QPointF(settings->width(), 0)).x()) <= window->width() - 16;
         };
         QTRY_VERIFY(window->isExposed());
+        // Windows clamps a resizable window to the virtual monitor at high
+        // DPI. Pin the tested logical widths even when the monitor is smaller.
+        window->setMinimumWidth(940);
         window->resize(940, 720);
         QTRY_COMPARE(window->width(), 940);
         QTRY_VERIFY(find("Mic warm"));
@@ -434,7 +437,9 @@ class SettingsWindowTest : public QObject {
         window->setProperty("fileJobs", QVariantList{QVariantMap{{"id", "1"}}});
         window->setProperty("status", QVariantMap{{"busy", true}, {"recording", true},
                                                  {"route", QVariantMap{{"enter", true}}}});
+        window->setMinimumWidth(900);
         window->resize(900, 720);
+        QTRY_COMPARE(window->width(), 900);
         QTRY_VERIFY(find("Stop & send"));
         QTRY_VERIFY(fits());
     }
