@@ -123,7 +123,7 @@ Item {
         modal:true; focus:true
         background: Rectangle { color:Theme.paper; radius:12; border.color:Theme.line }
         contentItem: ColumnLayout {
-            Type { text:"Transcribe a new copy"; strong:true }
+            Type { text:root.audioOnly ? "Transcribe this recording" : "Transcribe a new copy"; strong:true }
             Choice { id: pick; Layout.fillWidth:true; icons:root.compatible.map(m=>Theme.providerIcon(m.provider)); model:root.compatible.map(m=>Theme.provider(m.provider)+" · "+m.label) }
             Info {
                 Layout.fillWidth:true
@@ -361,7 +361,7 @@ Item {
                 Tap {
                     visible: !!root.entry.audio && !root.needsRetry && root.canRetry && (root.audioOnly || root.width>650)
                     text: root.audioOnly ? "Transcribe" : "Transcribe again"; glyph:"retry"
-                    tip: "Use " + Theme.provider(root.host.config.provider) + " · " + root.host.config.model + " and keep the original."
+                    tip: "Use " + Theme.provider(root.host.config.provider) + " · " + root.host.config.model + (root.audioOnly ? " to add text to this recording." : " and keep the original.")
                     kind: root.audioOnly ? "primary" : "normal"; onClicked: root.retry(true)
                 }
                 Tap { visible:!!root.entry.audio && root.host.config.keepText; glyph:Theme.providerIcon(root.host.config.provider); text:root.canRetry?"Model…":"Choose model…"; tip: Theme.provider(root.host.config.provider)+" · "+root.host.config.model; onClicked:picker.open() }

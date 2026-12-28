@@ -993,10 +993,16 @@ class DictationTest final : public QObject {
             QCOMPARE(item["bytes"].toInteger(), 8192);
             QVERIFY(item["text"].toString().isEmpty());
             QVERIFY(item["request"].toObject().isEmpty());
-            QVERIFY(f.d.retranscribe(id, defaults()).isEmpty());
+            auto current = defaults();
+            if (mode == 3) current["keepAudio"] = false;
+            QVERIFY(f.d.retranscribe(id, current).isEmpty());
+            QCOMPARE(f.d.id(), id);
             QTRY_COMPARE(f.api.sent.size(), 1);
             f.api.done("later");
             QCOMPARE(f.history.lastText(), "later");
+            QCOMPARE(f.history.page().size(), 1);
+            QCOMPARE(f.history.get(id)["created"], item["created"]);
+            QCOMPARE(f.history.get(id)["text"].toString(), "later");
             QVERIFY(f.history.get(id)["hasAudio"].toBool());
         }
     }

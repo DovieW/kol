@@ -222,6 +222,15 @@ bool History::setRaw(const QString& id, const QString& text) {
                                    "AND status='transcribing'",
                                    {text, id});
 }
+bool History::transcribeAudioOnly(const QString& id, qint64 bytes, const QJsonObject& snapshot) {
+    // Only promote a saved cancellation. Never overwrite an existing or expired transcript.
+    return bytes > 0 && snapshot["keepText"].toBool() && snapshot["keepAudio"].toBool() &&
+           exec(R"(UPDATE dictations SET status='transcribing',keepText=1,error='',request=?,provider=?,model=?
+                   WHERE id=? AND bytes=? AND status='completed' AND keepAudio AND NOT keepText
+                   AND provider='' AND model='' AND raw IS NULL AND cleaned IS NULL AND edited IS NULL)",
+                {storedRequest(snapshot), snapshot["provider"].toString(), snapshot["model"].toString(),
+                 id, bytes});
+}
 bool History::finishAudioOnly(const QString& id, qint64 bytes) {
     // Use normal completed-audio retention without recording a transcript,
     // provider attribution, or the abandoned request's hints and prompts.

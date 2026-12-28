@@ -459,10 +459,24 @@ QString Dictation::retranscribe(const QString& id, const QJsonObject& preference
     if (modelInfo(preferences["provider"].toString(), preferences["model"].toString())["live"].toBool())
         return "Choose a non-live model for saved audio.";
     const auto from = history_.audioPath(id);
-    if (!history_.get(id)["hasAudio"].toBool())
+    const auto row = history_.get(id);
+    if (!row["hasAudio"].toBool())
         return "No saved audio.";
-    auto next = newId();
     auto snapshot = requestSnapshot(preferences);
+    if (row["status"] == "completed" && !row["keepText"].toInt() &&
+        row["provider"] == "" && row["model"] == "") {
+        const auto bytes = audioBytes(from);
+        snapshot["keepAudio"] = true;
+        if (!history_.transcribeAudioOnly(id, bytes, snapshot))
+            return storage;
+        id_ = id;
+        request_ = snapshot;
+        bytes_ = bytes;
+        recoverFrom(id);
+        upload();
+        return {};
+    }
+    auto next = newId();
     if (!history_.start(next, snapshot, QDateTime::currentMSecsSinceEpoch()))
         return storage;
     id_ = next;

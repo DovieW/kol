@@ -25,6 +25,7 @@ class History final {
     bool checkpoint(const QString& id, int part, const QString& text);
     QStringList parts(const QString& id) const;
     bool setRaw(const QString& id, const QString& text);
+    bool transcribeAudioOnly(const QString& id, qint64 bytes, const QJsonObject& snapshot);
     bool finishAudioOnly(const QString& id, qint64 bytes);
     bool finish(const QString& id, const QString& cleaned, const QString& error = {});
     bool edit(const QString& id, const QString& text);

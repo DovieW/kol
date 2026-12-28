@@ -358,7 +358,7 @@ The pending paste queue is discarded on exit and never replayed on startup.
 ### History and spelling
 
 Canceling a dictation while recording saves an **Audio only** entry by default.
-Choose **Transcribe** later to create a transcript while keeping the original.
+Choose **Transcribe** later to add text to the same entry and keep its original audio and timestamp.
 Turn off **Save canceled recordings** under **Settings → Data & privacy** to
 discard future cancellations. Turning off **Save audio** also disables this
 feature. Live models may already have streamed audio before cancellation.
