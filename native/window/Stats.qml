@@ -142,6 +142,7 @@ FocusScroll {
                     required property string modelData
                     required property int index
                     text:modelData; height:navigation.availableHeight; hoverEnabled:true
+                    leftInset:2; rightInset:2
                     onCheckedChanged: if (checked) page.metric=page.keys[index]
                     contentItem:Type { text:tab.text; fontSizeMode:Text.HorizontalFit; minimumPixelSize:10; strong:tab.checked; color:tab.checked?Theme.accent:Theme.muted; horizontalAlignment:Text.AlignHCenter }
                     background:Rectangle {
