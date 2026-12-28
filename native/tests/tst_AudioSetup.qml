@@ -8,6 +8,7 @@ Item {
     height: 650
     property var config: ({onboarded:true, device:"usb", micFallback:true, microphones:[]})
     property var devices: [{id:"usb",name:"USB",default:false}, {id:"system",name:"Built-in",default:true}]
+    property var offlineMics: []
     property var formatReport: ({})
     property var selectedMic: devices[0]
     property var status: ({})
@@ -126,6 +127,43 @@ Item {
             fixture.devices=original
             fixture.selectedMic=original[0]
             verify(label.text.includes("USB"))
+        }
+        function test_offlineAndHidden() {
+            const saved=fixture.config
+            fixture.config={onboarded:true,device:"",micFallback:true,microphones:[]}
+            fixture.offlineMics=[{id:"desk",name:"Desk mic",uses:7}]
+            const expand=findChild(panel,"Names & priority")
+            expand.checked=true
+            verify(find(panel,item=>item.text==="Offline · 7 uses"))
+            panel.change(2,{name:"Office"})
+            fixture.writes.shift()()
+            panel.change(1,{enabled:false})
+            fixture.writes.shift()()
+            compare(panel.shown,[0,2])
+            panel.move(2,-1)
+            fixture.writes.shift()()
+            compare(panel.mics[0].name,"Office")
+            compare(panel.mics[1].enabled,false)
+            const eye=findChild(panel,"showHiddenMics")
+            verify(eye.visible)
+            eye.click()
+            compare(panel.shown,[0,1,2])
+            panel.change(1,{enabled:true})
+            fixture.writes.shift()()
+            verify(!eye.visible)
+            verify(!eye.checked)
+            fixture.devices=fixture.devices.concat(fixture.offlineMics)
+            compare(panel.mics.length,3)
+            compare(panel.mics[0].name,"Office")
+            fixture.devices=fixture.devices.slice(0,2)
+            panel.forget("desk")
+            fixture.writes.shift()()
+            compare(fixture.request.action,"microphone.forget")
+            compare(fixture.request.args.id,"desk")
+            fixture.offlineMics=[]
+            compare(panel.mics.length,2)
+            fixture.config=saved
+            expand.checked=false
         }
         function test_editAndReorder() {
             const expand=find(panel,item=>item.text==="Names & priority")

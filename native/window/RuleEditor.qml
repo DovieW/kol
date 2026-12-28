@@ -20,7 +20,7 @@ ColumnLayout {
     property string delivery:""
     property string language:""
     property string micId:""
-    readonly property var devices:host.devices || []
+    readonly property var devices:host.enabledMics || host.devices || []
     readonly property var destinations:["","paste","copy","history"]
     readonly property string inherited: Guide.ruleDelivery(host.config, profileId)
     readonly property string destination: delivery || (sites ? "" : inherited)

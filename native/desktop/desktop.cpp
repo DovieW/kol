@@ -981,6 +981,7 @@ void Desktop::wire() {
             meeting_->devicesChanged();
         refreshDevices(true);
     });
+    QTimer::singleShot(0, this, [this] { deviceSnapshot(); });
     connect(&audio_, &Capture::opened, this,
             [this](quint64 generation, const QString& id, bool switchedInput) {
                 if (!dictation_.ownsCapture(generation))
@@ -991,14 +992,43 @@ void Desktop::wire() {
                     notify("Recording continues on the next available microphone.");
             });
 }
+// Only local preferences remember endpoint names. Never mix offline rows into capture candidates.
+static QJsonObject rememberedInputs(const QString& root, const QJsonArray& connected,
+                                    const QString& forget = {}) {
+    QSettings file(root + "/microphones.ini", QSettings::IniFormat);
+    const auto previous = QJsonDocument::fromJson(file.value("inputs").toByteArray()).object();
+    auto names = previous;
+    if (!forget.isEmpty())
+        names.remove(forget);
+    for (const auto& entry : connected) {
+        const auto id = entry.toObject()["id"].toString();
+        if (!id.isEmpty())
+            names.insert(id, entry.toObject()["name"]);
+    }
+    if (names != previous)
+        file.setValue("inputs", QJsonDocument(names).toJson(QJsonDocument::Compact));
+    return names;
+}
 QJsonObject Desktop::deviceSnapshot() {
     if (!devicesLoaded_) {
         devices_ = history_.withUsage(Capture::devices());
         devicesLoaded_ = true;
     }
+    auto offline = rememberedInputs(root_, devices_);
+    for (const auto& item : settings_.effective()["microphones"].toArray()) {
+        const auto id = item.toObject()["id"].toString();
+        if (!offline.contains(id))
+            offline.insert(id, QString());
+    }
+    for (const auto& device : devices_)
+        offline.remove(device.toObject()["id"].toString());
+    QJsonArray missing;
+    for (auto it = offline.begin(); it != offline.end(); ++it)
+        missing.append(QJsonObject{{"id", it.key()}, {"name", it.value()}});
     QString automatic;
     const auto order = Capture::candidates(devices_, settings_.effective(), &automatic);
     return {{"devices", devices_},
+            {"offlineMics", history_.withUsage(missing)},
             {"microphoneOrder", QJsonArray::fromStringList(order)},
             {"automaticMic", automatic}};
 }
@@ -1012,8 +1042,11 @@ void Desktop::noteMicrophoneUse(const QString& id) {
 void Desktop::refreshDevices(bool hardwareChanged) {
     if (hardwareChanged || !server_.hasWindow())
         devicesLoaded_ = false;
-    if (!server_.hasWindow())
+    if (!server_.hasWindow()) {
+        if (hardwareChanged)
+            rememberedInputs(root_, Capture::devices());
         return;
+    }
     if (devicesLoaded_)
         devices_ = history_.withUsage(devices_);
     server_.notify("devices", deviceSnapshot());
@@ -1205,6 +1238,7 @@ QJsonObject Desktop::snapshot() {
         {"activeMic", activeMic_},
         {"fileJobs", workbench_.jobs()},
         {"devices", devices["devices"]},
+        {"offlineMics", devices["offlineMics"]},
         {"microphoneOrder", devices["microphoneOrder"]},
         {"automaticMic", devices["automaticMic"]},
         {"shortcuts", keys_.status()},
@@ -1949,6 +1983,11 @@ void Desktop::route(const QString& cmd,const QJsonObject& args,bool window,const
             events_.append(Code::WindowSnapshot, windowClock_.elapsed());
         page_.clear();
         return;
+    }
+    if (window && cmd == "microphone.forget") {
+        rememberedInputs(root_, devices_, args["id"].toString());
+        refreshDevices();
+        return reply(ok());
     }
     if (cmd == "test.end") {
         if (dictation_.testing() && dictation_.capturing())

@@ -44,18 +44,27 @@ Panel {
     readonly property var mics: {
         if (saving) return saving
         const saved=(host.config.microphones || []).slice()
-        for (const d of host.devices.slice().sort((a,b)=>Number(b.default)-Number(a.default))) {
+        for (const d of host.devices.slice().sort((a,b)=>Number(b.default)-Number(a.default)).concat(host.offlineMics || [])) {
             if (!saved.some(m=>m.id===d.id))
                 saved.push({id:d.id,name:"",enabled:true})
         }
         return saved
     }
-    function commit(rows) {
+    readonly property int hiddenCount:mics.filter(m=>!m.enabled).length
+    readonly property var shown:mics.map((m,i)=>i).filter(i=>revealHidden.checked || mics[i].enabled)
+    function commit(rows,forgotten="") {
         const patch={microphones:rows}
-        if (rows.some(m=>m.id===host.config.device && !m.enabled)) patch.device=""
+        if ((forgotten && forgotten===host.config.device) || rows.some(m=>m.id===host.config.device && !m.enabled)) patch.device=""
         saving=rows
         const settle=()=>{ if (saving===rows) saving=null }
-        host.save(patch,settle,settle)
+        host.save(patch,()=>{
+            settle()
+            if (forgotten) host.call("microphone.forget",{id:forgotten})
+        },settle)
+    }
+    function forget(id) {
+        flush()
+        commit(mics.filter(m=>m.id!==id),id)
     }
     signal flush()
     function change(index,patch) {
@@ -68,8 +77,11 @@ Panel {
         // Save the name against its old row before changing device order.
         flush()
         const next=mics.slice()
-        const item=next.splice(index,1)[0]
-        next.splice(index+delta,0,item)
+        const target=shown[shown.indexOf(index)+delta]
+        if (target===undefined) return
+        const item=next[index]
+        next[index]=next[target]
+        next[target]=item
         commit(next)
     }
     title: "Microphone"
@@ -103,7 +115,7 @@ Panel {
         Layout.fillWidth:true
         text:!form.host.selectedMic && !form.testing ?
              (!form.host.devices.length ? "Connect a microphone or check microphone access, then try Test mic." :
-              !form.host.enabledMics.length ? "Enable a microphone under Names & priority." :
+              !form.host.enabledMics.length ? "Show hidden mics under Names & priority and turn one on." :
               "This input is unavailable. Choose a connected mic or turn on Automatic fallback.") :
              (form.testing ? "Testing · " : "Current · ")+form.host.micLabel +
              (form.host.status.recording ? ". Changes apply to the next recording." : "")
@@ -201,30 +213,44 @@ Panel {
                   "Test the microphone or dictate to see startup times."
         }
     }
-    Tap {
-        id:expand; objectName:text
+    RowLayout {
+        Layout.fillWidth:true
         visible:form.mics.length>0 && (!!form.host.config.onboarded || !form.host.selectedMic)
-        text:"Names & priority"; glyph:checked?"down":"next"; alignLeft:true
-        onPressed: if (checked) form.flush()
-        checkable:true; kind:"quiet"
+        Tap {
+            id:expand; objectName:text; Layout.fillWidth:true
+            text:"Names & priority"; glyph:checked?"down":"next"; alignLeft:true
+            onPressed: if (checked) form.flush()
+            onCheckedChanged:if (!checked) revealHidden.checked=false
+            checkable:true; kind:"quiet"
+        }
+        Tap {
+            id:revealHidden; objectName:"showHiddenMics"
+            visible:expand.checked && form.hiddenCount>0
+            glyph:checked?"eye-off":"eye"; compact:true; checkable:true
+            text:form.hiddenCount+" hidden"; kind:checked?"active":"quiet"
+            tip:checked?"Hide disabled microphones":"Show hidden microphones"
+            onPressed:form.flush()
+            onVisibleChanged:if (!visible) checked=false
+        }
     }
     Info {
         visible:expand.checked; Layout.fillWidth:true
         text:form.host.config.micFallback ?
-            "A selected mic is tried first. Automatic follows your priority list, then the system default. Disabled mics are never used." :
-            "Fallback is off. Automatic uses only the system default. Choose a mic above to pin it."
+            "A selected mic is tried first. Automatic follows your priority list, then the system default. Turn a mic off to hide it and prevent use." :
+            "Fallback is off. Automatic uses only the system default. Turn a mic off to hide it and prevent use."
     }
     Repeater {
-        model:expand.checked?form.mics.length:0
+        model:expand.checked?form.shown.length:0
         delegate:ColumnLayout {
             id:row
             required property int index
-            readonly property var modelData:form.mics[index] || ({})
+            readonly property int position:form.shown[index] ?? -1
+            readonly property var modelData:form.mics[position] || ({})
             readonly property string savedName:modelData.name || ""
             property string editedId:""
             function flush() {
-                if (index>=0 && modelData.id===editedId && nameField.text.trim()!==savedName)
-                    form.change(index,{name:nameField.text.trim()})
+                if (position>=0 && modelData.id===editedId && nameField.text.trim()!==savedName)
+                    form.change(position,{name:nameField.text.trim()})
                 editedId=""
             }
             Connections {
@@ -232,7 +258,9 @@ Panel {
                 function onFlush() { row.flush() }
             }
             readonly property var device:form.host.devices.find(d=>d.id===modelData.id)
-            readonly property string original:device?.name || "Disconnected microphone"
+            readonly property var details:device || (form.host.offlineMics || []).find(d=>d.id===modelData.id)
+            readonly property string original:details?.name || "Unknown microphone"
+            readonly property int uses:details?.uses || 0
             Layout.fillWidth:true; spacing:4
             RowLayout {
                 Layout.fillWidth:true; spacing:4
@@ -245,25 +273,33 @@ Panel {
                     onTextEdited:row.editedId=row.modelData.id
                     onEditingFinished:row.flush()
                 }
-                Tap { glyph:"up"; compact:true; kind:"quiet"; tip:"Move up"; enabled:row.index>0; onClicked:form.move(row.index,-1) }
-                Tap { glyph:"down"; compact:true; kind:"quiet"; tip:"Move down"; enabled:row.index+1<form.mics.length; onClicked:form.move(row.index,1) }
+                Tap { glyph:"up"; compact:true; kind:"quiet"; tip:"Move up"; enabled:row.index>0; onClicked:form.move(row.position,-1) }
+                Tap { glyph:"down"; compact:true; kind:"quiet"; tip:"Move down"; enabled:row.index+1<form.shown.length; onClicked:form.move(row.position,1) }
                 Toggle {
                     checked:!!row.modelData.enabled
                     Accessible.name:"Use "+row.original
-                    onClicked:{ form.flush(); form.change(row.index,{enabled:checked}) }
+                    onClicked:{ form.flush(); form.change(row.position,{enabled:checked}) }
                 }
             }
-            Info {
+            RowLayout {
                 Layout.fillWidth:true; Layout.leftMargin:26
-                visible:!!row.modelData.name || !row.device || !!row.device.default
-                text:row.original+(row.device?.default?" · system default":"")
+                Info {
+                    Layout.fillWidth:true
+                    text:(row.device?"":"Offline · ")+(row.savedName?row.original+" · ":"")+
+                         (row.device?.default?"System default · ":"")+row.uses+(row.uses===1?" use":" uses")
+                }
+                Tap {
+                    visible:!row.device && !!row.modelData.enabled; compact:true; kind:"quiet"; text:"Forget"
+                    tip:"Remove this offline mic and its preferences. Usage counts are kept."
+                    onClicked:form.forget(row.modelData.id)
+                }
             }
         }
     }
     Tap {
         visible:expand.checked && !!form.host.config.microphones?.length
-        text:"Reset names, priority and enabled mics"; kind:"quiet"
-        onClicked:{ form.flush(); form.host.save({microphones:[],device:""}) }
+        text:"Reset names and priority"; kind:"quiet"
+        onClicked:{ form.flush(); form.host.save({microphones:form.mics.filter(m=>!m.enabled).map(m=>({id:m.id,name:"",enabled:false})),device:""}) }
     }
     onVisibleChanged: if (!visible && testing) host.call("test.end")
     Component.onDestruction: if (host && testing) host.call("test.end")

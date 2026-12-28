@@ -44,10 +44,12 @@ ApplicationWindow {
     }
     property var status: ({})
     property var devices: []
+    property var offlineMics: []
     property string liveMic: ""
     property var microphoneOrder: []
     property string automaticMic: ""
     function setDevices(data) {
+        offlineMics = data.offlineMics || []
         devices = data.devices
         microphoneOrder = data.microphoneOrder || devices.map(d=>d.id)
         automaticMic = data.automaticMic ?? microphoneOrder[0] ?? ""
