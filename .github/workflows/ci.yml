@@ -72,6 +72,18 @@ jobs:
           cmake --build build --target workbench_test --parallel 3
       - name: Native offline tests
         run: ctest --test-dir build --output-on-failure
+      - name: Report Windows settings assertions when CTest has no console output
+        if: failure() && runner.os == 'Windows'
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          if (Test-Path build/settings_window_test.exe) {
+            ./build/settings_window_test.exe -o build/settings-details.txt,txt
+            $result = $LASTEXITCODE
+            Get-Content build/settings-details.txt
+            exit $result
+          }
       - name: Paste into a separate Windows editor and text-range-free target
         if: runner.os == 'Windows' && runner.environment == 'github-hosted'
         shell: pwsh

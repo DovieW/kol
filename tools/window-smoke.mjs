@@ -20,7 +20,7 @@ const screenshots = process.env.KOL_WINDOW_SHOTS
 const work = mkdtempSync(join(tmpdir(), "kol-ui-"))
 let sharedRevision = 1, fileRevision = 1
 const env = { ...process.env, HOME:work, XDG_RUNTIME_DIR: work, XDG_STATE_HOME: work, XDG_CACHE_HOME: work, XDG_CONFIG_HOME: work,
-  TRANSCRIBE_STATE_DIR: join(work, "transcribe"),
+  KOL_HOME: work, TRANSCRIBE_STATE_DIR: join(work, "transcribe"),
   QT_QUICK_BACKEND:"software", QT_QPA_PLATFORM:"xcb", WAYLAND_DISPLAY:"", QT_MEDIA_BACKEND:"ffmpeg", PULSE_SERVER:"unix:" + work + "/none" }
 if (!packaged && process.platform === "linux") {
   // The Xvfb interaction sequence targets fixed coordinates. Pin the test
@@ -45,6 +45,8 @@ if (packaged) {
   env.QT_FORCE_STDERR_LOGGING = "1"
 }
 for (const key of Object.keys(env)) if (key.endsWith("_API_KEY") || key.startsWith("AZURE_SPEECH")) delete env[key]
+// Use the disposable profile on every platform, including macOS where HOME alone is insufficient.
+writeFileSync(join(work, "microphones.ini"), "[General]\nsetupShown=true\n")
 const settings = {
   featureMeetings:true, featureFiles:true, featureYouTube:true, featureShared:true, featureCleanup:true, featureRules:true,
   screenEnabled:false, screenMode:"off", showDictate:false, micFallback:true, microphones:[], allowQueue:true,
@@ -213,7 +215,7 @@ async function exerciseWindow() {
   assert.ok(settings.onboarded)
   await shot("history")
   await click(840,34)
-  x("key","End","Return")
+  x("key","End","Up","Return") // The final item opens microphone setup.
   await until(()=>settings.device==="usb2","select microphone from main window")
   await click(840,34)
   x("key","Home","Return")
