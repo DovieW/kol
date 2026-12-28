@@ -21,6 +21,9 @@ class MicComparison {
         QAudioSource source;
         QPointer<QIODevice> stream;
         QByteArray pcm;
+        QBuffer sample;
+        std::unique_ptr<QAudioOutput> output;
+        std::unique_ptr<QMediaPlayer> player;
         bool interrupted = false;
         explicit Track(const QAudioDevice& input, const QString& key)
             : id(key), converter(input.preferredFormat()), source(input,input.preferredFormat()) {
@@ -39,9 +42,6 @@ class MicComparison {
     std::vector<std::unique_ptr<Track>> inputs;
     QElapsedTimer clock;
     QTimer limit;
-    QBuffer sample;
-    std::unique_ptr<QAudioOutput> output;
-    std::unique_ptr<QMediaPlayer> player;
     void stopInputs() {
         limit.stop();
         for (auto& t : inputs) {
@@ -57,10 +57,6 @@ class MicComparison {
     void clear() {
         limit.stop();
         inputs.clear();
-        player.reset();
-        output.reset();
-        sample.close();
-        sample.setData({});
     }
     void start(const QStringList& allowed) {
         clear();
@@ -91,20 +87,30 @@ class MicComparison {
         }
         return {{"done",done},{"elapsed",elapsed},{"rows",rows}};
     }
-    void play(const QString& id) {
-        player.reset();
-        sample.close();
+    QString playingMic() const {
+        for (const auto& t : inputs)
+            if (t->player && t->player->isPlaying()) return t->id;
+        return {};
+    }
+    QMediaPlayer* preview(const QString& id) {
+        if (limit.isActive()) return nullptr;
         for (const auto& t : inputs) {
-            if (t->id != id || t->pcm.isEmpty() || limit.isActive()) continue;
-            sample.setData(waveHeader(t->pcm.size())+t->pcm);
-            sample.open(QIODevice::ReadOnly);
-            if (!output) output=std::make_unique<QAudioOutput>();
-            player=std::make_unique<QMediaPlayer>();
-            player->setAudioOutput(output.get());
-            player->setSourceDevice(&sample,QUrl("memory:/sample.wav"));
-            player->play();
-            return;
+            if (t->id != id || t->pcm.isEmpty()) continue;
+            for (const auto& other : inputs)
+                if (other != t && other->player && other->player->isPlaying())
+                    other->player->pause();
+            // Keep each preview's position when switching between microphones.
+            if (!t->player) {
+                t->sample.setData(waveHeader(t->pcm.size()) + t->pcm);
+                if (!t->sample.open(QIODevice::ReadOnly)) return nullptr;
+                t->output = std::make_unique<QAudioOutput>();
+                t->player = std::make_unique<QMediaPlayer>();
+                t->player->setAudioOutput(t->output.get());
+                t->player->setSourceDevice(&t->sample, QUrl("memory:/sample.wav"));
+            }
+            return t->player.get();
         }
+        return nullptr;
     }
 };
 }

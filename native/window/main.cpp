@@ -64,6 +64,7 @@ QVariantList peaks(const QString& path) {
 }
 class Bridge final : public QObject {
     Q_OBJECT
+    Q_PROPERTY(QString playingMic READ playingMic NOTIFY playingMicChanged)
     Q_PROPERTY(bool systemDark READ systemDark NOTIFY schemeChanged)
     Q_PROPERTY(qreal windowScale READ windowScale NOTIFY windowScaleChanged)
   public:
@@ -90,8 +91,21 @@ class Bridge final : public QObject {
         return {};
     }
     Q_INVOKABLE QVariantMap micProgress() { return comparison.poll(); }
-    Q_INVOKABLE void listenMic(const QString& id) { comparison.play(id); }
-    Q_INVOKABLE void endMicSetup() { comparison.clear(); }
+    QString playingMic() const { return comparison.playingMic(); }
+    Q_INVOKABLE void listenMic(const QString& id) {
+        if (auto* player = comparison.preview(id)) {
+            connect(player, &QMediaPlayer::playingChanged, this, &Bridge::playingMicChanged,
+                    Qt::UniqueConnection);
+            if (player->isPlaying())
+                player->pause();
+            else
+                player->play();
+        }
+    }
+    Q_INVOKABLE void endMicSetup() {
+        comparison.clear();
+        emit playingMicChanged();
+    }
     QPointer<QWindow> window;
     qreal windowScale() const { return window ? window->devicePixelRatio() : 0; }
     ScrollFilter scroll;
@@ -274,6 +288,7 @@ class Bridge final : public QObject {
     void libraryChanged(bool filesChanged);
     void message(const QVariantMap& packet);
     void waveformReady(const QString& url, const QVariantList& bars);
+    void playingMicChanged();
     void schemeChanged();
     void windowScaleChanged();
 

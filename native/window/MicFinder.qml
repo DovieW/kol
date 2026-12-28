@@ -8,8 +8,8 @@ Popup {
     required property var host
     anchors.centerIn: parent
     width: Math.min(628, host.width-36)
-    height: Math.min(host.height-32, 526, (review ? 264 : poll.running ? 286 : 182)
-                     + Math.max(1,host.enabledMics.length)*(review ? 108 : 70) + (warning ? 40 : 0))
+    height: Math.min(host.height-32, 526, (review ? 160 + (recommended ? 0 : 52) : poll.running ? 286 : 182)
+                     + Math.max(1,host.enabledMics.length)*(review ? 84 : 70) + (warning ? 40 : 0))
     padding: 22
     modal: true
     focus: true
@@ -17,7 +17,6 @@ Popup {
     background: Rectangle { radius:16; color:Theme.paper; border.color:Theme.line }
     property var results: []
     property var tested: []
-    property var edits: ({})
     property string selected: ""
     property string warning: ""
     property bool saving: false
@@ -38,10 +37,8 @@ Popup {
         results=[]
         tested=[]
         selected=""
-        edits={}
         warning=""
         elapsed=0
-        rank.checked=true
     }
     function openForTest() {
         open()
@@ -68,15 +65,8 @@ Popup {
     function apply() {
         if (!selected || busy || saving) return
         const saved=(host.config.microphones || []).slice()
-        const order=[selected].concat(results.filter(r=>r.id!==selected && r.clear).map(r=>r.id))
-        const next=saved.slice()
-        for (const d of tested)
-            if (!next.some(m=>m.id===d.id)) next.push({id:d.id,name:"",enabled:true})
-        const edited=next.map(m=>Object.assign({},m,edits[m.id] || {}))
-        const priority=rank.checked ? order.map(id=>edited.find(m=>m.id===id))
-                         .concat(edited.filter(m=>!order.includes(m.id))) : edited
-        const patch={device:selected}
-        if (rank.checked || Object.keys(edits).length) patch.microphones=priority
+        const pick=saved.find(m=>m.id===selected) || {id:selected,name:"",enabled:true}
+        const patch={device:selected,microphones:[pick].concat(saved.filter(m=>m.id!==selected))}
         saving=true
         host.save(patch,()=>{
             saving=false
@@ -141,41 +131,54 @@ Popup {
                                                              finder.host.enabledMics[index]
                         readonly property var result:finder.results.find(r=>r.id===device?.id)
                         readonly property string key:device?.id || ""
-                        readonly property bool use:(finder.edits[key]?.enabled ?? true)
-                        function change(patch) {
-                            const next=Object.assign({},finder.edits)
-                            next[key]=Object.assign({},next[key] || {},patch)
-                            finder.edits=next
-                        }
-                        Layout.fillWidth:true; implicitHeight:finder.review?100:62
+                        readonly property bool playing:finder.host.bridge.playingMic===key
+                        Layout.fillWidth:true; implicitHeight:finder.review?76:62
                         radius:11; color:Theme.canvas
                         border.color:finder.selected===key ? Theme.accent : Theme.line
                         ColumnLayout {
                             anchors.fill:parent; anchors.margins:11; spacing:5
                             RowLayout {
                                 Layout.fillWidth:true
+                                CheckBox {
+                                    id:pick
+                                    objectName:"pick-"+row.key
+                                    visible:finder.review
+                                    enabled:!!row.result?.playable && !finder.saving
+                                    Layout.fillWidth:true
+                                    padding:0
+                                    checked:finder.selected===row.key
+                                    nextCheckState:()=>Qt.Checked
+                                    onClicked:finder.selected=row.key
+                                    Accessible.name:label.text
+                                    indicator:null
+                                    contentItem:RowLayout {
+                                        spacing:10
+                                        Rectangle {
+                                            implicitWidth:18; implicitHeight:18; radius:5
+                                            color:pick.checked ? Theme.solid : Theme.canvas
+                                            border.color:pick.visualFocus || pick.hovered ? Theme.accent : Theme.muted
+                                            border.width:pick.visualFocus ? 2 : pick.checked ? 0 : 1
+                                            Glyph { anchors.centerIn:parent; name:"check"; color:"white"; width:14; visible:pick.checked }
+                                        }
+                                        Type {
+                                            id:label
+                                            Layout.fillWidth:true; strong:true
+                                            text:row.device ? finder.host.micName(row.device) : ""
+                                        }
+                                    }
+                                }
                                 Type {
                                     visible:!finder.review; Layout.fillWidth:true; strong:true
-                                    text:row.device ? finder.host.micName(row.device) : ""
-                                }
-                                Field {
-                                    visible:finder.review; Layout.fillWidth:true; maximumLength:100
-                                    Accessible.name:"Name for "+placeholderText
-                                    placeholderText:row.device?.name || ""
-                                    text:finder.host.config.microphones?.find(m=>m.id===row.key)?.name || ""
-                                    onTextEdited:row.change({name:text.trim()})
+                                    text:label.text
                                 }
                                 Tap {
-                                    visible:finder.review; glyph:"play"; text:"Listen"; compact:true
+                                    objectName:"listen-"+row.key
+                                    visible:finder.review; compact:true
+                                    glyph:row.playing ? "pause" : "play"
+                                    text:row.playing ? "Pause" : "Listen"
+                                    kind:row.playing ? "active" : "normal"
                                     enabled:!!row.result?.playable
                                     onClicked:finder.host.bridge.listenMic(row.key)
-                                }
-                                Tap {
-                                    visible:finder.review; compact:true
-                                    enabled:row.use && !!row.result?.playable
-                                    text:finder.selected===row.key ? "Selected" : "Select"
-                                    kind:finder.selected===row.key?"active":"normal"
-                                    onClicked:finder.selected=row.key
                                 }
                             }
                             Rectangle {
@@ -189,22 +192,11 @@ Popup {
                                     color:finder.recommended===row.key ? Theme.accent : Theme.muted
                                     text:(finder.recommended===row.key?"Recommended · ":"")+(row.result?.detail || "")
                                 }
-                                Type { text:row.use?"Enabled":"Hidden"; size:13; color:Theme.muted }
-                                Toggle {
-                                    checked:row.use; enabled:finder.selected!==row.key
-                                    Accessible.name:"Enable "+row.device?.name
-                                    onClicked:row.change({enabled:checked})
-                                }
                             }
                         }
                     }
                 }
             }
-        }
-        RowLayout {
-            visible:finder.review
-            Toggle { id:rank; checked:true; Accessible.name:"Update mic priority" }
-            Type { text:"Put my pick first, then other clear mics by quality"; size:13; Layout.fillWidth:true }
         }
         Info {
             visible:finder.warning.length>0

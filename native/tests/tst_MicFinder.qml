@@ -8,14 +8,14 @@ Item {
     property var bridge: fixture
     property var status: ({})
     property bool inMeeting:false
-    property var config:({microphones:[{id:"old",name:"Office",enabled:true},{id:"hidden",name:"",enabled:false}]})
+    property var config:({microphones:[{id:"old",name:"Office",enabled:true},{id:"hidden",name:"",enabled:false},{id:"a",name:"Desk",enabled:true}]})
     property var enabledMics:[{id:"a",name:"USB"},{id:"b",name:"Laptop"}]
     property var patch:null
-    property string played:""
+    property string playingMic:""
     property var ids:[]
     function micName(d) { return d.name }
-    function endMicSetup() { played="" }
-    function listenMic(id) { played=id }
+    function endMicSetup() { playingMic="" }
+    function listenMic(id) { playingMic=playingMic===id ? "" : id }
     function compareMics(keys) { ids=keys; return "" }
     function micProgress() { return {elapsed:100,done:false,rows:[]} }
     function save(changes,done) { patch=changes; done() }
@@ -52,12 +52,40 @@ Item {
             compare(finder.recommended,"b")
             compare(finder.selected,"b")
             verify(!fixture.patch)
-            finder.edits={a:{name:"Desk",enabled:false}}
             finder.apply()
             compare(fixture.patch.device,"b")
-            compare(fixture.patch.microphones.map(m=>m.id),["b","a","old","hidden"])
-            verify(!fixture.patch.microphones[1].enabled)
-            verify(!fixture.patch.microphones[3].enabled)
+            compare(fixture.patch.microphones.map(m=>m.id),["b","old","hidden","a"])
+            verify(!fixture.patch.microphones[2].enabled)
+            compare(fixture.patch.microphones[3].name,"Desk")
+        }
+        function test_controls() {
+            finder.update({done:true,elapsed:7500,rows:[
+                {id:"a",playable:true,clear:true,score:10,detail:"Clear"},
+                {id:"b",playable:true,clear:true,score:33,detail:"Clear"}]})
+            wait(50)
+            const a=findChild(finder.contentItem,"listen-a")
+            const b=findChild(finder.contentItem,"listen-b")
+            const pick=findChild(finder.contentItem,"pick-a")
+            verify(a && b && pick)
+            mouseClick(a)
+            compare(a.text,"Pause")
+            compare(a.glyph,"pause")
+            mouseClick(b)
+            compare(a.text,"Listen")
+            compare(b.text,"Pause")
+            mouseClick(b)
+            compare(b.text,"Listen")
+            mouseClick(a)
+            fixture.playingMic=""
+            compare(a.text,"Listen")
+            compare(finder.selected,"b")
+            mouseClick(pick)
+            verify(pick.checked)
+            verify(!findChild(finder.contentItem,"pick-b").checked)
+            finder.apply()
+            compare(fixture.patch.device,"a")
+            compare(fixture.patch.microphones.map(m=>m.id),["a","old","hidden"])
+            compare(fixture.patch.microphones[0].name,"Desk")
         }
         function test_unclear() {
             finder.update({done:true,elapsed:7500,rows:[{id:"a",clear:false,score:4,playable:true,detail:"Noise"}]})
