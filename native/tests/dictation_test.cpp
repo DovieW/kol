@@ -60,7 +60,12 @@ struct QueueFixture {
         QVERIFY(q.stop(send).isEmpty());
         WaveWriter w;
         QVERIFY(w.open(capture.last()[2].toString()));
-        QVERIFY(w.append(QByteArray(size, 'x')));
+        // A constant PCM value is silence after DC removal. Give queue tests
+        // a 200 Hz square wave so even long samples reach the fake provider.
+        QByteArray pcm(size, 0);
+        for (int i = 1; i < size; i += 2)
+            pcm[i] = (i / 80) % 2 ? 16 : -16;
+        QVERIFY(w.append(pcm));
         QVERIFY(w.finish());
         q.captured(tag, size, {});
     }
@@ -509,6 +514,7 @@ class DictationTest final : public QObject {
         QSignalSpy retried(&f.q, &DictationQueue::transcriptionRetried);
         f.record(defaults(), false, 60 * BytesPerSecond);
         auto* first = f.providers.first();
+        QCOMPARE(first->sent.size(), 1);
         first->fail(ProviderFailure::Unconfirmed);
         QCOMPARE(failed.size(), 1);
         QCOMPARE(failed.first()[0].value<ProviderFailure>(), ProviderFailure::Unconfirmed);
