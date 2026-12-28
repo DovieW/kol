@@ -421,6 +421,8 @@ ApplicationWindow {
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 18; anchors.rightMargin: 16; spacing: 8
+                id: headerRow
+                readonly property bool showBrand: !app.status.busy || app.width >= (app.fileJobs.length ? 1060 : 800)
                 Tap {
                     visible:app.view==="settings" || app.view==="stats"
                     glyph:"back"; tip:"Back to transcripts"; kind:"quiet"
@@ -431,14 +433,14 @@ ApplicationWindow {
                     source:"qrc:/kol.svg"
                     sourceSize.width:64; sourceSize.height:64
                     Layout.preferredWidth:32; Layout.preferredHeight:32
-                    visible:app.view!=="settings" && (app.width>=800 || !app.status.busy)
+                    visible:app.view!=="settings" && headerRow.showBrand
                     NumberAnimation {
                         target: logo; property: "scale"; from: 0.7; to: 1
                         duration: 320; easing.type: Easing.OutBack; easing.overshoot: 1.15
                         running: app.visible && logo.visible && Theme.animate
                     }
                 }
-                Type { visible:app.width>=800 || !app.status.busy; text:"Kol"; size:21; strong:true; font.letterSpacing:-.7 }
+                Type { visible:headerRow.showBrand; text:"Kol"; size:21; strong:true; font.letterSpacing:-.7 }
                 Item { Layout.preferredWidth:10 }
                 Tap {
                     id:newButton
@@ -532,7 +534,9 @@ ApplicationWindow {
                     id: micPicker
                     enabled: !app.status.importing
                     visible: app.config.onboarded === true && !(app.status.busy && app.fileJobs.length && app.width < 850)
-                    Layout.preferredWidth: Math.max(96, Math.min(268, app.width - (app.status.busy ? 715 : 575)))
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 268
+                    Layout.maximumWidth: 268
                     Layout.minimumWidth: 62
                     Accessible.name: "Microphone · " + app.micLabel
                     model: app.micOptions
@@ -635,6 +639,7 @@ ApplicationWindow {
                 }
                 Tap {
                     visible: app.config.onboarded === true
+                    objectName: "headerSettings"
                     glyph: "settings"; tip: "Settings"
                     kind: app.view === "settings" ? "active" : "quiet"
                     onClicked: app.view === "settings" ? app.switchTo("library") : app.configurePage(0)

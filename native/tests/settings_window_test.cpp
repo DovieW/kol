@@ -385,6 +385,40 @@ class SettingsWindowTest : public QObject {
         QCOMPARE(list->property("contentY").toInt(),440);
         QCOMPARE(detail->property("shown").toString(),"1");
     }
+    void toolbarFits() {
+        TestBridge bridge;
+        QQmlApplicationEngine engine;
+        engine.addImageProvider("glyph", new kol::GlyphProvider);
+        auto* probe = new PreviewProbe;
+        engine.addImageProvider("indicator", probe);
+        bridge.preview = &probe->renderer;
+        engine.setInitialProperties({{"bridge", QVariant::fromValue(&bridge)}});
+        engine.load(QUrl("qrc:/ui/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(window);
+        auto find = [window](const QString& name) { return visibleItem(window->contentItem(), name); };
+        QTRY_VERIFY(find("Microphone startup"));
+        auto prefs = kol::defaults();
+        prefs["onboarded"] = true;
+        prefs["showDictate"] = true;
+        window->setProperty("config", prefs.toVariantMap());
+        window->setProperty("view", "library");
+        window->setProperty("status", QVariantMap{{"warm", true}, {"canStart", true}});
+        auto fits = [&] {
+            auto* settings = find("headerSettings");
+            return settings && settings->width() > 0 &&
+                   settings->mapToScene(QPointF(settings->width(), 0)).x() <= window->width() - 16;
+        };
+        window->resize(940, 720);
+        QTRY_VERIFY(find("Mic warm") && find("Dictate") && fits());
+        window->setProperty("view", "stats");
+        window->setProperty("fileJobs", QVariantList{QVariantMap{{"id", "1"}}});
+        window->setProperty("status", QVariantMap{{"busy", true}, {"recording", true},
+                                                 {"route", QVariantMap{{"enter", true}}}});
+        window->resize(900, 720);
+        QTRY_VERIFY(find("Stop & send") && fits());
+    }
     void dictationStats() {
         TestBridge bridge;
         QQmlApplicationEngine engine;
