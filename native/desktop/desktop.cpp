@@ -267,8 +267,8 @@ QString Desktop::start(bool trayOnly) {
         restoringAccess_ = input_.status()["pending"].toBool();
         checkAccess();
     }
-    const QSettings mics(root_ + "/microphones.ini", QSettings::IniFormat);
-    if (!trayOnly || !mics.value("setupShown",false).toBool())
+    // Explicit tray launches defer microphone setup until the first visible window.
+    if (!trayOnly)
         show();
     else
         prepareWindow();

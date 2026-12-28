@@ -60,8 +60,10 @@ try {
     env.DESKTOP_MODS_BIN = join(work, "bridge.mjs")
     writeFileSync(env.DESKTOP_MODS_BIN, readFileSync(new URL("./fixture-bridge.mjs", import.meta.url)), { mode: 0o700 })
   }
+  // Exercise an already configured profile with discard-on-cancel enabled.
+  writeFileSync(join(profile, "microphones.ini"), "[General]\nsetupShown=true\n")
   writeFileSync(join(profile, "settings.json"), JSON.stringify({
-    onboarded: true, device: Buffer.from("kol_virtual_input0").toString("base64url"),
+    onboarded: true, keepCanceledAudio: false, device: Buffer.from("kol_virtual_input0").toString("base64url"),
     ...(capture && { sourceChosen:true, openaiSource:"mods", groqSource:"mods", keepAudio:true, keepText:true,
       warmSeconds:15, preRoll:env.KOL_PREROLL==="1", paste:false, cleanup:false, screenEnabled:true,
       siteRules:[
