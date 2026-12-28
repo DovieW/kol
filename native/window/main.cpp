@@ -14,6 +14,9 @@
 #include <dwmapi.h>
 #endif
 #include <QClipboard>
+#ifdef Q_OS_MACOS
+#include <QPermissions>
+#endif
 #ifdef KOL_KDE_TRAY
 #include <KWindowSystem>
 #endif
