@@ -74,7 +74,12 @@ test "$("$bin/kol-cli" workbench version)" = "transcribe $version"
 KOL_TEST_WINDOW=package node tools/window-smoke.mjs "$bin/kol-window"
 ln -s /Applications "$stage/Applications"
 image="$dist/kol-$version-macos-$arch.dmg"
-hdiutil create -ov -volname Kol -srcfolder "$stage" -format UDZO "$image"
+# Spotlight can briefly hold the staged app open after the launch test.
+for attempt in 1 2 3; do
+  if hdiutil create -ov -volname Kol -srcfolder "$stage" -format UDZO "$image"; then break; fi
+  if [[ $attempt == 3 ]]; then exit 1; fi
+  sleep "$((attempt * 3))"
+done
 hdiutil verify "$image"
 if [[ ${RUNNER_ENVIRONMENT:-} = github-hosted ]]; then
   node tools/sign-macos.mjs --test-updater "$app"

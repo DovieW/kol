@@ -14,6 +14,7 @@
 #include <memory>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
+#include <QFontDatabase>
 #endif
 
 namespace {
@@ -220,7 +221,20 @@ class WheelTrace final : public QObject {
 class SettingsWindowTest : public QObject {
     Q_OBJECT
   private slots:
-    void initTestCase() { QQuickStyle::setStyle("Basic"); }
+    void initTestCase() {
+        QQuickStyle::setStyle("Basic");
+#ifdef Q_OS_WIN
+        // Qt's offscreen plugin ships without fonts and cannot discover system
+        // fonts on Windows. Use the same UI font as the visible desktop.
+        if (QGuiApplication::platformName() == "offscreen") {
+            const auto fonts = qEnvironmentVariable("WINDIR") + "/Fonts/";
+            if (QFontDatabase::addApplicationFont(fonts + "segoeui.ttf") >= 0) {
+                QFontDatabase::addApplicationFont(fonts + "seguisb.ttf");
+                QGuiApplication::setFont(QFont("Segoe UI"));
+            }
+        }
+#endif
+    }
 #ifdef Q_OS_WIN
     void nativeList() {
         if (!qEnvironmentVariableIsSet("KOL_TEST_WINDOWS_DESKTOP"))
@@ -408,16 +422,21 @@ class SettingsWindowTest : public QObject {
         auto fits = [&] {
             auto* settings = find("headerSettings");
             return settings && settings->width() > 0 &&
-                   settings->mapToScene(QPointF(settings->width(), 0)).x() <= window->width() - 16;
+                   qRound(settings->mapToScene(QPointF(settings->width(), 0)).x()) <= window->width() - 16;
         };
+        QTRY_VERIFY(window->isExposed());
         window->resize(940, 720);
-        QTRY_VERIFY(find("Mic warm") && find("Dictate") && fits());
+        QTRY_COMPARE(window->width(), 940);
+        QTRY_VERIFY(find("Mic warm"));
+        QTRY_VERIFY(find("Dictate"));
+        QTRY_VERIFY(fits());
         window->setProperty("view", "stats");
         window->setProperty("fileJobs", QVariantList{QVariantMap{{"id", "1"}}});
         window->setProperty("status", QVariantMap{{"busy", true}, {"recording", true},
                                                  {"route", QVariantMap{{"enter", true}}}});
         window->resize(900, 720);
-        QTRY_VERIFY(find("Stop & send") && fits());
+        QTRY_VERIFY(find("Stop & send"));
+        QTRY_VERIFY(fits());
     }
     void dictationStats() {
         TestBridge bridge;
