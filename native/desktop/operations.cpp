@@ -84,7 +84,9 @@ QMap<QString, Operation> catalog() {
         "Restore the previous verified installation and hold updates.");
     add("update.resume", "update.resume", "", "write", "Resume updates after a rollback.");
     add("devices.list", "devices.list", "", "",
-        "List current microphones, their IDs and effective order.");
+        "List current and offline microphones, their IDs and effective order.");
+    add("devices.forget", "microphone.forget", "id!", "delete confirm",
+        "Forget the cached name of an offline microphone. Remove its device and microphones settings first.");
     add("devices.benchmark", "test.formats", "startup:bool", "microphone confirm",
         "Compare formats or measure startup. Check recording status for completion.");
     add("devices.stopTest", "test.end", "", "write", "Stop a microphone test.");

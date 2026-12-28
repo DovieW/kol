@@ -1987,7 +1987,18 @@ void Desktop::route(const QString& cmd,const QJsonObject& args,bool window,const
         return;
     }
     if (window && cmd == "microphone.forget") {
-        rememberedInputs(root_, devices_, args["id"].toString());
+        const auto prefs = settings_.effective();
+        if (key.isEmpty() || prefs["device"] == key)
+            return reply(problem("Choose an offline microphone that is not selected."));
+        for (const auto& mic : prefs["microphones"].toArray())
+            if (mic.toObject()["id"] == key)
+                return reply(problem("Remove the microphone from saved priorities before forgetting it."));
+        const auto offline = deviceSnapshot()["offlineMics"].toArray();
+        if (std::none_of(offline.begin(), offline.end(), [&](const auto& mic) {
+                return mic.toObject()["id"] == key;
+            }))
+            return reply(problem("Unknown or connected microphone."));
+        rememberedInputs(root_, devices_, key);
         refreshDevices();
         return reply(ok());
     }

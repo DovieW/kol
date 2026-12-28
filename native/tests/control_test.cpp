@@ -27,6 +27,7 @@ class ControlTest final : public QObject {
         }
         const auto actions = schema["operations"].toObject();
         QVERIFY(actions.contains("stats.reliability"));
+        QCOMPARE(operations().value("devices.forget").route, QString("microphone.forget"));
         for (auto it = actions.begin(); it != actions.end(); ++it) {
             const auto info = it.value().toObject();
             const auto route = operations().value(it.key()).route;
