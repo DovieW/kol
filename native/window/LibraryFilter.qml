@@ -72,6 +72,11 @@ Popup {
                         }
                     }
                 }
+                Toggle {
+                    text:"Show archived dictations"
+                    checked:dialog.draft.showArchived===true
+                    onClicked:dialog.update("showArchived",checked)
+                }
                 RowLayout {
                     Layout.fillWidth:true
                     Type { text:"Date and time"; leadingIcon:"calendar"; strong:true; Layout.fillWidth:true }

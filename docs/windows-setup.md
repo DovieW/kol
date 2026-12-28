@@ -50,6 +50,19 @@ working configuration offline. In **Settings → AI providers** you can
 check now, pause updates or restore suggested models. Choosing a different
 model in Dictation or Cleanup keeps your preference across updates.
 
+## Force a manual restart
+
+Append `-Force` to the manual setup command to stop the installed Kol desktop, window,
+CLI and transcription workers in your Windows session without waiting for active work.
+**Unsaved dictations, meetings and edits can be lost.** This also restarts Kol when the
+version is already current. For upgrades, setup verifies the package before stopping Kol.
+Automatic updates reject this switch and continue to wait for idle time.
+
+With diagnostics enabled, managed setup sends coded installation and startup failures
+to the organization's HTTPS diagnostics endpoint. Reports can include the configured
+account ID, stage, time and version. They exclude exception text, command lines, paths,
+audio, transcripts and keys. Use `-Diagnostics Off` with `-ConfigUrl` to opt out.
+
 ## Automatic updates on Windows
 
 If you have Kol 4.1.0 or earlier, run the [update command](#update-an-existing-installation)

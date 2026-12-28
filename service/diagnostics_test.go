@@ -111,3 +111,16 @@ func TestDiagnosticsUpgrade(t *testing.T) {
 		t.Fatalf("prior %d current %d err %v", prior, current, err)
 	}
 }
+
+func TestLifecycleDiagnostics(t *testing.T) {
+	for name, reason := range map[string]string{"InstallFailed": "Busy", "UpdateFailed": "Download", "StartupFailed": "Library", "WindowCrashed": "Unknown", "UnexpectedExit": "Unknown"} {
+		d := diagnostic{Timestamp: 1800000000000, Event: name, Reason: reason}
+		if !d.valid() {
+			t.Fatal(name)
+		}
+		d.Reason = "sensitive text"
+		if d.valid() {
+			t.Fatal("accepted arbitrary message", name)
+		}
+	}
+}

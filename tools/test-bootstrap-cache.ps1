@@ -78,7 +78,48 @@ try {
     [IO.File]::WriteAllText($prior.Location,'corrupt')
     try { Read-KolReceipt 'previous'; throw 'Accepted a changed restore point' }
     catch { if ($_.Exception.Message -notlike 'Rollback installer checksum*') { throw } }
-    Write-Host 'Installer cache checks passed'
+    function Submit-KolDiagnostic($Url, $JsonBody) {
+        if ($Url -ne 'https://fixture.invalid/v1/diagnostics') { throw 'Incorrect destination' }
+        if ($JsonBody -match 'PRIVATE') { throw 'Raw setup error disclosed' }
+        $script:reports += @($JsonBody | ConvertFrom-Json)
+    }
+    $script:reports = @()
+    $ConfigUrl = 'https://fixture.invalid/v1/config'
+    $Diagnostics = 'Auto'
+    $NoIdentity = $true
+    $setupStage = 'Configure'
+    try { throw 'Kol is busy. PRIVATE' } catch { Send-KolSetupFailure $_ }
+    if ($reports.Count -ne 1 -or $reports[0].reporter -or $reports[0].events[0].reason -ne 'Busy') {
+        throw 'Missing or incorrectly attributed installer failure'
+    }
+    $AutoUpdatePid = 42
+    $Force = $true
+    try { Stop-KolForManualSetup @{}; throw 'Accepted forced automatic update' }
+    catch { if ($_.Exception.Message -notlike 'Forced shutdown requires*') { throw } }
+    $AutoUpdatePid = $null
+    # Synthetic processes only. Never target the actual running desktop.
+    function Get-Process($Name,$ErrorAction) {
+        if ($Name -ne 'kol-desktop') { return }
+        foreach ($path in 'target','unrelated') {
+            $proc = [pscustomobject]@{Path=(Join-Path $root "$path/kol-desktop.exe"); Id=42
+                SessionId=[Diagnostics.Process]::GetCurrentProcess().SessionId}
+            $proc | Add-Member ScriptMethod Kill { $script:stopped += @($this.Path) }
+            $proc | Add-Member ScriptMethod WaitForExit { return $true }
+            $proc
+        }
+    }
+    $script:stopped = @()
+    $prev = Stop-KolForManualSetup @{Path=(Join-Path $root 'target/kol.exe')}
+    if (!$prev.running -or $stopped.Count -ne 1 -or $stopped[0] -ne (Join-Path $root 'target/kol-desktop.exe')) {
+        throw 'Manual shutdown did not isolate the current installation'
+    }
+    $Diagnostics = 'Off'
+    try { throw 'PRIVATE' } catch { Send-KolSetupFailure $_ }
+    $Diagnostics = 'Auto'
+    [IO.File]::WriteAllText((Join-Path $env:KOL_HOME 'settings.json'), '{"diagnosticsProvider":"off"}')
+    try { throw 'PRIVATE' } catch { Send-KolSetupFailure $_ }
+    if ($reports.Count -ne 1) { throw 'Diagnostics opt-out was ignored' }
+    Write-Host 'Installer cache and reporting checks passed'
 } finally {
     $env:LOCALAPPDATA = $oldLocal
     $env:KOL_HOME = $oldHome

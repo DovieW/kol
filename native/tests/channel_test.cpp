@@ -11,6 +11,23 @@ using namespace kol;
 class ChannelTest final : public QObject {
     Q_OBJECT
   private slots:
+    void interruptedSessions() {
+        QTemporaryDir root;
+        Events first(root.path()), next(root.path());
+        QJsonArray sent;
+        next.onError = [&](const QJsonObject& event) { sent.append(event); };
+        first.beginSession("fixture");
+        next.beginSession("fixture");
+        QCOMPARE(sent.last().toObject()["reason"].toString(), "Interrupted");
+        next.sessionReady();
+        next.beginSession("fixture");
+        QCOMPARE(sent.last().toObject()["event"].toString(), "UnexpectedExit");
+        next.endSession();
+        next.beginSession("fixture");
+        next.beginSession("other");
+        next.beginSession({});
+        QCOMPARE(sent.size(), 2);
+    }
     void onlyErrorCodesLeaveTheDevice() {
         QTemporaryDir root;
         Events log(root.path());

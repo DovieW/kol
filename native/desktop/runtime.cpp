@@ -232,6 +232,36 @@ QString loginItem(bool enable, const QString& method, bool showWindow) {
 }
 Events::Events(const QString& root) : path_(root + "/events.log"), session_(newId().left(8)) {
 }
+// Only the resident holding session.lock owns this marker. A missing clean
+// exit can also mean a reboot or power loss, so never label it a proven crash.
+void Events::beginSession(const QString& provider) {
+    marker_ = QFileInfo(path_).dir().filePath("resident.session");
+    QFile last(marker_);
+    if (QFileInfo(last).isSymLink()) { marker_.clear(); return; }
+    if (!provider.isEmpty() && last.open(QIODevice::ReadOnly)) {
+        const auto fields = last.read(256).split('\n');
+        if (fields.size() == 3 && fields[1] == provider.toUtf8()) {
+            if (fields[2] == "starting") append(Code::StartupFailed, 0);
+            if (fields[2] == "ready") append(Code::UnexpectedExit);
+        }
+        last.close();
+    }
+    provider_ = provider;
+    if (provider.isEmpty()) { endSession(); return; }
+    QSaveFile file(marker_);
+    const auto data = QByteArray::number(QCoreApplication::applicationPid()) + '\n' + provider.toUtf8() + "\nstarting";
+    if (file.open(QIODevice::WriteOnly) && file.write(data) == data.size()) file.commit();
+}
+void Events::sessionReady() {
+    if (marker_.isEmpty()) return;
+    QSaveFile file(marker_);
+    const auto data = QByteArray::number(QCoreApplication::applicationPid()) + '\n' + provider_.toUtf8() + "\nready";
+    if (file.open(QIODevice::WriteOnly) && file.write(data) == data.size()) file.commit();
+}
+void Events::endSession() {
+    if (!marker_.isEmpty()) QFile::remove(marker_);
+    marker_.clear();
+}
 // The same allowlist applies to live events and rotated files read back from disk.
 static QString safeContext(const QString& context) {
     static const QRegularExpression format(QStringLiteral(
@@ -264,6 +294,11 @@ static QJsonObject errorEvent(Events::Code code, qint64 metric, qint64 time, con
     case Code::ShortcutFailed:
     case Code::CaptureFailed:
     case Code::ClipboardRestoreFailed:
+    case Code::StartupFailed:
+        reason = metric == 1 ? "Library" : metric == 2 ? "Session" : "Interrupted";
+        break;
+    case Code::UnexpectedExit:
+    case Code::WindowCrashed:
     case Code::WindowFailed:
     case Code::Problem:
         break;

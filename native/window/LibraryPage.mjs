@@ -72,6 +72,7 @@ export function criteria(draft) {
     if (from>=until) return {error:"The start must be before the end."}
     if (from!==undefined) values.from=from
     if (until!==undefined) values.until=until
+    if (draft.showArchived===true) values.showArchived=true
     if (draft.sources?.length) values.sources=draft.sources
     for (const name of ["status","model","provider","app","profile"])
         if(draft[name]?.trim()) values[name]=draft[name].trim()

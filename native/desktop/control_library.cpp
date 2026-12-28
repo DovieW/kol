@@ -201,6 +201,7 @@ QJsonObject readText(const QString& root, const QJsonObject& prefs, const QJsonO
         if (!history.openReadOnly(prefs, QDateTime::currentMSecsSinceEpoch()))
             return problem("No readable dictation history.");
         const auto row = history.get(id);
+        if (row["archived"].toBool()) return problem("Dictation unavailable.");
         if (row.isEmpty())
             return problem("Dictation unavailable. It may have expired or been deleted.");
         if (!row["keepText"].toInt())

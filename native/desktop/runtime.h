@@ -75,15 +75,21 @@ class Events {
         ScreenshotFailed,
         CleanupFailed,
         ShortcutFailed,
-        CaptureFailed
+        CaptureFailed,
+        StartupFailed,
+        UnexpectedExit,
+        WindowCrashed
     };
     Q_ENUM(Code)
+    void beginSession(const QString& provider);
+    void sessionReady();
+    void endSession();
     void append(Code code, qint64 metric = -1) { append({{code, metric}}); }
     void append(std::initializer_list<std::pair<Code, qint64>> metrics, const QString& context = {});
     QJsonObject diagnostics(bool errorsOnly = false) const;
     std::function<void(const QJsonObject&)> onError;
 
   private:
-    QString path_, session_;
+    QString path_, session_, marker_, provider_;
 };
 } // namespace kol

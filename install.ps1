@@ -21,6 +21,7 @@ param(
     [string]$ProxyBypass,
     [switch]$NoAudio,
     [switch]$KeepKolboo,
+    [switch]$Force,
     [ValidateSet('Auto','On','Off','Keep')][string]$Startup = 'Auto',
     [ValidateSet('Always','First','Tray','Keep')][string]$ShowWindow = 'Keep',
     [ValidateSet('On','Off','Keep')][string]$UpdateOnStartup = 'Keep',
@@ -329,15 +330,113 @@ function Save-KolRestorePoint($Installed, $Current, $Package, [string]$Exe) {
         ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
 }
 
+# Construct a small allowlisted report. Never serialize exceptions, paths or arguments.
+function Send-KolSetupFailure($Failure) {
+    if ($NoDiagnostics -or $Diagnostics -eq 'Off') { return }
+    $root = Split-Path -Parent (Get-KolRestoreDirectory)
+    $file = Join-Path $root 'settings.json'
+    $prefs = $null
+    if ([IO.File]::Exists($file)) {
+        $prefs = [IO.File]::ReadAllText($file) | ConvertFrom-Json
+        if (!$prefs) { return }
+    }
+    $saved = $prefs.diagnosticsProvider
+    if ($Diagnostics -ne 'On' -and $saved -eq 'off') { return }
+    $work = $prefs.customProviders | Where-Object { $_.work.url } | Select-Object -First 1
+    $endpoint = $ConfigUrl
+    if (!$endpoint) {
+        if (!$saved -or $saved -ne $work.id -or !$work.work.sync) { return }
+        $endpoint = $work.work.url
+    }
+    $uri = $endpoint -as [uri]
+    if (!$uri.IsAbsoluteUri -or $uri.Scheme -ne 'https' -or $uri.UserInfo -or $uri.Query -or $uri.Fragment) { return }
+    $base = $uri.AbsoluteUri.TrimEnd('/') -creplace '/v1/config$',''
+    $same = $work.work.url -ceq "$base/v1/config"
+    if ($Diagnostics -ne 'On' -and $saved -and (!$same -or !$work.work.sync -or $saved -ne $work.id)) { return }
+    $stage = $Failure.Exception.Data['KolStage']
+    if (!$stage) { $stage = $setupStage }
+    switch -Wildcard ($Failure.Exception.Message) {
+        'Kol is busy.*' { $stage = 'Busy' }
+        '*checksum*' { $stage = 'Checksum' }
+        '*main window did not confirm*' { $stage = 'WindowTimeout' }
+        '*did not respond to the startup check*' { $stage = 'StartupTimeout' }
+        'Kol did not confirm startup.*' { $stage = 'StartupTimeout' }
+        'Cannot start the installed Kol desktop.*' { $stage = 'Launch' }
+        'Another copy of Kol started.*' { $stage = 'Conflict' }
+    }
+    $version = if ($package.Version) { [string]$package.Version } else { [string]$installed.Version }
+    if ($version -notmatch '^\d{1,4}\.\d{1,4}\.\d{1,4}$') { $version = 'unknown' }
+    $kind = if ($AutoUpdatePid) { 'UpdateFailed' } else { 'InstallFailed' }
+    $event = @{timestamp=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); event=$kind; reason=$stage
+               version=$version; revision='unknown'}
+    $body = @{submission='automatic'; platform='winnt'; events=@($event)}
+    if (!$NoIdentity) {
+        $account = if ($CustomerId) { $CustomerId }
+            elseif (!$same -or $work.litellm.identity -eq 'username') { [Environment]::UserName }
+            else { $work.litellm.id }
+        if ($account -cmatch '\A[A-Za-z0-9_.@+-]{1,128}\z') { $body.reporter = $account }
+    }
+    $json = ConvertTo-Json -InputObject $body -Depth 4 -Compress
+    Submit-KolDiagnostic "$base/v1/diagnostics" $json
+}
+
+function Submit-KolDiagnostic([string]$Url, [string]$JsonBody) {
+    $request = [Net.HttpWebRequest]::Create($Url)
+    $request.AllowAutoRedirect = $false
+    $request.Timeout = $request.ReadWriteTimeout = 3500
+    if ($NetworkProxy -eq 'direct') { $request.Proxy = $null }
+    $request.Method = 'POST'
+    $request.ContentType = 'application/json'
+    $bytes = [Text.Encoding]::UTF8.GetBytes($JsonBody)
+    $request.ContentLength = $bytes.Length
+    $stream = $request.GetRequestStream()
+    try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+    $request.GetResponse().Dispose()
+}
+
+function Stop-KolForManualSetup($Installed) {
+    if (!$Force -or $AutoUpdatePid) { throw 'Forced shutdown requires manual setup.' }
+    Write-KolProgress 'Force-stopping this Kol installation. Active recordings and unsaved work may be lost.'
+    $dir = Split-Path -Parent $Installed.Path
+    $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    $previous = @{running=$false; windowOpen=$false; startupMethod=$(if ($kolCliShell) {'gitbash'} else {'native'})}
+    # Stop the resident first so it cannot spawn another window or workbench.
+    foreach ($name in 'kol-desktop','kol-window','kol','transcribe') {
+        $expected = Join-Path $dir "$name.exe"
+        foreach ($proc in Get-Process -Name $name -ErrorAction SilentlyContinue) {
+            if ($proc.SessionId -ne $session -or $proc.Path -ne $expected) { continue }
+            if ($name -eq 'kol-desktop') { $previous.running = $true }
+            if ($name -eq 'kol-window' -and $proc.MainWindowHandle -ne 0) { $previous.windowOpen = $true }
+            try {
+                $proc.Kill()
+                if (!$proc.WaitForExit(10000)) { throw "Timed out stopping $name." }
+            } catch {
+                if (!$proc.HasExited) { throw }
+            }
+            if ($name -eq 'kol-desktop') {
+                $marker = Join-Path (Split-Path -Parent (Get-KolRestoreDirectory)) 'resident.session'
+                if ((Get-Content -LiteralPath $marker -First 1 -ErrorAction SilentlyContinue) -eq [string]$proc.Id) {
+                    Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+    return $previous
+}
+
 function Install-KolPackage($Package, $Installed) {
     $scratch = Join-Path ([IO.Path]::GetTempPath()) ('kol-' + [guid]::NewGuid().ToString('N'))
     $null = New-Item -ItemType Directory -Path $scratch
     $previous = $null
     try {
+        $setupStage = 'Download'
         $exe = Save-KolInstaller $Package $scratch
         $flags = '/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NORESTARTAPPLICATIONS /NOFORCECLOSEAPPLICATIONS'
+        $setupStage = 'Shutdown'
         if ($Installed) {
-            if ($Installed.Supported) {
+            if ($Force -and !$AutoUpdatePid) {
+                $previous = Stop-KolForManualSetup $Installed
+            } elseif ($Installed.Supported) {
                 $stop = if ($AutoUpdatePid) { @('setup','--stop-for-update',"$AutoUpdatePid") }
                         else { @('setup','--stop') }
                 $previous = Invoke-KolCommand $Installed.Path $stop
@@ -350,6 +449,7 @@ function Install-KolPackage($Package, $Installed) {
                 $previous = @{running=$status.state -ne 'Offline'; windowOpen=$status.windowOpen}
             }
         }
+        $setupStage = 'Install'
         Write-KolProgress "Installing Kol $($Package.Version) for this user..."
         $process = Start-Process -FilePath $exe -ArgumentList $flags -PassThru -Wait
         if ($process.ExitCode -ne 0) { throw "Kol installer exited with $($process.ExitCode)." }
@@ -364,6 +464,7 @@ function Install-KolPackage($Package, $Installed) {
         $current.Previous = $previous
         return $current
     } catch {
+        $_.Exception.Data['KolStage'] = $setupStage
         Resume-Kol $Installed $previous
         throw
     } finally {
@@ -422,6 +523,7 @@ function Update-KolInTray($Installed) {
     if (!$installed.Supported) { return }
     $desktop = Join-Path (Split-Path -Parent $installed.Path) 'kol-desktop.exe'
     if ((Get-Process -Id $AutoUpdatePid -ErrorAction Stop).Path -ne $desktop) { return }
+    $setupStage = 'Manifest'
     if ($Rollback) {
         $package = Read-KolReceipt 'previous'
         if (!$package -or $package.Version -gt $installed.Version -or
@@ -443,6 +545,7 @@ function Update-KolInTray($Installed) {
     Resume-Kol $installed $installed.Previous
 }
 
+if ($Force -and $AutoUpdatePid) { throw '-Force cannot be used for automatic updates.' }
 if ($env:OS -ne 'Windows_NT' -or ![Environment]::Is64BitOperatingSystem) {
     throw 'Run Kol setup on Windows x64, as the person who will use Kol.'
 }
@@ -494,6 +597,9 @@ if ($NetworkProxy -in 'auto','keep','system','direct') {
     }
 }
 
+$setupStage = 'Setup'
+$installed = $null
+$package = $null
 $mutex = [Threading.Mutex]::new($false, 'Local\app.kol.dictation.setup')
 $locked = $false
 try {
@@ -518,6 +624,7 @@ try {
     $saveReleaseUrl = $PSBoundParameters.ContainsKey('ReleaseUrl')
     if ($Preview -and $saveReleaseUrl) { throw 'Choose -Preview or -ReleaseUrl.' }
     $ReleaseUrl = Resolve-KolReleaseUrl $ReleaseUrl $releaseFile $saveReleaseUrl
+    $setupStage = 'Detect'
     $kolCliShell = Get-KolCliShell $StartupMethod
     $installed = Get-KolInstalled
     # Tray updates never migrate, change preferences,
@@ -541,6 +648,7 @@ try {
             $Startup = 'Keep'
         }
     }
+    $setupStage = 'Manifest'
     $package = Get-KolPackage
     $fresh = !$installed
     if ($ConfigUrl -and $package.Version -lt [version]'4.2.7' -and ($fresh -or $installed.Version -lt [version]'4.2.7')) {
@@ -557,6 +665,7 @@ try {
     } elseif (!$installed.Supported) {
         throw 'The installed version is newer but does not support managed setup. No downgrade was attempted.'
     }
+    $setupStage = 'Configure'
     if ($Startup -eq 'Auto') { $Startup = if ($fresh) { 'On' } else { 'Keep' } }
     $options = @('setup','--apply','--restart','--import',$Import.ToLowerInvariant(),
                  '--providers',$Providers.ToLowerInvariant(),'--start-at-login',$Startup.ToLowerInvariant(),
@@ -598,6 +707,12 @@ try {
     }
     if (!$KeepKolboo) {
         Write-KolProgress 'Setup will force-stop Kolboo if running. Unsaved recordings may be lost.'
+    }
+    if ($Force -and !$upgrade) {
+        $setupStage = 'Shutdown'
+        $installed.Previous = Stop-KolForManualSetup $installed
+        if ($installed.Previous.windowOpen -and '--show' -notin $options) { $options += '--show' }
+        $setupStage = 'Configure'
     }
     Write-KolProgress 'Applying settings and starting Kol...'
     try { $report = Invoke-KolCommand $installed.Path $options $Key }
@@ -662,6 +777,10 @@ try {
         Write-KolProgress "Kol $label is running."
         if (!$report.onboarded -and !$report.configWarning) { Write-KolProgress 'Finish choosing a provider in the Kol window.' }
     }
+} catch {
+    $failure = $_
+    try { Send-KolSetupFailure $failure } catch { Write-KolProgress 'Setup diagnostics could not be delivered.' }
+    throw $failure
 } finally {
     $Key = $null
     if ($locked) { $mutex.ReleaseMutex() }

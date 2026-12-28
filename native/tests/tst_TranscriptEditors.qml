@@ -51,7 +51,7 @@ Item {
         if (action==="workbench.detach") return
         if (action==="history.page") {
             pageRequests++
-            done(rows.filter(r=>!params.before || r.created<params.before.started).slice(0,50))
+            done(rows.filter(r=>(!r.archived || params.filters.showArchived) && (!params.before || r.created<params.before.started)).slice(0,50))
         }
         else if (action==="history.get") {
             optionalGet=params.optional
@@ -108,6 +108,26 @@ Item {
             tryVerify(()=>view.item?.selected?.id==="entry-0")
         }
         function cleanup() { view.active=false }
+        function test_archiveAndRestore() {
+            const panel=view.item
+            control("Archive dictation").clicked()
+            compare(fixture.pending.action,"history.archive")
+            verify(fixture.pending.params.archived)
+            fixture.rows[0].archived=true
+            fixture.pending.done()
+            tryVerify(()=>panel.selected?.id==="entry-1")
+            panel.criteria={showArchived:true}
+            panel.reset()
+            tryVerify(()=>panel.selected?.id==="entry-0")
+            control("Restore dictation").clicked()
+            verify(!fixture.pending.params.archived)
+            fixture.rows[0].archived=false
+            fixture.pending.done()
+            panel.criteria={}
+            panel.reset()
+            compare(panel.rowAt(0).id,"entry-0")
+            verify(control("Archive dictation").enabled)
+        }
         function test_minimizedLibrary() {
             compare(fixture.bridge.watching,[true,true])
             fixture.visibility=Window.Minimized

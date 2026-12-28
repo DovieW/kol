@@ -201,7 +201,7 @@ QJsonObject dispatch(const QString& root, const QString& command, const QJsonObj
             return ok(library.page(params["search"].toString(), params["offset"].toInt(),
                                    params["limit"].toInt(50)));
         auto row = library.get(params["id"].toString());
-        if (row.isEmpty())
+        if (row.isEmpty() || row["archived"].toBool())
             return problem("Dictation not found.");
         row.remove("request");
         return ok(row);

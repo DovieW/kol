@@ -154,6 +154,10 @@ Item {
             }
             for (const {id} of needed) {
                 const args={feed:true,before:state[id]?.before,search:panel.query,filters:panel.filters}
+                if (id!=="history" && panel.filters.showArchived) {
+                    args.filters=Object.assign({},panel.filters)
+                    delete args.filters.showArchived
+                }
                 const action=id==="shared" ? "workbench.library" : id==="history" ? "history.page" :
                              id==="meeting" ? "meeting.list" : "workbench.libraryFiles"
                 if (id==="shared") args.action="list"
@@ -342,8 +346,8 @@ Item {
                             bits.push(Theme.date(record.started))
                             return bits.join(" · ")
                         }
-                        readonly property string badge:record.importedMode==="meeting"?"meeting":panel.sources.find(s=>s.id===record.source)?.icon || "shared"
-                        Accessible.name:title + ", " + category + ", " + stats + " " + stateText
+                        readonly property string badge:record.archived?"archive":record.importedMode==="meeting"?"meeting":panel.sources.find(s=>s.id===record.source)?.icon || "shared"
+                        Accessible.name:(record.archived?"Archived, ":"") + title + ", " + category + ", " + stats + " " + stateText
                         background:Rectangle {
                             radius:9
                             color:cell.highlighted ? Theme.shade : cell.hovered ? Theme.hover : "transparent"

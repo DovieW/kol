@@ -201,6 +201,7 @@ QJsonObject localControl(const QString& name, const QJsonObject& options, const 
             return ok(history.usage(qBound(0, args["days"].toInt(), 36500), now));
         const auto id = args["id"].toString();
         const auto row = history.get(id);
+        if (row["archived"].toBool()) return problem("Dictation unavailable.");
         auto outcome = history.outcome(id);
         if (row.isEmpty() && outcome.isEmpty())
             return problem("Dictation unavailable. It may have expired or been deleted.");

@@ -68,6 +68,7 @@ QString launch(const QString& root, const QString& desktop, bool show, QJsonObje
         return "Cannot start the installed Kol desktop.";
     QElapsedTimer timeout;
     timeout.start();
+    bool waitingForWindow = false, retriedWindow = false;
     do {
         bool connected = false;
         const auto reply = call(root, {{"action", "setup.status"}}, connected, 1200);
@@ -77,7 +78,15 @@ QString launch(const QString& root, const QString& desktop, bool show, QJsonObje
                 (viaGit ? state["launchId"] != launchId : state["pid"].toInteger() != pid))
                 return "Another copy of Kol started. Quit it and run setup again.";
             if (show && !state["windowOpen"].toBool()) {
-                QThread::msleep(120);
+                // A cold Windows launch can outlast the original setup timeout.
+                // Ask the verified resident to reopen a failed window once.
+                // Desktop::show ignores the request while the UI is loading.
+                waitingForWindow = true;
+                if (!retriedWindow && timeout.elapsed() >= 10000) {
+                    retriedWindow = true;
+                    call(root, {{"action", "show"}}, connected, 1200);
+                }
+                QThread::msleep(200);
                 continue;
             }
             if (report.contains("onboarded") && report["onboarded"] != state["onboarded"])
@@ -88,8 +97,11 @@ QString launch(const QString& root, const QString& desktop, bool show, QJsonObje
             return {};
         }
         QThread::msleep(100);
-    } while (timeout.elapsed() < 15000);
-    return "Kol did not confirm startup. Check the installation and try again.";
+    } while (timeout.elapsed() < 45000);
+    if (waitingForWindow)
+        return "Kol responded, but the main window did not confirm opening within 45 seconds after a retry.";
+    return viaGit ? "Git Bash launched, but Kol did not respond to the startup check within 45 seconds."
+                  : "Kol did not respond to the startup check within 45 seconds.";
 }
 
 QString readKey(QByteArray& key) {

@@ -66,6 +66,10 @@ bool History::openReadOnly(const QJsonObject& prefs, qint64 now) {
     db_.setConnectOptions("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=1000");
     if (!db_.open() || !exec("PRAGMA trusted_schema=OFF"))
         return false;
+    // An offline CLI may read an older library before the resident migrates it.
+    if (!db_.tables().contains("archived_dictations") &&
+        !exec("CREATE TEMP TABLE archived_dictations(id TEXT PRIMARY KEY)"))
+        return false;
     const auto text = prefs["textDays"].toInt(), audio = prefs["audioDays"].toInt();
     if (text <= 0 && audio <= 0)
         return true;
@@ -105,6 +109,8 @@ bool History::open() {
         keepText INTEGER NOT NULL, keepAudio INTEGER NOT NULL,
         bytes INTEGER NOT NULL DEFAULT 0, raw TEXT, cleaned TEXT, edited TEXT,
         error TEXT NOT NULL DEFAULT ''
+    ))") && exec(R"(CREATE TABLE IF NOT EXISTS archived_dictations(
+        id TEXT PRIMARY KEY REFERENCES dictations(id) ON DELETE CASCADE
     ))") && exec(R"(CREATE TABLE IF NOT EXISTS parts(
         id TEXT NOT NULL REFERENCES dictations(id) ON DELETE CASCADE,
         part INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY(id,part)
@@ -269,6 +275,15 @@ bool History::removeAudio(const QString& id) {
         return false;
     const auto path = audioPath(id);
     return (!QFileInfo::exists(path) && !QFileInfo(path).isSymLink()) || QFile::remove(path);
+}
+bool History::setArchived(const QString& id, bool archived) {
+    if (!validId(id)) return false;
+    QSqlQuery query(db_);
+    const auto sql = archived
+        ? "INSERT OR IGNORE INTO archived_dictations SELECT id FROM dictations WHERE id=? "
+          "AND status IN ('completed','failed','interrupted')"
+        : "DELETE FROM archived_dictations WHERE id=?";
+    return bind(query, sql, {id}) && query.numRowsAffected() == 1;
 }
 bool History::erase(const QString& id) {
     if (!validId(id))
@@ -898,6 +913,10 @@ QJsonArray History::page(const QString& search, int offset, int limit, const QJs
                        "(SELECT mode FROM kolboo_entries WHERE id=dictations.id) AS importedMode";
     }
     QString where;
+    if (filters["showArchived"].toBool())
+        columns += ",id IN (SELECT id FROM archived_dictations) AS archived";
+    else
+        where = " AND id NOT IN (SELECT id FROM archived_dictations)";
     QVariantList args;
     if (!before.isEmpty()) {
         where += " AND (created,id)<(?,?)";
@@ -992,6 +1011,9 @@ QJsonObject History::get(const QString& id) const {
     auto row = unpack(query);
     row["hasAudio"] = row["keepAudio"].toInt() && audioBytes(audioPath(id)) > 0;
     query.finish();
+    if (bind(query, "SELECT 1 FROM archived_dictations WHERE id=?", {id}) && query.next())
+        row["archived"] = true;
+    query.finish();
     if (bind(query,
              "SELECT mode,seconds,EXISTS(SELECT 1 FROM kolboo_moves m WHERE m.source=e.source) "
              "FROM kolboo_entries e WHERE id=?",
@@ -1006,7 +1028,7 @@ QJsonObject History::get(const QString& id) const {
 QJsonArray History::lastLevels() const {
     QSqlQuery query(db_);
     if (!query.exec("SELECT id FROM dictations WHERE status='completed' AND keepAudio "
-                    "ORDER BY created DESC,id DESC LIMIT 32"))
+                    "AND id NOT IN (SELECT id FROM archived_dictations) ORDER BY created DESC,id DESC LIMIT 32"))
         return {};
     while (query.next()) {
         const auto id = query.value(0).toString();
@@ -1027,7 +1049,8 @@ QJsonArray History::lastLevels() const {
 QString History::lastText() const {
     QSqlQuery query(db_);
     if (!query.exec(R"(SELECT coalesce(edited,cleaned,raw) AS result FROM dictations
-        WHERE status='completed' AND keepText AND length(trim(result))>0 ORDER BY created DESC,id DESC LIMIT 1)") ||
+        WHERE status='completed' AND keepText AND id NOT IN (SELECT id FROM archived_dictations)
+        AND length(trim(result))>0 ORDER BY created DESC,id DESC LIMIT 1)") ||
         !query.next())
         return {};
     return query.value(0).toString();

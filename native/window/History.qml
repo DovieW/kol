@@ -39,13 +39,13 @@ Item {
         editor.deselect()
         editor.cursorPosition=0
         if (!id) { entry={}; return }
-        const cached=recent.find(row=>row.id===id)
+        const cached=recent.find(row=>row.id===id && (!row.archived || workspace.filters?.showArchived))
         if (cached) entry=cached
         choose(id,true)
     }
     function choose(id, optional=false) {
         const token = ++detailId
-        host.call("history.get", {id,optional}, data => {
+        host.call("history.get", {id,optional,showArchived:!!workspace.filters?.showArchived}, data => {
             if (detached || token !== detailId || saving) return
             if (editing && data?.keepText) return
             if (!data?.keepText) editing=false
@@ -368,6 +368,28 @@ Item {
                 Tap { visible:!!root.entry.audio && !root.host.config.keepText; text:"Enable text history"; onClicked:root.host.configurePage(5) }
                 Tap { visible:!!root.host.config.featureCleanup && root.entry.status==="completed" && !!root.shown; glyph:"cleanup"; text:"Clean up again"; onClicked:root.clean() }
                 Item { Layout.fillWidth: true }
+                Tap {
+                    glyph: root.entry.archived ? "archive-restore" : "archive"
+                    tip: root.entry.archived ? "Restore dictation" : "Archive dictation"
+                    enabled: !!root.entry.id && !root.processing && !root.writing
+                    onClicked: {
+                        const archived = !root.entry.archived
+                        root.writing = true
+                        root.host.call("history.archive", {id:root.entry.id, archived}, () => {
+                            root.writing = false
+                            root.leave()
+                            root.recent = []
+                            if (root.workspace.filters?.showArchived) {
+                                root.entry = Object.assign({},root.entry,{archived})
+                                root.reload(true)
+                            } else {
+                                root.workspace.open(null)
+                                root.reload()
+                            }
+                            root.host.flash(archived ? "Archived · Find it in Filter transcripts" : "Dictation restored")
+                        }, () => root.writing = false)
+                    }
+                }
                 Tap {
                     glyph: "trash"; tip: "Delete dictation"; kind: "delete"
                     onClicked: {

@@ -38,6 +38,12 @@ func (d diagnostic) valid() bool {
 		return false
 	}
 	switch d.Event {
+	case "InstallFailed", "UpdateFailed":
+		return d.Context == "" && slices.Contains(strings.Fields("Setup Detect Manifest Download Checksum Shutdown Busy Install Configure Launch Conflict StartupTimeout WindowTimeout"), d.Reason)
+	case "StartupFailed":
+		return d.Context == "" && (d.Reason == "Library" || d.Reason == "Session" || d.Reason == "Interrupted")
+	case "UnexpectedExit", "WindowCrashed":
+		return d.Context == "" && d.Reason == "Unknown"
 	case "PasteRefused", "PasteBlocked", "CopyFailed", "EnterUnconfirmed":
 		return slices.Contains(pasteReasons, d.Reason)
 	case "TranscriptionFailed", "CleanupFailed":

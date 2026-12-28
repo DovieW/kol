@@ -176,6 +176,7 @@ Desktop::~Desktop() {
             ui_.waitForFinished(1000);
         }
     }
+    events_.endSession();
     events_.append(Code::Exit);
 }
 bool Desktop::pruneHistory() {
@@ -208,11 +209,25 @@ QString Desktop::start(bool trayOnly) {
     if (auto error = settings_.load(); !error.isEmpty())
         return error;
     configureNetworkProxy(settings_.values()["networkProxy"].toObject());
-    if (!history_.open() || !history_.recover() || !pruneHistory())
+    const auto diagnostics = settings_.values()["diagnosticsProvider"].toString();
+    events_.beginSession(isWorkProvider(diagnostics) ? diagnostics : QString{});
+    const auto startupFailed = [this](int reason) {
+        events_.append(Code::StartupFailed, reason);
+        // No application event loop will run after a fatal startup error.
+        QElapsedTimer deadline;
+        deadline.start();
+        while (reportsInFlight_ && deadline.elapsed() < 3000)
+            QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 50);
+    };
+    if (!history_.open() || !history_.recover() || !pruneHistory()) {
+        startupFailed(1);
         return "Unable to open the private dictation library. Check permissions, available disk space "
                "and file format.";
-    if (!server_.listen(root_))
+    }
+    if (!server_.listen(root_)) {
+        startupFailed(2);
         return "Unable to start the local session.";
+    }
     events_.append(Code::Launch);
     wire();
     setupTray();
@@ -272,6 +287,7 @@ QString Desktop::start(bool trayOnly) {
         show();
     else
         prepareWindow();
+    events_.sessionReady();
     return {};
 }
 bool Desktop::idleForUpdate() const {
@@ -519,9 +535,9 @@ void Desktop::wire() {
         if (error != QProcess::FailedToStart || quitting_)
             return;
         clearOpeningIndicator();
+        events_.append(Code::WindowFailed);
         if (std::exchange(preparing_, false))
             return;
-        events_.append(Code::WindowFailed);
         notify("The Kol window is unavailable. Check the installation.");
     });
     connect(&ui_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
@@ -529,12 +545,12 @@ void Desktop::wire() {
         if (quitting_)
             return;
         clearOpeningIndicator();
-        if (std::exchange(preparing_, false))
-            return;
+        const bool prepared = std::exchange(preparing_, false);
         if (code || status != QProcess::NormalExit) {
-            events_.append(Code::WindowFailed);
+            events_.append(status == QProcess::CrashExit ? Code::WindowCrashed : Code::WindowFailed);
+            if (prepared) return;
             notify("The window closed unexpectedly. Dictation is still running.");
-        } else {
+        } else if (!prepared) {
             prepareWindow();
         }
     });
@@ -1765,6 +1781,8 @@ void Desktop::route(const QString& cmd,const QJsonObject& args,bool window,const
     }
     if (cmd == "history.get") {
         auto row = history_.get(key);
+        if (row["archived"].toBool() && !(window && args["showArchived"].toBool()))
+            row = {};
         if (row.isEmpty()) {
             // A selected temporary row can disappear on successful delivery.
             if (window && args["optional"].toBool())
@@ -2118,6 +2136,12 @@ void Desktop::route(const QString& cmd,const QJsonObject& args,bool window,const
         const auto error = dictation_.retranscribe(key, prefs);
         reply(error.isEmpty() ? ok(dictation_.id()) : problem(error));
         return;
+    }
+    if (window && cmd == "history.archive") {
+        if (dictation_.find(key) || !args["archived"].isBool() ||
+            !history_.setArchived(key, args["archived"].toBool()))
+            return reply(problem("Could not change the archive status of this dictation."));
+        return reply(ok());
     }
     if (cmd == "history.delete" || cmd == "history.edit") {
         if (!validId(key) || dictation_.find(key)) {

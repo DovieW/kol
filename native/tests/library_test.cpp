@@ -248,6 +248,32 @@ class LibraryTest final : public QObject {
         QVERIFY(!other.load().isEmpty());
         QCOMPARE(other.values(), s.values());
     }
+    void archiveDictation() {
+        QTemporaryDir dir;
+        History history(dir.path());
+        QVERIFY(history.open());
+        const auto id = newId();
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        QVERIFY(history.start(id, requestSnapshot(defaults()), now));
+        QVERIFY(!history.setArchived(id, true));
+        QVERIFY(history.transition(id, "transcribing", BytesPerSecond));
+        QVERIFY(history.setRaw(id, "needle"));
+        QVERIFY(history.finish(id, "needle"));
+        QVERIFY(history.setArchived(id, true));
+        QVERIFY(history.lastText().isEmpty());
+        QVERIFY(history.page("", 0, 10).isEmpty());
+        History reader(dir.path());
+        QVERIFY(reader.openReadOnly({{"textDays", 30}}, now));
+        QVERIFY(reader.page("needle", 0, 10).isEmpty());
+        const QJsonObject options{{"filters", QJsonObject{{"showArchived", true}}}};
+        const auto rows = reader.page("needle", 0, 10, options);
+        QCOMPARE(rows.size(), 1);
+        QVERIFY(rows.first().toObject()["archived"].toInt());
+        QVERIFY(reader.get(id)["archived"].toBool());
+        QVERIFY(history.setArchived(id, false));
+        QCOMPARE(history.lastText(), "needle");
+        QCOMPARE(reader.page("needle", 0, 10).size(), 1);
+    }
     void legacyModelLookupIsReadOnly() {
         QTemporaryDir dir;
         History history(dir.path());

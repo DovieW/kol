@@ -30,6 +30,7 @@ class History final {
     bool finish(const QString& id, const QString& cleaned, const QString& error = {});
     bool edit(const QString& id, const QString& text);
     bool retry(const QString& id, const QJsonObject& request);
+    bool setArchived(const QString& id, bool archived);
     bool erase(const QString& id);
     // Content-free measurements are independent of history retention.
     QJsonObject outcome(const QString& id) const;
