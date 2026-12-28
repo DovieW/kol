@@ -160,10 +160,14 @@ endif()
 add_executable(kol native/main.cpp native/desktop/setup.cpp native/desktop/control_cli.cpp)
 target_link_libraries(kol PRIVATE kol_desktop)
 if("$ENV{GITHUB_SHA}" MATCHES "^[0-9a-f]+$")
-  target_compile_definitions(kol_core PUBLIC KOL_REVISION="$ENV{GITHUB_SHA}")
+  set(kol_revision "$ENV{GITHUB_SHA}")
 else()
-  target_compile_definitions(kol_core PUBLIC KOL_REVISION="local")
+  set(kol_revision "local")
 endif()
+# Keep the per-commit define out of unrelated translation units.
+set_property(SOURCE native/core/management.cpp native/desktop/runtime.cpp native/main.cpp
+             native/platform/mac_updates.mm native/tests/channel_test.cpp
+             APPEND PROPERTY COMPILE_DEFINITIONS KOL_REVISION="${kol_revision}")
 if(WIN32)
   target_sources(kol PRIVATE native/platform/windows_setup.cpp)
   target_link_libraries(kol PRIVATE advapi32)

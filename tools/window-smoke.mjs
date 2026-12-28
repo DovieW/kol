@@ -191,7 +191,11 @@ async function exercisePackage() {
     const [code] = await once(probe, "exit")
     assert.equal(code, 0, "Windows did not paint the installed library on launch")
   }
-  for (const page of ["appRules","siteRules:https://example.test/chat","meeting","file","history:example-1"]) {
+  // Cold runners may still be loading the file form when another navigation arrives.
+  await until(()=>events.includes("meeting.list"), "loading library meetings")
+  send({event:"show",data:"file"})
+  await until(()=>events.includes("workbench.providers"), "loading file providers")
+  for (const page of ["appRules","siteRules:https://example.test/chat","meeting","history:example-1"]) {
     send({event:"show",data:page})
     await delay(240)
   }
