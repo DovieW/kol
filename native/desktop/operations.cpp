@@ -136,6 +136,8 @@ QMap<QString, Operation> catalog() {
         "Read retention, status, timing, error and delivery metadata.");
     add("history.usage", "history.usage", "days:int", "offline",
         "Inspect storage use and retention impact.");
+    add("history.archive", "history.archive", "id! archived:bool!", "write",
+        "Archive a finished dictation or restore it with archived=false.");
     add("history.edit", "history.edit", "id! text!", "write stdin",
         "Save an edit without changing the original.");
     for (const auto* op : {"play", "reveal"})

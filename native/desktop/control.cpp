@@ -229,7 +229,7 @@ void Desktop::control(const QJsonObject& options, const Reply& reply) {
                 server_.notify("settings", snapshot());
             return reply(ok());
         }
-        if (command == "history.edit" || command == "history.delete")
+        if (command == "history.edit" || command == "history.delete" || command == "history.archive")
             server_.notify("history");
         if (command == "browser.addRule") {
             const auto error = response["data"].toObject()["error"].toString();

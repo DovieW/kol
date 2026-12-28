@@ -147,7 +147,7 @@ QJsonObject list(const QString& root, const QJsonObject& prefs, const QJsonObjec
                 if (!content)
                     row = subset(row, {"id", "scope", "started", "created", "revision", "status",
                                        "provider", "model", "seconds", "bytes", "words", "hasAudio",
-                                       "keepText", "imported", "importedMode", "version"});
+                                       "keepText", "archived", "imported", "importedMode", "version"});
                 row["source"] = source;
                 rows.push_back(row);
                 if (reverse && qsizetype(rows.size()) > offset + limit + 1)

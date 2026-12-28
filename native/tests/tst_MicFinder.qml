@@ -71,7 +71,7 @@ Item {
             finder.update({done:true,elapsed:7500,rows:[
                 {id:"a",playable:true,clear:true,score:10,detail:"Clear"},
                 {id:"b",playable:true,clear:true,score:33,detail:"Clear"}]})
-            wait(50)
+            waitForPolish(finder.contentItem)
             const a=findChild(finder.contentItem,"listen-a")
             const b=findChild(finder.contentItem,"listen-b")
             const pick=findChild(finder.contentItem,"pick-a")
@@ -88,7 +88,10 @@ Item {
             fixture.playingMic=""
             compare(a.text,"Listen")
             compare(finder.selected,"b")
-            mouseClick(pick)
+            tryVerify(()=>pick.visible && pick.enabled && pick.width>=18 && pick.height>0)
+            waitForRendering(pick)
+            mouseClick(pick,9,pick.height/2)
+            tryCompare(finder,"selected","a")
             verify(pick.checked)
             verify(!findChild(finder.contentItem,"pick-b").checked)
             finder.apply()
