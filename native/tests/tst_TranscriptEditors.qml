@@ -34,6 +34,7 @@ Item {
         signal libraryChanged(bool filesChanged)
         signal waveformReady(string url, var data)
         property var watching: []
+        function waveformFor(url) {}
         function watchLibrary(files,shared) { watching=[files,shared] }
         function fitsEdit(text) { return text.length < 300 }
         function pretty(value) { return JSON.stringify(value) }
@@ -215,6 +216,18 @@ Item {
             fixture.pending.done()
             verify(!view.item.dirty && editor.readOnly)
             compare(editor.text,"revised")
+        }
+        function test_canceledRecording() {
+            fixture.rows=[{id:"entry-0",created:50000,status:"completed",keepText:0,keepAudio:1,
+                           audio:"file:///sample.wav",bytes:32000,model:"",provider:"",text:""}]
+            fixture.refreshHistory()
+            const history=find(view,item=>item instanceof History)
+            tryVerify(()=>history.audioOnly)
+            compare(history.shown,"")
+            verify(!control("Copy").enabled)
+            control("Transcribe").click()
+            compare(fixture.pending.action,"history.retranscribe")
+            compare(fixture.pending.params.id,"entry-0")
         }
         function test_retentionAndPausedOriginal() {
             const history=find(view,item=>item instanceof History)

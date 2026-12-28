@@ -355,6 +355,12 @@ void Dictation::captured(quint64 token, qint64 bytes, const QString& error) {
         return;
     markTiming("captured");
     bytes_ = bytes;
+    if (state_ == State::Cancelling && !testing(mode_) && preferences_["keepAudio"].toBool() &&
+        preferences_["keepCanceledAudio"].toBool(true) && bytes > 0 &&
+        bytes == audioBytes(history_.audioPath(id_))) {
+        reset(history_.finishAudioOnly(id_, bytes) ? QString{} : storage);
+        return;
+    }
     if (state_ == State::Cancelling || testing(mode_)) {
         const auto message = state_ == State::Cancelling ? QString{}
                              : error.isEmpty() ? QString("Microphone test complete. No audio was sent.")

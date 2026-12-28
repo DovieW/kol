@@ -78,6 +78,17 @@ ColumnLayout {
                 }
             }
         }
+        Setting {
+            label: "Save canceled recordings"
+            help: dataPanel.cfg.keepAudio ?
+                "Keep canceled dictations as audio only. Choose Transcribe in history when you’re ready." :
+                "Turn on Save audio to keep canceled recordings."
+            Toggle {
+                enabled: !!dataPanel.cfg.keepAudio
+                checked: !!dataPanel.cfg.keepAudio && dataPanel.cfg.keepCanceledAudio !== false
+                onClicked: dataPanel.host.save({keepCanceledAudio:checked})
+            }
+        }
         Info {
             Layout.fillWidth: true
             text: "Custom limits are in days. Failed items are kept for recovery according to your save settings. Deleting a dictation removes both text and audio."

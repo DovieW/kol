@@ -223,6 +223,7 @@ QJsonObject defaults() {
             {"vocabulary", QJsonArray{}},
             {"replacements", QJsonArray{}},
             {"keepAudio", true},
+            {"keepCanceledAudio", true},
             {"keepText", true},
             {"audioDays", 0},
             {"textDays", 0},
@@ -787,6 +788,8 @@ QString Settings::update(const QJsonObject& patch) {
     if (auto error = validate(next); !error.isEmpty())
         return error;
     auto saved = next;
+    if (saved["keepCanceledAudio"].toBool())
+        saved.remove("keepCanceledAudio");
     if (saved["pendingEnrollment"].toObject().isEmpty())
         saved.remove("pendingEnrollment");
     if (saved["setupImports"].toArray().isEmpty())

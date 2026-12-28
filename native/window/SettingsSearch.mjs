@@ -127,6 +127,7 @@ export function results(text,cfg,mods,platform,portal) {
         ["Motion preference","reduce animations system settings"]])
         add(4,name,hints,undefined,"overlay")
     add(5,"Save text","dictation history expire days retention transcripts")
+    add(5,"Save canceled recordings","cancel cancelled audio dictation history transcribe later")
     add(5,"Save audio","dictation history recordings expire days retention")
     add(5,"Send errors automatically","diagnostics reports send recent errors")
     add(5,"Export local events","diagnostics logs")

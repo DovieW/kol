@@ -1437,6 +1437,7 @@ QString Desktop::configure(const QJsonObject& patch) {
     // such as an in-flight clipboard transaction need a save barrier.
     if (dictation_.busy()) {
         for (const auto* key : {"paste", "plasmaPaste", "protectPasteFocus", "keepAudio", "keepText",
+                                "keepCanceledAudio",
                                 "audioDays", "textDays", "shortcutBindings", "toggle", "send", "hold", "open", "pasteLast"}) {
             if (patch.contains(key) && patch[key] != settings_.effective()[key])
                 return "Finish pending dictations before changing this setting.";

@@ -69,7 +69,7 @@ ApplicationWindow {
     readonly property var micCounts: [defaultMic ? micUsage(defaultMic) : ""]
         .concat(enabledMics.map(d=>micUsage(d)))
     readonly property int micIndex: config.device ? enabledMics.findIndex(d=>d.id===config.device) : -1
-    function findMic() { micFinder.open() }
+    function findMic() { micFinder.openForTest() }
     MicFinder {
         id:micFinder
         host:app
@@ -413,7 +413,7 @@ ApplicationWindow {
             call("mods.status",{},result=>Theme.discover(result),null,true)
         present(config.onboarded ? (inMeeting ? "meeting:"+meeting.id : (data.page || "history")) : "setup")
         if (bridge.firstMicSetup && bridge.firstMicSetup() && !inMeeting && !status.recording)
-            Qt.callLater(app.findMic)
+            Qt.callLater(()=>micFinder.open())
     }, () => Qt.exit(1))
     Shortcut { sequences: [StandardKey.Close]; onActivated: app.close() }
     Shortcut { sequences: [StandardKey.Quit]; onActivated: app.finish(true) }

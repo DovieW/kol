@@ -20,6 +20,7 @@ Item {
     readonly property bool paused: !!entry.id && host.blocked?.id===entry.id
     property string version: "Latest"
     readonly property string shown: version === "Original" ? entry.raw || "" : version === "Cleaned" ? entry.cleaned || "" : entry.text || ""
+    readonly property bool audioOnly: entry.status==="completed" && !!entry.audio && !entry.model && !entry.keepText
     readonly property bool needsRetry: ["interrupted","failed"].includes(entry.status)
     readonly property bool needsProvider: Theme.managed(host.config.provider)
         ? !Theme.options(host.config.provider,"transcribe").includes(host.config.model)
@@ -169,7 +170,9 @@ Item {
                 text: root.searchText ? "Try another word or model." :
                       !root.host.selectedMic ? "Connect a microphone or enable one in Settings → Dictation." :
                       root.host.status.state==="Starting" ? "Wait for the microphone before speaking." :
-                      root.host.status.recording ? "Choose Stop to finish or Cancel to discard this recording." :
+                      root.host.status.recording ? (root.host.config.keepAudio && root.host.config.keepCanceledAudio!==false ?
+                          "Choose Stop to transcribe or Cancel to save just the audio." :
+                          "Choose Stop to finish or Cancel to discard this recording.") :
                       root.needsProvider ? "Choose a provider and model for dictation in Settings." :
                       root.guide.key ? root.guide.text :
                       root.host.config.showDictate ? "Choose Dictate, or assign a shortcut in Settings." :
@@ -202,7 +205,7 @@ Item {
                     Layout.fillWidth: true
                     spacing: 5
                     Type { Layout.fillWidth: true; size: 20; strong: true; text: root.entry.created ? Theme.date(root.entry.created) : "" }
-                    Type { Layout.fillWidth: true; color: Theme.muted; size: 13; leadingIcon:Theme.providerIcon(root.entry.provider); text: root.entry.model ? Theme.provider(root.entry.provider) + "  ·  " + root.entry.model +
+                    Type { Layout.fillWidth: true; color: Theme.muted; size: 13; leadingIcon:root.audioOnly ? "mic" : Theme.providerIcon(root.entry.provider); text: root.audioOnly ? "Audio only" : root.entry.model ? Theme.provider(root.entry.provider) + "  ·  " + root.entry.model +
                         (root.entry.importedMode ? (root.entry.moved ? "  ·  Moved from Kolboo" : "  ·  From Kolboo") : "") : "" }
                 }
                 Tap {
@@ -335,7 +338,7 @@ Item {
                             framed: false
                             font.pixelSize: 16
                             readOnly: !root.editing || root.saving
-                            placeholderText: root.entry.keepText ? (root.paused || root.needsRetry ? "No transcript yet." : "Working…") : "No text saved for this recording."
+                            placeholderText: root.audioOnly ? "Saved without transcription." : root.entry.keepText ? (root.paused || root.needsRetry ? "No transcript yet." : "Working…") : "No text saved for this recording."
                             rightPadding: 12
                         }
                     }
@@ -356,10 +359,10 @@ Item {
                     }
                 }
                 Tap {
-                    visible: !!root.entry.audio && !root.needsRetry && root.canRetry && root.width>650
-                    text: "Transcribe again"; glyph:"retry"
+                    visible: !!root.entry.audio && !root.needsRetry && root.canRetry && (root.audioOnly || root.width>650)
+                    text: root.audioOnly ? "Transcribe" : "Transcribe again"; glyph:"retry"
                     tip: "Use " + Theme.provider(root.host.config.provider) + " · " + root.host.config.model + " and keep the original."
-                    kind: "normal"; onClicked: root.retry(true)
+                    kind: root.audioOnly ? "primary" : "normal"; onClicked: root.retry(true)
                 }
                 Tap { visible:!!root.entry.audio && root.host.config.keepText; glyph:Theme.providerIcon(root.host.config.provider); text:root.canRetry?"Model…":"Choose model…"; tip: Theme.provider(root.host.config.provider)+" · "+root.host.config.model; onClicked:picker.open() }
                 Tap { visible:!!root.entry.audio && !root.host.config.keepText; text:"Enable text history"; onClicked:root.host.configurePage(5) }

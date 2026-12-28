@@ -26,15 +26,24 @@ Item {
         when:windowShown
         function init() {
             fixture.patch=null
-            finder.open()
+            finder.openForTest()
             tryCompare(finder,"opened",true)
-            finder.start()
             finder.update({done:false,elapsed:1800,rows:[{id:"a",level:.5},{id:"b",level:.1}]})
             compare(fixture.ids,["a","b"])
         }
         function cleanup() {
             finder.close()
             tryCompare(finder,"visible",false)
+        }
+        function test_firstLaunchWaitsForClick() {
+            finder.close()
+            tryCompare(finder,"visible",false)
+            fixture.ids=[]
+            finder.open()
+            tryCompare(finder,"opened",true)
+            compare(fixture.ids,[])
+            finder.start()
+            compare(fixture.ids,["a","b"])
         }
         function test_rank() {
             finder.update({done:true,elapsed:7500,rows:[

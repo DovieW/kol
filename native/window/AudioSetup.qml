@@ -104,10 +104,19 @@ Panel {
             onClicked: form.host.call("record", {command:form.testing ? "stop" : "test"})
         }
     }
-    Tap {
-        text:"Find my microphone"; glyph:"mic"; kind:"quiet"
-        enabled:!form.host.status.recording
-        onClicked:{ form.flush(); form.host.findMic() }
+    RowLayout {
+        Layout.fillWidth:true
+        spacing:12
+        Tap {
+            text:"Find my microphone"; glyph:"mic"
+            enabled:!form.host.status.recording && !form.host.inMeeting
+            onClicked:{ form.flush(); form.host.findMic() }
+        }
+        Info {
+            Layout.fillWidth:true
+            visible:!!form.host.status.recording || !!form.host.inMeeting
+            text:"Finish recording to compare microphones."
+        }
     }
     Rectangle {
         color: Theme.line; radius: 3; implicitHeight: 6

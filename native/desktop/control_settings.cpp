@@ -34,7 +34,7 @@ const QMap<QString, QStringList> groups{
     {"features",
      {"featureFiles", "featureYouTube", "featureMeetings", "featureShared", "featureCleanup",
       "featureRules", "showDictate", "meetingMini", "meetingPosition"}},
-    {"retention", {"keepAudio", "keepText", "audioDays", "textDays"}},
+    {"retention", {"keepAudio", "keepCanceledAudio", "keepText", "audioDays", "textDays"}},
     {"reporting", {"diagnosticsProvider"}},
     {"startup",
      {"startupMethod", "startAtLogin", "autoUpdate", "updateOnStartup", "showAtLogin", "closeToTray"}},

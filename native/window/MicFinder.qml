@@ -8,7 +8,8 @@ Popup {
     required property var host
     anchors.centerIn: parent
     width: Math.min(628, host.width-36)
-    height: Math.min(526, host.height-32)
+    height: Math.min(host.height-32, 526, (review ? 264 : poll.running ? 286 : 182)
+                     + Math.max(1,host.enabledMics.length)*(review ? 108 : 70) + (warning ? 40 : 0))
     padding: 22
     modal: true
     focus: true
@@ -41,6 +42,10 @@ Popup {
         warning=""
         elapsed=0
         rank.checked=true
+    }
+    function openForTest() {
+        open()
+        start()
     }
     function start() {
         reset()
@@ -89,21 +94,36 @@ Popup {
         RowLayout {
             Layout.fillWidth:true
             Type { Layout.fillWidth:true; text:"Find my microphone"; size:21; strong:true }
-            Tap { text:"Skip"; kind:"quiet"; compact:true; enabled:!finder.saving; onClicked:finder.close() }
-        }
-        Info {
-            Layout.fillWidth:true; size:15; color:Theme.ink
-            text:finder.busy ? "Finish your recording before testing microphones." :
-                 !finder.host.enabledMics.length ? "Connect a microphone or enable one in Names & priority." :
-                 finder.review ? (finder.recommended ? "Listen to the samples, then choose the mic that sounds best." :
-                     "No clear voice detected. Check mute and input volume, then try again.") :
-                 poll.running ? (finder.elapsed<1500 ? "Stay quiet for a moment…" :
-                     "Speak now. “The quick brown fox jumps over the lazy dog.”") :
-                 "Start with a moment of quiet, then read a short sentence in your normal voice. Kol compares all enabled microphones at once."
+            Tap { text:poll.running || finder.review ? "Close" : "Skip"; compact:true; enabled:!finder.saving; onClicked:finder.close() }
         }
         Rectangle {
-            visible:poll.running; Layout.fillWidth:true; implicitHeight:4; color:Theme.line; radius:2
-            Rectangle { height:parent.height; width:parent.width*Math.min(1,finder.elapsed/7500); radius:2; color:Theme.solid }
+            visible:poll.running
+            Layout.fillWidth:true
+            implicitHeight:prompt.implicitHeight+32
+            color:Theme.canvas; border.color:Theme.accent; radius:12
+            ColumnLayout {
+                id:prompt
+                anchors.centerIn:parent; width:parent.width-32; spacing:6
+                Type {
+                    Layout.fillWidth:true; color:Theme.accent; strong:true; leadingIcon:"mic"
+                    text:"Read aloud"
+                }
+                Info {
+                    Layout.fillWidth:true; size:21; strong:true; color:Theme.heading
+                    text:"The quick brown fox jumps over the lazy dog."
+                }
+                Rectangle {
+                    Layout.fillWidth:true; implicitHeight:4; color:Theme.line; radius:2
+                    Rectangle { height:parent.height; width:parent.width*Math.min(1,finder.elapsed/7500); radius:2; color:Theme.solid }
+                }
+            }
+        }
+        Info {
+            visible:text.length>0
+            Layout.fillWidth:true; size:15; color:Theme.ink
+            text:finder.busy ? "Finish recording to test microphones." :
+                 !finder.host.enabledMics.length ? "Connect a microphone or enable one in Names & priority." :
+                 finder.review && !finder.recommended ? "No clear voice detected. Check mute and input volume, then try again." : ""
         }
         ScrollView {
             id:scroll
@@ -187,8 +207,9 @@ Popup {
             Type { text:"Put my pick first, then other clear mics by quality"; size:13; Layout.fillWidth:true }
         }
         Info {
-            Layout.fillWidth:true; color:finder.warning?Theme.warn:Theme.muted
-            text:finder.warning || "Test audio stays in memory on this device and is discarded when you close or restart the test."
+            visible:finder.warning.length>0
+            Layout.fillWidth:true; color:Theme.warn
+            text:finder.warning
         }
         RowLayout {
             Layout.fillWidth:true

@@ -222,6 +222,13 @@ bool History::setRaw(const QString& id, const QString& text) {
                                    "AND status='transcribing'",
                                    {text, id});
 }
+bool History::finishAudioOnly(const QString& id, qint64 bytes) {
+    // Use normal completed-audio retention without recording a transcript,
+    // provider attribution, or the abandoned request's hints and prompts.
+    return bytes > 0 && exec(R"(UPDATE dictations SET status='completed',bytes=?,keepText=0,
+        request=CAST('{}' AS BLOB),provider='',model='' WHERE id=? AND status='capturing' AND keepAudio)",
+        {bytes, id});
+}
 bool History::finish(const QString& id, const QString& cleaned, const QString& error) {
     if (!db_.transaction())
         return false;

@@ -966,6 +966,40 @@ class DictationTest final : public QObject {
         prefs["timedComparison"] = true;
         QVERIFY(!f.q.start(prefs, Dictation::Mode::Test).isEmpty());
     }
+    void canceledAudioRetention() {
+        for (int mode = 0; mode < 4; ++mode) {
+            Fixture f;
+            QVERIFY(f.history.open());
+            auto prefs = defaults();
+            QVERIFY(prefs["keepCanceledAudio"].toBool());
+            if (mode == 1) prefs["keepCanceledAudio"] = false;
+            if (mode == 2) prefs["keepAudio"] = false;
+            if (mode == 3) prefs["keepText"] = false;
+            QVERIFY(f.d.start(prefs).isEmpty());
+            const auto id = f.d.id();
+            QVERIFY(f.d.cancel().isEmpty());
+            f.audio();
+            QVERIFY(f.api.sent.isEmpty());
+            QVERIFY(f.insert.isEmpty());
+            QVERIFY(f.history.recover());
+            const auto item = f.history.get(id);
+            if (mode == 1 || mode == 2) {
+                QVERIFY(item.isEmpty());
+                QVERIFY(!QFile::exists(f.history.audioPath(id)));
+                continue;
+            }
+            QCOMPARE(item["status"].toString(), "completed");
+            QVERIFY(item["hasAudio"].toBool());
+            QCOMPARE(item["bytes"].toInteger(), 8192);
+            QVERIFY(item["text"].toString().isEmpty());
+            QVERIFY(item["request"].toObject().isEmpty());
+            QVERIFY(f.d.retranscribe(id, defaults()).isEmpty());
+            QTRY_COMPARE(f.api.sent.size(), 1);
+            f.api.done("later");
+            QCOMPARE(f.history.lastText(), "later");
+            QVERIFY(f.history.get(id)["hasAudio"].toBool());
+        }
+    }
     void microphoneTestEndsWithoutAnUpload() {
         Fixture f;
         QVERIFY(f.history.open());
@@ -993,9 +1027,11 @@ class DictationTest final : public QObject {
         QVERIFY(f.history.page().isEmpty());
         QVERIFY(f.d.start(defaults(), Dictation::Mode::Hold).isEmpty());
         QVERIFY(!f.d.stop(true).isEmpty());
+        const auto held = f.d.id();
         QVERIFY(f.d.cancel().isEmpty());
         f.audio();
-        QVERIFY(f.history.page().isEmpty());
+        QVERIFY(f.history.get(held)["hasAudio"].toBool());
+        QVERIFY(f.api.sent.isEmpty());
         QVERIFY(f.d.start(defaults()).isEmpty());
         QVERIFY(f.d.stop().isEmpty());
         f.audio();
