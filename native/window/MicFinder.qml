@@ -8,7 +8,7 @@ Popup {
     required property var host
     anchors.centerIn: parent
     width: Math.min(628, host.width-36)
-    height: Math.min(host.height-32, 526, (review ? 160 + (recommended ? 0 : 52) : poll.running ? 286 : 182)
+    height: Math.min(host.height-32, 526, (review ? 160 + (recommended ? 0 : 52) : poll.running ? 236 : 182)
                      + Math.max(1,host.enabledMics.length)*(review ? 84 : 70) + (warning ? 40 : 0))
     padding: 22
     modal: true
@@ -84,7 +84,7 @@ Popup {
         RowLayout {
             Layout.fillWidth:true
             Type { Layout.fillWidth:true; text:"Find my microphone"; size:21; strong:true }
-            Tap { text:poll.running || finder.review ? "Close" : "Skip"; compact:true; enabled:!finder.saving; onClicked:finder.close() }
+            Tap { objectName:"closeFinder"; glyph:"close"; tip:"Close"; kind:"quiet"; compact:true; enabled:!finder.saving; onClicked:finder.close() }
         }
         Rectangle {
             visible:poll.running
@@ -204,13 +204,14 @@ Popup {
             text:finder.warning
         }
         RowLayout {
+            visible:!poll.running
             Layout.fillWidth:true
             Item { Layout.fillWidth:true }
             Tap {
                 enabled:!finder.saving && !finder.busy && finder.host.enabledMics.length>0
-                kind:finder.review || poll.running ? "normal":"primary"
-                text:poll.running?"Cancel test":finder.review?"Try again":"Start test"
-                onClicked:poll.running ? finder.reset() : finder.start()
+                kind:finder.review ? "normal":"primary"
+                text:finder.review?"Try again":"Start test"
+                onClicked:finder.start()
             }
             Tap {
                 visible:finder.review; text:"Use this microphone"; kind:"primary"

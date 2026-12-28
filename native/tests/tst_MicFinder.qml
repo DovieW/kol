@@ -14,7 +14,7 @@ Item {
     property string playingMic:""
     property var ids:[]
     function micName(d) { return d.name }
-    function endMicSetup() { playingMic="" }
+    function endMicSetup() { playingMic=""; ids=[] }
     function listenMic(id) { playingMic=playingMic===id ? "" : id }
     function compareMics(keys) { ids=keys; return "" }
     function micProgress() { return {elapsed:100,done:false,rows:[]} }
@@ -34,6 +34,15 @@ Item {
         function cleanup() {
             finder.close()
             tryCompare(finder,"visible",false)
+        }
+        function test_closeDuringTest() {
+            const closeButton=findChild(finder.contentItem,"closeFinder")
+            compare(closeButton.glyph,"close")
+            compare(closeButton.text,"")
+            mouseClick(closeButton)
+            tryCompare(finder,"visible",false)
+            compare(fixture.ids,[])
+            compare(finder.results,[])
         }
         function test_firstLaunchWaitsForClick() {
             finder.close()
