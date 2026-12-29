@@ -14,7 +14,7 @@ project="kol-config-test-$$"
 compose=(docker compose --project-name "$project" --file service/compose.yaml --env-file "$temp/.env")
 pid=
 proxy=
-unset KOL_GATEWAY_KEY KOL_CONFIG_TOKEN KOL_GATEWAY_URL KOL_ORG_NAME KOL_SPEECH_MODEL KOL_CLEANUP_MODEL
+unset KOL_FEATURE_POLICY KOL_GATEWAY_KEY KOL_CONFIG_TOKEN KOL_GATEWAY_URL KOL_ORG_NAME KOL_SPEECH_MODEL KOL_CLEANUP_MODEL
 unset KOL_CONFIG_PORT KOL_ADMIN_PORT KOL_STATS_DB KOL_STATS_TOKEN KOL_LITELLM_ADMIN_KEY KOL_LITELLM_ADMIN_URL
 unset KOL_UPDATE_MINIMUM KOL_UPDATE_RECOMMENDED KOL_UPDATE_CHANNEL KOL_UPDATE_ROLLOUT KOL_UPDATE_PAUSED
 stop_tray() {
@@ -50,6 +50,7 @@ config() {
     printf 'KOL_ORG_NAME=Test\nKOL_GATEWAY_URL=https://%s.invalid/v1\nKOL_SPEECH_MODEL=%s,fast\nKOL_CLEANUP_MODEL=clean\nKOL_CONFIG_PORT=%s\n' "$1" "$1" "$port" > "$temp/.env"
     cat >> "$temp/.env" <<ENV
 KOL_ADMIN_PORT=$admin_port
+KOL_FEATURE_POLICY='{"defaults":{"featureCli":true}}'
 KOL_STATS_DB=/data/stats.sqlite3
 KOL_STATS_TOKEN=fixture-aggregate-test-authorization-only
 KOL_UPDATE_MINIMUM=99.0.0
@@ -59,6 +60,8 @@ KOL_UPDATE_CHANNEL=preview
 KOL_UPDATE_PAUSED=true
 ENV
     if [[ -n "${2:-}" ]]; then
+        sed -i '/^KOL_FEATURE_POLICY=/d' "$temp/.env"
+        echo "KOL_FEATURE_POLICY='{\"users\":{\"tester\":{\"featureCli\":true}}}'" >> "$temp/.env"
         printf 'KOL_GATEWAY_KEY=%s\nKOL_CONFIG_TOKEN=1234567890abcdefghijklmnopqrstuvwxyz\n' "$2" >> "$temp/.env"
     fi
     "${compose[@]}" up -d --build --wait --wait-timeout 60
@@ -98,6 +101,8 @@ class Proxy(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         upstream = http.client.HTTPConnection("127.0.0.1", int(sys.argv[1]))
         headers = {"X-Kol-Managed-Key": self.headers.get("X-Kol-Managed-Key", "")}
+        headers["X-Kol-Features"] = self.headers.get("X-Kol-Features", "")
+        headers["X-Kol-User"] = "other" if (directory / "revoke").exists() else "tester"
         if not (directory / "deny").exists():
             headers["Authorization"] = "Bearer 1234567890abcdefghijklmnopqrstuvwxyz"
         upstream.request("GET", self.path, headers=headers)
@@ -125,6 +130,7 @@ jq -e '.ok and .data.keySaved' "$temp/apply"
 jq -e '.key=="fixture-managed-a"' "$temp/data/test-key"
 "${client[@]}" desktop --tray >"$temp/log" 2>&1 &
 pid=$!
+jq -e '.featureCli and (.featureMeetings | not) and (.featureMods | not)' "$prefs"
 config fourth fixture-managed-b
 "${client[@]}" organization refresh --json > "$temp/refresh"
 jq -e '.ok and .data.managedKey' "$temp/refresh"
@@ -134,8 +140,19 @@ touch "$temp/deny"
 if "${client[@]}" organization refresh --json > "$temp/failure"; then exit 1; fi
 jq -e '.key=="fixture-managed-b"' "$temp/data/test-key"
 if grep -q fixture-managed "$prefs" "$temp"/{log,preview,apply,refresh,failure}; then exit 1; fi
+# A refresh can revoke CLI access in the current resident. Setup still
+# needs a minimal liveness check, but must not disclose the active context.
+rm "$temp/deny"
+touch "$temp/revoke"
+"${client[@]}" organization refresh --json | jq -e '.ok'
+jq -e '(.featureCli | not)' "$prefs"
+"${client[@]}" recording status --json | jq -e '.ok and (.data | has("state") and (has("lastApp") or has("pasteStatus") or has("queue") | not))'
+if "${client[@]}" history list --json > "$temp/blocked"; then exit 1; fi
+jq -e '(.ok | not) and (.error | contains("disabled"))' "$temp/blocked"
 stop_tray
-echo "Kol enrollment, key rotation, authenticated refresh and offline fallback passed."
+"${client[@]}" "${setup[@]}" --cli on --apply | jq -e '.ok and (.data.cli | not)'
+jq -e '(.featureCli | not)' "$prefs"
+echo "Kol enrollment, key rotation, authenticated refresh, grant revocation and offline fallback passed."
 if command -v bwrap >/dev/null && bwrap --ro-bind / / -- true 2>/dev/null; then
     config voice-one private-fixture-credential
     node tools/enrollment-smoke.mjs "$cli" "$port" "$admin_port"

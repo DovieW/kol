@@ -38,6 +38,12 @@ class EnterRules {
         remember(now);
     }
     void selectRules() { rules_ = true; }
+    void reverseOnce() {
+        enabled_ = !enabled_;
+        // Stop normally refreshes the remembered override. A one-shot stop
+        // must neither replace it nor extend its expiry.
+        rules_ = false;
+    }
     void remember(qint64 now);
     void clear() { overrides_.clear(); scope_.clear(); }
   private:

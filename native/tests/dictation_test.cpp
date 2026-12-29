@@ -819,6 +819,31 @@ class DictationTest final : public QObject {
         QCOMPARE(f.capture.size(), 1);
         QCOMPARE(f.api.sent.size(), 1);
     }
+    void skipFocusedDelivery() {
+        QueueFixture f;
+        QVERIFY(f.history.open());
+        auto prefs = defaults();
+        QVERIFY(!prefs["pauseOnKolFocus"].toBool());
+        prefs["plasmaPaste"] = "copy";
+        f.record(prefs);
+        const auto id = f.q.front()->id();
+        f.record(prefs);
+        f.providers[1]->done("second");
+        f.providers[0]->done("first");
+        QTRY_COMPARE(f.insert.size(), 1);
+        const auto tag = f.insert.first()[0].toULongLong();
+        f.q.skipDelivery(tag - 1);
+        QCOMPARE(f.q.front()->state(), Dictation::State::Inserting);
+        f.q.skipDelivery(tag);
+        QCOMPARE(f.history.get(id)["text"].toString(), "first");
+        const auto result = f.history.outcome(id);
+        QVERIFY(result["historyOnly"].toBool());
+        QVERIFY(result["completed"].toBool());
+        QVERIFY(!result["issue"].toBool());
+        QVERIFY(!result["copied"].toBool());
+        f.delivered(1, "second");
+        QVERIFY(!f.q.busy());
+    }
     void clipboardQueue() {
         QueueFixture f;
         QVERIFY(f.history.open());

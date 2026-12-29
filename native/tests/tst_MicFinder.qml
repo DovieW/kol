@@ -17,7 +17,7 @@ Item {
     function endMicSetup() { playingMic=""; ids=[] }
     function listenMic(id) { playingMic=playingMic===id ? "" : id }
     function compareMics(keys) { ids=keys; return "" }
-    function micProgress() { return {elapsed:100,done:false,rows:[]} }
+    function micProgress() { return {elapsed:100,durationMs:3750,done:false,rows:[]} }
     function save(changes,done) { patch=changes; done() }
     function flash(msg) {}
     MicFinder { id:finder; host:fixture }
@@ -28,7 +28,8 @@ Item {
             fixture.patch=null
             finder.openForTest()
             tryCompare(finder,"opened",true)
-            finder.update({done:false,elapsed:1800,rows:[{id:"a",level:.5},{id:"b",level:.1}]})
+            finder.update({done:false,elapsed:1875,durationMs:3750,rows:[{id:"a",level:.5},{id:"b",level:.1}]})
+            compare(finder.progress,0.5)
             compare(fixture.ids,["a","b"])
         }
         function cleanup() {
@@ -55,7 +56,7 @@ Item {
             compare(fixture.ids,["a","b"])
         }
         function test_rank() {
-            finder.update({done:true,elapsed:7500,rows:[
+            finder.update({done:true,elapsed:3750,rows:[
                 {id:"a",playable:true,clear:true,score:10,detail:"Noise"},
                 {id:"b",playable:true,clear:true,score:33,detail:"Clear"}]})
             compare(finder.recommended,"b")
@@ -68,7 +69,7 @@ Item {
             compare(fixture.patch.microphones[3].name,"Desk")
         }
         function test_controls() {
-            finder.update({done:true,elapsed:7500,rows:[
+            finder.update({done:true,elapsed:3750,rows:[
                 {id:"a",playable:true,clear:true,score:10,detail:"Clear"},
                 {id:"b",playable:true,clear:true,score:33,detail:"Clear"}]})
             waitForPolish(finder.contentItem)
@@ -100,7 +101,7 @@ Item {
             compare(fixture.patch.microphones[0].name,"Desk")
         }
         function test_unclear() {
-            finder.update({done:true,elapsed:7500,rows:[{id:"a",clear:false,score:4,playable:true,detail:"Noise"}]})
+            finder.update({done:true,elapsed:3750,rows:[{id:"a",clear:false,score:4,playable:true,detail:"Noise"}]})
             compare(finder.selected,"")
             compare(finder.results[1].detail,"Unavailable")
             finder.apply()

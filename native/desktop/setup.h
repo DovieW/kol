@@ -33,6 +33,7 @@ safely, apply, then launch the installed desktop and verify its response.
   --restart           Start a fresh desktop after applying settings
   --update-on-startup MODE  keep, on or off (requires automatic updates)
   --show-at-login MODE   keep, on or off for login and setup restart (Windows)
+  --cli MODE             keep, on or off. Organization policy takes priority.
   --close-to-tray MODE   keep, on or off
   --show              Open the window once with --restart
   --stop              Quit an idle Kol for an upgrade, used alone

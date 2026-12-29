@@ -7,10 +7,14 @@
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QTimer>
+#include <atomic>
 
 namespace kol {
 namespace {
+std::atomic_bool enabled{true};
 QString program() {
+    if (!modsEnabled())
+        return {};
     QString path = qEnvironmentVariable("DESKTOP_MODS_BIN");
     if (path.isEmpty()) {
 #ifdef Q_OS_WIN
@@ -142,6 +146,8 @@ ModsResult decode(QByteArray bytes, bool status, int version) {
     return {QJsonObject{{"version", version}, {"providers", providers}, {"defaults", defaults}}, {}};
 }
 } // namespace
+void setModsEnabled(bool allowed) { enabled = allowed; }
+bool modsEnabled() { return enabled.load(); }
 bool modsInstalled() { return !program().isEmpty(); }
 ModsRequest::ModsRequest(QObject* parent) : QObject(parent) {
 }

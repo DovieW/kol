@@ -89,5 +89,5 @@ permissions, real keychain prompts and live provider behavior vary by
 computer. Follow the [manual acceptance checks](development.md#acceptance-before-release)
 before general distribution. In particular, try a real Windows headset
 switch during WASAPI capture and permission denial and recovery for
-ScreenCaptureKit on macOS. The Windows installer is unsigned. The Apple
-silicon build uses an ad hoc signature and is not notarized.
+ScreenCaptureKit on macOS. The original builds were unsigned on Windows and ad hoc signed on Apple silicon. Use the [production packaging procedure](managed-deployment.md#production-packaging)
+for publisher verification and macOS notarization.

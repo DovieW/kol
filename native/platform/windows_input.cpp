@@ -177,16 +177,23 @@ class WindowsInput final : public DesktopInput {
     Failure failure() const override { return failure_; }
     QJsonObject status() const override {
         return {{"targetCheck", targetCheck_}, {"backend", "Windows"}, {"ready", true}, {"clipboardRead", read_}, {"clipboardWaitMs", elapsed_},
-                {"clipboardRestorePending", bool(deferred_)}, {"clipboardBusyRetries", busyRetries_},
+                {"clipboardRestorePending", deferred_ && !deferred_->kept()},
+                {"clipboardOfferPending", bool(deferred_)}, {"clipboardBusyRetries", busyRetries_},
                 {"lastResult", QString::fromLatin1(QMetaEnum::fromType<Failure>().valueToKey(int(failure_)))}};
     }
     bool pasteFocused(const QString& text) override {
+        waitForClipboardRead = false;
         deliver(text, false, false);
         return true;
     }
     void paste(const QString& text, bool verify) override { deliver(text, verify, true); }
     void refuse(Failure reason) {
         failure_ = reason;
+        // Keep an offered transcript for manual paste when input is blocked.
+        // A focus or password check can still roll the offer back.
+        if (swap_ && keepTranscriptOnClipboard &&
+            (reason == Failure::InputBlocked || reason == Failure::ModifiersHeld))
+            swap_->keep();
         cancel();
         const auto message = [reason] {
             switch (reason) {
@@ -224,11 +231,15 @@ class WindowsInput final : public DesktopInput {
     }
     void prepare(const QString& text, bool verify, bool requireTarget) {
         const auto generation = generation_;
+        if (kolFocused ? kolFocused() : kolForeground(0, false))
+            return refuse(Failure::KolFocused);
         if (requireTarget && !sameTarget())
             return refuse(Failure::DestinationChanged);
         auto before = verify ? selection(field_.Get()) : ComPtr<IUIAutomationTextRange>{};
         auto offer = std::make_unique<ClipboardSwap>();
-        const auto reason = modifiersClear() ? offer->offer(text, !requireTarget) : Failure::ModifiersHeld;
+        const auto reason = modifiersClear()
+            ? offer->offer(text, !requireTarget || waitForClipboardRead, !requireTarget)
+            : Failure::ModifiersHeld;
         // Wait for key-up or a temporary clipboard lock *before* changing the
         // clipboard. Once any keystroke is sent, never replay the shortcut.
         if ((reason == Failure::ModifiersHeld || reason == Failure::ClipboardBusy) && wait_.elapsed() < 500) {
@@ -244,12 +255,12 @@ class WindowsInput final : public DesktopInput {
             return;
         swap_ = std::move(offer);
         emit milestone("clipboard");
-        if (!requireTarget) {
+        if (!requireTarget || waitForClipboardRead) {
             // Publishing wakes clipboard listeners. Some terminals only try
             // OpenClipboard once on Ctrl+V. Give listeners a turn and check
             // for contention before committing the one permitted shortcut.
             wait_.restart();
-            QTimer::singleShot(35, this, [this, generation] { sendWhenAvailable(generation); });
+            QTimer::singleShot(35, this, [this, generation, requireTarget] { sendWhenAvailable(generation, requireTarget); });
             return;
         }
         if (!sendShortcut(true))
@@ -281,7 +292,7 @@ class WindowsInput final : public DesktopInput {
             finish(confirmed, 0);
         });
     }
-    void sendWhenAvailable(quint64 generation) {
+    void sendWhenAvailable(quint64 generation, bool requireTarget) {
         if (generation != generation_ || !swap_)
             return;
         if (!swap_->current())
@@ -291,21 +302,25 @@ class WindowsInput final : public DesktopInput {
         if (!swap_->available()) {
             ++busyRetries_;
             if (wait_.elapsed() < 500) {
-                QTimer::singleShot(15, this, [this, generation] { sendWhenAvailable(generation); });
+                QTimer::singleShot(15, this, [this, generation, requireTarget] { sendWhenAvailable(generation, requireTarget); });
                 return;
             }
-            // Restore the previous clipboard once the other process lets go.
+            // Wait until the other process releases the clipboard before
+            // closing the delayed-rendering owner, even for a retained offer.
+            if (keepTranscriptOnClipboard)
+                swap_->keep();
+            deferredDispatched_ = false;
             deferredId_.clear();
             deferred_ = std::move(swap_);
             restoreRetries_ = 0;
             restoreTimer_.start(20);
             return refuse(Failure::ClipboardBusy);
         }
-        if (!sendShortcut(false))
+        if (!sendShortcut(requireTarget))
             return;
         wait_.restart();
-        // Ctrl+V was dispatched. Reads affect only when to restore the clipboard.
-        QTimer::singleShot(220, this, [this, generation] {
+        // Only auto-send waits for a reader before completing delivery.
+        QTimer::singleShot(220, this, [this, generation, requireTarget] {
             if (generation != generation_ || !swap_)
                 return;
             if (swap_->replaced()) {
@@ -314,7 +329,7 @@ class WindowsInput final : public DesktopInput {
                 emit pasted(true, {});
                 return;
             }
-            waitForRead(generation);
+            waitForRead(generation, requireTarget);
         });
     }
     bool sendShortcut(bool requireTarget) {
@@ -334,7 +349,7 @@ class WindowsInput final : public DesktopInput {
             refuse(Failure::DestinationChanged);
             return false;
         }
-        if (!requireTarget) {
+        if (!requireTarget || waitForClipboardRead) {
             DWORD pid = 0;
             if (const auto window = GetForegroundWindow())
                 GetWindowThreadProcessId(window, &pid);
@@ -347,24 +362,41 @@ class WindowsInput final : public DesktopInput {
             refuse(Failure::InputBlocked);
             return false;
         }
+        if (keepTranscriptOnClipboard)
+            swap_->keep();
         emit milestone("dispatch");
         return true;
     }
-    void waitForRead(quint64 generation) {
+    void waitForRead(quint64 generation, bool guardedSend) {
         if (generation != generation_ || !swap_)
             return;
         elapsed_ = wait_.elapsed();
+        if (guardedSend && (!swap_->current() || !swap_->requestedByTarget())) {
+            if (swap_->current() && !swap_->rendered() && elapsed_ < 1500) {
+                QTimer::singleShot(20, this, [this, generation] { waitForRead(generation, true); });
+                return;
+            }
+            // Once another process renders the offer, Windows won't tell us
+            // who reads it next. Leave the text available and never replay V.
+            read_ = !swap_->current() ? "changed" : swap_->rendered() ? "unknown" : "unread";
+            failure_ = Failure::ClipboardUnread;
+            swap_->keep();
+            cancel();
+            emit pasted(false, {});
+            return;
+        }
         if (swap_->requestedByTarget()) {
             read_ = "target";
             emit milestone("targetRead");
-        } else if (swap_->current() && elapsed_ < readTimeoutMs) {
+        } else if (swap_->current()) {
             read_ = swap_->rendered() ? "unknown" : "pending";
+            deferredDispatched_ = true;
             deferredId_ = deliveryId;
             deferredClock_.start();
             emit milestone("deferred");
             deferred_ = std::move(swap_);
             restoreRetries_ = 0;
-            restoreTimer_.start(readTimeoutMs - int(elapsed_));
+            restoreTimer_.start(qMax(0, readTimeoutMs - int(elapsed_)));
             cancel();
             emit pasted(true, {});
             return;
@@ -373,13 +405,19 @@ class WindowsInput final : public DesktopInput {
     }
     void restoreDeferred() {
         bool restored = false;
-        const auto result = deferred_->restore(&restored);
+        if (deferredDispatched_ && !deferred_->kept() && deferred_->current() && !deferred_->requestedByTarget()) {
+            deferred_->keep();
+            emit milestone("clipboardKept");
+        }
+        const bool waitForOwner = deferred_->kept() && deferred_->current() &&
+                                  !deferred_->rendered() && !deferred_->available();
+        const auto result = waitForOwner ? Failure::ClipboardBusy : deferred_->restore(&restored);
         if (result == Failure::ClipboardBusy && restoreRetries_++ < 20) {
             restoreTimer_.start(20);
             return;
         }
         if (result != Failure::NoFailure)
-            failure_ = Failure::ClipboardRestore;
+            failure_ = deferred_->kept() ? Failure::ClipboardBusy : Failure::ClipboardRestore;
         deferred_.reset();
         if (restored && !deferredId_.isEmpty())
             emit deferredRestored(deferredId_, deferredClock_.nsecsElapsed() / 1e6);
@@ -388,7 +426,7 @@ class WindowsInput final : public DesktopInput {
             next();
     }
     void finish(bool confirmed, int retries) {
-        if (!retries)
+        if (!retries && !swap_->kept())
             emit milestone("restore");
         bool restored = false;
         const auto result = swap_->restore(&restored);
@@ -401,6 +439,12 @@ class WindowsInput final : public DesktopInput {
         }
         if (result != Failure::NoFailure)
             failure_ = Failure::ClipboardRestore;
+        const bool unchanged = swap_->kept() ? swap_->current() : restored;
+        if (read_ == "target" && waitForClipboardRead && !unchanged && result == Failure::NoFailure) {
+            read_ = "changed";
+            failure_ = Failure::ClipboardUnread;
+            confirmed = false;
+        }
         if (restored)
             emit milestone("restored");
         cancel();
@@ -437,6 +481,7 @@ class WindowsInput final : public DesktopInput {
     Failure failure_ = Failure::Unknown;
     QElapsedTimer wait_, deferredClock_;
     QString deferredId_;
+    bool deferredDispatched_ = false;
     qint64 elapsed_ = 0;
     int busyRetries_ = 0;
     QString read_;

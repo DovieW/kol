@@ -1,4 +1,5 @@
 #include "audio/wave.h"
+#include "audio/compressed.h"
 #include "core/settings.h"
 #include "meetings/mix.h"
 #include "meetings/session.h"
@@ -371,7 +372,15 @@ class MeetingTest final : public QObject {
         }
         MeetingStore store(dir.path());
         QVERIFY(store.open());
+        QFile partial(store.wave(id, 1) + ".packing-abcdef");
+        QFile unrelated(store.wave(id, 1) + ".packing-keep");
+        QVERIFY(partial.open(QIODevice::WriteOnly));
+        QVERIFY(unrelated.open(QIODevice::WriteOnly));
+        partial.close();
+        unrelated.close();
         QVERIFY(store.recover());
+        QVERIFY(!partial.exists());
+        QVERIFY(unrelated.exists());
         QVERIFY(store.recover());
         auto row = store.detail(id);
         QCOMPARE(row["title"], "Roadmap");
@@ -388,6 +397,12 @@ class MeetingTest final : public QObject {
         QCOMPARE(gap.offset, 12 * second);
         QCOMPARE(gap.bytes, 12 * second);
         QCOMPARE(store.read(gap), QByteArray(12 * second, 'y'));
+        // Seeking pending captions in a packed take uses the same PCM offsets.
+        const auto source = store.wave(id, 1);
+        compressRecording(this, source, {});
+        QTRY_COMPARE_WITH_TIMEOUT(store.wave(id, 1), opusPath(source), 5000);
+        QCOMPARE(store.read(gap).size(), gap.bytes);
+        QCOMPARE(audioBytes(store.wave(id, 1)), 27 * second);
         QVERIFY(store.resolve(gap, "Recovered", prefs));
         QVERIFY(store.resolve(store.next(id), "tail", prefs));
         QVERIFY(store.begin(id, prefs, take));

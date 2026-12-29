@@ -1,0 +1,16 @@
+# Kol 4.3.5
+
+## Dictation
+
+- New profiles allow Enter after switching apps when a rule or the overlay requests it. Automatic Enter remains opt-in. Focus protection takes priority.
+- Windows adds a space between dictations in the same field within one minute by default. Existing saved preferences are preserved.
+- Pasted transcripts stay on the clipboard by default for manual recovery. Windows waits for a clipboard read before sending Enter by default. A read cannot guarantee that the editor inserted the text.
+- Choose shortcut keys on screen, set hold times in milliseconds and reverse the Enter rule for a single dictation. Escape cancellation requires a shortcut.
+- Compare microphones faster, configure error alerts and delete dictations shorter than 30 seconds without confirmation.
+
+## Security and deployment
+
+- Retained speech uses Ogg Opus compression. Kol releases active microphones on session lock.
+- Managed installations support feature policies, authenticated per-user exceptions and externally managed updates. Deploy the matching configuration service for these controls.
+- Desktop packages exclude the Bun runtime. Build checks cover dependency age and integrity, static analysis and component inventories.
+- Review the [cybersecurity assessment](https://github.com/DovieW/kol/blob/v4.3.5/docs/cybersecurity-assessment.md) and [deployment guide](https://github.com/DovieW/kol/blob/v4.3.5/docs/managed-deployment.md) before rollout. The assessment documents shared gateway attribution risk and outstanding validation. Verify package signing and platform approval independently before managed deployment.

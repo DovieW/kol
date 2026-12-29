@@ -37,11 +37,35 @@ class ProfileTest final : public QObject {
         return p;
     }
   private slots:
+    void reverseRuleOnce() {
+        Destination app;
+        app.apps = QStringList{"editor.exe"};
+        for (bool baseline : {false, true}) {
+            Resolution route;
+            route.enter = baseline;
+            route.values["enterOverrideSeconds"] = 1;
+            EnterRules rules;
+            rules.begin(app, route, false, 0);
+            rules.reverseOnce();
+            QCOMPARE(rules.enabled(), !baseline);
+            rules.remember(1);
+            rules.begin(app, route, true, 2);
+            QCOMPARE(rules.enabled(), baseline);
+            rules.toggle(10);
+            rules.reverseOnce();
+            QCOMPARE(rules.enabled(), baseline);
+            rules.remember(900);
+            rules.begin(app, route, true, 950);
+            QCOMPARE(rules.enabled(), !baseline);
+            rules.begin(app, route, true, 1010);
+            QCOMPARE(rules.enabled(), baseline);
+        }
+    }
     void enterOverrides() {
         auto prefs = defaults();
         QVERIFY(prefs["autoSpace"].toBool());
-        QCOMPARE(prefs["autoSpaceSeconds"].toInt(), 120);
-        QVERIFY(!prefs["allowCrossAppEnter"].toBool());
+        QCOMPARE(prefs["autoSpaceSeconds"].toInt(), 60);
+        QVERIFY(prefs["allowCrossAppEnter"].toBool());
         Destination first, second;
         first.apps = QStringList{"first.exe"};
         second.apps = QStringList{"second.exe"};

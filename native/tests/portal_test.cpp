@@ -99,6 +99,14 @@ class PortalTest final : public QObject {
         keyboard.restore();
         QTRY_COMPARE(fake.events.count("SetSelection"), 2);
         QVERIFY(!keyboard.shortcut(true));
+        keyboard.offer("retained");
+        QTRY_COMPARE(offered.count(), 1);
+        QVERIFY(offered.takeFirst().first().toBool());
+        QVERIFY(keyboard.shortcut(false));
+        keyboard.keep();
+        QVERIFY(!keyboard.restore());
+        QVERIFY(!keyboard.shortcut(false));
+        QTRY_COMPARE(fake.events.count("SetSelection"), 3);
         const auto count = changed.count();
         auto end = QDBusMessage::createSignal(fake.session, "org.freedesktop.portal.Session", "Closed");
         end << QVariantMap{};
@@ -107,7 +115,7 @@ class PortalTest final : public QObject {
         QVERIFY(!keyboard.ready());
         keyboard.offer("after revoke");
         QCOMPARE(offered.takeFirst().first().toBool(), false);
-        QCOMPARE(fake.events.count("SetSelection"), 2);
+        QCOMPARE(fake.events.count("SetSelection"), 3);
         bus.unregisterService(desktopService);
     }
     void isolatedPortal() {

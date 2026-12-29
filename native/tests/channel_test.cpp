@@ -34,6 +34,10 @@ class ChannelTest final : public QObject {
         QJsonArray sent;
         log.onError = [&](const QJsonObject& event) { sent.append(event); };
         log.append(Events::Code::Completed);
+        log.append(Events::Code::WindowShortcut);
+        log.append(Events::Code::WindowForegroundAtFrame, 0);
+        QVERIFY(sent.isEmpty());
+        QVERIFY(log.diagnostics(true)["events"].toArray().isEmpty());
         for (int i = 0; i < 21; ++i)
             log.append(Events::Code::PasteRefused, int(DesktopInput::Failure::ClipboardUnsupported));
         QCOMPARE(sent.size(), 21);

@@ -50,6 +50,9 @@ class LibraryTest final : public QObject {
         QVERIFY(!fresh.values()["screenEnabled"].toBool());
         QVERIFY(!fresh.values()["showDictate"].toBool());
         QCOMPARE(fresh.values()["protectPasteFocus"], QJsonValue(false));
+        QCOMPARE(fresh.values()["requireClipboardRead"], QJsonValue(true));
+        QCOMPARE(fresh.values()["keepTranscriptOnClipboard"], QJsonValue(true));
+        QCOMPARE(fresh.values()["shortcutHoldMs"].toObject(), QJsonObject{});
         for (const auto* key : {"featureFiles", "featureYouTube", "featureMeetings"})
             QCOMPARE(fresh.values()[key], QJsonValue(false));
         for (const auto* key : {"featureShared", "featureCleanup", "featureRules"})
@@ -66,7 +69,8 @@ class LibraryTest final : public QObject {
         old.close();
         Settings existing(dir.path());
         QVERIFY(existing.load().isEmpty());
-        QVERIFY(existing.values()["featureMeetings"].toBool());
+        for (const auto* key : {"featureFiles", "featureMeetings", "featureYouTube", "featureCli"})
+            QVERIFY(!existing.values()[key].toBool());
         QCOMPARE(existing.values()["theme"].toString(), "system");
         QCOMPARE(existing.values()["style"].toString(), "dots");
         QCOMPARE(existing.values()["loadingStyle"].toString(), "sine");

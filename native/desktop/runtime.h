@@ -8,6 +8,7 @@
 
 namespace kol {
 QString sibling(const QString& name);
+QString workbenchPath();
 bool launchDesktop(const QString& program, const QStringList& arguments, qint64* pid = nullptr,
                    const QString& bash = {}, const QString& launchId = {});
 QString gitBashPath();
@@ -78,7 +79,9 @@ class Events {
         CaptureFailed,
         StartupFailed,
         UnexpectedExit,
-        WindowCrashed
+        WindowCrashed,
+        WindowShortcut,
+        WindowForegroundAtFrame
     };
     Q_ENUM(Code)
     void beginSession(const QString& provider);

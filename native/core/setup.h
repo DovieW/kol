@@ -13,6 +13,7 @@ struct SetupOptions {
     QString updateChannel;
     QString updateOnStartup = "keep";
     QString showAtLogin = "keep";
+    QString cli = "keep";
     QString closeToTray = "keep";
     QString startupMethod = "keep";
     QString proxy = "auto", bypass;

@@ -152,6 +152,8 @@ void Desktop::control(const QJsonObject& options, const Reply& reply) {
     }
     if (command == "shortcuts.status")
         return reply(ok(keys_.status()));
+    if (command == "meeting.status" && !settings_.effective()["featureMeetings"].toBool())
+        return reply(problem("Meetings are disabled."));
     if (command == "meeting.status")
         return reply(ok(meeting_ ? meeting_->status() : QJsonObject{}));
     if (command == "migration.status")
@@ -183,7 +185,7 @@ void Desktop::control(const QJsonObject& options, const Reply& reply) {
         if (args.contains("dictationId") && args["dictationId"] != dictation_.id())
             return reply(problem("The active dictation changed. Check queue status."));
         const auto op = args["command"].toString();
-        if (dictation_.capturing() && QStringList{"toggle", "send", "stop", "ruleStop"}.contains(op))
+        if (dictation_.capturing() && QStringList{"toggle", "send", "stop", "ruleStop", "reverseRule"}.contains(op))
             stopTriggers_[dictation_.id()] = "cli/" + op;
         const auto error = action(op, Dictation::Mode::Test, "cli");
         return reply(error.isEmpty() ? ok(jobStatus(status())) : problem(error));

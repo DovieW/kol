@@ -93,12 +93,14 @@ Panel {
         text:"Enter 1–8,192 characters. The last valid instructions are still in use."
     }
     Setting {
+        visible:panel.cfg.featureScreenshots!==false
         label:"Allow screenshot context"
         help:"Send one image with the transcript to " + Theme.provider(panel.cfg.cleanupProvider) +
              " unless an app rule selects another cleanup provider. Off overrides every rule. Kol doesn’t save images."
         Toggle { checked:!!panel.cfg.screenEnabled; onClicked:panel.host.save({screenEnabled:checked}) }
     }
     Setting {
+        visible:panel.cfg.featureScreenshots!==false
         label:"Profile screenshot"
         help:!panel.cfg.screenEnabled ? "Off for all profiles until screenshot context is allowed." : panel.cfg.screenMode==="off" ? "Only apps you opt in under Rules." :
              panel.cfg.screenMode==="display" ? "Includes everything visible on this display, including Kol." :

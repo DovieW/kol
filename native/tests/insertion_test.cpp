@@ -50,6 +50,39 @@ class TestInput final : public DesktopInput {
 class InsertionTest final : public QObject {
     Q_OBJECT
   private slots:
+    void autoSendReadPolicy() {
+        auto* editor = new TestInput;
+        Insertion input{std::unique_ptr<DesktopInput>(editor)};
+        QSignalSpy done(&input, &Insertion::finished);
+        input.mode("standard");
+        input.paste(1, "hello", true);
+        QVERIFY(editor->keepTranscriptOnClipboard);
+        QVERIFY(editor->waitForClipboardRead);
+        QVERIFY(!editor->verifyRequested);
+        editor->reason = DesktopInput::Failure::ClipboardUnread;
+        emit editor->pasted(false, {});
+        QCOMPARE(editor->enters, 0);
+        QCOMPARE(input.failure(), DesktopInput::Failure::ClipboardUnread);
+        QCOMPARE(done.size(), 1);
+        QVERIFY(done.first()[1].toString().contains("Enter skipped"));
+        QVERIFY(done.first()[2].toBool());
+        QVERIFY(!input.busy());
+
+        editor->reason = DesktopInput::Failure::NoFailure;
+        input.mode("standard", false, false, false);
+        QVERIFY(!editor->keepTranscriptOnClipboard);
+        input.paste(2, "compatibility", true);
+        QVERIFY(!editor->waitForClipboardRead);
+        emit editor->pasted(true, {});
+        QCOMPARE(editor->enters, 1);
+        input.mode("standard", true);
+        input.paste(3, "protected", true);
+        QVERIFY(editor->keepTranscriptOnClipboard);
+        QVERIFY(editor->verifyRequested);
+        QVERIFY(!editor->waitForClipboardRead);
+        emit editor->pasted(false, {});
+        QCOMPARE(editor->enters, 1);
+    }
     void continuationSpacing() {
         auto* editor = new TestInput;
         Insertion input{std::unique_ptr<DesktopInput>(editor)};

@@ -48,7 +48,7 @@ for (const key of Object.keys(env)) if (key.endsWith("_API_KEY") || key.startsWi
 // Use the disposable profile on every platform, including macOS where HOME alone is insufficient.
 writeFileSync(join(work, "microphones.ini"), "[General]\nsetupShown=true\n")
 const settings = {
-  featureMeetings:true, featureFiles:true, featureYouTube:true, featureShared:true, featureCleanup:true, featureRules:true,
+  featureCli:true, featureMeetings:true, featureFiles:true, featureYouTube:true, featureShared:true, featureCleanup:true, featureRules:true,
   screenEnabled:false, screenMode:"off", showDictate:false, micFallback:true, microphones:[], allowQueue:true,
   activeProfile:"",profiles:[],cleanupProfiles:[],overlayPresets:[],overlayHeight:0,overlaySpeed:100,linkOverlayStyle:false,linkOverlayColor:false,linkOverlayMotion:false,linkOverlayTimer:true,linkOverlayMeter:true,linkOverlayIndicator:true,
   loadingOverrides:{},loadingSpinner:false,loadingMeter:true,loadingTimer:true,recordingLoop:false,
@@ -168,7 +168,7 @@ let wid
 // The row heights follow the platform font. Traverse the actual focus order
 // after the first switch and verify that each write reaches the resident.
 const setFeatures = async enabled => {
-  const flags = ["featureFiles","featureYouTube","featureMeetings","featureShared","featureCleanup","featureRules"]
+  const flags = ["featureFiles","featureYouTube","featureMeetings","featureShared","featureCleanup","featureRules","featureCli"]
   for (const [index, key] of flags.entries()) {
     if (index === 0) await click(896,202)
     else x("key","Tab","space")

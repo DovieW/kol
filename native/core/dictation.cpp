@@ -1,4 +1,5 @@
 #include "dictation.h"
+#include "audio/compressed.h"
 #include "audio/signal_quality.h"
 #include "profiles.h"
 #include "history.h"
@@ -482,7 +483,8 @@ QString Dictation::retranscribe(const QString& id, const QJsonObject& preference
     id_ = next;
     recoverFrom(id);
     request_ = snapshot;
-    const auto to = history_.audioPath(id_);
+    const auto wav = history_.audioPath(id_);
+    const auto to = from.endsWith(".opus") ? opusPath(wav) : wav;
     const auto token = ++token_;
     set(State::Copying);
     auto* watcher = new QFutureWatcher<bool>(this);
@@ -731,8 +733,14 @@ void Dictation::deliver() {
             reset(message);
     });
 }
+void Dictation::skipDelivery(quint64 token) {
+    if (state_ != State::Inserting || token != token_)
+        return;
+    outcome_["historyOnly"] = true;
+    reset(notice_);
+}
 void Dictation::inserted(quint64 token, const QString& message, bool enterOnly) {
-    if (state_ == State::Inserting && token == token_ && !message.isEmpty())
+    if (state_ == State::Inserting && token == token_ && (enterOnly || !message.isEmpty()))
         outcome_[copyOnly_ ? "copyFailed" : enterOnly ? "enterFailed" : "pasteFailed"] = true;
     if (state_ == State::Inserting && token == token_ && message.isEmpty())
         markTiming(copyOnly_ ? "copied" : "delivered");

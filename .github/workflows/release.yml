@@ -48,6 +48,7 @@ jobs:
           cd dist
           artifacts=("kol-$version-linux-x86_64.deb" "kol-$version-linux-x86_64.AppImage"
             "kol-$version-windows-x64.exe" install.ps1 "kol-$version-macos-arm64.dmg" transcribe-linux-x64
+            "kol-$version-windows-x64.cdx.json" "kol-$version-macos-arm64.cdx.json" kol-service.cdx.json
             "kol-chrome-$extension_version.zip" "kol-config-$version.tar.gz")
           sha256sum "${artifacts[@]}" > SHA256SUMS
           sha256sum transcribe-linux-x64 > transcribe-linux-x64.sha256

@@ -15,6 +15,8 @@
 namespace kol {
 // Owned by the library window. No files, history entries, providers or usage counters.
 class MicComparison {
+    static constexpr int durationMs = 3750;
+    static constexpr int sampleBytes = durationMs * BytesPerSecond / 1000;
     struct Track {
         QString id;
         Normalizer converter;
@@ -36,7 +38,7 @@ class MicComparison {
                 return;
             }
             const auto chunk = converter.convert(stream->readAll());
-            pcm.append(chunk.constData(), std::min<qsizetype>(chunk.size(), 8*BytesPerSecond-pcm.size()));
+            pcm.append(chunk.constData(), std::min<qsizetype>(chunk.size(), sampleBytes - pcm.size()));
         }
     };
     std::vector<std::unique_ptr<Track>> inputs;
@@ -66,18 +68,18 @@ class MicComparison {
                 inputs.push_back(std::make_unique<Track>(input,id));
         }
         clock.start();
-        limit.start(8000);
+        limit.start(durationMs + 250);
     }
     QVariantMap poll() {
-        const auto elapsed = clock.isValid() ? clock.elapsed() : 8000;
-        const bool done = elapsed >= 7500 || !limit.isActive();
+        const auto elapsed = clock.isValid() ? clock.elapsed() : durationMs;
+        const bool done = elapsed >= durationMs || !limit.isActive();
         if (done && limit.isActive()) stopInputs();
         QVariantList rows;
         for (auto& t : inputs) {
             if (!done) t->read();
             const auto pcm = QByteArrayView(t->pcm);
             const auto q = analyzeSignal(done ? pcm : pcm.last(std::min<qsizetype>(pcm.size(),3200)));
-            const auto coverage = std::min(1.,double(pcm.size())/(7.5*BytesPerSecond));
+            const auto coverage = std::min(1.,double(pcm.size())/sampleBytes);
             const bool usable = !t->interrupted && coverage >= .75;
             const bool clear = usable && !q.weak() && q.level > -57 && q.level-q.floor >= 6 && q.voiced >= .04;
             rows.append(QVariantMap{{"id",t->id},{"level",std::clamp((q.level+65)/60,0.,1.)},
@@ -85,7 +87,7 @@ class MicComparison {
                 {"detail",!usable ? "Incomplete audio" : !clear ? "Speech unclear" :
                     q.clipped>.005 ? "Distortion detected" : q.level-q.floor<12 ? "Background noise" : "Clear signal"}});
         }
-        return {{"done",done},{"elapsed",elapsed},{"rows",rows}};
+        return {{"done",done},{"elapsed",elapsed},{"durationMs",durationMs},{"rows",rows}};
     }
     QString playingMic() const {
         for (const auto& t : inputs)

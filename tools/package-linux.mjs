@@ -1,4 +1,4 @@
-// Run from the checkout after the native and terminal builds. Requires a
+// Run from the checkout after the native build. Requires a
 // Debian-family x86_64 build host. No sudo or writes to the installed system.
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -13,7 +13,7 @@ const target = resolve("dist")
 const version = JSON.parse(readFileSync("package.json","utf8")).version
 assert.match(version,/^\d+\.\d+\.\d+$/)
 assert.equal(run(join(build,"kol"),["--version"]),"kol "+version)
-assert.equal(run(join(target,"transcribe"),["version"]),"transcribe "+version)
+mkdirSync(target, { recursive:true })
 assert.equal(run("dpkg",["--print-architecture"]),"amd64")
 const temp = mkdtempSync(join(tmpdir(),"kol-package-"))
 const app = join(temp,"AppDir")
@@ -38,7 +38,7 @@ function deb() {
     const deps = [depends,"libqt6sql6-sqlite","qt6-svg-plugins","qt6-qpa-plugins","qt6-wayland","qml6-module-qtnetwork","ca-certificates",...modules.map(q=>"qml6-module-"+q)]
     const info = join(app,"DEBIAN")
     mkdirSync(info)
-    writeFileSync(join(info,"control"),control+"Depends: "+deps.join(", ")+"\nRecommends: libsecret-tools, ffmpeg, yt-dlp, layer-shell-qt, pulseaudio-utils\nDescription: Native dictation and transcription workbench\n Includes the kol desktop app and the compatible transcribe command.\n")
+    writeFileSync(join(info,"control"),control+"Depends: "+deps.join(", ")+"\nRecommends: libsecret-tools, layer-shell-qt, pulseaudio-utils\nDescription: Native dictation and transcription\n Includes the Kol desktop app and native management CLI.\n")
     run("dpkg-deb",["--root-owner-group","-Zzstd","-z9","--build",app,file])
     rmSync(info,{recursive:true})
     console.log(file,hash(file))

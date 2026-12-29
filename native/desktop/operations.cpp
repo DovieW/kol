@@ -114,7 +114,7 @@ QMap<QString, Operation> catalog() {
     add("queue.resolve", "queue.resolve", "id! action!", "write confirm",
         "Retry, skip, cancel, copy, omit an image, or use raw text for one ID.");
     add("recording.command", "record", "command! dictationId", "input confirm",
-        "Use hold, start, toggle, quick, ruleStop, stop, send, cancel, test, cool, copy-last or "
+        "Use hold, start, toggle, quick, ruleStop, reverseRule, stop, send, cancel, test, cool, copy-last or "
         "pasteLast.");
     add("recording.enter", "enter", "id!", "input confirm",
         "Toggle the active recording’s Enter decision.");

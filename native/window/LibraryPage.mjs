@@ -1,6 +1,12 @@
 // Fetch in batches of 50 and consume the newest 40 across all collections.
 // Keep surplus rows, including every tied timestamp, in their source order.
 export const batch = 40
+
+export function confirmDictationDelete(entry) {
+    const seconds = Math.max((entry.bytes || 0) / 32000, entry.importedSeconds || 0)
+    return seconds >= 30
+}
+
 export function sources(settings) {
     const result = [{id:"history", label:"Dictations", icon:"mic"}]
     if (settings.featureMeetings) result.push({id:"meeting", label:"Meetings", icon:"meeting"})

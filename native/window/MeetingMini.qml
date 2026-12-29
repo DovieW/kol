@@ -70,7 +70,7 @@ Window {
                 onClicked:mini.host.muteMeeting(true)
             }
             Tap {
-                visible:!mini.collapsed
+                visible:!mini.collapsed && mini.host.config.featureScreenshots!==false
                 enabled:!mini.host.capturingScreen && mini.ready
                 glyph:"camera"; tip:"Save a screenshot of this display to the meeting"; kind:"quiet"
                 onClicked:mini.host.takePicture()

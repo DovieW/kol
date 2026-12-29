@@ -1,4 +1,5 @@
 #include "core/import.h"
+#include "core/organization.h"
 #include "core/kolboo_store.h"
 #include "desktop/desktop.h"
 #include "desktop/control.h"
@@ -9,6 +10,7 @@
 #include "providers/mods.h"
 #include <QApplication>
 #include <QMessageBox>
+#include <QMediaFormat>
 #include <QDateTime>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -28,7 +30,10 @@ namespace {
 using namespace kol;
 constexpr auto help = R"(Kol — dictation and transcription
 
-  kol                              Terminal workbench (also: transcribe)
+  General CLI access is off by default. Enable it in Settings > Features
+  when permitted by your organization. Setup, help and version checks remain available.
+
+  kol                              Open the separately installed terminal workbench
   kol desktop [--tray]             Open the native app or start in the tray
   kol dictate                      Start or stop a toggled dictation
   kol recording start|quick|stop|send|cancel|status|test|cool
@@ -59,7 +64,7 @@ constexpr auto help = R"(Kol — dictation and transcription
   kol browser install              Register Chrome / Chromium site rules
 
 The dictation commands accept --json. Retry may incur a new provider charge.
-File commands use the existing transcribe workbench:
+File commands require the separately installed transcribe workbench:
   kol run INPUT [settings]         Local media, URL or playlist
   kol resume RUN | restart RUN | compare LEFT RIGHT
   kol export RUN --format txt|json --output PATH [--replace]
@@ -70,6 +75,7 @@ QJsonObject schema() {
         {"version", 1},
         {"product", "kol"},
         {"windowPreferences", true},
+        {"cliPreference", true},
         {"build", KOL_VERSION},
 #ifdef KOL_REVISION
         {"revision", KOL_REVISION},
@@ -118,10 +124,10 @@ int report(const QJsonObject& result, bool json) {
     return success ? 0 : 1;
 }
 int forward(QStringList args) {
-    const auto path = sibling("transcribe");
-    if (!QFileInfo(path).isExecutable())
+    const auto path = workbenchPath();
+    if (path.isEmpty())
         return report(
-            problem("Install the transcribe workbench beside kol to use file and terminal commands."),
+            problem("Install the optional workbench to use file commands."),
             false);
 #ifdef Q_OS_WIN
     QProcess process;
@@ -219,6 +225,30 @@ QJsonObject dispatch(const QString& root, const QString& command, const QJsonObj
 }
 int terminal(QStringList args) {
     const auto command = args.value(0);
+    // Preserve installer/launcher and extension protocols independently of
+    // the user-facing CLI. Never dispatch a content command before checking
+    // the saved policy, including when the resident isn't running.
+    const bool browser = command.startsWith("chrome-extension://") || args == QStringList{"browser", "install"};
+    const bool inspect = command == "schema" || command == "help" || command == "--help" ||
+                         command == "-h" || command == "version" || command == "--version";
+    const bool status = command == "recording" && args.value(1) == "status";
+    if (!inspect && command != "setup" && !status) {
+        Settings settings(dataRoot());
+        if (const auto err = settings.load(); !err.isEmpty()) return report(problem(err), true);
+        const auto& prefs = settings.effective();
+        setModsEnabled(prefs["featureMods"].toBool());
+        if (browser) {
+            if (!prefs["featureBrowser"].toBool() ||
+                (command != "chrome-extension://heohbljjdnlklnheaohejlgkakcbfdhe/" && !prefs["featureRules"].toBool()) ||
+                (command == "chrome-extension://heohbljjdnlklnheaohejlgkakcbfdhe/" &&
+                 !prefs["featureMeetings"].toBool())) return 1;
+        } else if (!prefs["featureCli"].toBool()) {
+            return report(problem("Command line access is disabled. Check Settings → Features."),
+                          args.contains("--json"));
+        }
+        if (command == "providers" && !prefs["featureMods"].toBool())
+            return report(problem("Desktop Mods is disabled."), args.contains("--json"));
+    }
     // The AppImage path is stable across mounts. Dispatch its meeting host
     // separately from the site-rule extension.
     if (command == "chrome-extension://heohbljjdnlklnheaohejlgkakcbfdhe/")
@@ -268,6 +298,11 @@ int terminal(QStringList args) {
 #endif
     if (!QStringList{"recording", "dictate", "history", "diagnostics", "providers", "import", "organization"}.contains(
             command)) {
+        // The legacy command accepts arbitrary sources. Managed users must
+        // use the typed, policy-checked library and file UI instead.
+        Settings prefs(dataRoot());
+        if (!prefs.load().isEmpty() || !managedFeatures(prefs.values()).isEmpty())
+            return report(problem("Unrestricted workbench commands are disabled."), args.contains("--json"));
         if (command == "workbench")
             args.removeFirst();
         return forward(args);
@@ -455,6 +490,18 @@ int main(int argc, char** argv) {
             auto forwarded = args.mid(1);
             forwarded.removeAll("--git-bash");
             return kol::launchDesktop(desktopProgram(), forwarded, nullptr, bash) ? 0 : 1;
+        }
+#endif
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+        // Qt 6.12 tries other plugins when the requested media backend is
+        // unavailable. Initialize the tray's audio-only integration before
+        // starting workers. A format query opens no device. Restore normal
+        // plugin discovery immediately for TLS, SQLite and other services.
+        if (qgetenv("QT_MEDIA_BACKEND") == "fallback") {
+            const auto paths = QCoreApplication::libraryPaths();
+            QCoreApplication::setLibraryPaths({});
+            (void)QMediaFormat().supportedAudioCodecs(QMediaFormat::Decode);
+            QCoreApplication::setLibraryPaths(paths);
         }
 #endif
         return graphical(app, kol::dataRoot(), args.contains("--tray"));

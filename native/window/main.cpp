@@ -1,4 +1,5 @@
 #include "mic_comparison.h"
+#include "audio/compressed.h"
 #include <QSettings>
 #include "core/settings.h"
 #include "core/profiles.h"
@@ -50,15 +51,17 @@ using namespace kol;
 QVariantList peaks(const QString& path) {
     QFile file(path);
     QVariantList out;
-    if (!file.open(QIODevice::ReadOnly))
+    const bool packed = path.endsWith(".opus");
+    if (!packed && !file.open(QIODevice::ReadOnly))
         return out;
-    const auto samples = (file.size() - WaveHeaderSize) / 2;
+    const auto samples = (packed ? opusBytes(path) : file.size() - WaveHeaderSize) / 2;
     const int bars = int(qMin<qint64>(180, samples));
     for (int i = 0; i < bars; ++i) {
         const auto start = samples * i / bars;
-        if (!file.seek(WaveHeaderSize + start * 2))
+        if (!packed && !file.seek(WaveHeaderSize + start * 2))
             return {};
-        const auto bytes = file.read(qMin<qint64>(samples * (i + 1) / bars - start, 4096) * 2);
+        const auto n = qMin<qint64>(samples * (i + 1) / bars - start, 4096) * 2;
+        const auto bytes = packed ? opusPcm(path, start * 2, n) : file.read(n);
         if (bytes.isEmpty())
             return {};
         out.append(waveform(bytes, 1).value(0));

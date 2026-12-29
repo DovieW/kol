@@ -31,6 +31,7 @@ const run = (...args) => {
 let child, windowPid, logs = ""
 try {
   writeFileSync(join(root, "settings.json"), JSON.stringify({
+    featureCli:true, featureMeetings:true, featureFiles:true, featureYouTube:true,
     onboarded: false, paste: false, autoCatalog: false, sourceChosen: true, featureRules: false,
   }))
   const offline = run("recording", "status")

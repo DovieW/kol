@@ -1,6 +1,11 @@
 # Managing Kol from a terminal
 
-Use the **desktop** executable for these commands. The standalone `transcribe` executable manages the file workbench. Run commands as the signed-in user. Start with the local capability list and a read-only health check.
+The native CLI ships with the desktop. General commands start disabled.
+Enable **Settings → Features → Command line** or run `kol setup --cli on --apply`
+when local policy permits. Managed deployments require an administrator grant
+if `featureCli` is locked. Use `kol setup --cli off --apply` to disable local access.
+
+Use the **native CLI** included with the desktop for these commands. The standalone `transcribe` executable manages the file workbench. Run commands as the signed-in user. Start with the local capability list and a read-only health check.
 
 ```sh
 kol schema
@@ -13,7 +18,7 @@ kol queue resolve --help
 
 `kol schema` includes the original commands and a `control` object. `kol agent --json` returns that object under `data`. Its `operations` map describes parameters, types, required fields, effects and whether a running desktop is needed. `kol agent queue.changeSpeech` and `kol queue change-speech` address the same operation. Multiword flags use hyphens on the command line and camel case in JSON. A positional ID maps to `id`. Use `--stdin` to pass one UTF-8 JSON object, up to 2 MiB. Specify each parameter once.
 
-For these control operations check both the exit code and `ok`. Success includes `data`. Failure includes `error`. The original `kol schema` is a plain JSON object. Existing terminal commands such as bare `kol settings` and `kol doctor` keep their workbench behavior.
+For these control operations check both the exit code and `ok`. Success includes `data`. Failure includes `error`. The original `kol schema` is a plain JSON object. Legacy commands such as bare `kol settings` and `kol doctor` require the optional standalone workbench. Use `kol settings list --json` and `kol doctor --json` for native operations.
 
 | Option | How to use it |
 | --- | --- |
@@ -49,6 +54,19 @@ kol settings get timer timerDelaySeconds --global --json
 ```
 
 Check `requiresConfirmation` before applying a change. Retention edits can remove saved material. Use `kol history usage --days 30` first. Use `settings reset language --apply` for the global factory value. Use `settings inherit language --profile ID --apply` to remove just the named profile override. Leave out `--apply` to preview either change. Settings validation uses the same preferences and profile code as the window. With Kol stopped, supported changes use the session lock. Operations that need a live platform hook tell you to open Kol.
+
+`shortcutHoldMs` is a global object keyed by the requested portable key
+combination. Values are whole milliseconds from 0 to 60000. Zero and
+missing entries fire immediately. A delay applies to both actions for that
+key. Read and preserve other entries when replacing either `shortcutBindings`
+or `shortcutHoldMs`. Add a recording action for `Esc` before setting a delay
+or include both edits in a single patch. Bare Escape starts unassigned and
+requires a platform that can register it during recording only.
+
+`keepTranscriptOnClipboard` defaults to `true`. Set it to `false` to request
+restoration after automatic paste. Copy and history-only delivery retain
+their existing behavior. `requireClipboardRead` independently controls the
+Windows safeguard before sending Enter.
 
 ## Find a transcript and export an excerpt
 

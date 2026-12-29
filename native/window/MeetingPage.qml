@@ -451,7 +451,7 @@ Item {
                 SoundButton { visible:page.recording; computer:false }
                 SoundButton { visible:page.recording && page.computer; computer:true }
                 Tap {
-                    visible:page.recording
+                    visible:page.recording && page.host.config.featureScreenshots!==false
                     enabled:!page.host.capturingScreen && !page.stopping
                     glyph:"camera"; tip:"Save a screenshot of this display to the meeting"
                     onClicked:page.host.takePicture()

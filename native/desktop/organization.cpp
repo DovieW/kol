@@ -1,4 +1,5 @@
 #include "core/organization.h"
+#include "core/deployment.h"
 #include "core/management.h"
 #include "desktop.h"
 #include "core/setup.h"
@@ -81,6 +82,7 @@ QJsonObject Desktop::organizationStatus() const {
     const auto provider = managedProvider(settings_.values());
     return {{"sharing",sharingStats(root_,provider)},{"reportingProvider",provider["id"]},
             {"health",healthState_},{"credential",credentialHealth_},
+            {"enrollmentRequired", !Deployment::current().configUrl.isEmpty()},
             {"pending", !pending.isEmpty()}, {"pendingUrl", pending["url"]},
             {"connected", !row.isEmpty()},
             {"providerId", row["id"]},

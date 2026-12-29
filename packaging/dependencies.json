@@ -1,0 +1,58 @@
+{
+  "native": {
+    "opus": {
+      "version": "1.6",
+      "sha256": "b7637334527201fdfd6dd6a02e67aceffb0e5e60155bbd89175647a80301c92c",
+      "published": "2025-12-15T06:00:00Z",
+      "license": "BSD-3-Clause",
+      "source": "https://opus-codec.org/release/stable/2025/12/15/libopus-1_6.html"
+    },
+    "ogg": {
+      "version": "1.3.6",
+      "sha256": "83e6704730683d004d20e21b8f7f55dcb3383cdf84c0daedf30bde175f774638",
+      "published": "2025-06-16T16:17:54Z",
+      "license": "BSD-3-Clause",
+      "source": "https://github.com/xiph/ogg/releases/tag/v1.3.6"
+    },
+    "Sparkle": {
+      "version": "2.11.1",
+      "sha256": "d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98",
+      "published": "2026-12-23T03:53:02Z",
+      "license": "MIT",
+      "source": "https://github.com/sparkle-project/Sparkle/releases/tag/2.11.1"
+    },
+    "Qt": {
+      "version": "6.12.1",
+      "observed": "2026-11-24T12:00:00Z",
+      "source": "https://download.qt.io/archive/qt/6.12/6.12.1/"
+    }
+  },
+  "bundled": {
+    "FFmpeg": {
+      "version": "9.0.2",
+      "published": "2026-09-17T23:19:50Z",
+      "source": "https://github.com/FFmpeg/FFmpeg/tree/n9.0.2",
+      "license": "LGPL-2.1-or-later"
+    }
+  },
+  "tools": {
+    "aqtinstall": ["4c759852b1108cc801d8e24979136b895b5155d4", "2026-11-22T01:02:38Z"],
+    "pip": ["26.3.1", "2026-12-10T06:47:33.919026Z", "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb"],
+    "py7zr": ["1.1.4", "2026-10-12T11:31:16Z"],
+    "sccache": ["v0.23.0", "2026-12-23T21:00:18Z"],
+    "Go": ["1.26.12", "2026-12-08T16:43:40Z"],
+    "govulncheck": ["v1.11.0", "2026-12-10T15:22:26Z"],
+    "appimage-runtime": ["20251108", "2025-12-08T17:50:07Z", "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"],
+    "service-builder": ["1.26.12-alpine", "2026-12-16T02:35:22Z", "4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe"]
+  },
+  "actions": {
+    "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1": "2026-07-17T18:45:11Z",
+    "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333": "2026-10-07T10:00:57Z",
+    "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5": "2026-11-17T02:54:41Z",
+    "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce": "2026-12-02T02:44:01Z",
+    "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9": "2026-10-07T10:00:52Z",
+    "ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756": "2024-01-01T04:23:26Z",
+    "jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06": "2026-10-25T22:58:22Z",
+    "mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba": "2026-07-29T11:15:43Z"
+  }
+}

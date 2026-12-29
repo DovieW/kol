@@ -1,7 +1,26 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { writing, models, match, matchDesktop, patternFor } from "../extension/rules.js"
+test("managed browser hosts only authorize the packaged site rules extension", () => {
+  const json = path => JSON.parse(readFileSync(new URL("../" + path, import.meta.url)))
+  const ext = json("extension/manifest.json")
+  assert.equal(ext.manifest_version, 3)
+  assert.deepEqual(ext.permissions.slice().sort(), ["nativeMessaging","storage","tabs"])
+  assert.equal(ext.incognito, "not_allowed")
+  const hex = createHash("sha256").update(Buffer.from(ext.key, "base64")).digest("hex").slice(0,32)
+  const id = Array.from(hex, digit => "abcdefghijklmnop"[parseInt(digit,16)]).join("")
+  const origin = "chrome-extension://" + id + "/"
+  for (const [platform,path] of [["windows","kol.exe"],["macos","/Applications/Kol.app/Contents/MacOS/kol-cli"]]) {
+    const host = json("packaging/" + platform + "/app.kol.rules.json")
+    assert.deepEqual(host.allowed_origins, [origin])
+    assert.equal(host.type, "stdio")
+    assert.equal(host.name, "app.kol.rules")
+    assert.equal(host.path, path)
+  }
+  assert(readFileSync(new URL("../native/ipc/browser.cpp", import.meta.url),"utf8").includes(origin))
+})
 test("extension ships the same offline rewrite tiers and reasoning levels",()=>{
   assert.deepEqual(writing,JSON.parse(readFileSync(new URL("../src/writing.json",import.meta.url))))
 })

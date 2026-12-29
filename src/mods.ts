@@ -9,6 +9,7 @@ const uncertain = "No confirmed result from Desktop Mods. The provider may have 
 const unavailable = "Desktop Mods is unavailable. Check the installed launcher and AI Providers permission."
 
 function launcher() {
+  if (process.env.KOL_ALLOW_MODS === "0") throw new Error(unavailable)
   const companion = join(homedir(), ".local/lib/kol-provider-bridge/kol-bridge")
   const linux = join(homedir(), ".local/bin/mods")
   let legacy = false

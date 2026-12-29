@@ -4,6 +4,47 @@ $source = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../install.ps1') -R
 $start = $source.IndexOf('function Write-KolProgress')
 $end = $source.IndexOf('if ($env:OS -ne')
 . ([scriptblock]::Create($source.Substring($start, $end - $start)))
+foreach ($case in @(
+    @('Auto', $false, $false, $false, 'Machine'),
+    @('Auto', $true,  $true,  $false, 'Machine'),
+    @('Auto', $false, $true,  $false, 'User'),
+    @('Machine', $false, $true, $false, 'Machine'),
+    @('User', $true, $false, $false, 'User'),
+    @('Auto', $true, $false, $true, 'User')
+)) {
+    if ((Resolve-KolScope $case[0] $case[1] $case[2] $case[3]) -ne $case[4]) { throw 'Incorrect install scope' }
+}
+# Exercise only the bootstrap's signature decision with synthetic certificates.
+& {
+    $InstallScope = 'Machine'
+    $policyPin = $null
+    $PublisherThumbprint = $null
+    $signatureFixture = @{Status='Valid';SignerCertificate=@{Thumbprint='a' * 40};TimeStamperCertificate=@{}}
+    function Get-ItemProperty { @{PublisherThumbprint=$policyPin} }
+    function Get-AuthenticodeSignature { $signatureFixture }
+    function Assert-KolRejected {
+        try { Confirm-KolPublisher 'fixture' $null } catch { return }
+        throw 'Unexpected trust in a machine installer.'
+    }
+    Assert-KolRejected
+    $PublisherThumbprint = 'a' * 40
+    Confirm-KolPublisher 'fixture' $null
+    $policyPin = 'b' * 40
+    Assert-KolRejected
+    $policyPin = 'a' * 40
+    $signatureFixture.TimeStamperCertificate = $null
+    Assert-KolRejected
+    $signatureFixture.TimeStamperCertificate = @{}
+    $signatureFixture.Status = 'HashMismatch'
+    Assert-KolRejected
+    $policyPin = $PublisherThumbprint = $null
+    $signatureFixture.Status = 'Valid'
+    Confirm-KolPublisher 'fixture' @{Path='installed'}
+    # The signed release bootstrap carries the public signer identifier.
+    $staged = $source.Substring($start, $end - $start).Replace("`$releasePublisher = ''", "`$releasePublisher = '$('a' * 40)'")
+    . ([scriptblock]::Create($staged))
+    Confirm-KolPublisher 'fixture' $null
+}
 $Json = $true
 $oldLocal = $env:LOCALAPPDATA
 $oldHome = $env:KOL_HOME

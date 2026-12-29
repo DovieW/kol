@@ -4,6 +4,7 @@
 #include "core/dictation_queue.h"
 #include "core/history.h"
 #include "core/settings.h"
+#include "desktop/runtime.h"
 #include "platform/windows_input.h"
 #include "platform/shortcuts.h"
 #include <QClipboard>
@@ -144,7 +145,7 @@ class WindowsPaste : public QObject {
             clipboard->setText("prior text");
         }
         kol::Insertion insertion;
-        insertion.mode("standard", false);
+        insertion.mode("standard", false, true, false);
         insertion.mark(false);
         QSignalSpy finished(&insertion, &kol::Insertion::finished);
         QVERIFY(focusedTarget(target.processId()) == window);
@@ -211,7 +212,7 @@ class WindowsPaste : public QObject {
         }
         const auto sequence = GetClipboardSequenceNumber();
         kol::Insertion insertion;
-        insertion.mode("standard", false);
+        insertion.mode("standard", false, true, false);
         insertion.mark(false);
         QSignalSpy finished(&insertion, &kol::Insertion::finished);
         insertion.paste(1, QString::fromWCharArray(sample), false);
@@ -231,6 +232,91 @@ class WindowsPaste : public QObject {
             QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(0));
         }
     }
+    void openShortcutRaisesExistingLibrary() {
+        // Exercise the actual tray/window IPC split on the disposable desktop.
+        // A successful registration and a painted frame alone do not prove focus.
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QFile settings(root.filePath("settings.json"));
+        QVERIFY(settings.open(QIODevice::WriteOnly));
+        const QByteArray config = R"({"onboarded":true,"autoUpdate":false,"autoCatalog":false,
+            "startAtLogin":false,"warmSeconds":0,"featureMods":false,"featureBrowser":false,
+            "shortcutBindings":{"open":["Ctrl+F3"]}})";
+        QCOMPARE(settings.write(config), config.size());
+        settings.close();
+        QFile mic(root.filePath("microphones.ini"));
+        QVERIFY(mic.open(QIODevice::WriteOnly));
+        mic.write("[General]\nsetupShown=true\n");
+        mic.close();
+        kol::Events log(root.path());
+        const auto metrics = [&](const QString& name) {
+            QList<int> values;
+            const auto entries = log.diagnostics()["events"].toArray();
+            for (const auto& entry : entries)
+                if (entry.toObject()["event"] == name)
+                    values.append(entry.toObject()["metric"].toInt());
+            return values;
+        };
+        QProcess tray;
+        kol::stripCredentials(tray);
+        auto env = tray.processEnvironment();
+        env.insert("KOL_HOME", root.path());
+        env.insert("QT_QPA_PLATFORM", "windows");
+        tray.setProcessEnvironment(env);
+        tray.start(kol::sibling("kol-desktop"), {"desktop"});
+        QVERIFY(tray.waitForStarted());
+        auto close = qScopeGuard([&] {
+            tray.kill();
+            tray.waitForFinished(3000);
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(!metrics("WindowForegroundAtFrame").isEmpty(), 15000);
+        QCOMPARE(metrics("Shortcuts"), QList<int>{1});
+        target.start(QCoreApplication::applicationFilePath(), {"--editor"});
+        QVERIFY(target.waitForStarted());
+        QTRY_VERIFY_WITH_TIMEOUT((window = focusedTarget(target.processId())) != nullptr, 4000);
+        INPUT keys[4]{};
+        keys[0].ki.wVk = keys[3].ki.wVk = VK_CONTROL;
+        keys[1].ki.wVk = keys[2].ki.wVk = VK_F3;
+        for (auto& input : keys)
+            input.type = INPUT_KEYBOARD;
+        keys[2].ki.dwFlags = keys[3].ki.dwFlags = KEYEVENTF_KEYUP;
+        QCOMPARE(SendInput(4, keys, sizeof(INPUT)), UINT(4));
+        QTRY_COMPARE_WITH_TIMEOUT(metrics("WindowShortcut").size(), 1, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(metrics("WindowForegroundAtFrame").size(), 2, 5000);
+        QCOMPARE(metrics("WindowForegroundAtFrame").last(), 1);
+        QVERIFY(!focusedTarget(target.processId()));
+    }
+    void delayedHotKey() {
+        kol::Shortcuts keys;
+        auto prefs = kol::defaults();
+        prefs["shortcutBindings"] = QJsonObject{{"open", QJsonArray{"Ctrl+F19"}}};
+        prefs["shortcutHoldMs"] = QJsonObject{{"Ctrl+F19", 110}};
+        QVERIFY(keys.update(prefs).isEmpty());
+        QVERIFY(keys.status()["assigned"].toObject().contains("open"));
+        QSignalSpy pressed(&keys, &kol::Shortcuts::pressed);
+        const auto key = [](WORD code, bool down) {
+            INPUT event{};
+            event.type = INPUT_KEYBOARD;
+            event.ki.wVk = code;
+            event.ki.dwFlags = down ? 0 : KEYEVENTF_KEYUP;
+            return SendInput(1, &event, sizeof(INPUT)) == 1;
+        };
+        const auto release = qScopeGuard([&] {
+            key(VK_F19, false);
+            key(VK_CONTROL, false);
+        });
+        QVERIFY(key(VK_CONTROL, true) && key(VK_F19, true));
+        QTest::qWait(25);
+        QVERIFY(key(VK_CONTROL, false));
+        QTest::qWait(150);
+        QVERIFY(pressed.isEmpty());
+        QVERIFY(key(VK_F19, false));
+        QVERIFY(key(VK_CONTROL, true) && key(VK_F19, true));
+        QTRY_COMPARE_WITH_TIMEOUT(pressed.size(), 1, 800);
+        QCOMPARE(pressed.first()[1].toString(), "Ctrl+F19");
+        QTest::qWait(150);
+        QCOMPARE(pressed.size(), 1);
+    }
     void repeatedF3Delivery() {
         target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
         QVERIFY(target.waitForStarted());
@@ -241,7 +327,7 @@ class WindowsPaste : public QObject {
         QCOMPARE(keys.update(prefs), QString());
         QSignalSpy pressed(&keys, &kol::Shortcuts::pressed);
         kol::Insertion insertion;
-        insertion.mode("standard", false);
+        insertion.mode("standard", false, true, false);
         QSignalSpy finished(&insertion, &kol::Insertion::finished);
         auto* clipboard = QGuiApplication::clipboard();
         INPUT keysF3[2]{};
@@ -275,7 +361,8 @@ class WindowsPaste : public QObject {
                 QVERIFY(insertion.status()["clipboardWaitMs"].toInteger() < 1200);
                 QVERIFY(insertion.status()["clipboardRestorePending"].toBool());
             }
-            QTRY_COMPARE_WITH_TIMEOUT(clipboard->text(), QString("previous"), 2400);
+            QTRY_VERIFY_WITH_TIMEOUT(!insertion.status()["clipboardRestorePending"].toBool(), 2400);
+            QCOMPARE(clipboard->text(), delay == 940 ? text : QString("previous"));
             QCOMPARE(received(window), text);
             QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(count));
             if (insertion.status()["clipboardRead"] == "target")
@@ -283,7 +370,13 @@ class WindowsPaste : public QObject {
             qInfo() << "F3 target delay" << delay << "ms" << insertion.status();
         }
     }
+    void anonymousReader_data() {
+        QTest::addColumn<bool>("retain");
+        QTest::newRow("keep") << true;
+        QTest::newRow("restore") << false;
+    }
     void anonymousReader() {
+        QFETCH(bool, retain);
         target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
         QVERIFY(target.waitForStarted());
         QTRY_VERIFY_WITH_TIMEOUT((window = focusedTarget(target.processId())) != nullptr, 4000);
@@ -291,7 +384,7 @@ class WindowsPaste : public QObject {
         auto* clipboard = QGuiApplication::clipboard();
         clipboard->setText("prior");
         kol::Insertion insertion;
-        insertion.mode("standard", false);
+        insertion.mode("standard", false, true, retain);
         QSignalSpy finished(&insertion, &kol::Insertion::finished);
         QSignalSpy restored(&insertion, &kol::Insertion::deferredRestored);
         const auto deliver = [&](int index, const QString& text) {
@@ -301,7 +394,8 @@ class WindowsPaste : public QObject {
         QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 1200);
         QCOMPARE(received(window), QString("first"));
         QCOMPARE(insertion.status()["clipboardRead"].toString(), QString("unknown"));
-        QVERIFY(insertion.status()["clipboardRestorePending"].toBool());
+        QVERIFY(insertion.status()["clipboardOfferPending"].toBool());
+        QCOMPARE(insertion.status()["clipboardRestorePending"].toBool(), !retain);
         deliver(2, "cancelled");
         QVERIFY(insertion.busy());
         insertion.cancel();
@@ -310,16 +404,15 @@ class WindowsPaste : public QObject {
         QCOMPARE(clipboard->text(), QString("first"));
         QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 2, 3200);
         QCOMPARE(received(window), QString("next"));
-        QTRY_COMPARE_WITH_TIMEOUT(clipboard->text(), QString("prior"), 2400);
-        QCOMPARE(restored.size(), 2);
-        QCOMPARE(restored.first().first().toString(), "1");
-        QCOMPARE(restored.last().first().toString(), "3");
+        QTRY_VERIFY_WITH_TIMEOUT(!insertion.status()["clipboardOfferPending"].toBool(), 2400);
+        QCOMPARE(clipboard->text(), QString("next"));
+        QCOMPARE(restored.size(), 0);
         deliver(4, "last");
         QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 3, 1200);
         QCOMPARE(received(window), QString("last"));
-        QVERIFY(insertion.status()["clipboardRestorePending"].toBool());
+        QVERIFY(insertion.status()["clipboardOfferPending"].toBool());
         clipboard->setText("new copy");
-        QTRY_VERIFY_WITH_TIMEOUT(!insertion.status()["clipboardRestorePending"].toBool(), 2400);
+        QTRY_VERIFY_WITH_TIMEOUT(!insertion.status()["clipboardOfferPending"].toBool(), 2400);
         QCOMPARE(clipboard->text(), QString("new copy"));
         QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(3));
     }
@@ -339,7 +432,9 @@ class WindowsPaste : public QObject {
         QCOMPARE(received(window), QString());
         QCOMPARE(finished.first()[1].toString(), QString());
         QCOMPARE(insertion.failure(), kol::DesktopInput::Failure::NoFailure);
-        QTRY_COMPARE_WITH_TIMEOUT(clipboard->text(), QString("preserved"), 2400);
+        QVERIFY(!insertion.status()["clipboardRestorePending"].toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(!insertion.status()["clipboardOfferPending"].toBool(), 2400);
+        QCOMPARE(clipboard->text(), QString("ignored"));
     }
     void listenerLocksAfterOffer() {
         target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
@@ -375,7 +470,7 @@ class WindowsPaste : public QObject {
         QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 3000);
         QCOMPARE(received(window), QString("once"));
         QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(1));
-        QTRY_COMPARE_WITH_TIMEOUT(clipboard->text(), QString("original"), 2400);
+        QCOMPARE(clipboard->text(), QString("once"));
     }
     void replacedBeforeSend() {
         auto* clipboard = QGuiApplication::clipboard();
@@ -406,6 +501,44 @@ class WindowsPaste : public QObject {
         QCOMPARE(clipboard->text(), QString("new copy"));
         QCOMPARE(insertion.failure(), kol::DesktopInput::Failure::NoFailure);
         QCOMPARE(finished.first()[1].toString(), QString());
+    }
+    void autoSendRead_data() {
+        QTest::addColumn<int>("delay");
+        QTest::addColumn<bool>("anonymous");
+        QTest::addColumn<bool>("replace");
+        QTest::addColumn<bool>("guard");
+        QTest::newRow("slow-target") << 600 << false << false << true;
+        QTest::newRow("no-reader") << -1 << false << false << true;
+        QTest::newRow("unknown-reader") << 0 << true << false << true;
+        QTest::newRow("new-copy") << -1 << false << true << true;
+        QTest::newRow("opt-out") << -1 << false << false << false;
+    }
+    void autoSendRead() {
+        QFETCH(int, delay);
+        QFETCH(bool, anonymous);
+        QFETCH(bool, replace);
+        QFETCH(bool, guard);
+        target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
+        QVERIFY(target.waitForStarted());
+        QTRY_VERIFY_WITH_TIMEOUT((window = focusedTarget(target.processId())) != nullptr, 4000);
+        SendMessageW(window, delayClipboard, WPARAM(delay), anonymous);
+        auto* clipboard = QGuiApplication::clipboard();
+        clipboard->setText("prior");
+        kol::Insertion insertion;
+        insertion.mode("standard", false, guard);
+        QSignalSpy finished(&insertion, &kol::Insertion::finished);
+        insertion.deliver(1, "sample", true, false, [] { return false; }, {});
+        if (replace) {
+            QTRY_COMPARE_WITH_TIMEOUT(SendMessageW(window, stats, 0, 0), LRESULT(1), 1000);
+            clipboard->setText("new copy");
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 3000);
+        const bool skipped = guard && (delay < 0 || anonymous);
+        QCOMPARE(finished.first()[2].toBool(), skipped);
+        if (skipped)
+            QCOMPARE(insertion.failure(), kol::DesktopInput::Failure::ClipboardUnread);
+        QTRY_COMPARE_WITH_TIMEOUT(SendMessageW(window, stats, 0, 0), LRESULT(skipped ? 1 : 101), 1000);
+        QCOMPARE(clipboard->text(), QString(replace ? "new copy" : "sample"));
     }
     void ruleEnterWithoutTextRange() {
         target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
@@ -529,7 +662,7 @@ class WindowsPaste : public QObject {
             QTRY_COMPARE_WITH_TIMEOUT(queue.state(), State::NeedsAttention, 2500);
             QCOMPARE(insertion.failure(), library ? Failure::KolFocused : Failure::InputBlocked);
             QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(0));
-            QCOMPARE(clipboard->text(), QString("original"));
+            QCOMPARE(clipboard->text(), library ? QString("original") : QString::fromWCharArray(sample));
             if (!library) {
                 QVERIFY(queue.resolve(queue.id(), "skip").isEmpty());
                 return;
@@ -541,7 +674,7 @@ class WindowsPaste : public QObject {
         QCOMPARE(attempts, scenario == "foreground" || late ? 2 : 1);
         QCOMPARE(received(window), QString::fromWCharArray(sample));
         QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(1));
-        QTRY_COMPARE_WITH_TIMEOUT(clipboard->text(), QString("original"), 2400);
+        QCOMPARE(clipboard->text(), QString::fromWCharArray(sample));
     }
 };
 } // namespace

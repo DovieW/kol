@@ -41,6 +41,7 @@ class DictationQueue final : public QObject {
         if (token == deliveryEpoch_ && delivering_)
             delivering_->markTiming(name);
     }
+    void skipDelivery(quint64 token);
     void inserted(quint64 token, const QString& message, bool enterOnly = false);
     void blockDelivery(bool blocked);
   signals:

@@ -38,7 +38,7 @@ class ClipboardSwap final {
     };
     HWND owner_ = nullptr;
     DWORD sequence_ = 0;
-    bool active_ = false, replaced_ = false;
+    bool active_ = false, replaced_ = false, kept_ = false;
     std::vector<Format> formats_;
     // Ordinary Ctrl+V is asynchronous. Windows asks this message-only owner
     // for CF_UNICODETEXT on the first read. A clipboard manager can also
@@ -179,7 +179,7 @@ class ClipboardSwap final {
         if (owner_)
             DestroyWindow(owner_);
     }
-    Failure offer(const QString& text, bool delayed) {
+    Failure offer(const QString& text, bool delayed, bool allowReplacement) {
         if (!owner_ || active_)
             return Failure::ClipboardWrite;
         const auto bytes = size_t(text.size() + 1) * sizeof(wchar_t);
@@ -195,7 +195,7 @@ class ClipboardSwap final {
         // Ordinary paste can replace an owner-only item. Never override a
         // protected marker, even when another format would fail save() first.
         const auto reason = save();
-        if (reason == Failure::ClipboardUnsupported && delayed) {
+        if (reason == Failure::ClipboardUnsupported && allowReplacement) {
             const auto excluded = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
             if (!excluded || IsClipboardFormatAvailable(excluded))
                 return Failure::ClipboardProtected;
@@ -241,8 +241,15 @@ class ClipboardSwap final {
         return active_ && GetClipboardOwner() == owner_ &&
                (rendered_ || GetClipboardSequenceNumber() == sequence_);
     }
+    // Keep ownership checks alive while a slow reader or queued paste waits.
+    // WM_RENDERALLFORMATS publishes any outstanding text when the owner closes.
+    void keep() {
+        kept_ = true;
+        formats_.clear();
+    }
+    bool kept() const { return kept_; }
     Failure restore(bool* restored = nullptr) {
-        if (!active_ || replaced_)
+        if (!active_ || replaced_ || kept_)
             return Failure::NoFailure;
         if (!OpenClipboard(owner_))
             return Failure::ClipboardBusy;

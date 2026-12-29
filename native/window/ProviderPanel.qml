@@ -101,7 +101,8 @@ ColumnLayout {
         }
     }
     Repeater {
-        model:[{id:"openai"},{id:"groq"}].concat(root.cfg.customProviders || [])
+        model:[{id:"openai"},{id:"groq"}].concat((root.cfg.customProviders || [])
+            .filter(row => root.cfg.featureMods !== false || row.source !== "mods"))
         delegate: Panel {
             id: row
             objectName: "provider-"+key
@@ -151,6 +152,7 @@ ColumnLayout {
                     help: row.modelData.work?.url || ""
                     Toggle {
                         objectName: "organization-sync"
+                        enabled: row.modelData.work?.features === undefined
                         checked: !!row.modelData.work?.sync
                         onClicked: {
                             const work = Object.assign({}, row.modelData.work, {sync: checked})
@@ -191,7 +193,8 @@ ColumnLayout {
             Info {
                 visible: !!row.modelData.work?.managedKey && !!row.modelData.work?.sync
                 Layout.fillWidth: true
-                text: "Your organization supplies the API key. Pause sync to use your own key."
+                text: row.modelData.work?.features ? "Your organization manages the key and feature settings." :
+                          "Your organization supplies the API key. Pause sync to use your own key."
             }
             KeySetup {
                 visible: !row.modelData.work?.managedKey || !row.modelData.work?.sync
@@ -249,7 +252,7 @@ ColumnLayout {
                 }
             }
             Tap {
-                visible:!!row.modelData.base; text:"Remove provider"; kind:"delete"
+                visible:!!row.modelData.base && !(row.modelData.work && root.syncStatus.enrollmentRequired); text:"Remove provider"; kind:"delete"
                 onClicked:root.host.ask("Remove provider","Switch away from this provider and its rules first. Saved wallet keys are not deleted.",()=>root.host.save({customProviders:root.cfg.customProviders.filter(c=>c.id!==row.key)}),true)
             }
         }

@@ -21,7 +21,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          cache: npm
+      - name: Enforce reviewed pins and seven-day cooldown
+        id: pins
+        run: node tools/dependency-policy.mjs "${{ runner.os }}"
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: |
@@ -36,36 +38,52 @@ jobs:
             pulseaudio pulseaudio-utils desktop-file-utils fonts-dejavu-core squashfs-tools patchelf dpkg-dev ffmpeg
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         if: runner.os == 'Windows'
+      - name: Prepare isolated Python for Qt downloads
+        if: runner.os != 'Linux'
+        run: node tools/prepare-qt-python.mjs
       - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         if: runner.os != 'Linux'
+        env:
+          PIP_INDEX_URL: https://pypi.org/simple
+          PIP_UPLOADED_PRIOR_TO: P7D
+          PIP_DISABLE_PIP_VERSION_CHECK: "1"
         with:
-          version: '6.10.2'
+          version: '6.12.1'
+          # The released aqt 3.3.0 predates the Qt 6.12 archive layout.
+          aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
+          py7zrversion: '==1.1.4'
           modules: 'qtmultimedia qtshadertools qtwebsockets'
           arch: ${{ runner.os == 'Windows' && 'win64_msvc2022_64' || 'clang_64' }}
           cache: true
-      - run: npm ci --no-audit --no-fund
-      - run: npm run check
-      - name: Offline terminal, media and provider tests
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        if: steps.pins.outputs.cache == 'true'
+        with:
+          version: v0.23.0
+      - name: Build native desktop, CLI and tests
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "14.4"
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=${{ steps.pins.outputs.cache == 'true' && 'sccache' || '' }}
+          cmake --build build --parallel 3
+      - name: Compiler cache statistics
+        if: steps.pins.outputs.cache == 'true'
+        run: sccache --show-stats
+      - name: Native offline tests
+        run: ctest --test-dir build --output-on-failure
+      - name: Check the optional standalone workbench
         if: runner.os == 'Linux'
         run: |
+          node tools/dependency-policy.mjs npm
+          npm audit --package-lock-only --ignore-scripts --audit-level=high
+          npm ci --no-audit --no-fund --ignore-scripts
+          npm run check
           npm --prefix sdk run build
           npm --prefix sdk test
           npm test
           node --test tools/rules.test.mjs
           bash -n install.sh
           /usr/lib/qt6/bin/qmllint -W 0 -I native/window native/window/*.qml
-      - run: npm run build
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        with:
-          version: v0.23.0
-      - name: Build desktop, terminal and tests
-        run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
-          cmake --build build --parallel 3
-          cmake --build build --target workbench_test --parallel 3
-          sccache --show-stats
-      - name: Native offline tests
-        run: ctest --test-dir build --output-on-failure
+          npm run build
       - name: Report Windows settings assertions when CTest has no console output
         if: failure() && runner.os == 'Windows'
         shell: pwsh
@@ -134,10 +152,11 @@ jobs:
       - name: Record a meeting on isolated microphone and monitor sources
         if: runner.os == 'Linux'
         run: KOL_TEST_MEETING_AUDIO=1 dbus-run-session -- build/meeting_test virtualAudio
-      - name: Test the real file engine
+      - name: Test the optional file engine
+        if: runner.os == 'Linux'
         shell: bash
         run: |
-          # A Windows console process can lose redirected Qt Test output.
+          cmake --build build --target workbench_test --parallel 3
           ./build/workbench_test -o build/workbench.txt,txt || { cat build/workbench.txt; exit 1; }
           cat build/workbench.txt
       - name: Exercise settings, editors and library controls
@@ -158,6 +177,8 @@ jobs:
           node tools/package-linux.mjs build
           cp dist/transcribe dist/transcribe-linux-x64
           dpkg-deb -x dist/*.deb build/installed
+          test ! -e build/installed/usr/bin/transcribe
+          install -m 0755 dist/transcribe build/installed/usr/bin/transcribe # Test optional integration separately
           xvfb-run -a dbus-run-session -- bash tools/organization-smoke.sh build/installed/usr/bin/kol
           KOL_IMPORT_SAMPLES=1000 node tools/import-smoke.mjs build/installed/usr/bin/kol
           KOL_IMPORT_SOURCE_PARENT=/dev/shm node tools/import-smoke.mjs build/installed/usr/bin/kol
@@ -169,6 +190,8 @@ jobs:
           test "${#images[@]}" = 1
           (cd build && "${images[0]}" --appimage-extract >/dev/null)
           KOL_TEST_WINDOW=package node tools/window-smoke.mjs build/squashfs-root/usr/bin/kol-window
+          test ! -e build/squashfs-root/usr/bin/transcribe
+          install -m 0755 dist/transcribe build/squashfs-root/usr/bin/transcribe # Test optional integration separately
           node tools/meetings-smoke.mjs build/squashfs-root/AppRun
           KOL_INTEGRATION=1 xvfb-run -a dbus-run-session -- env KOL_ISOLATED_X11=1 node tools/linux-smoke.mjs build/squashfs-root/AppRun
       - name: Package macOS
@@ -181,6 +204,8 @@ jobs:
         shell: pwsh
         run: |
           $env:PATH += ";$env:ProgramFiles\Inno Setup 6;${env:ProgramFiles(x86)}\Inno Setup 6"
+          ./tools/test-managed-update.ps1
+          ./tools/test-bootstrap-cache.ps1
           ./tools/package-windows.ps1 -BuildDir build
       - name: Package Kol site rules
         if: runner.os == 'Linux'
@@ -198,6 +223,7 @@ jobs:
             dist/kol-chrome-*.zip
             dist/kol-*.exe
             dist/kol-*.dmg
+            dist/kol-*.cdx.json
             dist/transcribe-linux-x64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: runner.os == 'Windows'

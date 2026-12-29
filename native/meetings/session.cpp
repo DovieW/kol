@@ -1,4 +1,5 @@
 #include "session.h"
+#include "audio/compressed.h"
 #include "core/settings.h"
 #include <QAudioDevice>
 #include <QMediaDevices>
@@ -207,6 +208,8 @@ void MeetingSession::finish(qint64 bytes, QString error) {
     if (!store_.close(take_, flushed_, completed, issue_)) {
         issue_ = "Couldn’t finalize this draft. Check free space and reopen Kol to recover it.";
         phase_ = "draft";
+    } else if (flushed_ > 0) {
+        compressRecording(this, store_.wave(id_, take_.part), [this] { emit audioChanged(); });
     }
     tx_.captureEnded();
     emit changed();

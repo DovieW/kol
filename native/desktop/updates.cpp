@@ -1,4 +1,5 @@
 #include "core/management.h"
+#include "core/deployment.h"
 #include "desktop.h"
 #include <QCoreApplication>
 #include <QDateTime>
@@ -10,7 +11,7 @@
 
 namespace kol {
 bool Desktop::updateInstalled() const {
-    if (!qEnvironmentVariableIsEmpty("KOL_HOME"))
+    if (Deployment::current().externalUpdates || !qEnvironmentVariableIsEmpty("KOL_HOME"))
         return false;
 #ifdef Q_OS_WIN
     return QFileInfo::exists(QCoreApplication::applicationDirPath() + "/install.ps1") &&
@@ -39,6 +40,8 @@ QJsonObject Desktop::updateCommand(const QString& command, const QJsonObject& ar
     const auto info = updateStatus();
     if (command == "update.status")
         return ok(info);
+    if (info["externallyManaged"].toBool())
+        return problem("Your software manager installs Kol updates.");
     if (!info["supported"].toBool())
         return problem("Use your Linux package manager or the Kol release package.");
     if (updating_ || !updateAction_.isEmpty())

@@ -1,7 +1,7 @@
 // Exercise Chrome's native messaging entry point without Chrome or a live provider.
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
@@ -23,6 +23,8 @@ function frame(message) {
     return Buffer.concat([size, body])
 }
 try {
+    mkdirSync(env.KOL_HOME, {mode:0o700})
+    writeFileSync(join(env.KOL_HOME,"settings.json"),JSON.stringify({featureCli:true,featureMeetings:true}),{mode:0o600})
     execFileSync(exe, ["workbench", "meetings", "register"], {env, timeout:10000})
     const path = join(env.XDG_CONFIG_HOME, "google-chrome/NativeMessagingHosts/app.kol.meetings.json")
     const manifest = JSON.parse(readFileSync(path, "utf8"))

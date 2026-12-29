@@ -1,4 +1,5 @@
 #include "core/organization.h"
+#include "core/deployment.h"
 #include "core/management.h"
 #include "providers/litellm.h"
 #include "core/profiles.h"
@@ -36,6 +37,84 @@ QJsonObject newer() {
 class OrganizationTest final : public QObject {
     Q_OBJECT
   private slots:
+    void deviceEnrollment() {
+        Deployment machine{url, true};
+        auto prefs = defaults();
+        prefs["featureCli"] = prefs["featureMeetings"] = true;
+        QVERIFY(machine.apply(prefs, false).size());
+        QVERIFY(machine.apply(prefs, true).isEmpty());
+        enforceFeatures(prefs);
+        QVERIFY(!prefs["featureMeetings"].toBool());
+        QVERIFY(!prefs["featureCli"].toBool());
+        const auto options = resumeEnrollment(prefs["pendingEnrollment"].toObject());
+        QCOMPARE(options.configUrl, url);
+        QCOMPARE(options.diagnostics, QString("auto"));
+        QVERIFY((!Deployment{"http://localhost", true}.apply(prefs, true).isEmpty()));
+        QTemporaryDir dir;
+        SetupPlan plan;
+        auto resume = options;
+        resume.organizationConfig = example();
+        resume.organizationConfig["features"] = QJsonObject{{"featureMeetings",true}};
+        QVERIFY(planSetup(dir.path(), prefs, resume, plan).isEmpty());
+        QVERIFY(machine.apply(plan.settings, false).isEmpty());
+        QVERIFY(plan.settings["featureMeetings"].toBool());
+        QVERIFY(plan.settings["pendingEnrollment"].toObject().isEmpty());
+        QVERIFY((!Deployment{"https://different.example",true}.apply(plan.settings,true).isEmpty()));
+        // Device policy must still constrain a legacy, pre-policy enrollment.
+        resume.organizationConfig = example();
+        QVERIFY(planSetup(dir.path(), prefs, resume, plan).isEmpty());
+        plan.settings["featureCli"] = plan.settings["featureMeetings"] = true;
+        QVERIFY(machine.apply(plan.settings, true).isEmpty());
+        enforceFeatures(plan.settings);
+        QVERIFY(!plan.settings["featureCli"].toBool());
+        QVERIFY(!plan.settings["featureMeetings"].toBool());
+        QVERIFY(!validWorkEdit(plan.settings, {{"featureMods",true}}));
+    }
+    void managedSwitches() {
+        QTemporaryDir dir;
+        Settings prefs(dir.path());
+        QVERIFY(!prefs.effective()["featureCli"].toBool());
+        QVERIFY(!prefs.effective()["featureMeetings"].toBool());
+        QVERIFY(!prefs.effective()["screenEnabled"].toBool());
+        auto doc = example();
+        doc["features"] = QJsonObject{{"featureMeetings",false},{"featureCli",true},{"featureMods",false}};
+        QJsonObject patch;
+        QVERIFY(organizationPatch(prefs.values(), url, doc, true, patch).isEmpty());
+        QVERIFY(prefs.update(patch).isEmpty());
+        const auto policy = managedFeatures(prefs.values());
+        QCOMPARE(policy.size(), 5);
+        QVERIFY(!policy["featureFiles"].toBool(true));
+        QVERIFY(!policy["featureYouTube"].toBool(true));
+        QVERIFY(!validWorkEdit(prefs.values(), {{"featureMeetings",true}}));
+        QVERIFY(!validWorkEdit(prefs.values(), {{"featureCli",false}}));
+        QVERIFY(prefs.update({{"featureMeetings",true},{"featureMods",true},{"screenEnabled",true}}).isEmpty());
+        Settings after(dir.path());
+        QVERIFY(after.load().isEmpty());
+        QVERIFY(!after.effective()["featureMeetings"].toBool());
+        QVERIFY(!after.effective()["featureMods"].toBool());
+        QVERIFY(after.effective()["featureCli"].toBool());
+        QVERIFY(after.effective()["screenEnabled"].toBool());
+        QVERIFY(!organizationPatch(after.values(), url, example(), false, patch).isEmpty());
+        for (const auto& bad : {QJsonObject{{"featureMeetings",1}}, QJsonObject{{"keepAudio",true}}}) {
+            doc["features"] = bad;
+            QVERIFY(!organizationPatch(after.values(), url, doc, false, patch).isEmpty());
+        }
+        doc["features"] = QJsonObject{{"featureMeetings",true},{"featureCli",false}};
+        QVERIFY(organizationPatch(after.values(), url, doc, false, patch).isEmpty());
+        QVERIFY(after.update(patch).isEmpty());
+        QVERIFY(after.effective()["featureMeetings"].toBool());
+        QVERIFY(!after.effective()["featureCli"].toBool());
+        QVERIFY(!after.effective()["featureMods"].toBool());
+        doc["features"] = QJsonObject{{"featureCleanup",false},{"featureScreenshots",false}};
+        QVERIFY(organizationPatch(after.values(), url, doc, false, patch).isEmpty());
+        QVERIFY(after.update(patch).isEmpty());
+        QVERIFY(!after.effective()["screenEnabled"].toBool());
+        QVERIFY(!after.effective()["featureCleanup"].toBool());
+        doc["features"] = QJsonObject{{"featureScreenshots",true}};
+        QVERIFY(organizationPatch(after.values(), url, doc, false, patch).isEmpty());
+        QVERIFY(after.update(patch).isEmpty());
+        QVERIFY(!after.effective()["screenEnabled"].toBool());
+    }
     void management() {
         QTemporaryDir root;
         auto settings=defaults();
@@ -382,6 +461,7 @@ class OrganizationTest final : public QObject {
             const auto request = client->readAll().toLower();
             QVERIFY(request.startsWith("get /v1/config "));
             QVERIFY(request.contains("x-kol-managed-key: 1"));
+            QVERIFY(request.contains("x-kol-features: 1"));
             QVERIFY(!request.contains("authorization:"));
             QVERIFY(!request.contains("cookie:"));
             client->write(packet);

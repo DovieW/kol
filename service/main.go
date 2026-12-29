@@ -20,11 +20,13 @@ import (
 
 type config struct {
 	gatewayKey, token string
-	Version           int      `json:"version"`
-	Name              string   `json:"name"`
-	Gateway           string   `json:"gateway"`
-	Speech            []string `json:"speech"`
-	Cleanup           []string `json:"cleanup"`
+	policy            featurePolicy
+	Features          featureMap `json:"features,omitempty"`
+	Version           int        `json:"version"`
+	Name              string     `json:"name"`
+	Gateway           string     `json:"gateway"`
+	Speech            []string   `json:"speech"`
+	Cleanup           []string   `json:"cleanup"`
 }
 
 var alias = regexp.MustCompile(`^[\p{L}\p{N}_.+@:/ -]{1,200}$`)
@@ -84,7 +86,12 @@ func load(getenv func(string) string) (config, error) {
 			return config{}, errors.New("set a separate KOL_CONFIG_TOKEN of 32–256 URL-safe characters")
 		}
 	}
-	if body, err := json.Marshal(c.provision()); err != nil || len(body) > 64*1024 {
+	c.policy, err = loadFeatures(getenv("KOL_FEATURE_POLICY"), c.token != "")
+	if err != nil {
+		return config{}, err
+	}
+	// Leave headroom for all ten feature switches in a negotiated response.
+	if body, err := json.Marshal(c.provision()); err != nil || len(body)+320 > 64*1024 {
 		return config{}, errors.New("shorten the model lists to keep the response within 64 KiB")
 	}
 	return c, nil
@@ -108,9 +115,32 @@ func handler(c config) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Vary", "Authorization, X-Kol-Managed-Key")
+		w.Header().Set("Vary", "Authorization, X-Kol-Managed-Key, X-Kol-Features, X-Kol-User")
+		// Never use the customer ID supplied to the AI gateway for grants.
+		// The private proxy must strip any incoming identity and set exactly
+		// one authenticated account, or omit it for the global defaults.
+		authorized := c.token != "" && len(r.Header.Values("Authorization")) == 1 &&
+			subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+c.token)) == 1
+		if r.Header.Get("X-Kol-Features") == "1" {
+			var user string
+			if authorized && len(r.Header.Values("X-Kol-User")) == 1 {
+				user = strings.ToLower(r.Header.Get("X-Kol-User"))
+			}
+			view := c
+			view.Features = c.policy.forUser(user)
+			var response any = view
+			if c.gatewayKey != "" && r.Header.Get("X-Kol-Managed-Key") == "1" {
+				if !authorized {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				response = view.provision()
+			}
+			_ = json.NewEncoder(w).Encode(response)
+			return
+		}
 		if c.gatewayKey != "" && r.Header.Get("X-Kol-Managed-Key") == "1" {
-			if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+c.token)) != 1 {
+			if !authorized {
 				w.WriteHeader(http.StatusForbidden)
 				return
 			}

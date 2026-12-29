@@ -97,6 +97,7 @@ class Dictation final : public QObject {
   public slots:
     void received(quint64 token, const kol::Levels& levels);
     void captured(quint64 token, qint64 bytes, const QString& error);
+    void skipDelivery(quint64 token);
     void inserted(quint64 token, const QString& message, bool enterOnly = false);
   signals:
     void detailChanged();

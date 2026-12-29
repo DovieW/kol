@@ -61,6 +61,13 @@ TestCase {
         keys.assigned.toggle="F10"
         compare(Guide.guide(config,keys).text,"Press F10 to start. Press it again to paste into the active app.")
     }
+    function test_configuredHoldUsesAssignedKey() {
+        const config={onboarded:true,paste:true,toggle:"F3",shortcutHoldMs:{F3:450,F8:100}}
+        const keys={requested:{toggle:"F3",hold:"F8"},assigned:{toggle:"F10",hold:"F8"}}
+        compare(Guide.guide(config,keys).text,"Hold F10 for 450 ms to start. Hold it again for 450 ms to paste into the active app.")
+        config.shortcutBindings={hold:["F8"]}
+        compare(Guide.guide(config,keys).text,"Hold F8 for 100 ms to dictate. Release it to finish.")
+    }
     function test_splitAndShared() {
         const config={onboarded:true,paste:true,shortcutBindings:{start:["F5","F3"],stop:["F6"],send:["F3"]}}
         const keys={requested:{start:"F5",stop:"F6","start-send":"F3"},

@@ -3,7 +3,7 @@
 export const tabs = [
     [0,"Dictation","mic"],[1,"Cleanup","cleanup"],[7,"AI providers","provider"],
     [3,"Shortcuts","keyboard"],[6,"Rules","rules"],[4,"Appearance","appearance"],
-    [2,"Features","features"],[5,"Data & privacy","lock"]
+    [2,"Features","features"],[8,"Errors & alerts","circle-alert"],[5,"Data & privacy","lock"]
 ]
 
 function normalize(text) {
@@ -25,6 +25,8 @@ export function results(text,cfg,mods,platform,portal) {
             terms.every(term=>title.includes(term)) ? 2 : 3
         rows.push({page,name,anchor,group,expand,score})
     }
+    add(8,"Pause when Kol has focus","error clipboard paste retry copy")
+    add(8,"Show clipboard warnings","paste unconfirmed replaced alerts")
     add(0,"Dictation provider","speech to text api","Provider")
     add(0,"Dictation model","transcribe speech","Model")
     add(0,"Microphone","input device default test mic")
@@ -53,11 +55,12 @@ export function results(text,cfg,mods,platform,portal) {
         add(1,"Reasoning","effort thinking","Reasoning|Cleanup model")
         add(1,"Service tier","standard flex priority fast","Service tier|Cleanup model")
         add(1,"Instructions","rewrite prompt")
-        add(1,"Allow screenshot context","image screen global privacy")
-        add(1,"Profile screenshot","image screen context","Profile screenshot|Allow screenshot context")
+        if (cfg.featureScreenshots!==false) add(1,"Allow screenshot context","image screen global privacy")
+        if (cfg.featureScreenshots!==false) add(1,"Profile screenshot","image screen context","Profile screenshot|Allow screenshot context")
     }
     for(const item of [{id:"openai",name:"OpenAI"},{id:"groq",name:"Groq"}].concat(cfg.customProviders || []))
-        add(7,item.name,"access key api token test transcription credentials "+(item.id.startsWith("custom-")?"custom":""),"provider-"+item.id)
+        if (item.source!=="mods" || cfg.featureMods!==false)
+            add(7,item.name,"access key api token test transcription credentials "+(item.id.startsWith("custom-")?"custom":""),"provider-"+item.id)
     add(7,"Custom provider","add openai compatible endpoint url api key","Add OpenAI-compatible provider")
     const work=(cfg.customProviders || []).find(p=>p.work)
     add(7,work ? "Sync organization settings" : "Connect an organization","work managed gateway config url suggested models sync defaults",work ? "provider-"+work.id : "Connect an organization")
@@ -66,25 +69,30 @@ export function results(text,cfg,mods,platform,portal) {
         if (item.source==="local")
             add(7,"LiteLLM budgets · "+item.name,budgetHints,"litellm-"+item.id)
     add(7,"LiteLLM budgets",budgetHints,"litellm-")
-    if(mods) add(7,"Desktop Mods","shared keys file permissions","Desktop Mods","mods")
+    if(mods && cfg.featureMods!==false) add(7,"Desktop Mods","shared keys file permissions","Desktop Mods","mods")
     add(7,"Model catalog","update refresh import json")
     add(7,"Check on launch","models metadata auto catalog")
     for(const [label,key] of [["Start dictation","start"],["Quick transcribe","quick"],["Hold to dictate","hold"],
-        ["Paste last text","pasteLast"],["Stop dictation","stop"],["Stop and send","send"],["Stop using rules","ruleStop"],
+        ["Paste last text","pasteLast"],["Stop dictation","stop"],["Stop and send","send"],["Stop using rules","ruleStop"],["Stop and reverse rule","reverseRule"],
         ["Cancel dictation","cancel"],["Open Kol","open"]])
         add(3,label,"key binding hotkey keyboard "+(key==="pasteLast"?"copy":"")+(key==="send"?" enter":""),"shortcut-"+key)
+    add(3,"Shortcut hold time","hold ms milliseconds delay long press escape","hold-times|Shortcuts")
+    add(3,"Choose a shortcut","keyboard picker hotkey right alt F24 numpad","choose-new|Shortcuts")
     if(portal) add(3,"System shortcuts","wayland desktop keyboard","System shortcuts|Shortcuts")
     add(0,"Allow Enter after switching apps","send other app cross destination","Auto-enter")
     add(0,"Send by default","auto-enter allow block list rules","Auto-enter")
     add(0,"Remember Enter changes","auto-enter timeout override","Auto-enter")
     add(0,"Add a space between dictations","prepend space spacing continue timeout","Dictation spacing")
     add(3,"After dictation","paste clipboard copy history")
+    add(3,"Keep transcript on clipboard","paste copy restore manual history","Keep transcript on clipboard|After dictation")
     add(3,"Check focus before pasting","cursor window verify","Check focus before pasting|After dictation")
+    if(platform==="windows" && !cfg.protectPasteFocus) add(3,"Wait for paste before pressing Enter","auto send clipboard read","Wait for paste before pressing Enter|After dictation")
     if(platform==="linux") add(3,"Keyboard & clipboard","permissions paste","Keyboard & clipboard|After dictation")
     if(platform==="osx") add(3,"Accessibility","permissions paste","Accessibility|After dictation")
-    for(const [name,keywords] of [["Files","file transcription video"],["YouTube","links videos playlists captions"],
+    for(const [name,keywords] of [["Command line","cli terminal automation"],["Files","file transcription video"],["YouTube","links videos playlists captions"],
         ["Meetings","live captions computer audio draft"],["Shared transcripts","external transcripts"],["Cleanup","enable rewrite"],["Rules","enable websites"]])
-        if (name!=="Shared transcripts" || cfg.sharedAvailable) add(2,name,keywords)
+        if (cfg.managedFeatures?.["feature"+({"Command line":"Cli","Shared transcripts":"Shared"}[name] || name)]===undefined &&
+            (name!=="Shared transcripts" || cfg.sharedAvailable)) add(2,name,keywords)
     if(cfg.featureMeetings) {
         add(2,"Show when minimized","meeting toolbar mini controls")
         add(2,"Meeting control position","floating window location")
@@ -95,10 +103,10 @@ export function results(text,cfg,mods,platform,portal) {
             add(6,name,"per application override"+(name==="Delivery"?" force paste pin clipboard history":""))
         if (cfg.featureCleanup) {
             add(6,"Cleanup profile","per application preset","Cleanup profile|Cleanup")
-            add(6,"Screenshot","context privacy","Screenshot|Cleanup")
+            if (cfg.featureScreenshots!==false) add(6,"Screenshot","context privacy","Screenshot|Cleanup")
         }
-        add(6,"New site rule","website path chrome browser site settings profile screenshot microphone overlay delivery transcription cleanup","New site rule","sites")
-        add(6,"Browser connection","chrome extension download zip chromium site rules","Browser connection","sites")
+        if (cfg.featureBrowser!==false) add(6,"New site rule","website path chrome browser site settings profile microphone overlay delivery transcription cleanup"+(cfg.featureScreenshots!==false?" screenshot":""),"New site rule","sites")
+        if (cfg.featureBrowser!==false) add(6,"Browser connection","chrome extension download zip chromium site rules","Browser connection","sites")
     }
     add(4,"Theme","system light dark")
     add(4,"Show Dictate button","record header toolbar")

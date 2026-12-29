@@ -1,6 +1,6 @@
 {
   "name": "kol",
-  "version": "4.3.4",
+  "version": "4.3.5",
   "description": "Kol: native dictation and a resumable transcription workbench",
   "private": true,
   "type": "module",
@@ -14,9 +14,9 @@
   },
   "homepage": "https://github.com/DovieW/kol#readme",
   "scripts": {
-    "build": "bun run build.ts",
-    "check": "bunx tsc --noEmit",
-    "test": "bun test --preload @opentui/solid/preload"
+    "build": "node tools/workbench-dev.mjs run build.ts",
+    "check": "tsc --noEmit",
+    "test": "node tools/workbench-dev.mjs test --preload @opentui/solid/preload"
   },
   "dependencies": {
     "@deepgram/sdk": "5.23.0",
@@ -25,11 +25,17 @@
     "@opentui/solid": "0.5.1",
     "assemblyai": "4.44.1",
     "diff": "9.0.0",
-    "solid-js": "1.9.12"
+    "solid-js": "1.9.21"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",
     "bun": "1.4.5",
     "typescript": "5.9.3"
+  },
+  "overrides": {
+    "solid-js": "$solid-js",
+    "parse5": "8.1.1",
+    "glob": "15.0.9",
+    "@babel/core": "7.29.21"
   }
 }

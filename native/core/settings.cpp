@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "deployment.h"
 #include "organization.h"
 #include "profiles.h"
 #include "appearance.h"
@@ -143,6 +144,10 @@ QJsonObject defaults() {
             {"language", "auto"},
             {"device", ""},
             {"cleanup", false},
+            {"featureCli", false},
+            {"featureMods", true},
+            {"featureBrowser", true},
+            {"featureScreenshots", true},
             {"featureFiles", false},
             {"featureYouTube", false},
             {"featureMeetings", false},
@@ -228,6 +233,8 @@ QJsonObject defaults() {
             {"audioDays", 0},
             {"textDays", 0},
             {"shortcutBindings", QJsonObject{}},
+            {"shortcutOrder", QJsonArray{}},
+            {"shortcutHoldMs", QJsonObject{}},
             {"toggle", "F3"},
             {"send", "F4"},
             {"hold", ""},
@@ -239,12 +246,16 @@ QJsonObject defaults() {
             {"reduceMotion", false},
             {"paste", true},
             {"protectPasteFocus", false},
+            {"requireClipboardRead", true},
+            {"keepTranscriptOnClipboard", true},
+            {"pauseOnKolFocus", false},
+            {"showClipboardWarnings", true},
             {"diagnosticsProvider", ""},
             {"ruleEnterDefault", false},
             {"enterOverrideSeconds", 300},
             {"autoSpace", true},
-            {"autoSpaceSeconds", 120},
-            {"allowCrossAppEnter", false},
+            {"autoSpaceSeconds", 60},
+            {"allowCrossAppEnter", true},
             {"plasmaPaste", defaultPasteMode()},
             {"startupMethod", "native"},
             {"showAtLogin", true},
@@ -689,8 +700,13 @@ QString Settings::load() {
     QFile file(path_);
     if (QFileInfo(path_).isSymLink())
         return "Settings must not be a symbolic link.";
-    if (!file.exists())
+    if (!file.exists()) {
+        if (auto error = Deployment::current().apply(values_, true); !error.isEmpty())
+            return error;
+        enforceFeatures(values_);
+        effective_ = resolveSettings(values_).values;
         return {};
+    }
     if (!file.open(QIODevice::ReadOnly) || file.size() > 1024 * 1024)
         return "Cannot open the settings file.";
     const auto json = QJsonDocument::fromJson(file.readAll());
@@ -731,9 +747,6 @@ QString Settings::load() {
     }
     // Earlier profiles could omit preferences that matched the old defaults.
     // Empty colors mean "follow accent", not "choose a new preset".
-    // Existing settings files may omit switches that used to default to on.
-    for (const auto* key : {"featureFiles", "featureYouTube", "featureMeetings"})
-        next[key] = true;
     next["visualSensitivity"] = 100;
     next["overlaySpeed"] = 100;
     next["overlayBackground"] = next["overlayBorder"] = QStringLiteral("");
@@ -775,6 +788,9 @@ QString Settings::load() {
                 list.replace(i, migrate(list.at(i).toObject()));
         next[key] = list;
     }
+    if (auto error = Deployment::current().apply(next, true); !error.isEmpty())
+        return error;
+    enforceFeatures(next);
     if (auto error = validate(next); !error.isEmpty())
         return error;
     values_ = next;
@@ -785,6 +801,9 @@ QString Settings::update(const QJsonObject& patch) {
     auto next = values_;
     for (auto it = patch.begin(); it != patch.end(); ++it)
         next.insert(it.key(), it.value());
+    if (auto error = Deployment::current().apply(next, false); !error.isEmpty())
+        return error;
+    enforceFeatures(next);
     if (auto error = validate(next); !error.isEmpty())
         return error;
     auto saved = next;

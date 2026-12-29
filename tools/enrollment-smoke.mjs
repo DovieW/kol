@@ -44,6 +44,8 @@ export async function checkEnrollment(executable, base=process.env, servicePort,
     const forward=async(req,res,body)=>{
       const headers={}
       if(req.url==="/v1/config") {
+        headers["x-kol-features"]=req.headers["x-kol-features"] || ""
+        headers["x-kol-user"]="tester"
         headers["x-kol-managed-key"]=req.headers["x-kol-managed-key"] || ""
         headers.authorization="Bearer 1234567890abcdefghijklmnopqrstuvwxyz"
       } else if(body) {
@@ -56,7 +58,7 @@ export async function checkEnrollment(executable, base=process.env, servicePort,
       res.writeHead(reply.status,{"content-type":"application/json"}).end(await reply.text())
     }
     const config={version:1,name:"Work",gateway:"https://example.invalid/v1",speech:["voice-one","voice-two"],
-      cleanup:["writer"],gatewayKey:"private-fixture-credential"}
+      cleanup:["writer"],features:{featureCli:true,featureMeetings:false},gatewayKey:"private-fixture-credential"}
     const policy={schema:1,minimum:"99.0.0",recommended:"99.1.0",rollout:0,channel:"preview",paused:true}
     server=createServer({key:readFileSync(key),cert:readFileSync(cert)},async(req,res)=>{
       requests.push(req.url)
@@ -94,7 +96,8 @@ export async function checkEnrollment(executable, base=process.env, servicePort,
     assert.ok(waiting.pendingEnrollment && waiting.sharing,waiting.configWarning)
     assert.ok(requests.includes("/v1/config"),waiting.configWarning)
     assert.equal(JSON.parse(readFileSync(prefs)).customProviders.length,0)
-    assert.equal((await cli("organization","reporting")).pending,true)
+    assert.equal(JSON.parse(readFileSync(prefs)).featureCli,false)
+    await assert.rejects(cli("history","list"))
     ready=true
     app=spawn("bwrap",[...prefix,"desktop","--tray"],{env,stdio:["ignore","ignore","inherit"]})
     for(let i=0;i<200 && !reports.some(r=>r.enrollment==="connected");i++) await delay(100)
@@ -102,6 +105,8 @@ export async function checkEnrollment(executable, base=process.env, servicePort,
     assert.ok(state.connected && !state.pending && state.managedKey,state.error || "Did not finish enrollment")
     const settings=JSON.parse(readFileSync(prefs))
     assert.equal(settings.model,"voice-one")
+    assert.equal(settings.featureCli,true)
+    assert.equal(settings.featureMeetings,false)
     assert.equal(settings.diagnosticsProvider,"off")
     assert.ok(!JSON.stringify(settings).includes(config.gatewayKey))
     assert.equal(JSON.parse(readFileSync(join(home,"fixture"),"utf8")).key,config.gatewayKey)

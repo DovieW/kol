@@ -43,6 +43,22 @@ Item {
     property bool deferred: false
     property var criteria: ({})
     readonly property var sources: Pages.sources(host.config)
+    readonly property string sourceKeys: sources.map(s=>s.id).join(":")
+    property bool initialized: false
+    onSourceKeysChanged: {
+        if (!initialized || detached) return
+        // Ignore replies for sources that have just been removed from policy.
+        ++version
+        nextPage=null
+        loading=appending=reloadPending=false
+        watchSources()
+        if (selected && !allowed(selected.source) && !dirty && !locked) open(null)
+        for (let i=entries.count-1; i>=0; --i)
+            if (!allowed(rowAt(i).source)) entries.remove(i)
+        if (filters.sources?.some(id=>!allowed(id)))
+            criteria=Object.assign({},criteria,{sources:filters.sources.filter(id=>allowed(id))})
+        if (!minimized) reset()
+    }
     readonly property var filters: Pages.criteria(criteria).values || {}
     readonly property int filterCount: Object.keys(filters).length
     readonly property string query: search.text.trim()
@@ -65,7 +81,7 @@ Item {
     }
     function remember() {
         host.libraryState = {query:search.text, criteria, count:rowCount, pos:resultList.contentY-resultList.originY, selected,
-                             sources:sources.map(s=>s.id).join(":")}
+                             sources:sourceKeys}
     }
     function open(item) {
         if (selected && selected.source!=="history" && (!item || item.source==="history"))
@@ -185,11 +201,12 @@ Item {
     Component.onCompleted: {
         watchSources()
         const saved=host.libraryState
-        const match=saved.sources===sources.map(s=>s.id).join(":")
+        const match=saved.sources===sourceKeys
         if (match) criteria=saved.criteria || {}
         search.text=saved.query || ""
         const initial=host.opening || saved.selected
         if (initial && allowed(initial.source)) open(initial)
+        initialized=true
         refresh(true,match && !host.opening && !!initial)
     }
     Component.onDestruction: {

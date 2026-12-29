@@ -40,6 +40,14 @@ test.skipIf(process.platform === "win32")("bridge sends bounded audio and text t
     await expect(compareTranscripts("a"," ","b","B","mods")).rejects.toThrow("nonempty")
     await expect(transcribeChunk(file,{...settings,prompt:"deny"})).rejects.toThrow("Grant")
     await expect(transcribeChunk(file,{...settings,prompt:"fail"})).rejects.toThrow("Check before retrying")
+    const allowed = process.env.KOL_ALLOW_MODS
+    try {
+      process.env.KOL_ALLOW_MODS = "0"
+      await expect(modsStatus()).rejects.toThrow("unavailable")
+    } finally {
+      if (allowed === undefined) delete process.env.KOL_ALLOW_MODS
+      else process.env.KOL_ALLOW_MODS = allowed
+    }
     process.env.DESKTOP_MODS_BIN = "mods"
     await expect(cleanupTranscript("raw","","mods")).rejects.toThrow("unavailable")
     expect(calls).toBe(0)

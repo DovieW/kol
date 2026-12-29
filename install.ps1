@@ -1,6 +1,7 @@
 # Kol for Windows. See docs/windows-setup.md. Compatible with Windows PowerShell 5.1.
 [CmdletBinding()]
 param(
+    [ValidateSet('Auto','Machine','User')][string]$InstallScope = 'Auto',
     [string]$Gateway,
     [Alias('ApiKey')][string]$Key,
     [switch]$PromptKey,
@@ -25,6 +26,7 @@ param(
     [ValidateSet('Auto','On','Off','Keep')][string]$Startup = 'Auto',
     [ValidateSet('Always','First','Tray','Keep')][string]$ShowWindow = 'Keep',
     [ValidateSet('On','Off','Keep')][string]$UpdateOnStartup = 'Keep',
+    [ValidateSet('On','Off','Keep')][string]$Cli = 'Keep',
     [ValidateSet('On','Off','Keep')][string]$CloseToTray = 'Keep',
     [ValidateRange(0,3600)][int]$WaitSeconds = 5,
     [ValidateSet('Keep','Native','GitBash','Prompt')][string]$StartupMethod = 'Keep',
@@ -34,6 +36,7 @@ param(
     [ValidateSet('Stable','Preview')][string]$UpdateChannel,
     [string]$Installer,
     [string]$Sha256,
+    [ValidatePattern('^[0-9a-fA-F]{40}$')][string]$PublisherThumbprint,
     [ValidateRange(1,2147483647)][int]$AutoUpdatePid,
     [switch]$Json,
     [string]$ConfigUrl,
@@ -153,12 +156,29 @@ function Invoke-KolCli([string]$Path, [string[]]$Options, [string]$InputKey) {
     }
 }
 
-function Get-KolInstalled {
+function Get-KolUserDirectory {
     # Inno remembers a custom per-user install directory across upgrades.
     $uninstall = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\app.kol.dictation_is1'
     $dir = (Get-ItemProperty -LiteralPath $uninstall -ErrorAction SilentlyContinue).InstallLocation
     if (!$dir) { $dir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\Kol' }
-    $cli = Join-Path $dir 'kol.exe'
+    return $dir
+}
+
+function Get-KolMachineDirectory {
+    $root = if ($env:ProgramW6432) { $env:ProgramW6432 } else { [Environment]::GetFolderPath('ProgramFiles') }
+    return Join-Path $root 'Kol'
+}
+
+function Resolve-KolScope([string]$Choice, [bool]$MachinePresent, [bool]$UserPresent, [bool]$Automatic) {
+    # The bundled tray helper can only update the invoking user's copy.
+    if ($Automatic) { return 'User' }
+    if ($Choice -ne 'Auto') { return $Choice }
+    if ($MachinePresent -or !$UserPresent) { return 'Machine' }
+    return 'User'
+}
+
+function Get-KolInstalled {
+    $cli = Join-Path $installDirectory 'kol.exe'
     if (!(Test-Path -LiteralPath $cli -PathType Leaf)) { return }
     $versionText = Invoke-KolCli $cli @('--version')
     if ($LASTEXITCODE -ne 0 -or $versionText -cnotmatch '^kol (\d+\.\d+\.\d+)$') {
@@ -167,7 +187,7 @@ function Get-KolInstalled {
     $version = [version]$Matches[1]
     $schema = Invoke-KolCli $cli @('schema') | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0 -or $schema.product -ne 'kol') { throw 'Could not verify the Kol CLI.' }
-    return @{ Path = $cli; Version = $version; Supported = $schema.desktop -contains 'setup'; Revision = $schema.revision; WindowPreferences = $schema.windowPreferences }
+    return @{ Path = $cli; Version = $version; Supported = $schema.desktop -contains 'setup'; Revision = $schema.revision; WindowPreferences = $schema.windowPreferences; CliPreference = $schema.cliPreference }
 }
 
 function Invoke-KolCommand([string]$Path, [string[]]$Options, [string]$InputKey) {
@@ -241,6 +261,33 @@ function Save-KolInstaller($Package, [string]$Directory) {
         } finally { $archive.Dispose() }
     }
     return $exe
+}
+
+function Confirm-KolPublisher([string]$Path, $Installed) {
+    # The release builder sets this value in the staged copy before signing.
+    # An administrator's pin always takes precedence over the release copy.
+    $releasePublisher = ''
+    $policy = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Policies\Kol' -ErrorAction SilentlyContinue).PublisherThumbprint
+    $pin = if ($policy) { $policy } else { $PublisherThumbprint }
+    if (!$pin -and $Installed) {
+        $existing = Get-AuthenticodeSignature -LiteralPath $Installed.Path
+        if ($existing.SignerCertificate) {
+            if ($existing.Status -ne 'Valid') { throw 'Cannot verify the installed Kol publisher.' }
+            $pin = $existing.SignerCertificate.Thumbprint
+        }
+    }
+    if (!$pin) { $pin = $releasePublisher }
+    if (!$pin -and $InstallScope -eq 'Machine') {
+        throw 'Use the signed release bootstrap or supply the approved Kol certificate with -PublisherThumbprint.'
+    }
+    if ($pin) {
+        $signature = Get-AuthenticodeSignature -LiteralPath $Path
+        if ($pin -notmatch '\A[a-fA-F0-9]{40}\z' -or $signature.Status -ne 'Valid' -or
+            !$signature.SignerCertificate -or !$signature.TimeStamperCertificate -or
+            $signature.SignerCertificate.Thumbprint -ne $pin) {
+            throw 'The Kol installer does not have a valid timestamped signature from the expected publisher.'
+        }
+    }
 }
 
 function Resume-Kol($Installed, $Previous) {
@@ -431,7 +478,10 @@ function Install-KolPackage($Package, $Installed) {
     try {
         $setupStage = 'Download'
         $exe = Save-KolInstaller $Package $scratch
+        Confirm-KolPublisher $exe $Installed
         $flags = '/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NORESTARTAPPLICATIONS /NOFORCECLOSEAPPLICATIONS'
+        if ($InstallScope -eq 'Machine') { $flags += ' /ALLUSERS /NOCLOSEAPPLICATIONS' }
+        else { $flags += ' /CURRENTUSER' }
         $setupStage = 'Shutdown'
         if ($Installed) {
             if ($Force -and !$AutoUpdatePid) {
@@ -450,8 +500,11 @@ function Install-KolPackage($Package, $Installed) {
             }
         }
         $setupStage = 'Install'
-        Write-KolProgress "Installing Kol $($Package.Version) for this user..."
-        $process = Start-Process -FilePath $exe -ArgumentList $flags -PassThru -Wait
+        Write-KolProgress "Installing Kol $($Package.Version) ($InstallScope)..."
+        # Only the installer elevates. Wallet writes and configuration stay in the user session.
+        $launch = @{FilePath=$exe; ArgumentList=$flags; PassThru=$true; Wait=$true}
+        if ($InstallScope -eq 'Machine') { $launch.Verb = 'RunAs' }
+        $process = Start-Process @launch
         if ($process.ExitCode -ne 0) { throw "Kol installer exited with $($process.ExitCode)." }
         $current = Get-KolInstalled
         if (!$current.Supported -or $current.Version -ne $Package.Version -or
@@ -625,6 +678,12 @@ try {
     if ($Preview -and $saveReleaseUrl) { throw 'Choose -Preview or -ReleaseUrl.' }
     $ReleaseUrl = Resolve-KolReleaseUrl $ReleaseUrl $releaseFile $saveReleaseUrl
     $setupStage = 'Detect'
+    $machineDirectory = Get-KolMachineDirectory
+    $userDirectory = Get-KolUserDirectory
+    $machinePresent = Test-Path -LiteralPath (Join-Path $machineDirectory 'kol.exe') -PathType Leaf
+    $userPresent = Test-Path -LiteralPath (Join-Path $userDirectory 'kol.exe') -PathType Leaf
+    $InstallScope = Resolve-KolScope $InstallScope $machinePresent $userPresent ([bool]$AutoUpdatePid)
+    $installDirectory = if ($InstallScope -eq 'Machine') { $machineDirectory } else { $userDirectory }
     $kolCliShell = Get-KolCliShell $StartupMethod
     $installed = Get-KolInstalled
     # Tray updates never migrate, change preferences,
@@ -633,7 +692,7 @@ try {
         Update-KolInTray $installed
         return
     }
-    $directory = if ($installed) { Split-Path -Parent $installed.Path } else { "$env:LOCALAPPDATA\Programs\Kol" }
+    $directory = $installDirectory
     $manual = @(Get-KolStartupShortcut $directory)
     if ($manual.Count -and $Startup -ne 'Off') {
         if ($interactive -and !$MigrateStartupShortcut) {
@@ -681,8 +740,12 @@ try {
             $options += @('--show-at-login',$visible)
         }
         if ($UpdateOnStartup -ne 'Keep') { $options += @('--update-on-startup',$UpdateOnStartup.ToLowerInvariant()) }
+        if ($Cli -ne 'Keep') {
+            if (!$installed.CliPreference) { throw 'This Kol version lacks CLI policy support.' }
+            $options += @('--cli',$Cli.ToLowerInvariant())
+        }
         if ($CloseToTray -ne 'Keep') { $options += @('--close-to-tray',$CloseToTray.ToLowerInvariant()) }
-    } elseif ($ShowWindow -ne 'Keep' -or $CloseToTray -ne 'Keep' -or $UpdateOnStartup -ne 'Keep') {
+    } elseif ($Cli -ne 'Keep' -or $ShowWindow -ne 'Keep' -or $CloseToTray -ne 'Keep' -or $UpdateOnStartup -ne 'Keep') {
         Write-Warning 'This Kol version cannot save window preferences. Upgrade Kol to apply them.'
     }
     if ($UpdateChannel) {

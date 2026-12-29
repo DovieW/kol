@@ -20,7 +20,7 @@ Popup {
     property string selected: ""
     property string warning: ""
     property bool saving: false
-    property int elapsed: 0
+    property real progress: 0
     readonly property bool review: !poll.running && results.length>0
     readonly property bool busy: !!host.status.recording || !!host.inMeeting
     readonly property string recommended: review && results[0].clear ? results[0].id : ""
@@ -38,7 +38,7 @@ Popup {
         tested=[]
         selected=""
         warning=""
-        elapsed=0
+        progress=0
     }
     function openForTest() {
         open()
@@ -53,7 +53,7 @@ Popup {
         if (!warning) poll.start()
     }
     function update(sample) {
-        elapsed=sample.elapsed
+        progress=sample.done ? 1 : Math.min(1,sample.elapsed/sample.durationMs)
         if (!sample.done) { results=sample.rows; return }
         poll.stop()
         const rows=tested.map(d=>sample.rows.find(r=>r.id===d.id) ||
@@ -100,11 +100,11 @@ Popup {
                 }
                 Info {
                     Layout.fillWidth:true; size:21; strong:true; color:Theme.heading
-                    text:"The quick brown fox jumps over the lazy dog."
+                    text:"Testing my microphone, one two three."
                 }
                 Rectangle {
                     Layout.fillWidth:true; implicitHeight:4; color:Theme.line; radius:2
-                    Rectangle { height:parent.height; width:parent.width*Math.min(1,finder.elapsed/7500); radius:2; color:Theme.solid }
+                    Rectangle { height:parent.height; width:parent.width*finder.progress; radius:2; color:Theme.solid }
                 }
             }
         }

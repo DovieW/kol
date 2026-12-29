@@ -22,10 +22,22 @@ Item {
         name:"SettingsSearch"
         when:windowShown
         SignalSpy { id:spy; target:side; signalName:"select" }
+        function test_restricted_features() {
+            const managed={featureCli:false,featureMeetings:false,featureYouTube:false,featureFiles:false,
+                           featureMods:false,featureBrowser:false,featureScreenshots:false}
+            const cfg=Object.assign({featureCleanup:true,featureRules:true,managedFeatures:managed,
+                                    customProviders:[{id:"custom-stale",name:"Stale provider",source:"mods"}]},managed)
+            for (const query of ["Command line","YouTube","Meetings","Desktop Mods","Stale provider",
+                                 "Browser connection","Allow screenshot context"])
+                compare(Search.results(query,cfg,true,"windows",false).length,0,query)
+            compare(Search.results("Command line",{featureCli:false},false,"windows",false)[0].page,2)
+        }
         function test_terms() {
             const run=text=>Search.results(text,side.cfg,false,"windows",false)
             compare(run("shared transcripts").length,0)
             compare(Search.results("shared transcripts",{sharedAvailable:true},false,"windows",false)[0].page,2)
+            compare(run("kol has focus")[0].page,8)
+            compare(run("clipboard warnings")[0].page,8)
             compare(run("jitter")[0].anchor,"Smoothness")
             compare(run("mic startup")[0].expand,"startup")
             compare(run("run benchmark")[0].anchor,"Microphone startup benchmark")

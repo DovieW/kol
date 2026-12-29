@@ -69,6 +69,7 @@ QtObject {
     readonly property var screenLabels: ["Off","Active window","Full display","Select while recording","Select after recording"]
     property var sources: ({})
     function discover(data) {
+        if (sources.featureMods === false) return
         const rows={}
         for (const [id,row] of Object.entries(data.providers || {})) {
             if(!row.granted || !row.configured || row.base) continue

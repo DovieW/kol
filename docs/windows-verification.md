@@ -122,14 +122,15 @@ the resident process and a private virtual microphone.
 ## Paste, shortcuts and updates
 
 - `windows_paste_test` sends one Ctrl+V to a separate editor and a target
-  without an accessible text range. It checks clipboard restoration with
-  text and a 4K bitmap, key release, blocked input, a foreground Kol
+  without an accessible text range. Test the default **Keep transcript on clipboard**
+  after paste, send and blocked input. Turn it off to check restoration of
+  text and a 4K bitmap. Verify key release, a foreground Kol
   window, recovery and the next dictation. Count a paste only when the
   target receives the expected text exactly once.
 - Repeat with an empty clipboard and with only the Windows OLE owner
   records `DataObject` and `Ole Private Data`. The 4.2.6 candidate paused
-  every paste in the latter state on the Windows 11 VM. Both cases must
-  leave the clipboard empty after delivery. A virtual file alone should allow
+  every paste in the latter state on the Windows 11 VM. With retention off,
+  both cases must leave the clipboard empty after confirmed delivery. A virtual file alone should allow
   ordinary paste and leave the transcript on the clipboard. Adding a
   protected marker must preserve the item and send no keystrokes.
 - Repeat F3 start and stop with a terminal that reads immediately, after
@@ -138,14 +139,25 @@ the resident process and a private virtual microphone.
   the queue to proceed and **Copy last text** copies the last saved result without
   sending Ctrl+V. The timing diagnostics should contain no clipboard data.
 - With a reader that opens the clipboard without a window, check that the
-  overlay finishes promptly while `clipboardRestorePending` remains true.
-  Queue another paste, cancel it, then dictate again. Verify the original
-  clipboard returns after the last paste and a newer user copy always wins.
+  overlay finishes promptly while `clipboardOfferPending` remains true.
+  Only the restoration option should set `clipboardRestorePending`.
+  Queue another paste, cancel it, then dictate again. Verify the latest
+  transcript stays on the clipboard and a newer user copy always wins.
+- With **Wait for paste before pressing Enter** on (the default), verify a
+  slow target receives one Ctrl+V and then Enter after reading the clipboard.
+  An unknown reader or no read within 1.5 seconds should skip Enter without
+  pausing the queue. A clipboard read cannot prove the editor inserted text.
+  Switch the setting off to test the previous timing with the same focus checks.
 - In an installed build, use a local test provider and Windows Terminal
   with a text prompt that never executes input. Test tray only, Settings
   behind the terminal and Kol in front. Ordinary dictation should insert
-  exactly once without Enter. A foreground Kol window should pause paste.
-  Return to the prompt, retry once and repeat with a new dictation.
+  exactly once without Enter. A foreground Kol window should leave the
+  clipboard alone. Enable **Pause when Kol has focus** to test manual retry.
+- Verify that holding Escape during recording has no effect by default.
+  Assign it to **Cancel dictation** with a 600 ms hold. Check a short tap,
+  a full hold, removal and the screenshot picker. Test an ordinary function
+  key and a modified key with a delay. Releasing the modifier early must
+  cancel activation. Long presses must trigger only once.
 - Set one key to **Start, then stop and send**. Check the idle and
   recording actions and test Enter only in a disposable input. Reassign
   the recording action to **Stop dictation** and check that Enter stops.

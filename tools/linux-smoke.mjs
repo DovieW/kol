@@ -63,6 +63,8 @@ try {
   // Exercise an already configured profile with discard-on-cancel enabled.
   writeFileSync(join(profile, "microphones.ini"), "[General]\nsetupShown=true\n")
   writeFileSync(join(profile, "settings.json"), JSON.stringify({
+    featureCli:true, featureMeetings:true, featureFiles:true, featureYouTube:true,
+    shortcutBindings:{start:["F3"],stop:["F3"],send:["F4"],cancel:["Esc"]}, shortcutHoldMs:{Esc:600},
     onboarded: true, keepCanceledAudio: false, device: Buffer.from("kol_virtual_input0").toString("base64url"),
     ...(capture && { sourceChosen:true, openaiSource:"mods", groqSource:"mods", keepAudio:true, keepText:true,
       warmSeconds:15, preRoll:env.KOL_PREROLL==="1", paste:false, cleanup:false, screenEnabled:true,
@@ -72,8 +74,10 @@ try {
         {pattern:"https://example.test/text",cleanup:true,cleanupPrompt:"Text notes"},
       ],
       style:env.KOL_PILL || "studio", scale:Number(env.KOL_SIZE || 100) }),
-    ...(queue && { sourceChosen:true, openaiSource:"mods", groqSource:"mods", cleanup:true,
-      shortcutBindings:{start:["F3","F5"],stop:["F3"],ruleStop:["F5"],send:["F4"]},
+    // This fixture exercises the explicit retry and copy prompt. The default
+    // silently retains the result in history while Kol has focus.
+    ...(queue && { pauseOnKolFocus:true, sourceChosen:true, openaiSource:"mods", groqSource:"mods", cleanup:true,
+      shortcutBindings:{start:["F3","F5"],stop:["F3"],ruleStop:["F5"],send:["F4"],cancel:["Esc"]},
       microphones:[1,2].map(i=>({id:Buffer.from("kol_virtual_input"+i).toString("base64url"),
         name:"Studio "+i,enabled:i===2})),
       screenEnabled:true, screenMode:"display" }),
@@ -176,6 +180,9 @@ try {
         assert.ok(existsSync(join(work, "fail-once-" + fault + "-sent")))
         const row = history.prepare("SELECT model,raw,cleaned,request FROM dictations WHERE id=?").get(id)
         assert.equal(row.model, to === "photo" ? "whisper-large-v3" : "gpt-transcribe")
+        const audio = join(profile, "audio", id)
+        await until(() => existsSync(audio+".opus") && !existsSync(audio+".wav"), "retained Opus recording")
+        assert.equal(readFileSync(audio+".opus").toString("ascii",0,4),"OggS")
         assert.equal(row.raw, "Synthetic dictation")
         assert.equal(row.cleaned, to === "photo" ? "Photo notes with image" : "Text notes without image")
         assert.doesNotMatch(Buffer.from(row.request).toString(), /example\.test|iVBORw0KGgo|\/9j\/|"image"/)
@@ -183,6 +190,22 @@ try {
       const attempts = cli("diagnostics").events.filter(e => e.event.startsWith("Transcription"))
       assert.deepEqual(attempts.map(e=>e.reason || e.event),
         ["Unconfirmed", "TranscriptionAutoRetry", "RateLimited", "TranscriptionAutoRetry"])
+      // Send the lock signal only on this test's isolated session bus.
+      assert.equal(status().warm, true)
+      await recording("start")
+      await until(() => status().state === "Recording", "recording before lock")
+      assert.equal(status().startup.reused, true)
+      // PulseAudio also lists the permanent remap module (no client ID).
+      const capturing = () => execFileSync("pactl",["--server="+env.PULSE_SERVER,"list","short","source-outputs"],{env})
+        .toString().split("\n").some(line=>/^\d+\t\d+\t\d+\t/.test(line))
+      assert.ok(capturing())
+      const interrupted = status().id
+      execFileSync("dbus-send", ["--session","--type=signal","/org/freedesktop/ScreenSaver",
+        "org.freedesktop.ScreenSaver.ActiveChanged","boolean:true"], {env, timeout:3000})
+      await until(() => status().state === "Idle" && !status().warm, "release microphone on lock")
+      assert.equal(history.prepare("SELECT id FROM dictations WHERE id=?").get(interrupted),undefined)
+      await until(() => !capturing(), "release all audio clients")
+      data.lock = "active capture and warm input released"
       data.routing = "new tab transcription and cleanup, explicit image only"
       data.recovery = "unconfirmed and rate-limited submissions retried once"
     } finally {
@@ -486,18 +509,21 @@ try {
         x("key",f3)
         await until(()=>status().jobs[0]?.issue==="Transcription","waiting for retry")
         const retryId = status().id
-        const recovery = await open()
+        await open()
         await delay(200)
         cli("recording","retry",retryId)
         await until(()=>status().jobs[0]?.issue==="Paste","block paste into Kol")
         assert.match(status().jobs[0].message,/Kol has focus/)
+        // Let the library close before asking the resident for clipboard
+        // delivery. That action also respects the active-window guard.
+        x("key","ctrl+w")
+        await until(()=>!status().windowOpen && !children().includes("kol-window"),"close recovery window")
+        x("windowfocus","--sync",other)
         cli("recording","copy",retryId)
         await until(()=>status().state==="Idle","explicit copy instead")
         x("windowfocus",other,"key","ctrl+a","key","ctrl+v")
         await until(()=>second.includes("RECOVERED"),"recover result from clipboard")
         assert.ok(!second.includes("SENT"))
-        x("windowfocus",recovery)
-        await close()
         data.recovery = "blocked self-paste and copied instead"
 
         // Control: staying in the original opted-in app must still request

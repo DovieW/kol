@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import "LibraryPage.mjs" as Library
 import "ShortcutGuide.mjs" as Guide
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -394,9 +395,7 @@ Item {
                     glyph: "trash"; tip: "Delete dictation"; kind: "delete"
                     onClicked: {
                         const id = root.entry.id
-                        root.host.ask("Delete dictation", root.entry.moved
-                            ? "Delete this transcript and its audio? If this is the last copy in Kol, the original moved from Kolboo will be deleted too. You can return it first in Data & privacy."
-                            : "Permanently delete the saved audio and all text for this dictation?", () => {
+                        const removeEntry = () => {
                             sound.removing = true
                             root.host.call("history.delete", {id,confirmed:true}, () => {
                                 root.recent=[]
@@ -405,7 +404,14 @@ Item {
                                 root.reload()
                                 root.host.flash("Dictation deleted")
                             }, () => sound.removing = false)
-                        }, true)
+                        }
+                        if (!Library.confirmDictationDelete(root.entry)) {
+                            removeEntry()
+                            return
+                        }
+                        root.host.ask("Delete dictation", root.entry.moved
+                            ? "Delete this transcript and its audio? If this is the last copy in Kol, the original moved from Kolboo will be deleted too. You can return it first in Data & privacy."
+                            : "Permanently delete the saved audio and all text for this dictation?", removeEntry, true)
                     }
                 }
             }

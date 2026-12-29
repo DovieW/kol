@@ -31,6 +31,7 @@ ApplicationWindow {
     palette.highlight: Theme.solid
     palette.highlightedText: "white"
     property var config: ({})
+    property var managedFeatures: ({})
     property var profileData: ({})
     function beforeProfileChange(action) {
         if (view === "settings") {
@@ -124,7 +125,7 @@ ApplicationWindow {
     }
     property bool capturingScreen: false
     function takePicture() {
-        if (!inMeeting || capturingScreen) return
+        if (!inMeeting || capturingScreen || config.featureScreenshots===false) return
         capturingScreen=true
         call("meeting.screenshot",{id:meeting.id},()=>{
             capturingScreen=false
@@ -225,7 +226,9 @@ ApplicationWindow {
         if (cb.write && afterSave) whenSaved(afterSave)
     }
     function setSnapshot(data) {
+        managedFeatures = data.managedFeatures || {}
         Theme.modsInstalled = !!data.modsInstalled
+        if (!Theme.modsInstalled) Theme.accounts = ({})
         importProgress = data.importProgress || {}
         status = data.state
         setMeeting(data.meeting || {})
@@ -233,7 +236,7 @@ ApplicationWindow {
         fileJobs = data.fileJobs || []
         setDevices(data)
         Theme.writing = data.writing || []
-        Theme.custom = data.settings.customProviders || []
+        Theme.custom = (data.settings.customProviders || []).filter(row => data.settings.featureMods !== false || row.source !== "mods")
         Theme.sources=data.settings
         catalog = data.models.concat(Theme.speechCatalog())
         keys = data.shortcuts
@@ -248,6 +251,8 @@ ApplicationWindow {
                        overlayKeys:data.overlayKeys, loadingKeys:data.loadingKeys, overlayDefaults:data.overlayDefaults}
         config = data.settings
         notice = data.notice
+        if (view==="meeting" && !config.featureMeetings && !inMeeting && currentPage &&
+                !currentPage.busy && !currentPage.dirty && !currentPage.needsSave) switchTo("library")
     }
     function save(params, done=null, failed=null) {
         const patch = Object.assign({profileScope:config.activeProfile || ""}, params)
@@ -330,7 +335,7 @@ ApplicationWindow {
     function present(page) {
         if (config.onboarded && page === "providers") {
             configurePage(7)
-        } else if (config.onboarded && config.featureRules && page?.startsWith("siteRules:")) {
+        } else if (config.onboarded && config.featureRules && config.featureBrowser!==false && page?.startsWith("siteRules:")) {
             configurePage(6,{page:6,expand:"sites",anchor:"New site rule",address:page.slice(10)})
         } else if (config.onboarded && config.featureRules && page==="appRules") {
             configurePage(6)
@@ -381,6 +386,7 @@ ApplicationWindow {
                     app.input = data.pasteStatus
                 if (!data.recording) { app.levels = {}; app.liveMic = "" }
                 break
+            case "session.away": micFinder.reset(); micFinder.close(); break
             case "test.formats": app.formatReport=data; break
             case "import.progress": app.importProgress=data; break
             case "history": app.refreshHistory(); break
@@ -686,9 +692,10 @@ ApplicationWindow {
             Layout.fillWidth:true
             Layout.leftMargin:16; Layout.rightMargin:16
             text: "Your organization requests Kol " + (app.status.update?.minimum || "") + " or later. " +
-                (!app.status.update?.supported ? "Update your Linux package." :
+                (app.status.update?.externallyManaged ? "Your software manager installs Kol updates." :
+                 !app.status.update?.supported ? "Update your Linux package." :
                  app.status.update.eligible && app.status.update.auto ? "Kol will prioritize the next idle update." :
-                 "Check update settings under Features.") + " You can keep dictating."
+                 "Check update settings under Appearance.") + " You can keep dictating."
         }
         RowLayout {
             visible: !!app.status.organization?.pending
@@ -702,7 +709,7 @@ ApplicationWindow {
             Tap { text:"Stop sharing health"; visible:!!app.status.organization?.sharing
                 onClicked:app.call("stats.sharing",{enabled:false,provider:app.status.organization.reportingProvider}) }
             Tap { text:"Retry"; enabled:!app.status.organization?.checking; onClicked:app.call("organization.refresh") }
-            Tap { text:"Stop waiting"; onClicked:app.ask("Cancel enrollment","Stop checking for these organization settings?",()=>app.call("organization.cancelPending")) }
+            Tap { visible:!app.status.organization?.enrollmentRequired; text:"Stop waiting"; onClicked:app.ask("Cancel enrollment","Stop checking for these organization settings?",()=>app.call("organization.cancelPending")) }
         }
         Rectangle {
             visible: !!app.blocked

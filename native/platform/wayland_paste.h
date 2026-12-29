@@ -14,6 +14,8 @@ class WaylandPaste final : public QObject {
     void revoke();
     void suspend();
     void offer(const QString& text);
+    void keep();
+    bool needsRestore() const { return waiting_ || (requested_ && ours_); }
     bool restore();
     bool shortcut(bool terminal);
     bool enter();

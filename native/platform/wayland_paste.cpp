@@ -336,11 +336,20 @@ void WaylandPaste::readNext() {
         emit offered(true);
     });
 }
+void WaylandPaste::keep() {
+    // Keep serving the current selection until another owner replaces it.
+    // Finishing the request must not advertise the backup a second time.
+    if (requested_ && ours_) {
+        requested_ = false;
+        backup_.clear();
+        payload_.clear();
+    }
+}
 bool WaylandPaste::restore() {
     bool sent = false;
     ++epoch_;
     deadline_.stop();
-    if (waiting_ || (requested_ && ours_)) {
+    if (needsRestore()) {
         current_ = backup_;
         auto msg = message("SetSelection");
         msg << QVariantMap{{"mime_types", QStringList(current_.keys())}};

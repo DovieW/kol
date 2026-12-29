@@ -8,9 +8,10 @@ clipboard tests in a disposable graphical session, never on a live desktop.
 
 Use Node 24 with npm, CMake ≥3.22, Ninja, C++20 and Qt ≥6.5 (Core, Gui,
 Widgets, Network, WebSockets, Sql/SQLite, Multimedia, Concurrent, Quick, QML, Quick
-Controls, Test and Svg, including the SVG image plugin). The terminal build
-uses its pinned Bun and TypeScript dependencies. There is no Cargo, webview
-or Node runtime dependency for the tray.
+Controls, Test and Svg, including the SVG image plugin). The desktop uses native code and Qt. CMake fetches pinned Opus and
+Ogg sources and checks the hashes in [the register](../packaging/dependencies.json).
+The optional workbench has its own Bun and TypeScript build. Desktop packaging
+checks for accidental inclusion of the workbench or a development runtime.
 
 Linux: install Qt DBus, Qt WebSockets development files (`qt6-websockets-dev` on Ubuntu), the runtime QML modules, X11/XTest, XComposite for
 active-window screenshots, AT-SPI and GLib.
@@ -18,29 +19,34 @@ For Plasma Wayland include KWayland, LayerShellQt, KF6StatusNotifierItem
 (6.14+) and KF6WindowSystem when configuring. Kol uses the KDE notifier to
 pass activation from the tray to the separate window process. Other platforms
 and builds without the KDE libraries use the Qt system tray. The
-[Linux CI step](../.github/workflows/ci.yml) lists the Ubuntu 26.04 packages,
+[Linux CI step](../.github/workflows/platform.yml) lists the Ubuntu 26.04 packages,
 including test-only Xvfb, xauth, PulseAudio, X11 tools and FFmpeg. Use a
 clean test VM for platform package provisioning; a real desktop may use
 PipeWire's Pulse compatibility instead of the PulseAudio daemon.
 
 ```sh
-npm ci
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 3
+ctest --test-dir build --output-on-failure
+./build/kol --version
+./build/kol desktop
+```
+
+To test the separate terminal workbench and SDK on Linux, run the following
+after the desktop build. Desktop dictation and meetings do not need these steps.
+
+```sh
+node tools/dependency-policy.mjs npm
+npm audit --package-lock-only --ignore-scripts --audit-level=high
+npm ci --ignore-scripts
 npm run check
 npm --prefix sdk run build
 npm --prefix sdk test
 npm test
 npm run build
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel 3
 cmake --build build --target workbench_test --parallel 3
-ctest --test-dir build --output-on-failure
 ./build/workbench_test
-./build/kol --version
-./build/kol desktop
 ```
-
-The terminal and meeting code import the speech primitives from `sdk/index.ts`
-in this checkout. The SDK build above also checks the standalone package.
 
 The real file-engine test depends on `stage-terminal` (copy the compiled
 `dist/transcribe` beside the native binaries). Rerun that target after a
@@ -141,7 +147,9 @@ Collect both CPU time and elapsed time before comparing a change.
 
 ## Package and review
 
-Package from the root after both builds. Packaging downloads fixed,
+Package from the root after the native build. See
+[production packaging](managed-deployment.md#production-packaging) and
+the [dependency review process](cybersecurity-assessment.md#supply-chain-and-security-checks). Packaging downloads fixed,
 hash-checked licensing texts (and, for AppImage, a pinned type-2 runtime).
 The files below are unsigned development artifacts unless separately signed.
 Pushing a matching version tag runs the native matrix, computes checksums
@@ -159,7 +167,7 @@ and assembles a draft release for review.
   needs compatible host GPU, display, audio and FFmpeg libraries.
 - Windows x64: use an MSVC developer prompt with Ninja, Qt (including
   windeployqt), PowerShell 7 and Inno Setup on PATH, then
-  `pwsh -File tools/package-windows.ps1`. The installer is per user. The
+  `pwsh -File tools/package-windows.ps1`. The installer supports Program Files and per-user scope. The
   console binary is `kol.exe`. The Start menu launches `kol-desktop.exe`.
   On a fresh hosted runner `tools/test-installer-windows.ps1` installs Kol,
   checks that the synthetic library paints without a resize, opens the
@@ -170,13 +178,22 @@ and assembles a draft release for review.
   overrides and a recording Kolboo fixture with and without `-KeepKolboo`. Keep both installer
   tests off everyday Windows accounts. See the [Windows desktop checks](windows-verification.md)
   for the installed application, input, scaling and launch tests.
-- macOS arm64: use Xcode command-line tools, Ninja, Qt and macdeployqt,
+- macOS arm64: use Xcode 16 or later with the macOS 15 SDK or newer, Ninja, Qt and macdeployqt.
+  Set `MACOSX_DEPLOYMENT_TARGET=14.4` for the native build,
   then `bash tools/package-macos.sh`. The disk image contains Kol.app.
-  The console executable inside the bundle is `Contents/MacOS/kol-cli`;
-  `transcribe` is alongside it. The ad hoc development signature is not
-  Developer ID signing or notarization. Packaging checks the microphone
+  The console executable inside the bundle is `Contents/MacOS/kol-cli`.
+  Ad hoc signatures are for development only. Packaging checks the microphone
   permission handler and linked libraries, then mounts the DMG read-only
   and smoke-tests the packaged tray, window and CLI.
+
+Windows and macOS packages use Qt 6.12.1. The pinned
+[aqtinstall revision](https://github.com/miurahr/aqtinstall/commit/4c759852b1108cc801d8e24979136b895b5155d4)
+supports the 6.12 archive layout. Version 3.3.0 does not. CI uses
+[a verified pip wheel](https://pypi.org/project/pip/26.3.1/) in a fresh Python
+environment. The Qt installation step uses `PIP_UPLOADED_PRIOR_TO=P7D` for PyPI
+packages. The Git revision is checked separately. Review the
+[dependency register](../packaging/dependencies.json) and update Qt, bundled
+FFmpeg versions, license texts, installer upgrade cleanup and CI pins together.
 
 For recurring local Mac previews, set `KOL_MACOS_SIGN_IDENTITY` to the
 fingerprint of an installed Apple Development identity before packaging.

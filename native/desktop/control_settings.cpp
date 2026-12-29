@@ -27,13 +27,13 @@ const QMap<QString, QStringList> groups{
     {"cleanup",
      {"cleanup", "cleanupProfile", "cleanupProfiles", "screenEnabled", "screenMode", "cleanupModel",
       "cleanupProvider", "serviceTier", "effort", "cleanupPrompt", "replacements", "vocabulary"}},
-    {"shortcuts", {"toggle", "send", "hold", "open", "pasteLast", "shortcutBindings"}},
+    {"shortcuts", {"toggle", "send", "hold", "open", "pasteLast", "shortcutBindings", "shortcutOrder", "shortcutHoldMs"}},
     {"insertion",
-     {"paste", "protectPasteFocus", "ruleEnterDefault", "enterOverrideSeconds", "autoSpace",
-      "autoSpaceSeconds", "allowCrossAppEnter", "plasmaPaste"}},
+     {"paste", "protectPasteFocus", "requireClipboardRead", "keepTranscriptOnClipboard", "ruleEnterDefault", "enterOverrideSeconds", "autoSpace",
+      "pauseOnKolFocus", "showClipboardWarnings", "autoSpaceSeconds", "allowCrossAppEnter", "plasmaPaste"}},
     {"features",
      {"featureFiles", "featureYouTube", "featureMeetings", "featureShared", "featureCleanup",
-      "featureRules", "showDictate", "meetingMini", "meetingPosition"}},
+      "featureRules", "featureCli", "featureMods", "featureBrowser", "featureScreenshots", "showDictate", "meetingMini", "meetingPosition"}},
     {"retention", {"keepAudio", "keepCanceledAudio", "keepText", "audioDays", "textDays"}},
     {"reporting", {"diagnosticsProvider"}},
     {"startup",
@@ -91,7 +91,7 @@ const QStringList confirmEdits{
     "networkProxy",  "customProviders", "diagnosticsProvider", "screenEnabled",
     "screenMode",    "raceSpeech",      "raceCleanup",         "startAtLogin",
     "startupMethod", "autoUpdate",      "allowCrossAppEnter",  "appRules",
-    "siteRules",     "profiles",        "ruleEnterDefault",    "cleanupProfiles"};
+    "requireClipboardRead", "siteRules", "profiles",        "ruleEnterDefault",    "cleanupProfiles"};
 const QStringList legacyKeys{"toggle", "send", "hold", "open", "pasteLast"};
 QString typeOf(const QJsonValue& v) {
     if (v.isArray())
@@ -203,8 +203,8 @@ QJsonObject buildSchema() {
         {"loadingOverrides", QJsonArray::fromStringList(loadingKeys())}};
     QJsonObject shortcuts;
     for (const auto* action :
-         {"start", "quick", "hold", "pasteLast", "open", "stop", "send", "ruleStop", "cancel"})
-        shortcuts[action] = "0..8 portable key sequences";
+         {"start", "quick", "hold", "pasteLast", "open", "stop", "send", "ruleStop", "reverseRule", "cancel"})
+        shortcuts[action] = "0..8 portable key sequences or Windows side keys such as Right Alt";
     const auto base = defaults();
     QJsonObject keys;
     for (auto group = groups.begin(); group != groups.end(); ++group) {
@@ -233,6 +233,11 @@ QJsonObject buildSchema() {
                 row[value.isArray() ? "items" : "fields"] = fields[name];
             if (name == "shortcutBindings")
                 row["fields"] = shortcuts;
+            if (name == "shortcutHoldMs") {
+                row["key"] = "Assigned portable key combination";
+                row["values"] = QJsonObject{{"type", "integer"}, {"minimum", 0},
+                                             {"maximum", maxShortcutHoldMs}, {"unit", "ms"}};
+            }
             if (limits.contains(name))
                 row[value.isArray() ? "maxItems" : "maxLength"] = limits[name];
             if (bounds.contains(name)) {

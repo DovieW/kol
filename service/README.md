@@ -4,12 +4,11 @@ Run one small Linux container to give everyone the same work gateway and suggest
 
 ## Start with Docker Compose
 
-On a Linux host with Docker Compose, download the service archive from the Kol release.
+On a Linux host with Docker Compose, verify the approved `kol-config-*.tar.gz` against the release checksums. Extract it in an empty directory.
 
 ```sh
-curl -fLO https://github.com/DovieW/kol/releases/download/v4.3.0/kol-config-4.3.0.tar.gz
-tar -xzf kol-config-4.3.0.tar.gz
-cd kol-config-4.3.0
+tar -xzf kol-config-*.tar.gz
+cd kol-config-*/
 cp .env.example .env
 ```
 
@@ -25,7 +24,7 @@ KOL_CONFIG_PORT=8787
 
 The first alias in each comma-separated list is the suggested model. Use names your OpenAI-compatible gateway accepts. The dictation list needs at least one alias. An empty cleanup list leaves an existing cleanup recommendation in place and supplies no cleanup model on first setup. Each list accepts up to 64 unique aliases. `KOL_CONFIG_PORT` stays on the host.
 
-By default the service distributes only the name, gateway and model lists. Anyone who can reach the endpoint can read those defaults. The optional [managed work key](#managed-work-key) requires an authenticated proxy. Audio and text always go directly from Kol to the configured gateway.
+A plain request returns the organization name, gateway and model lists. Clients that request [feature policy](#feature-policy) also receive the effective switches. Anyone who can reach the endpoint can read those defaults. The optional [managed work key](#managed-work-key) requires an authenticated proxy. Audio and text always go directly from Kol to the configured gateway.
 
 ```sh
 docker compose up -d --build --wait
@@ -55,7 +54,57 @@ For Windows with a matching build, use `-ConfigUrl 'https://config.example.org' 
 
 A successful sync replaces the work key in the system wallet, including a previously entered key for that organization. Personal providers are separate. Anyone authorized to download the key can copy it. Client-supplied usernames are for accounting and can be changed. For strict per-person enforcement, verify identity at the gateway.
 
-To rotate, change `KOL_GATEWAY_KEY`, rerun `docker compose up -d --wait` and allow clients to refresh before retiring the old key. Use **Check now** for an immediate update. Failed checks preserve the previous settings and key. Pausing sync stops updates. Removing access to the service or clearing the two variables leaves previously distributed keys on devices. Revoke old keys at the gateway.
+To rotate, change `KOL_GATEWAY_KEY`, rerun `docker compose up -d --wait` and allow clients to refresh before retiring the old key. Use **Check now** for an immediate update. Failed checks preserve the previous settings and key. Clients that receive feature policy keep sync enabled. Older unmanaged clients can pause sync. Removing access to the service or clearing the two variables leaves previously distributed keys on devices. Revoke old keys at the gateway.
+
+## Feature policy
+
+The same service returns managed features through `GET /v1/config`. A new client
+sends `X-Kol-Features: 1`. Older clients keep their original response shape
+and cannot enforce restrictions. Upgrade the service first, then require the
+new client on managed computers. Keep this endpoint and user-specific responses
+out of intermediary caches.
+
+| Key | Managed default | Effect |
+|---|---|---|
+| `featureMeetings` | Off | Meeting recorder and library |
+| `featureYouTube` | Off | YouTube jobs, requires separate workbench |
+| `featureFiles` | Off | Local file jobs, requires separate workbench |
+| `featureMods` | Off | Desktop Mods provider integration |
+| `featureCli` | Off | General local command access, including history |
+| `featureShared` | Local | Shared workbench records |
+| `featureCleanup` | Local | AI cleanup controls |
+| `featureRules` | Local | Application and site rules |
+| `featureScreenshots` | Local | Availability of screenshot context. Capturing still requires local opt-in. |
+| `featureBrowser` | Local | Browser integration. Extension installation is separate. |
+
+Use `KOL_FEATURE_POLICY` in the service's private `.env`. Set `defaults`
+for all accounts. A `users` entry overrides individual keys for one
+authenticated account. Each value is a JSON Boolean. For example, this
+configuration disables Meetings globally and grants Meetings and CLI access
+to one account.
+
+```dotenv
+KOL_FEATURE_POLICY='{"defaults":{"featureMeetings":false},"users":{"editor":{"featureMeetings":true,"featureCli":true}}}'
+```
+
+Use lowercase account identifiers. The service rejects unknown switches,
+invalid values and account overrides without managed authorization.
+The proxy must authenticate the caller, **strip incoming `X-Kol-User`
+and `Authorization`**, set exactly one `X-Kol-User` from the authenticated
+identity and supply the configured bearer token upstream. Forward
+`X-Kol-Features` and `X-Kol-Managed-Key`. A device-only proxy without a
+verified user must omit the user header. It receives global defaults.
+Never trust a client-provided account, gateway customer ID or reporting ID
+for feature grants.
+
+Recreate the service with `docker compose up -d --wait` after editing the
+file. Verify the response for a default and an authorized test account
+through the proxy without requesting the managed key. Confirm that a direct
+request with no proxy token cannot obtain a user grant. Use test credentials
+and avoid logging response bodies. Policy applies after the next successful
+idle refresh. The client retains the last accepted policy while offline.
+Local flags cannot supersede a managed setting through the supported UI or
+CLI. Protect the gateway independently.
 
 ## Connect a computer
 
@@ -91,7 +140,7 @@ curl -fsS http://127.0.0.1:8787/v1/config
 
 Compose recreates the service with the new environment. Use `docker compose logs kol-config` if startup fails. Restore the previous values in `.env` and repeat the command to roll back.
 
-Kol checks shortly after startup and every 15 minutes when idle. It defers changes during recordings and processing. If a check fails, Kol keeps the last saved settings and tries again in five minutes. **Check now** and **Sync organization settings** on the work provider let a user refresh or pause. Pausing keeps the local copy. With Kol running, these commands report the current session's status and request an immediate refresh.
+Kol checks shortly after startup and every 15 minutes when idle. It defers changes during recordings and processing. If a check fails, Kol keeps the last saved settings and tries again in five minutes. **Check now** on the work provider requests a refresh. **Sync organization settings** stays enabled while feature policy applies. A client without policy may pause sync and keep the local copy. With Kol running and `featureCli` enabled, these commands report the current session's status and request an immediate refresh.
 
 ```sh
 kol organization status --json
@@ -100,11 +149,11 @@ kol organization refresh --json
 
 The work provider follows the service’s name, gateway, offered models and optional managed key. Global model selections that still follow a suggestion move to its next value. Choosing an alternative keeps that model even if it later becomes the default. **Use defaults** resumes following both suggestions. Explicit profiles, app rules, site rules and personal providers remain intact. Keep old aliases available on your gateway if people still rely on them. Files, YouTube and the terminal workbench have separate provider settings.
 
-To disconnect, switch any remaining references to a different provider and remove the work provider in AI providers. Delete its key first if you want to clear the local wallet entry. To stop the service, run `docker compose down`.
+On a device with a required configuration URL, the administrator must remove that policy before disconnecting. For a voluntary enrollment, switch remaining references to a different provider and remove the work provider in AI providers. Delete its key first if you want to clear the local wallet entry. To stop the service, run `docker compose down`.
 
 ## Managed enrollment and releases
 
-A Windows setup with `-ConfigUrl` can finish while the service is unavailable. Kol saves the enrollment request, keeps any current Kol providers and waits for the work provider on a new installation. Setup skips Kolboo credentials in this mode. The user can retry or cancel in **AI providers**. Running the same command again also retries. A gateway key supplied during an outage stays in a separate entry in the local credential store until enrollment succeeds. Canceling removes the staged entry. An explicit `-NoIdentity` takes effect immediately even while waiting.
+A Windows setup with `-ConfigUrl` can finish while the service is unavailable. Kol saves the enrollment request, keeps any current Kol providers and waits for the work provider on a new installation. Setup skips Kolboo credentials in this mode. The user can retry in **AI providers**. Cancellation is available for voluntary enrollment. Running the same command again also retries. A gateway key supplied during an outage stays in a separate entry in the local credential store until enrollment succeeds. Canceling removes the staged entry. An explicit `-NoIdentity` takes effect immediately even while waiting.
 
 Forward `GET /v1/updates` on the same HTTPS origin to port 8787. This separate endpoint keeps the five-field configuration compatible with older clients. Clients obtain their own installers from the release source. The service only supplies policy.
 

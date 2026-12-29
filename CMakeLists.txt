@@ -2,7 +2,16 @@ cmake_minimum_required(VERSION 3.22)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/package.json" kol_manifest)
 string(JSON kol_version GET "${kol_manifest}" version)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS package.json)
-project(Kol VERSION ${kol_version} LANGUAGES CXX)
+project(Kol VERSION ${kol_version} LANGUAGES C CXX)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS packaging/dependencies.json)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/packaging/dependencies.json" kol_dependencies)
+function(kol_dependency name version hash)
+  string(JSON pin_version GET "${kol_dependencies}" native "${name}" version)
+  string(JSON pin_sha GET "${kol_dependencies}" native "${name}" sha256)
+  set(${version} "${pin_version}" PARENT_SCOPE)
+  set(${hash} "${pin_sha}" PARENT_SCOPE)
+endfunction()
+add_subdirectory(native/audio/codecs EXCLUDE_FROM_ALL)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -31,6 +40,7 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Network WebSockets Sql
 add_library(kol_core STATIC
   native/catalog.qrc
   native/core/settings.cpp
+  native/core/deployment.cpp
   native/core/setup.cpp
   native/core/organization.cpp
   native/core/management.cpp
@@ -58,13 +68,14 @@ add_library(kol_core STATIC
   native/platform/shortcuts.cpp
   native/platform/insertion.cpp
   native/audio/wave.cpp
+  native/audio/compressed.cpp
   native/audio/wave_import.cpp
   native/audio/capture.cpp
 )
 target_include_directories(kol_core PUBLIC native)
 target_link_libraries(kol_core PUBLIC Qt6::Core Qt6::Gui Qt6::Multimedia Qt6::Network Qt6::WebSockets Qt6::Sql)
 target_compile_definitions(kol_core PUBLIC KOL_VERSION="${PROJECT_VERSION}")
-target_link_libraries(kol_core PUBLIC Qt6::Concurrent)
+target_link_libraries(kol_core PUBLIC Qt6::Concurrent PRIVATE Opus::opus Ogg::ogg)
 if(WIN32)
   target_link_libraries(kol_core PRIVATE advapi32 ole32 oleaut32 user32 gdi32 uuid ksuser uiautomationcore)
   target_sources(kol_core PRIVATE native/platform/windows_keys.cpp native/platform/windows_input.cpp native/platform/windows_audio.cpp)
@@ -122,11 +133,11 @@ elseif(APPLE)
   set_target_properties(kol_desktop PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
   # Use Sparkle's release binaries, including the separately packaged installer.
   set(sparkle_dir "${CMAKE_CURRENT_BINARY_DIR}/sparkle")
-  set(sparkle_version "2.11.1")
+  kol_dependency(Sparkle sparkle_version sparkle_sha)
   set(sparkle_archive "${CMAKE_CURRENT_BINARY_DIR}/Sparkle-${sparkle_version}.tar.xz")
   file(DOWNLOAD "https://github.com/sparkle-project/Sparkle/releases/download/${sparkle_version}/Sparkle-${sparkle_version}.tar.xz"
     "${sparkle_archive}" TLS_VERIFY ON
-    EXPECTED_HASH SHA256=d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98)
+    EXPECTED_HASH SHA256=${sparkle_sha})
   if(NOT EXISTS "${sparkle_dir}/${sparkle_version}.ok")
     file(ARCHIVE_EXTRACT INPUT "${sparkle_archive}" DESTINATION "${sparkle_dir}")
     file(TOUCH "${sparkle_dir}/${sparkle_version}.ok")
@@ -224,7 +235,6 @@ if(WIN32 OR APPLE)
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   install(TARGETS kol kol-window RUNTIME DESTINATION bin)
-  install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/dist/transcribe" DESTINATION bin)
   install(FILES packaging/linux/app.kol.dictation.desktop DESTINATION share/applications)
   # Plasma checks restricted interfaces against the calling process's real
   # executable. A PATH lookup (or a staging directory) won't identify Kol.
@@ -268,7 +278,8 @@ if(BUILD_TESTING)
     set_tests_properties(windows_update_test PROPERTIES TIMEOUT 80)
     # Requires an isolated interactive test desktop.
     add_executable(windows_paste_test native/tests/windows_paste_test.cpp)
-    target_link_libraries(windows_paste_test PRIVATE kol_core Qt6::Test user32)
+    target_link_libraries(windows_paste_test PRIVATE kol_desktop Qt6::Test user32)
+    add_dependencies(windows_paste_test kol-desktop kol-window)
     # Invoked with the installed window's PID by the installer smoke test.
     add_executable(window_paint_test native/tests/window_paint_test.cpp)
     set_target_properties(window_paint_test PROPERTIES AUTOMOC OFF)

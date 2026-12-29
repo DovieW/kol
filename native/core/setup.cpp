@@ -33,6 +33,7 @@ QString parseSetup(const QStringList& args, SetupOptions& o) {
                                     {"--update-on-startup", &o.updateOnStartup},
                                     {"--show-at-login", &o.showAtLogin},
                                     {"--close-to-tray", &o.closeToTray},
+                                    {"--cli", &o.cli},
                                     {"--start-at-login", &o.startup}};
     QHash<QString, bool*> switches{{"--apply", &o.apply},
                                    {"--key-stdin", &o.keyStdin},
@@ -68,6 +69,7 @@ QString parseSetup(const QStringList& args, SetupOptions& o) {
         !QStringList{"keep", "on", "off"}.contains(o.updateOnStartup) ||
         !QStringList{"keep", "on", "off"}.contains(o.showAtLogin) ||
         !QStringList{"keep", "on", "off"}.contains(o.closeToTray) ||
+        !QStringList{"keep", "on", "off"}.contains(o.cli) ||
         !QStringList{"keep", "on", "off"}.contains(o.startup))
         return "Invalid setup mode. See kol setup --help.";
     if (!wait.isEmpty()) {
@@ -444,6 +446,9 @@ QString planSetup(const QString& root, const QJsonObject& current, const SetupOp
         next["updateOnStartup"] = o.updateOnStartup == "on";
     if (o.showAtLogin != "keep")
         next["showAtLogin"] = o.showAtLogin == "on";
+    if (o.cli != "keep")
+        next["featureCli"] = o.cli == "on";
+    enforceFeatures(next);
     if (o.closeToTray != "keep")
         next["closeToTray"] = o.closeToTray == "on";
     if (o.startupMethod != "keep")
@@ -460,6 +465,7 @@ QString planSetup(const QString& root, const QJsonObject& current, const SetupOp
     report["onboarded"] = next["onboarded"];
     report["updateOnStartup"] = next["updateOnStartup"];
     report["showAtLogin"] = next["showAtLogin"];
+    report["cli"] = next["featureCli"];
     report["closeToTray"] = next["closeToTray"];
     report["startupMethod"] = next["startupMethod"];
     report["startAtLogin"] = next["startAtLogin"];

@@ -23,7 +23,7 @@ if ((Test-Path $installPath) -or (Test-Path $old) -or (Get-ItemProperty $run).Ko
     throw 'Existing user installation. Refusing the managed setup test.'
 }
 $fixture = [guid]::NewGuid().ToString('N')
-$flags = @{Gateway="https://$fixture.example.invalid/v1"; Speech='team-voice'; TextModel='team-text'
+$flags = @{InstallScope='User'; Cli='On'; Gateway="https://$fixture.example.invalid/v1"; Speech='team-voice'; TextModel='team-text'
            Organization='Team A'; Name='Team Gateway'; Cleanup='On'; WaitSeconds=0; Json=$true}
 $login = '"C:\Program Files\Kolboo\Kolboo.exe" '
 $testKey = 'fixture-' + [guid]::NewGuid().ToString('N')
@@ -342,7 +342,7 @@ try {
     $configRoot = Join-Path $env:KOL_HOME 'organization'
     $null = New-Item -ItemType Directory "$configRoot\v1" -Force
     $configFile = "$configRoot\v1\config"
-    $config = @{version=1;name='Fixture';gateway=$flags.Gateway;speech=@('one','two');cleanup=@('clean')}
+    $config = @{version=1;features=@{featureCli=$true;featureMeetings=$false};name='Fixture';gateway=$flags.Gateway;speech=@('one','two');cleanup=@('clean')}
     $config | ConvertTo-Json -Compress | Set-Content -Encoding Ascii $configFile
     $service = Start-Job -ArgumentList $configRoot -ScriptBlock {
         param($directory)
@@ -372,7 +372,7 @@ try {
     $limit = [DateTime]::UtcNow.AddSeconds(15)
     while (!(Test-Path "$configRoot\port") -and [DateTime]::UtcNow -lt $limit) { Start-Sleep -Milliseconds 100 }
     $configUrl = 'http://127.0.0.1:' + (Get-Content -Raw "$configRoot\port")
-    $workOptions = @{ConfigUrl=$configUrl;Org='staff';Import='None';KeepKolboo=$true;NetworkProxy='direct';Json=$true}
+    $workOptions = @{Cli='On'; ConfigUrl=$configUrl;Org='staff';Import='None';KeepKolboo=$true;NetworkProxy='direct';Json=$true}
     Write-Host 'Checking denied first enrollment and retry from the saved wallet entry'
     [IO.File]::WriteAllText($configFile, 'denied')
     $beforeWork = Get-Content -Raw $settings | ConvertFrom-Json
@@ -384,9 +384,10 @@ try {
         $waiting.customProviders.Count -ne $beforeWork.customProviders.Count -or
         (Get-Content -Raw $settings).Contains($testKey)) { throw 'Pending work setup lost existing preferences' }
     $config | ConvertTo-Json -Compress | Set-Content -Encoding Ascii $configFile
-    $recovered = & $cli organization refresh --json | ConvertFrom-Json
+    if ($waiting.featureCli) { throw 'The CLI must stay disabled while initial enrollment is pending' }
+    $recovered = & $bootstrap @workOptions | ConvertFrom-Json
     $ready = Get-Content -Raw $settings | ConvertFrom-Json
-    if (!$recovered.ok -or $recovered.data.pending -or !$recovered.data.connected -or
+    if (!$recovered.setup.organizationSync -or !$ready.featureCli -or
         $ready.pendingEnrollment -or $ready.model -ne 'one' -or $providerId -notin $ready.customProviders.id) {
         throw 'Work enrollment did not recover from the saved wallet entry'
     }

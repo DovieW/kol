@@ -6,6 +6,7 @@
 #include <QStringList>
 #include <memory>
 #include <functional>
+#include <utility>
 
 namespace kol {
 class DesktopInput : public QObject {
@@ -20,9 +21,12 @@ class DesktopInput : public QObject {
     };
     Q_ENUM(Failure)
     QString deliveryId;
+    bool waitForClipboardRead = false;
+    bool keepTranscriptOnClipboard = true;
     // Recheck after waiting for shortcut release or clipboard access. The
     // library lives in a different process from the tray on Windows.
     std::function<bool()> kolFocused;
+    std::function<bool()> keyboardGrabbed;
     virtual Failure failure() const { return Failure::Unknown; }
     virtual void mark() = 0;
     virtual void markFocused() { mark(); }
@@ -59,6 +63,7 @@ class Insertion final : public QObject {
   public:
     explicit Insertion(std::unique_ptr<DesktopInput> input = platformInput());
     void mark(bool maySend = true);
+    void setShortcutGrabCheck(std::function<bool()> check) { input_->keyboardGrabbed = std::move(check); }
     DesktopInput::Failure failure() const { return failure_; }
     QString application() const { return input_->application(); }
     QStringList applicationIds() const { return input_->applicationIds(); }
@@ -67,7 +72,10 @@ class Insertion final : public QObject {
     bool busy() const { return token_ != 0; }
     bool retryEnter();
     std::function<bool()> contextValid;
-    void mode(const QString& value, bool protectFocus = false) {
+    void mode(const QString& value, bool protectFocus = false, bool requireClipboardRead = true,
+              bool keepTranscriptOnClipboard = true) {
+        input_->keepTranscriptOnClipboard = keepTranscriptOnClipboard;
+        requireClipboardRead_ = requireClipboardRead;
         protectFocus_ = protectFocus;
         pasteMode = value;
         input_->simpleMode(value == "simple");
@@ -107,6 +115,7 @@ class Insertion final : public QObject {
     bool tryPasteOnly(quint64 token, const QString& text);
     bool send_ = false;
     bool protectFocus_ = false;
+    bool requireClipboardRead_ = true;
     bool checkTarget_ = true;
     bool revoked_ = false;
 };

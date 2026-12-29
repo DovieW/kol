@@ -1,4 +1,5 @@
 #include "wave.h"
+#include "compressed.h"
 
 #include <QDataStream>
 #include <QFileInfo>
@@ -186,6 +187,7 @@ bool repairWave(const QString& path) {
 }
 
 qint64 audioBytes(const QString& path) {
+    if (path.endsWith(".opus")) return opusBytes(path);
     QFile file(path);
     if (QFileInfo(path).isSymLink() || !file.open(QIODevice::ReadOnly))
         return -1;
@@ -197,6 +199,11 @@ QByteArray wavePart(const QString& path, qint64 offset, qint64 limit) {
     const auto total = audioBytes(path);
     if (!validBytes(offset) || offset >= total || !validBytes(limit) || !limit || limit > ChunkBytes)
         return {};
+    if (path.endsWith(".opus")) {
+        const auto n = std::min(limit, total - offset);
+        const auto pcm = opusPcm(path, offset, n);
+        return pcm.size() == n ? waveHeader(n) + pcm : QByteArray{};
+    }
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly) || !file.seek(WaveHeaderSize + offset))
         return {};

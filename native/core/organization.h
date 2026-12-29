@@ -11,6 +11,8 @@ QString workProviderId(const QString& url);
 bool isWorkProvider(const QString& id);
 QJsonObject workProvider(const QJsonObject& settings);
 QString validateWorkProvider(const QJsonObject& row);
+QJsonObject managedFeatures(const QJsonObject& settings);
+void enforceFeatures(QJsonObject& settings);
 bool validWorkEdit(const QJsonObject& settings, const QJsonObject& edits);
 
 using OrganizationReply = std::function<void(QString error, QJsonObject document, QByteArray gatewayKey)>;

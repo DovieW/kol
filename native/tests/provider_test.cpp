@@ -1,4 +1,5 @@
 #include "providers/live.h"
+#include "providers/mods.h"
 #include "meetings/transcription.h"
 #include <utility>
 #include <QWebSocketServer>
@@ -202,6 +203,24 @@ class ProviderTest final : public QObject {
         QCOMPARE(insert.first()[1].toString(), "cleaned");
         queue.inserted(insert.first()[0].toULongLong(), {});
         QVERIFY(!queue.busy());
+    }
+    void modsRevoked() {
+        const auto previous = qgetenv("DESKTOP_MODS_BIN");
+        const auto restore = qScopeGuard([&] {
+            setModsEnabled(true);
+            qputenv("DESKTOP_MODS_BIN", previous);
+        });
+        qputenv("DESKTOP_MODS_BIN", QCoreApplication::applicationFilePath().toUtf8());
+        QVERIFY(modsInstalled());
+        setModsEnabled(false);
+        QVERIFY(!modsInstalled());
+        TestProvider p;
+        QSignalSpy done(&p, &Provider::completed);
+        auto job = example();
+        job.request["openaiSource"] = "mods";
+        p.start(1, job);
+        QTRY_COMPARE(done.count(), 1);
+        QVERIFY(!done[0][1].value<Outcome>().error.isEmpty());
     }
     void mods() {
         qputenv("DESKTOP_MODS_BIN", QCoreApplication::applicationFilePath().toUtf8());

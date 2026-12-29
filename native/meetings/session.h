@@ -31,6 +31,7 @@ class MeetingSession final : public QObject {
   signals:
     void changed();
     void closed();
+    void audioChanged();
     void microphone(QString id);
     void meter(QJsonObject levels);
     void line(QJsonObject caption);

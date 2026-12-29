@@ -1,4 +1,5 @@
 #include "desktop.h"
+#include "audio/compressed.h"
 #include "control.h"
 #include "core/import.h"
 #include "core/management.h"
@@ -35,6 +36,9 @@
 #include <QMetaEnum>
 #include <QUrl>
 #include <QtConcurrentRun>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 #ifdef Q_OS_MACOS
 #include <QPermissions>
 #endif
@@ -67,6 +71,16 @@ using Code = Events::Code;
 using PasteFailure = DesktopInput::Failure;
 namespace {
 constexpr quint64 lastPaste = ~quint64(0);
+void allowLibraryActivation(const QProcess& library) {
+#ifdef Q_OS_WIN
+    // WM_HOTKEY gives foreground permission to the tray. Pass it to the
+    // library process before asking its window to activate over IPC.
+    if (const auto pid = library.processId(); pid > 0)
+        AllowSetForegroundWindow(static_cast<DWORD>(pid));
+#else
+    Q_UNUSED(library);
+#endif
+}
 QJsonObject checked(const QString& error) {
     return error.isEmpty() ? ok() : problem(error);
 }
@@ -208,6 +222,7 @@ QString Desktop::start(bool trayOnly) {
     connect(&retention_, &QTimer::timeout, this, &Desktop::checkRetention);
     if (auto error = settings_.load(); !error.isEmpty())
         return error;
+    setModsEnabled(settings_.effective()["featureMods"].toBool());
     configureNetworkProxy(settings_.values()["networkProxy"].toObject());
     const auto diagnostics = settings_.values()["diagnosticsProvider"].toString();
     events_.beginSession(isWorkProvider(diagnostics) ? diagnostics : QString{});
@@ -251,7 +266,7 @@ QString Desktop::start(bool trayOnly) {
             if (!updateTimer_.isActive())
                 checkForUpdates(true);
         });
-    if (settings_.effective()["featureRules"].toBool() && extensionMismatch()) {
+    if (settings_.effective()["featureBrowser"].toBool() && settings_.effective()["featureRules"].toBool() && extensionMismatch()) {
         notice_="Update the Kol extension in Settings → Rules → Sites. The last connected version does not match this build.";
         notify(notice_);
     }
@@ -263,7 +278,7 @@ QString Desktop::start(bool trayOnly) {
     overlay_.configure(prefs);
     if (prefs["onboarded"].toBool())
         keys_.update(prefs);
-    if (modsInstalled() && !prefs["onboarded"].toBool() && !prefs["sourceChosen"].toBool()) {
+    if (prefs["featureMods"].toBool() && modsInstalled() && !prefs["onboarded"].toBool() && !prefs["sourceChosen"].toBool()) {
         auto *check = new ModsRequest(this);
         check->start({{"op","status"}},[this,check](ModsResult result){
             check->deleteLater();
@@ -330,7 +345,7 @@ Destination Desktop::destination(bool rules) const {
     Destination target;
     target.apps = input_.applicationIds();
     target.window = input_.windowId();
-    target.browser = rules && chromiumApp(target.app());
+    target.browser = rules && settings_.effective()["featureBrowser"].toBool() && chromiumApp(target.app());
     if (target.browser)
         target.context = siteContext(root_);
     return target;
@@ -396,7 +411,8 @@ void Desktop::configureInput() {
     auto mode = p["plasmaPaste"].toString();
     if (keyboard && mode == "copy")
         mode = defaultPasteMode();
-    input_.mode(mode, p["protectPasteFocus"].toBool());
+    input_.mode(mode, p["protectPasteFocus"].toBool(), p["requireClipboardRead"].toBool(true),
+                p["keepTranscriptOnClipboard"].toBool(true));
     if (!renewingAccess_)
         input_.enable(keyboard || p["paste"].toBool(), p["pasteRevoked"].toBool());
 }
@@ -508,6 +524,7 @@ QString Desktop::deliveryTrace() const {
     return deliveryContext_ + "/" + deliveryStage_ + "/" + check;
 }
 void Desktop::wire() {
+    input_.setShortcutGrabCheck([this] { return keys_.keyboardGrabbed(); });
     followDesktops(&overlay_, [this](const QString& warning) {
         if (warning == overlayDesktopWarning_) return;
         overlayDesktopWarning_ = warning;
@@ -528,8 +545,10 @@ void Desktop::wire() {
             dictation_.stop();
     });
     connect(&ui_, &QProcess::started, this, [this] {
-        if (!preparing_ && windowClock_.isValid())
+        if (!preparing_ && windowClock_.isValid()) {
+            allowLibraryActivation(ui_);
             events_.append(Code::WindowProcess, windowClock_.elapsed());
+        }
     });
     connect(&ui_, &QProcess::errorOccurred, this, [this](auto error) {
         if (error != QProcess::FailedToStart || quitting_)
@@ -631,7 +650,10 @@ void Desktop::wire() {
         }
     });
     connect(&audio_, &Capture::suspended, this, [this] {
-        if (!comparisonId_.isEmpty() && dictation_.capturing())
+        // cool() was queued before suspended. Cancellation cannot resume a
+        // warm interval, and only the active capture is affected.
+        server_.notify("session.away", {});
+        if (dictation_.capturing())
             dictation_.cancel();
         if (recordingMeeting()) {
             meeting_->pause();
@@ -704,6 +726,13 @@ void Desktop::wire() {
                 lastDelivery_["stop"] = stopTriggers_.value(job->id(), "app/other");
                 lastDelivery_["action"] = mode;
                 lastDelivery_["protectPasteFocus"] = settings_.effective()["protectPasteFocus"];
+                if (job->copyOnly() && inKol()) {
+                    if (settings_.effective()["pauseOnKolFocus"].toBool())
+                        dictation_.inserted(tag, "Kol has focus. Copy paused.");
+                    else
+                        dictation_.skipDelivery(tag);
+                    return;
+                }
                 if (job->copyOnly() && input_.pasteMode != "copy") {
                     auto* clipboard = QApplication::clipboard();
                     clipboard->setText(text);
@@ -720,9 +749,9 @@ void Desktop::wire() {
                     return;
                 }
                 input_.deliver(tag, text, send, job->automaticEnter(),
-                               [this, copy = job->copyOnly()] { return !copy && inKol(); },
+                               [this] { return inKol(); },
                                targets_.value(job->id()), job->preferences()["autoSpace"].toBool(true)
-                                   ? job->preferences()["autoSpaceSeconds"].toInt(120) : 0, job->id());
+                                   ? job->preferences()["autoSpaceSeconds"].toInt(60) : 0, job->id());
             });
     connect(&input_, &Insertion::deferredRestored, this, [this](const QString& id, double ms) {
         history_.recordDeferredRestore(id, ms);
@@ -732,6 +761,11 @@ void Desktop::wire() {
     connect(&input_, &Insertion::milestone, this, [this](quint64, const QString& name) {
         if (name == "clipboard" || name == "dispatch" || name == "enter" || name == "entered")
             deliveryStage_ = name;
+        if ((name == "clipboardKept" || name == "clipboardReplaced") &&
+            !settings_.effective()["showClipboardWarnings"].toBool(true))
+            return;
+        if (name == "clipboardKept")
+            notify("Paste unconfirmed. Text left on clipboard.");
         if (name == "clipboardReplaced")
             notify("Kol replaced an unsupported clipboard item with your transcript.");
     });
@@ -743,6 +777,10 @@ void Desktop::wire() {
     connect(&dictation_, &DictationQueue::retryEnter, this, [this](const QString& id) {
         if (auto* job = dictation_.find(id)) {
             const bool focused = inKol();
+            if (focused && !settings_.effective()["pauseOnKolFocus"].toBool()) {
+                dictation_.resolve(id, "skip");
+                return;
+            }
             const bool sent = !focused && input_.retryEnter();
             const auto reason = focused ? PasteFailure::KolFocused : input_.failure();
             job->enterResult(sent);
@@ -761,6 +799,12 @@ void Desktop::wire() {
     connect(&input_, &Insertion::finished, this,
             [this](quint64 tag, const QString& message, bool enterOnly) {
                 const auto reason = input_.failure();
+                if (reason == PasteFailure::KolFocused &&
+                    !settings_.effective()["pauseOnKolFocus"].toBool()) {
+                    if (tag != lastPaste)
+                        dictation_.skipDelivery(tag);
+                    return;
+                }
                 const bool copy = input_.pasteMode == "copy";
                 if (!message.isEmpty()) {
                     if (reason == PasteFailure::ClipboardChanged)
@@ -793,7 +837,12 @@ void Desktop::wire() {
                 } else {
                     if (reason == PasteFailure::InputBlocked)
                         dictation_.insertionTiming(tag,"blocked");
-                    dictation_.inserted(tag, message, enterOnly);
+                    if (enterOnly && reason == PasteFailure::ClipboardUnread) {
+                        dictation_.inserted(tag, {}, true);
+                        notify(message);
+                    } else {
+                        dictation_.inserted(tag, message, enterOnly);
+                    }
                 }
             });
     connect(&dictation_, &DictationQueue::cleanupFailed, this,
@@ -895,6 +944,8 @@ void Desktop::wire() {
                 if (!cancelled || !message.isEmpty())
                     events_.append(message.isEmpty() ? Code::Completed : Code::Problem);
                 pruneHistory();
+                if (!id.isEmpty() && history_.get(id)["hasAudio"].toBool())
+                    compressRecording(this, history_.audioPath(id), [this] { server_.notify("history"); });
                 if (dictation_.busy()) {
                     if (!message.isEmpty())
                         notify(message);
@@ -948,7 +999,7 @@ void Desktop::wire() {
     });
     connect(&overlay_, &Overlay::cancel, this, [this] { dictation_.cancel(); });
     connect(&keys_, &Shortcuts::pressed, this, [this](const QString& id, const QString& binding) {
-        if (dictation_.capturing() && (id == "send" || id == "ruleStop" || id == "stop" || id == "toggle"))
+        if (dictation_.capturing() && (id == "send" || id == "ruleStop" || id == "reverseRule" || id == "stop" || id == "toggle"))
             stopTriggers_[dictation_.id()] = binding + "/" + id;
         const auto error = action(id, Dictation::Mode::Test, binding);
         if (error == "Five dictations pending" && overlay_.showCapacity())
@@ -1097,6 +1148,9 @@ void Desktop::prepareWindow() {
 #endif
 }
 void Desktop::show(const QString& page, const QString& activation) {
+    // A cold launch receives the grant in QProcess::started.
+    if (ui_.state() == QProcess::Running)
+        allowLibraryActivation(ui_);
     page_ = recordingMeeting() ? "meeting:" + meeting_->id() : page;
     if (server_.hasWindow()) {
         if (!windowOpen_)
@@ -1168,8 +1222,8 @@ void Desktop::publish() {
     const bool meeting = recordingMeeting();
     meetingAction_->setVisible(prefs["featureMeetings"].toBool());
     meetingAction_->setText(meeting ? "Return to meeting" : "New meeting…");
-    file_->setVisible(prefs["featureFiles"].toBool());
-    youtube_->setVisible(prefs["featureYouTube"].toBool());
+    file_->setVisible(prefs["featureFiles"].toBool() && !workbenchPath().isEmpty());
+    youtube_->setVisible(prefs["featureYouTube"].toBool() && !workbenchPath().isEmpty());
     rules_->setVisible(prefs["featureRules"].toBool());
     const auto recording = dictation_.capturing();
     const auto busy = dictation_.busy() || importing_;
@@ -1222,6 +1276,14 @@ QJsonObject Desktop::status() const {
             {"version", KOL_VERSION}};
 }
 QJsonObject Desktop::snapshot() {
+    auto visible = settings_.effective();
+    auto locked = managedFeatures(settings_.values());
+    if (workbenchPath().isEmpty()) {
+        for (const auto* key : {"featureFiles", "featureYouTube", "featureShared"}) {
+            visible[key] = false;
+            locked[key] = false;
+        }
+    }
     const auto devices = deviceSnapshot();
     auto state=status();
     state["route"]=lastRoute_;
@@ -1235,12 +1297,13 @@ QJsonObject Desktop::snapshot() {
     appearance["overlayPreset"]="";
     return {
         {"meeting", meeting_ ? meeting_->status() : QJsonObject{}},
-        {"modsInstalled", modsInstalled()},
+        {"modsInstalled", settings_.effective()["featureMods"].toBool() && modsInstalled()},
+        {"managedFeatures", locked},
         {"importProgress", importProgress_},
         {"writing", writingModels()},
         {"imageCapable", cleanup.supportsImage()},
         {"appearanceDefaults", appearance},
-        {"settings", settings_.effective()},
+        {"settings", visible},
         {"profileSources", resolveSettings(settings_.values()).sources},
         {"profileKeys", QJsonArray::fromStringList(profileKeys())},
         {"cleanupKeys", QJsonArray::fromStringList(cleanupKeys())},
@@ -1287,6 +1350,8 @@ QString Desktop::action(const QString& command, Dictation::Mode testMode, const 
     if (importing_ && command != "open")
         return "Wait for the local import to finish.";
     if (command == "open") {
+        if (!binding.isEmpty())
+            events_.append(Code::WindowShortcut);
         show();
         return {};
     }
@@ -1311,9 +1376,12 @@ QString Desktop::action(const QString& command, Dictation::Mode testMode, const 
         return dictation_.cancel();
     if (command == "send")
         return dictation_.stop(true);
-    if (command == "ruleStop") {
+    if (command == "ruleStop" || command == "reverseRule") {
         if (canEnter_ && dictation_.capturing()) {
-            enterRules_.selectRules();
+            if (command == "reverseRule")
+                enterRules_.reverseOnce();
+            else
+                enterRules_.selectRules();
             applyEnterDecision();
         }
         return dictation_.stop();
@@ -1332,6 +1400,8 @@ QString Desktop::action(const QString& command, Dictation::Mode testMode, const 
         return dictation_.stop();
     }
     if (command == "pasteLast") {
+        if (inKol())
+            return {};
         if (!settings_.effective()["paste"].toBool())
             return "Paste last text is unavailable in history-only mode. Copy the text from the Library.";
         if (dictation_.busy() || input_.busy())
@@ -1430,8 +1500,10 @@ QString Desktop::action(const QString& command, Dictation::Mode testMode, const 
     dictation_.current()->ruleEnter(autoEnter, guard);
     // Bind delivery to the same tab that supplied the rule. A second request
     // here can capture a different tab while the first frame is starting.
-    const bool mayUseRuleStop = canEnter_ && enterRules_.enabled() && guard &&
-                                !shortcutActions(prefs)["ruleStop"].toArray().isEmpty();
+    const auto actions = shortcutActions(prefs);
+    const bool mayUseRuleStop = canEnter_ && guard &&
+        ((enterRules_.enabled() && !actions["ruleStop"].toArray().isEmpty()) ||
+         !actions["reverseRule"].toArray().isEmpty());
     if (prefs["paste"].toBool() && !dictation_.current()->copyOnly() &&
         (prefs["protectPasteFocus"].toBool() || mayUseRuleStop))
         rememberTarget(dictation_.id(), target.app(), target.context);
@@ -1452,9 +1524,10 @@ QString Desktop::configure(const QJsonObject& patch) {
     // The audio/provider job has its own snapshot. Only shared resources
     // such as an in-flight clipboard transaction need a save barrier.
     if (dictation_.busy()) {
-        for (const auto* key : {"paste", "plasmaPaste", "protectPasteFocus", "keepAudio", "keepText",
+        for (const auto* key : {"paste", "plasmaPaste", "protectPasteFocus", "requireClipboardRead",
+                                "keepTranscriptOnClipboard", "keepAudio", "keepText",
                                 "keepCanceledAudio",
-                                "audioDays", "textDays", "shortcutBindings", "toggle", "send", "hold", "open", "pasteLast"}) {
+                                "audioDays", "textDays", "shortcutBindings", "shortcutHoldMs", "toggle", "send", "hold", "open", "pasteLast"}) {
             if (patch.contains(key) && patch[key] != settings_.effective()[key])
                 return "Finish pending dictations before changing this setting.";
         }
@@ -1484,7 +1557,9 @@ QString Desktop::configure(const QJsonObject& patch) {
     for (const auto* key : {"ruleEnterDefault", "enterOverrideSeconds", "appRules", "siteRules", "featureRules"})
         if (before[key] != prefs[key])
             enterRules_.clear();
-    const bool bindingsChanged = shortcutsFor(before) != shortcutsFor(prefs);
+    const bool bindingsChanged = shortcutActions(before) != shortcutActions(prefs) ||
+                                 before["shortcutHoldMs"] != prefs["shortcutHoldMs"] ||
+                                 before["paste"] != prefs["paste"];
     if (bindingsChanged || onboarding) {
         const auto problem = prefs["onboarded"].toBool() ? keys_.update(prefs) : keys_.check(prefs);
         if (!problem.isEmpty()) {
@@ -1506,6 +1581,10 @@ QString Desktop::configure(const QJsonObject& patch) {
                 keys_.update(before);
             return error;
         }
+    }
+    if (before["featureMods"] != prefs["featureMods"]) {
+        setModsEnabled(prefs["featureMods"].toBool());
+        workbench_.detach(); // Reload the worker's policy before the next request.
     }
     if (before["autoUpdate"] != prefs["autoUpdate"] || before["startupMethod"] != prefs["startupMethod"]) {
         updateError_.clear();
@@ -1560,6 +1639,8 @@ QString Desktop::configure(const QJsonObject& patch) {
     }
     const bool inputChanged = onboarding || before["paste"] != prefs["paste"] ||
                               before["plasmaPaste"] != prefs["plasmaPaste"] ||
+                              before["keepTranscriptOnClipboard"] != prefs["keepTranscriptOnClipboard"] ||
+                              before["requireClipboardRead"] != prefs["requireClipboardRead"] ||
                               before["protectPasteFocus"] != prefs["protectPasteFocus"] ||
                               before["pasteRevoked"] != prefs["pasteRevoked"] ||
                               (routesChanged && needsPasteAccess(before) != needsPasteAccess(prefs));
@@ -1594,6 +1675,15 @@ void Desktop::route(const QString& cmd,const QJsonObject& args,bool window,const
         reply(problem("Kol is waiting for active requests before quitting."));
         return;
     }
+    const auto& policy = settings_.effective();
+    if (!window && !policy["featureCli"].toBool() &&
+        cmd != "show" && cmd != "status" && cmd != "setup.stop" && cmd != "setup.status" &&
+        !cmd.startsWith("browser."))
+        return reply(problem("Command line access is disabled."));
+    if (cmd.startsWith("mods.") && !policy["featureMods"].toBool())
+        return reply(problem("Desktop Mods is disabled."));
+    if (cmd.startsWith("browser.") && (!policy["featureBrowser"].toBool() || !policy["featureRules"].toBool()))
+        return reply(problem("Browser integration is disabled."));
     if (cmd == "control") return control(args,reply);
     const auto key = args["id"].toString();
     if (window && cmd.startsWith("meeting."))
@@ -1602,8 +1692,16 @@ void Desktop::route(const QString& cmd,const QJsonObject& args,bool window,const
                                cmd == "history.retranscribe" || cmd == "history.cleanup"))
         return reply(problem("Pause or finish the meeting first."));
     if (cmd == "status") {
-        reply(ok(status()));
-        return;
+        if (!window && !policy["featureCli"].toBool()) {
+            // Setup only needs to know whether an existing session can close.
+            // Do not expose the queue, provider, last app or delivery history.
+            return reply(ok(QJsonObject{
+                {"state", QMetaEnum::fromType<State>().valueToKey(int(dictation_.state()))},
+                {"windowOpen", windowOpen_}, {"meetingRecording", recordingMeeting()},
+                {"busy", dictation_.busy() || importing_}, {"importing", importing_},
+                {"recording", dictation_.capturing()}}));
+        }
+        return reply(ok(status()));
     }
     if (cmd.startsWith("update."))
         return reply(updateCommand(cmd,args));
@@ -1957,6 +2055,8 @@ void Desktop::route(const QString& cmd,const QJsonObject& args,bool window,const
         const auto& prefs = settings_.effective();
         auto params = args;
         const auto action = cmd.mid(10);
+        if (action != "library" && !prefs["featureFiles"].toBool() && !prefs["featureYouTube"].toBool())
+            return reply(problem("File and video transcription are disabled."));
         if (action == "library" && !prefs["featureShared"].toBool())
             return reply(problem("Enable shared transcripts in Features first."));
         if (action == "libraryFiles" || action == "create" || action == "settings" || action == "init" ||
@@ -1989,7 +2089,17 @@ void Desktop::route(const QString& cmd,const QJsonObject& args,bool window,const
             events_.append(Code::WindowFrame, windowClock_.elapsed());
             clearOpeningIndicator();
         }
-        if (stage == "responsive") events_.append(Code::WindowResponsive, windowClock_.elapsed());
+        if (stage == "responsive") {
+#ifdef Q_OS_WIN
+            DWORD foregroundPid = 0;
+            GetWindowThreadProcessId(GetForegroundWindow(), &foregroundPid);
+            const bool inFront = foregroundPid && foregroundPid == ui_.processId();
+            events_.append({{Code::WindowResponsive, windowClock_.elapsed()},
+                            {Code::WindowForegroundAtFrame, inFront ? 1 : 0}});
+#else
+            events_.append(Code::WindowResponsive, windowClock_.elapsed());
+#endif
+        }
         if (stage == "input") events_.append(Code::WindowInput, windowClock_.elapsed());
         return;
     }

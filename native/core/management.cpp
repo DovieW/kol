@@ -1,4 +1,5 @@
 #include "management.h"
+#include "deployment.h"
 #include "organization.h"
 #include "profiles.h"
 #include "providers/litellm.h"
@@ -266,8 +267,9 @@ QJsonObject releaseStatus(const QString& root, const QJsonObject& prefs) {
     const bool priority = belowVersion(KOL_VERSION, minimum);
     const bool pinned = file.value("pinned").toBool();
     const bool paused = policy["paused"].toBool();
+    const bool externallyManaged = Deployment::current().externalUpdates;
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
-    const bool supported = true;
+    const bool supported = !externallyManaged;
 #else
     const bool supported = false;
 #endif
@@ -278,6 +280,7 @@ QJsonObject releaseStatus(const QString& root, const QJsonObject& prefs) {
             {"belowMinimum", priority},
             {"behind", belowVersion(KOL_VERSION, recommended)},
             {"supported", supported},
+            {"externallyManaged", externallyManaged},
             {"pinned", pinned},
             {"cohort", cohort},
             {"rollout", rollout},

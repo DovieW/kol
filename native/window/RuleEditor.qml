@@ -272,7 +272,7 @@ ColumnLayout {
     }
     Setting {
         label:"Screenshot"; glyph:"camera"
-        visible:!!panel.host.config.featureCleanup
+        visible:!!panel.host.config.featureCleanup && panel.host.config.featureScreenshots!==false
         active:!!panel.host.config.screenEnabled && cleanup.currentIndex!==1
         help:!panel.host.config.screenEnabled ? "Disabled by the master switch in Cleanup." : "When you switch here during dictation, only an explicit screenshot choice captures a new image for cleanup."
         Choice {

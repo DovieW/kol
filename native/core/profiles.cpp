@@ -1,6 +1,7 @@
 #include "profiles.h"
 #include "organization.h"
 #include "settings.h"
+#include "platform/shortcuts.h"
 #include <QMap>
 #include <QSet>
 #include <QUrl>
@@ -440,6 +441,16 @@ QString SettingsValidation::profiles(const QJsonObject& p) {
 }
 
 QString editSettings(const QJsonObject& raw, QJsonObject& patch) {
+    // Binding resets and partial CLI edits should drop obsolete hold times.
+    if (!patch.contains("shortcutHoldMs") && !raw["shortcutHoldMs"].toObject().isEmpty()) {
+        auto next = raw;
+        for (const auto* key : {"shortcutBindings", "toggle", "send", "hold", "open", "pasteLast"})
+            if (patch.contains(key))
+                next[key] = patch[key];
+        const auto durations = boundHoldTimes(next);
+        if (durations != raw["shortcutHoldMs"])
+            patch["shortcutHoldMs"] = durations;
+    }
     const auto active = raw["activeProfile"].toString();
     if (patch.contains("profileScope") && patch.take("profileScope").toString() != active)
         return "The active profile changed. Check the selected profile and try again.";

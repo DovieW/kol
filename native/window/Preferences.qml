@@ -143,7 +143,7 @@ Item {
             SettingsNavigation {
                 id:sidebar
                 anchors.fill:parent; anchors.margins:14
-                cfg:Object.assign({},root.cfg,{sharedAvailable:root.sharedAvailable}); portal:root.host.keys.backend==="Wayland portal"
+                cfg:Object.assign({},root.cfg,{sharedAvailable:root.sharedAvailable,managedFeatures:root.host.managedFeatures || {}}); portal:root.host.keys.backend==="Wayland portal"
                 section:root.section; version:(root.host.status.version || "") + (root.release.revision ? " · " + root.release.revision.slice(0,7) : "")
                 onSelect:(page,result)=>root.setSection(page,result)
             }
@@ -192,6 +192,20 @@ Item {
                             }
                         }
                     }
+                    Panel {
+                        visible: root.section === 8
+                        title: "Errors & alerts"
+                        Setting {
+                            label: "Pause when Kol has focus"
+                            help: "Off skips copying, pasting and Enter silently. Turn on to pause and offer a retry instead."
+                            Toggle { checked: !!root.cfg.pauseOnKolFocus; onClicked: root.host.save({pauseOnKolFocus:checked}) }
+                        }
+                        Setting {
+                            label: "Show clipboard warnings"
+                            help: "Show a notice if Kol cannot restore the clipboard or replaces an unsupported item. Paste and send errors still appear."
+                            Toggle { checked: root.cfg.showClipboardWarnings !== false; onClicked: root.host.save({showClipboardWarnings:checked}) }
+                        }
+                    }
                     Section { id: shortcuts; page: root.setup ? 0 : 3; sourceComponent: Component { ShortcutsPanel { host: root.host; setup: root.setup } } }
                     Loader { id:providers; Layout.fillWidth:true; active:root.section===7; visible:active; sourceComponent:Component { ProviderPanel { host:root.host; access:root.providerAccess } } }
                     Section { id: cleanup; page: 1; sourceComponent: Component { CleanupPanel { onManage:root.setSection(7); host: root.host } } }
@@ -231,13 +245,20 @@ Item {
                         Setting {
                             label:"Allow Enter after switching apps"
                             help:"Let rules and the overlay send Enter to a different destination. Focus protection takes priority."
-                            Toggle { checked:!!root.cfg.allowCrossAppEnter; onClicked:root.host.save({allowCrossAppEnter:checked}) }
+                            Toggle { checked:root.cfg.allowCrossAppEnter ?? true; onClicked:root.host.save({allowCrossAppEnter:checked}) }
                         }
                         Setting {
                             label:"Check focus before pasting"
                             help:"Stop if the destination changes. On Windows, also verify the pasted text before Enter. Leave off for editors that cannot report text."
                             active:!root.host.status.busy
                             Toggle { checked:!!root.cfg.protectPasteFocus; onClicked:root.host.save({protectPasteFocus:checked}) }
+                        }
+                        Setting {
+                            visible: Qt.platform.os === "windows" && !root.cfg.protectPasteFocus
+                            label: "Wait for paste before pressing Enter"
+                            help: "Kol waits up to 1.5 seconds for the app to read the clipboard. If Kol can’t confirm the read, it skips Enter. Turn this off if your app pastes correctly but Enter keeps getting skipped."
+                            active: !root.host.status.busy
+                            Toggle { checked: root.cfg.requireClipboardRead !== false; onClicked: root.host.save({requireClipboardRead:checked}) }
                         }
                     }
                     Panel {
@@ -255,7 +276,7 @@ Item {
                             Choice {
                                 readonly property var seconds:[30,60,120,300,900,1800]
                                 model:["30 seconds","1 minute","2 minutes","5 minutes","15 minutes","30 minutes"]
-                                currentIndex:seconds.indexOf(root.cfg.autoSpaceSeconds ?? 120)
+                                currentIndex:seconds.indexOf(root.cfg.autoSpaceSeconds ?? 60)
                                 onActivated:i=>root.host.save({autoSpaceSeconds:seconds[i]})
                             }
                         }
@@ -302,11 +323,13 @@ Item {
                                 ["featureMeetings","Meetings","Record a meeting, take notes and follow live captions."],
                                 ["featureShared","Shared transcripts","Show transcripts from other apps and profiles."],
                                 ["featureCleanup","Cleanup","Let a second model edit transcripts. Also enables screenshot options."],
-                                ["featureRules","Rules","Customize dictation for apps and websites."]
+                                ["featureRules","Rules","Customize dictation for apps and websites."],
+                                ["featureCli","Command line","Allow local commands to manage Kol and access saved history."]
                             ]
                             delegate:Setting {
                                 id:feature
-                                visible:modelData[0]!=="featureShared" || root.sharedAvailable
+                                visible:root.host.managedFeatures?.[modelData[0]]===undefined &&
+                                        (modelData[0]!=="featureShared" || root.sharedAvailable)
                                 required property var modelData
                                 readonly property bool working:modelData[0]==="featureMeetings" ?
                                     !!root.host.meeting?.transcription?.active : root.host.fileJobs.some(j=>
@@ -415,6 +438,11 @@ Item {
                                 currentIndex: root.cfg.startupMethod==="gitbash" ? 1 : 0
                                 onActivated: index => root.host.save({startupMethod:index ? "gitbash" : "native"})
                             }
+                        }
+                        Setting {
+                            visible: !!root.release.externallyManaged
+                            label: "Kol " + (root.release.version || "")
+                            help: "Your software manager installs updates."
                         }
                         Setting {
                             visible: !!root.release.supported

@@ -1,9 +1,11 @@
 #include "store.h"
+#include "audio/compressed.h"
 #include "audio/wave.h"
 #include "core/library_filter.h"
 #include "core/settings.h"
 #include <QDir>
 #include <QFile>
+#include <QRegularExpression>
 #include <QSqlQuery>
 #include <QSqlRecord>
 #include <QUrl>
@@ -130,7 +132,7 @@ QString MeetingStore::wave(const QString& id, int part) const {
     const auto dir = folder(id);
     if (dir.isEmpty() || part < 1)
         return {};
-    const auto path = dir + QString("/audio-%1.wav").arg(part, 3, 10, QChar('0'));
+    const auto path = savedAudioPath(dir + QString("/audio-%1.wav").arg(part, 3, 10, QChar('0')));
     return QFileInfo(path).isSymLink() ? QString{} : path;
 }
 QString MeetingStore::image(const QString& id, const QString& key) const {
@@ -232,6 +234,17 @@ bool MeetingStore::erase(const QString& id) {
 }
 
 bool MeetingStore::recover() {
+    // Only the resident runs recovery, before any new encoders are active.
+    // A crash can leave an unpublished take alongside its original WAV.
+    static const QRegularExpression staging(R"(\Aaudio-[0-9]{3,10}\.wav\.packing-[A-Za-z0-9]{6}\z)");
+    const auto folders = QDir(root_).entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+    for (const auto& id : folders) {
+        const auto path = folder(id);
+        if (path.isEmpty()) continue;
+        const QDir dir(path);
+        for (const auto& file : dir.entryList({"audio-*.wav.packing-??????"}, QDir::Files | QDir::NoSymLinks))
+            if (staging.match(file).hasMatch() && !QFile::remove(dir.filePath(file))) return false;
+    }
     QSqlQuery q(db_);
     if (!q.exec("SELECT id FROM meetings WHERE status='deleting'"))
         return false;
@@ -314,6 +327,7 @@ QByteArray MeetingStore::read(const MeetingSpan& span) const {
     if (path.isEmpty() || span.offset < 0 || span.offset % 2 || span.bytes <= 0 || span.bytes % 2 ||
         span.bytes > 12 * BytesPerSecond)
         return {};
+    if (path.endsWith(".opus")) return opusPcm(path, span.offset, span.bytes);
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly) || file.size() - WaveHeaderSize - span.bytes < span.offset ||
         file.read(WaveHeaderSize).mid(8, 32) != waveHeader(0).mid(8, 32) ||

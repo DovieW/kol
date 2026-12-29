@@ -1,4 +1,5 @@
 #include "history.h"
+#include "audio/compressed.h"
 #include "audio/wave.h"
 #include "kolboo_store.h"
 #include "library_filter.h"
@@ -168,7 +169,7 @@ QJsonArray History::withUsage(QJsonArray devices) const {
     return devices;
 }
 QString History::audioPath(const QString& id) const {
-    return validId(id) ? root_ + "/audio/" + id + ".wav" : QString();
+    return validId(id) ? savedAudioPath(root_ + "/audio/" + id + ".wav") : QString();
 }
 static QByteArray storedRequest(QJsonObject stored) {
     if (!stored["keepText"].toBool()) {
@@ -273,8 +274,12 @@ bool History::retry(const QString& id, const QJsonObject& request) {
 bool History::removeAudio(const QString& id) {
     if (!validId(id))
         return false;
-    const auto path = audioPath(id);
-    return (!QFileInfo::exists(path) && !QFileInfo(path).isSymLink()) || QFile::remove(path);
+    const auto wav = root_ + "/audio/" + id + ".wav";
+    bool ok = true;
+    for (const auto& path : {wav, opusPath(wav)})
+        if ((QFileInfo::exists(path) || QFileInfo(path).isSymLink()) && !QFile::remove(path))
+            ok = false;
+    return ok;
 }
 bool History::setArchived(const QString& id, bool archived) {
     if (!validId(id)) return false;
@@ -304,6 +309,11 @@ bool History::applyPrivacy(const QString& id) {
     return audio || (KolbooStore(*this).forgetLast(id) && removeAudio(id));
 }
 bool History::recover() {
+    // Crashes during compression can only leave an unpublished temporary
+    // file. The single resident owns this directory during recovery.
+    const QDir audioDir(root_ + "/audio");
+    for (const auto& temp : audioDir.entryList({"*.wav.packing-??????"}, QDir::Files | QDir::Hidden))
+        if (validId(temp.section('.', 0, 0)) && !QFile::remove(audioDir.filePath(temp))) return false;
     // A recording left in progress at shutdown has no verified final outcome.
     QSqlQuery recoverOutcomes(db_);
     if (!recoverOutcomes.exec(R"(UPDATE outcomes SET data=json_set(data,'$.finished',json('true'),'$.interrupted',json('true'))
@@ -328,8 +338,8 @@ bool History::recover() {
                 if (!directory.isReadable())
                     return false;
                 for (const auto& file : directory.entryList(
-                         {"*.wav"}, QDir::Files | QDir::System | QDir::Hidden, QDir::NoSort))
-                    audio.insert(file.chopped(4));
+                         {"*.wav", "*.opus"}, QDir::Files | QDir::System | QDir::Hidden, QDir::NoSort))
+                    audio.insert(QFileInfo(file).completeBaseName());
                 QSqlQuery originals(db_);
                 if (!originals.exec(
                         "SELECT e.id FROM kolboo_moves m JOIN kolboo_entries e ON e.source=m.source"))

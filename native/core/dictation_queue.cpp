@@ -209,6 +209,10 @@ void DictationQueue::captured(quint64 token, qint64 bytes, const QString& error)
         job->captured(captureTag_, bytes, error);
     }
 }
+void DictationQueue::skipDelivery(quint64 token) {
+    if (token == deliveryEpoch_ && delivering_)
+        std::exchange(delivering_, nullptr)->skipDelivery(deliveryTag_);
+}
 void DictationQueue::inserted(quint64 token, const QString& message, bool enterOnly) {
     if (token == deliveryEpoch_ && delivering_) {
         if (delivering_->copyOnly() && message.isEmpty())

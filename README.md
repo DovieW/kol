@@ -9,7 +9,7 @@
 
 **Press F3, speak when the microphone is ready, then press F3 again.**
 Kol transcribes speech and pastes at your cursor by default. Use **New → Quick
-transcribe** for the same workflow without a floating overlay. **New → Meeting**
+transcribe** for the same workflow without a floating overlay. When enabled, **New → Meeting**
 opens a full-window recorder with notes and optional live captions.
 
 Kol needs no account of its own. History stays on this computer. Transcription
@@ -22,25 +22,31 @@ record a meeting with transcription off and keep it entirely local.
 
 ## Quick start
 
+For deployment and approval, see the [cybersecurity assessment](docs/cybersecurity-assessment.md)
+and [managed deployment guide](docs/managed-deployment.md).
+
 Choose your platform from the [release downloads](https://github.com/DovieW/kol/releases).
 Verify the file against `SHA256SUMS` before installing.
 
-- **Windows x64** — Quit Kol from the tray before upgrading. Run the per-user
-  installer and open Kol from Start. Allow microphone access for desktop apps.
+- **Windows x64** — Quit Kol from the tray before upgrading. Choose all users (Program Files)
+  or the current user in the installer. Open Kol from Start. Allow microphone access for desktop apps.
   See [PowerShell examples](#windows-powershell), the [Windows setup guide](docs/windows-setup.md)
   and [LiteLLM customer budgets](docs/litellm.md).
-- **Mac with Apple silicon** — Open the DMG, drag Kol to Applications and start
+- **Mac with Apple silicon and macOS 14.4 or later** — Open the DMG, drag Kol to Applications and start
   it there. Allow Microphone and Accessibility access for dictation and paste.
   Use the Globe/Fn key if your keyboard assigns media controls to F3 and F4.
 - **Linux x86-64** — Use the DEB or AppImage below.
 
-The Windows installer is unsigned. The macOS bundle has an ad hoc signature
-and is not notarized. Review the [build and verification instructions](docs/development.md)
-if your device requires trusted distribution.
+Verify the signature of the specific build before deployment. Development
+packages can be unsigned on Windows or ad hoc signed on macOS. Managed
+deployment requires an approved publisher and a notarized Mac build.
 
 ### Windows PowerShell
 
-Run as the person who will use Kol. To install or update with a gateway,
+Run as the person who will use Kol. New installs default to Program Files
+and require a signed installer and elevation. Use `-InstallScope User` for a
+per-user copy. Existing per-user installations keep their scope by default.
+To install or update with a gateway,
 replace the URL and model aliases, then enter your virtual key when prompted.
 Setup force-stops Kolboo, imports compatible data once and disables Kolboo at sign-in.
 **Finish recording first.** Unsaved recordings may be lost. Use `-KeepKolboo` to leave Kolboo running.
@@ -98,7 +104,7 @@ kol desktop
 ```
 
 Alternatively mark the AppImage executable and launch it directly. With no
-arguments it opens the desktop. Pass `workbench` to open the terminal UI.
+arguments it opens the desktop. The `workbench` command requires CLI access and the separate terminal component.
 For local development, Windows and macOS build instructions, and platform
 test status, see [building and testing](docs/development.md). The old
 standalone installer only installs the terminal workbench.
@@ -113,11 +119,11 @@ standalone installer only installs the terminal workbench.
 3. Put your cursor in a text field. **F3** starts and stops a dictation.
    To submit as well, use **F4 instead of the second F3**. Kol sends Enter
    only in paste mode for a toggled recording. Focus checks are optional.
-   Some apps cannot accept automatic paste. Copy from your saved transcript
-   if needed. You can reassign these keys in Settings.
-4. To discard a dictation, hover over the overlay and click the red trash
-   can, click **Cancel** in Kol or run `kol recording cancel`. Outside Wayland
-   you can also hold Esc for 0.6 seconds.
+   If the app misses the paste, the latest dictation stays on the clipboard
+   by default. Check the field before pasting manually.
+4. To cancel a dictation, click **×** on the overlay, click **Cancel** in
+   Kol or run `kol recording cancel`. Escape starts unassigned. You can
+   [add it as a recording shortcut](#recording-shortcuts).
 5. Close the window to leave only the tray app running. Left-click the tray
    icon to open or bring Kol forward. Right-click for the menu, including
    **Quit Kol** to exit. The file engine is started only when needed.
@@ -136,11 +142,12 @@ again. You can also choose **Copy only** and paste manually.
 
 ### Commands
 
+General CLI access is off by default. Enable it in **Settings → Features**
+when permitted by your organization. Setup and version checks remain available.
 See the [agent and CLI guide](docs/agent.md) for settings, history,
 meetings, files, organization status, reliability and release controls.
 
 ```sh
-kol                           # terminal workbench (same as transcribe)
 kol desktop --tray            # stay in the tray
 kol dictate                   # toggle
 kol recording quick           # start without the overlay
@@ -158,7 +165,7 @@ kol history retry ID          # resume with original settings
 kol history retry ID --current # use current dictation settings
 kol diagnostics               # bounded, content-free events
 kol schema                    # versioned native operations and dictation models
-kol workbench --help          # file engine options
+kol workbench --help          # requires the optional standalone workbench
 ```
 
 Native operations support a JSON envelope with `--json`; file commands
@@ -166,10 +173,10 @@ preserve the original terminal output. `kol settings` shows **file** settings.
 
 ### Your workspace
 
-Fresh installs enable Cleanup, Rules and Shared transcripts. The Shared
-transcripts switch appears in Settings → Features once another app or CLI
-client has saved a local shared record. Enable Files, YouTube and Meetings
-there as needed. Upgrades preserve your choices.
+New installations expose Rules and Cleanup settings. AI cleanup starts off.
+Meetings and general CLI access start off. The file, YouTube and shared
+transcript views require the separately installed workbench. Organization
+policy can hide or enable features. See [feature policy](service/README.md#feature-policy).
 
 Use **New** to start a dictation without the overlay, record a meeting,
 transcribe a file or enter a YouTube link. Files and YouTube share the
@@ -213,7 +220,8 @@ Open the chart icon in Kol. All tabs follow the date range and filters.
   speaking. Paste dispatch measures when Kol finishes sending input.
   The destination may render later. Text verification appears only when
   Kol can confirm the inserted text. Delivery can include a settling delay,
-  clipboard handling and Enter. Windows can restore the clipboard later.
+  clipboard handling and Enter. When clipboard restoration is enabled,
+  Windows can finish it later.
 * Durations overlap. Provider times include network travel and local callback
   delays. Speech and cleanup count each request, including retries and
   chunks. The total wait counts each dictation once. Manual recovery ends
@@ -279,7 +287,13 @@ only where **Rules → Auto-enter** is On. Turn the default on to send
 everywhere except rules set to Off. A matching site overrides its app.
 The usual F3 and F4 assignments stay in place.
 
-Hover over the recording overlay to immediately see Delete, Stop and ↵. Click ↵ to
+Choose **Stop and reverse rule** under **While recording** to flip the
+current Enter decision once. If the rule would send, Kol only pastes.
+Otherwise, it pastes and sends. This respects the current overlay choice
+and leaves its timer unchanged. **Start, then reverse rule** pairs both
+actions on one key. Copy and history modes still skip Enter.
+
+Hover over the recording overlay to see Cancel, Stop and ↵. Click ↵ to
 toggle Enter for the current paste. Blue means on. Gray means off.
 If **Enter not sent** appears, check the pasted text and focus the original
 input. **Retry** sends only Enter. Choose **Skip** if already submitted.
@@ -292,7 +306,7 @@ recording only** to avoid carrying a change forward. A decision stays
 fixed during a recording unless you change it.
 
 On Windows, **Settings → Dictation → Dictation spacing** adds a space
-between successive pastes in the same input by default. The two-minute
+between successive pastes in the same input by default. The one-minute
 window restarts after each successful paste. You can change the window
 or turn spacing off. Kol uses focus events and Enter detection, so editors
 that share focus across fields can give imperfect results. The extra
@@ -302,9 +316,23 @@ Each key has one row. To use your existing F3 key, leave **While idle** on
 **Start dictation** and change **While recording** to **Stop and send**.
 Choose **No action** to clear just one state or use the trash button to
 remove the whole row. You can assign up to eight keys to each action.
+**Hold (ms)** sets the minimum press duration for both actions in that row.
+Use 0 for an immediate press or enter up to 60,000 milliseconds. Releasing
+early skips the action. **Hold to dictate** starts after the delay and
+stops when you release the key. **Paste last text** waits for key release.
+
+To make holding Escape cancel a recording, choose **Cancel dictation**,
+click **Add shortcut**, press **Esc** and set **Hold (ms)** to **600**.
+Bare Escape is available only during recording. On Wayland, use a combination
+such as **Ctrl+Esc**. Removing the row disables the shortcut.
+
 **Open Kol** applies in both states. **Quick transcribe**
 uses the same stop actions, provider, rules, cleanup and delivery preferences.
-Use a function key or combine a modifier with a letter, number, arrow or
+Use the keyboard icon beside **Add shortcut** or an existing key to choose
+a shortcut with the mouse. Windows offers F1–F24, numpad keys and individual
+left and right modifiers. A single modifier can trigger even as part of
+a combination. Unmodified typing keys take over that key in every app.
+For everyday use, choose a function key or combine a modifier with a letter, number, arrow or
 navigation key. Kol shows the system assignment once the shortcut is active.
 The import preview flags unsupported shortcuts and keeps the other choices.
 
@@ -552,9 +580,23 @@ Shortcuts**. F3 and F4 both stop a toggled recording. Copy and save modes
 never send Enter. History-only mode requires text retention. In copy mode,
 paste each queued result before choosing **Copy next**. The **Paste last
 text** shortcut is available in paste mode.
+
+**Keep transcript on clipboard** is on by default. After automatic paste,
+the latest delivered text stays available for **Ctrl+V** or **⌘V**. A new
+copy or dictation replaces it. This also applies when saved text is off.
+Clipboard history, managers and OS sync may retain earlier text. Kol leaves
+those system settings alone. History-only dictation leaves the clipboard
+unchanged. When Kol itself has focus, automatic delivery is skipped by default.
+
+Turn the setting off to restore the previous clipboard after automatic
+paste when supported. Explicit copies still replace the clipboard. Plasma's
+Klipper integration always keeps the text. Without a clipboard portal,
+Wayland can restrict clipboard access for background applications.
+
 For manual recovery, choose **Copy last text** in Kol’s tray menu or run
 `kol recording copy-last`. Both copy the last saved transcript without
 typing into the active app. This requires saved text.
+
 **Check focus before pasting** is off by default. Turn it on to stop delivery
 if the app or supported browser context changes before paste or Enter. It may
 not distinguish panes in one terminal. Clipboard history can retain text.
@@ -565,14 +607,23 @@ elsewhere); otherwise Kol uses desktop permissions. Old saved delivery modes
 are respected. A sent keystroke does not prove a particular app accepted it.
 Use F3 instead of F4 when you want to review before submitting.
 
-On Windows, ordinary paste sends Ctrl+V once. Kol keeps text available
-for up to 1.8 seconds for slower apps and restores the previous clipboard
-when possible. A newer copy takes precedence. With focus checks off, an
+On Windows, ordinary paste sends Ctrl+V once. Kol gives a slow destination
+up to 1.8 seconds to read the text before offering the next queued result.
+With clipboard retention off, Kol restores the previous item after a
+confirmed read. An unknown or missing read leaves the text available for
+manual paste. A newer copy takes precedence. With focus checks off, an
 unsupported item such as a virtual file is replaced by the transcript.
 Protected items still pause paste. With focus checks off, if Windows
 cannot verify a send destination before Ctrl+V, Kol tries ordinary paste
 at the current cursor and skips Enter. Once Ctrl+V is dispatched, Kol
 never sends it a second time automatically.
+
+Windows auto-send waits up to 1.5 seconds for the destination app to read
+the clipboard before pressing Enter. A read cannot guarantee insertion.
+If the app pastes correctly but Enter is repeatedly skipped, turn off
+**Settings → Shortcuts → Wait for paste before pressing Enter**. This keeps
+the destination check. **Check focus before pasting** uses stricter text
+verification instead when enabled.
 
 When the overlay opens under your pointer, move off the pill and back
 to show hover controls. Recovery actions remain visible.
@@ -669,12 +720,13 @@ An existing live transcript is reused without sending the audio again.
 If you move from a file model to a live-only model, Kol finishes with the
 original file model. There is no extra confirmation step.
 
-Auto-enter is opt-in for toggled dictation. By default, switching destinations
-can suppress automatic Enter even with focus checks off. To allow sending
-to the newly focused destination, turn on **Allow Enter after switching apps**
-and leave focus protection off. F4 explicitly requests send in paste mode.
+Auto-enter is opt-in for toggled dictation. **Allow Enter after switching apps**
+is on by default. When a rule or the overlay requests Enter, Kol can send it
+to the newly focused destination unless focus protection blocks delivery.
+Turn this setting off to suppress automatic Enter after switching destinations.
+F4 explicitly requests send in paste mode.
 By default, F4, overlay Enter and rule-based Enter skip text readback.
-Windows attempts Enter even if the editor ignored the paste.
+Windows waits for a clipboard read, but an editor can still read the text and ignore it.
 With checks on, switching tabs or navigating can pause delivery.
 Unsaved rule edits stay in the extension while the popup is open. Save
 before closing the popup to use them on the next dictation.
@@ -771,7 +823,7 @@ For live transcription in Browser Mods or an audio pipe, see the separate
 
 ## File transcription
 
-The **New** menu has separate File and YouTube forms. These and the terminal workbench handle local audio/video,
+With the optional workbench installed and the features enabled, the **New** menu has separate File and YouTube forms. These and the terminal workbench handle local audio/video,
 YouTube and playlists. They support OpenAI, Groq, Fireworks AI, Microsoft MAI
 and available English YouTube captions. Create named alternative runs, pause
 or resume, compare results, edit text and export TXT or JSON. File model choices
@@ -824,8 +876,7 @@ npm run build
 install -Dm755 dist/transcribe ~/.local/bin/transcribe
 ```
 
-After compilation, the `transcribe` executable does not require npm, Node.js,
-or Bun.
+The standalone `transcribe` executable embeds a Bun runtime. It runs without a separate npm, Node.js or Bun installation.
 
 ### Terminal navigation
 
@@ -992,11 +1043,15 @@ access method. The default model is `gpt-6-luna`. Override it with
 
 ## Data and privacy
 
-There is no Kol server. The native library on Linux is in
+Personal use requires no Kol server. The optional organization service
+provides configuration, update policy and reporting. See the
+[assessment](docs/cybersecurity-assessment.md) for the data flows.
+The native library on Linux is in
 `${XDG_STATE_HOME:-~/.local/state}/kol` (other systems use the app's local
 data directory). Use `KOL_HOME` for an isolated native profile. Keep it
-private. Local WAVs, settings, the spelling list, and SQLite databases are
-not encrypted by Kol. Protect them with your OS account and disk encryption.
+private. Kol compresses new retained audio as Ogg Opus. Existing WAV files
+remain playable. Local recordings, settings, the spelling list and SQLite
+databases rely on operating system protection. Protect them with your OS account and disk encryption.
 Clipboard managers and target applications may retain pasted text. Choose
 **Save to history only** when this is a concern. Never share
 private history output as diagnostic logs.

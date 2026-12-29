@@ -9,7 +9,7 @@ Insertion::Insertion(std::unique_ptr<DesktopInput> input) : input_(std::move(inp
     connect(input_.get(), &DesktopInput::milestone, this, [this](const QString& name) {
         if (name == "dispatch")
             fallbackText_.clear();
-        if (token_ || name == "enter" || name == "entered")
+        if (token_ || name == "enter" || name == "entered" || name == "clipboardKept")
             emit milestone(token_, name);
     });
     connect(input_.get(), &DesktopInput::changed, this, &Insertion::changed);
@@ -31,6 +31,12 @@ Insertion::Insertion(std::unique_ptr<DesktopInput> input) : input_(std::move(inp
         QString notice = warning;
         bool enterOnly = send_ && notice.isEmpty();
         failure_ = input_->failure();
+        if (enterOnly && failure_ == Failure::ClipboardUnread) {
+            emit finished(token, input_->status()["clipboardRead"] == "changed"
+                ? "Clipboard changed. Enter skipped."
+                : "Paste unconfirmed. Enter skipped. Text left on clipboard.", true);
+            return;
+        }
         if (enterOnly) {
             if (!accepted)
                 failure_ = Failure::EnterUnconfirmed;
@@ -188,6 +194,7 @@ void Insertion::paste(quint64 token, const QString& text, bool send, bool automa
     send_ = send;
     if (mayDowngrade)
         fallbackText_ = text;
+    input_->waitForClipboardRead = send && requireClipboardRead_ && !protectFocus_;
     input_->paste(text, send && protectFocus_);
 }
 } // namespace kol

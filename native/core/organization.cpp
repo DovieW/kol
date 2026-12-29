@@ -96,6 +96,38 @@ QJsonObject workProvider(const QJsonObject& settings) {
     return {};
 }
 
+namespace {
+bool validFeatures(const QJsonValue& value) {
+    if (value.isUndefined()) return true;
+    if (!value.isObject()) return false;
+    const auto switches = value.toObject();
+    static const QStringList known{"featureFiles", "featureYouTube", "featureMeetings", "featureShared",
+        "featureCleanup", "featureRules", "featureCli", "featureMods", "featureBrowser", "featureScreenshots"};
+    for (auto it = switches.begin(); it != switches.end(); ++it)
+        if (!known.contains(it.key()) || !it.value().isBool()) return false;
+    return true;
+}
+}
+QJsonObject managedFeatures(const QJsonObject& settings) {
+    const auto work = workProvider(settings)["work"].toObject();
+    if (!work.contains("features") && settings["pendingEnrollment"].toObject().isEmpty())
+        return {};
+    auto policy = work["features"].toObject();
+    // Only affirmative grants enable the restricted features, even when
+    // a managed installation has an older cache or a partial policy.
+    for (auto key : {"featureCli", "featureMods", "featureMeetings", "featureFiles", "featureYouTube"})
+        if (!policy.contains(key)) policy.insert(key, false);
+    return policy;
+}
+void enforceFeatures(QJsonObject& settings) {
+    const auto switches = managedFeatures(settings);
+    for (auto it = switches.begin(); it != switches.end(); ++it)
+        settings.insert(it.key(), it.value());
+    // A grant only makes screenshot controls available. Capturing still
+    // requires independent user consent, even for an explicit app rule.
+    if (!settings["featureScreenshots"].toBool(true))
+        settings["screenEnabled"] = false;
+}
 QString validateWorkProvider(const QJsonObject& row) {
     const auto work = row["work"].toObject();
     const auto url = work["url"].toString();
@@ -104,7 +136,8 @@ QString validateWorkProvider(const QJsonObject& row) {
     if (std::any_of(name.cbegin(), name.cend(),
                     [](QChar ch) { return ch.category() == QChar::Other_Control; }) ||
         id.isEmpty() || id != row["id"] || row["source"] != "local" ||
-        work.size() != 4 + int(work.contains("managedKey")) ||
+        work.size() != 4 + int(work.contains("managedKey")) + int(work.contains("features")) ||
+        !validFeatures(work["features"]) || (work.contains("features") && !work["sync"].toBool()) ||
         (work.contains("managedKey") && !work["managedKey"].toBool()) || !work["sync"].isBool() ||
         !work["speechPinned"].isBool() || !work["textPinned"].isBool() ||
         row["speech"].toString().isEmpty() || !validUrl(row["base"].toString()) ||
@@ -114,6 +147,9 @@ QString validateWorkProvider(const QJsonObject& row) {
 }
 
 bool validWorkEdit(const QJsonObject& settings, const QJsonObject& edits) {
+    const auto policy = managedFeatures(settings);
+    for (auto it = policy.begin(); it != policy.end(); ++it)
+        if (edits.contains(it.key()) && edits[it.key()] != it.value()) return false;
     if (!edits.contains("customProviders"))
         return true;
     // A settings window can change local options or disconnect. It may not
@@ -125,7 +161,8 @@ bool validWorkEdit(const QJsonObject& settings, const QJsonObject& edits) {
     for (const auto* key : {"litellm", "imageInput"})
         expected.insert(key, edited[key]);
     auto work = expected.value("work").toObject();
-    work["sync"] = edited["work"].toObject()["sync"];
+    if (!work.contains("features"))
+        work["sync"] = edited["work"].toObject()["sync"];
     expected["work"] = work;
     return edited == expected;
 }
@@ -167,7 +204,8 @@ QString organizationPatch(const QJsonObject& settings, const QString& url, const
     patch = {};
     const auto id = workProviderId(url);
     const auto name = document["name"].toString();
-    if (id.isEmpty() || document.size() != 5 || document["version"] != 1 || name.isEmpty() ||
+    if (id.isEmpty() || document.size() != 5 + int(document.contains("features")) ||
+        !validFeatures(document["features"]) || document["version"] != 1 || name.isEmpty() ||
         name != name.trimmed() || !document["gateway"].isString())
         return "The organization returned an invalid configuration.";
     auto row = workProvider(settings);
@@ -192,6 +230,10 @@ QString organizationPatch(const QJsonObject& settings, const QString& url, const
         work["managedKey"] = true;
     else
         work.remove("managedKey");
+    if (document.contains("features"))
+        work["features"] = document["features"];
+    else if (work.contains("features"))
+        return "Organization feature settings are missing. Keeping the last policy.";
     work["sync"] = true;
     row["work"] = work;
     auto next = settings;
@@ -228,6 +270,9 @@ QString organizationPatch(const QJsonObject& settings, const QString& url, const
             if (next[key] != settings[key])
                 patch[key] = next[key];
     }
+    const auto features = work["features"].toObject();
+    for (auto it = features.begin(); it != features.end(); ++it)
+        if (settings[it.key()] != it.value()) patch[it.key()] = it.value();
     patch["customProviders"] = replaceWorkRow(settings, row);
     return {};
 }
@@ -240,6 +285,7 @@ void fetchOrganization(QObject* owner, const QString& url, OrganizationReply don
     QNetworkRequest request{QUrl(url)};
     request.setRawHeader("Accept", "application/json");
     request.setRawHeader("X-Kol-Managed-Key", "1");
+    request.setRawHeader("X-Kol-Features", "1");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
     request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);

@@ -103,7 +103,7 @@ static QJsonObject browserSettings(const QString& root) {
 // devices, profiles, instructions and screenshot choices inside Kol.
 static QJsonArray desktopPatterns(const QJsonObject& settings) {
     QJsonArray patterns;
-    if (!settings["featureRules"].toBool(true))
+    if (!settings["featureRules"].toBool(true) || !settings["featureBrowser"].toBool(true))
         return patterns;
     for (const auto& item : settings["siteRules"].toArray()) {
         const auto pattern = sitePattern(item.toObject()["pattern"].toString());
@@ -291,7 +291,9 @@ int browserHost() {
 #endif
     additions.listen(addPath);
     auto forward = [&](QLocalSocket* client, bool adding) {
-        if (waiting.size() >= 8 || (adding && connectedVersion != extensionVersion().toUtf8())) {
+        const auto prefs = browserSettings(root);
+        if (!prefs["featureBrowser"].toBool(true) || !prefs["featureRules"].toBool(true) ||
+            waiting.size() >= 8 || (adding && connectedVersion != extensionVersion().toUtf8())) {
             client->deleteLater();
             return;
         }

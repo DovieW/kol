@@ -85,6 +85,27 @@ class ControlTest final : public QObject {
         QVERIFY(run({"stats", "typing-speed", "--wpm", "62", "--apply"})["ok"].toBool());
         QCOMPARE(run({"stats"})["data"].toObject()["wpm"].toInt(), 62);
     }
+    void shortcutAndClipboardSettings() {
+        QTemporaryDir root;
+        Settings settings(root.path());
+        auto patch = [&](const QJsonObject& changes) {
+            return settingsCommand(settings, "patch", {{"patch", changes}, {"apply", true}},
+                                  [&](const QJsonObject& values) { return settings.update(values); }, false);
+        };
+        const QJsonObject bindings{{"start", QJsonArray{"F3"}}, {"cancel", QJsonArray{"Esc"}}};
+        const QJsonObject times{{"F3", 150}, {"Esc", 600}};
+        QVERIFY(patch({{"shortcutBindings", bindings}, {"shortcutHoldMs", times},
+                       {"keepTranscriptOnClipboard", false}})["ok"].toBool());
+        Settings saved(root.path());
+        QVERIFY(saved.load().isEmpty());
+        QCOMPARE(saved.values()["shortcutHoldMs"].toObject(), times);
+        QCOMPARE(saved.effective()["keepTranscriptOnClipboard"], QJsonValue(false));
+        QVERIFY(!patch({{"shortcutHoldMs", QJsonObject{{"Esc", -20}}}})["ok"].toBool());
+        QVERIFY(patch({{"shortcutBindings", QJsonObject{}}})["ok"].toBool());
+        QCOMPARE(settings.values()["shortcutHoldMs"].toObject(), (QJsonObject{{"F3", 150}}));
+        QVERIFY(patch({{"toggle", "F8"}})["ok"].toBool());
+        QVERIFY(settings.values()["shortcutHoldMs"].toObject().isEmpty());
+    }
     void preferencesRoundTrip() {
         QTemporaryDir root;
         const auto work = newId();

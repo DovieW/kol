@@ -4,6 +4,7 @@
 #include "ipc/channel.h"
 #include "meetings/store.h"
 #include "workbench.h"
+#include "runtime.h"
 #include <QDateTime>
 #include <QEventLoop>
 #include <QFile>
@@ -21,6 +22,7 @@ const QStringList sources{"shared", "meeting", "history", "file", "youtube"};
 bool enabled(const QString& source, const QJsonObject& prefs) {
     if (source == "history")
         return true;
+    if (source != "meeting" && workbenchPath().isEmpty()) return false;
     return prefs[source == "shared"    ? "featureShared"
                  : source == "meeting" ? "featureMeetings"
                  : source == "file"    ? "featureFiles"

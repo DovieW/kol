@@ -37,6 +37,7 @@ bool Desktop::ensureMeetings() {
             server_.notify("history");
         transcribingMeeting_ = active;
     });
+    connect(meeting_.get(), &MeetingSession::audioChanged, this, [this] { server_.notify("history"); });
     connect(meeting_.get(), &MeetingSession::closed, this, [this] {
         server_.notify("history");
         const auto warning = meeting_->status()["issue"].toString();
@@ -232,6 +233,8 @@ void Desktop::meetingCommand(const QString& cmd, const QJsonObject& args, const 
                                        args["text"].toString())
                          ? ok()
                          : problem("Couldn’t save this caption. Reopen the meeting and try again."));
+    if (cmd == "screenshot" && !prefs["featureScreenshots"].toBool())
+        return reply(problem("Screenshots are disabled."));
     if (cmd == "screenshot")
         return meetingPicture(id, reply);
     if (cmd == "removeImage" && args["confirmed"].toBool())

@@ -40,14 +40,14 @@ class XKeys final : public ShortcutBackend {
         const auto symbol = XStringToKeysym(key.constData());
         return display_ && symbol != NoSymbol && XKeysymToKeycode(display_, symbol) != 0;
     }
+    bool keyboardGrabbed() const override { return !held_.isEmpty(); }
     bool modifiersDown() const override {
-        Window root, child;
-        int x, y, wx, wy;
-        unsigned state = 0;
-        return display_ &&
-               XQueryPointer(display_, DefaultRootWindow(display_), &root, &child, &x, &y, &wx, &wy,
-                             &state) &&
-               (state & (ControlMask | ShiftMask | Mod1Mask | Mod4Mask));
+        return modifiers() & (ControlMask | ShiftMask | Mod1Mask | Mod4Mask);
+    }
+    bool stillHeld(const QKeySequence& sequence) const override {
+        // The passive grab can outlive a modifier released before the key.
+        const auto required = modifierMask(sequence);
+        return !required || (modifiers() & required) == required;
     }
     void bind(const Bindings& bindings) override {
         if (!display_) {
@@ -72,24 +72,30 @@ class XKeys final : public ShortcutBackend {
         if (!display_)
             return;
         if (armed) {
-            grab("cancel", QKeySequence(Qt::Key_Escape));
+            grab("escape", QKeySequence(Qt::Key_Escape));
             return;
         }
         const auto code = XKeysymToKeycode(display_, XK_Escape);
         keys_.remove({code, 0});
-        held_.remove(code);
+        // An active passive grab survives XUngrabKey until the physical release.
+        // Keep tracking it so a fast transcript cannot paste into the grab.
         for (auto mask : locks)
             XUngrabKey(display_, code, mask, DefaultRootWindow(display_));
         XFlush(display_);
     }
 
   private:
-    bool grab(const QString& action, const QKeySequence& value) {
+    unsigned modifiers() const {
+        Window root, child;
+        int x, y, wx, wy;
+        unsigned state = 0;
+        if (!display_ || !XQueryPointer(display_, DefaultRootWindow(display_), &root, &child, &x, &y,
+                                       &wx, &wy, &state))
+            return 0;
+        return state;
+    }
+    static unsigned modifierMask(const QKeySequence& value) {
         const auto parts = portalTrigger(value).split('+');
-        const auto symbol = XStringToKeysym(parts.last().toLatin1().constData());
-        const auto code = XKeysymToKeycode(display_, symbol);
-        if (symbol == NoSymbol || code == 0)
-            return false;
         unsigned state = 0;
         if (parts.contains("CTRL"))
             state |= ControlMask;
@@ -99,6 +105,15 @@ class XKeys final : public ShortcutBackend {
             state |= ShiftMask;
         if (parts.contains("LOGO"))
             state |= Mod4Mask;
+        return state;
+    }
+    bool grab(const QString& action, const QKeySequence& value) {
+        const auto key = portalTrigger(value).section('+', -1).toLatin1();
+        const auto symbol = XStringToKeysym(key.constData());
+        const auto code = XKeysymToKeycode(display_, symbol);
+        if (symbol == NoSymbol || code == 0)
+            return false;
+        const auto state = modifierMask(value);
         binding = display_;
         rejected = false;
         previous = XSetErrorHandler(onError);

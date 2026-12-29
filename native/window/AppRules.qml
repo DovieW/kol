@@ -11,7 +11,10 @@ Panel {
     function discard() { apps.edit(-1); web.edit(-1) }
     function openSite(address) { web.switchRule(web.rules.findIndex(r=>r.pattern===address),address) }
     property bool sites:false
+    readonly property bool browserAllowed: host.config.featureBrowser !== false
+    onBrowserAllowedChanged: if (!browserAllowed) sites = false
     RowLayout {
+        visible:panel.browserAllowed
         Layout.fillWidth:true
         Tap { text:"Apps"; Layout.fillWidth:true; kind:panel.sites?"quiet":"active"; onClicked:panel.sites=false }
         Tap { text:"Sites"; Layout.fillWidth:true; kind:panel.sites?"active":"quiet"; onClicked:panel.sites=true }
@@ -20,11 +23,11 @@ Panel {
         id:apps
         objectName:"appEditor"
         host:panel.host
-        visible:!panel.sites
+        visible:!panel.sites || !panel.browserAllowed
         sites:false
     }
     ColumnLayout {
-        visible:panel.sites
+        visible:panel.sites && panel.browserAllowed
         Layout.fillWidth:true
         spacing:16
         GridLayout {

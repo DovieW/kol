@@ -1,4 +1,5 @@
 #include "audio/capture.h"
+#include "audio/compressed.h"
 #include "audio/wave.h"
 #include "audio/wave_import.h"
 #include <QTemporaryDir>
@@ -10,6 +11,59 @@ using namespace kol;
 class AudioTest final : public QObject {
     Q_OBJECT
   private slots:
+    void compressedAudio() {
+        QTemporaryDir tmp;
+        for (int frames : {1, 160, 216, 320, 15896, 16000, 34000, 160000}) {
+            const auto path = tmp.filePath(QString::number(frames)+".wav");
+            WaveWriter writer;
+            QVERIFY(writer.open(path));
+            QByteArray pcm(frames * 2, Qt::Uninitialized);
+            for (int i = 0; i < frames; ++i)
+                qToLittleEndian<qint16>(qint16(18000 * qSin(i * .12)), pcm.data() + 2*i);
+            QVERIFY(writer.append(pcm));
+            QVERIFY(writer.finish());
+            bool published = false;
+            compressRecording(this, path, [&] { published = true; });
+            QTRY_VERIFY_WITH_TIMEOUT(published, 3000);
+            const auto packed = savedAudioPath(path);
+            QCOMPARE(packed, opusPath(path));
+            QVERIFY(!QFileInfo::exists(path));
+            QCOMPARE(audioBytes(packed), pcm.size());
+            const auto wav = wavePart(packed, 0);
+            QCOMPARE(wav.size(), pcm.size() + WaveHeaderSize);
+            QCOMPARE(wav.left(WaveHeaderSize), waveHeader(pcm.size()));
+            if (frames > 30000) {
+                QVERIFY(QFileInfo(packed).size() < pcm.size()/8);
+                const auto section = wavePart(packed, 31000, 10000);
+                QCOMPARE(section.size(), WaveHeaderSize + 10000);
+                QVERIFY(section.mid(WaveHeaderSize) != QByteArray(10000, 0));
+                QVERIFY(opusPcm(packed, pcm.size()-2, 4).isEmpty());
+                QCOMPARE(wavePart(packed, pcm.size()-2).size(), WaveHeaderSize+2);
+                QFile broken(packed);
+                QVERIFY(broken.open(QIODevice::ReadWrite));
+                QVERIFY(broken.seek(170));
+                const auto byte = broken.read(1)[0];
+                QVERIFY(broken.seek(170));
+                QVERIFY(broken.putChar(char(byte ^ 1)));
+                broken.close();
+                QVERIFY(wavePart(packed, 0).isEmpty());
+            }
+        }
+    }
+    void deletedDuringCompression() {
+        QTemporaryDir tmp;
+        const auto path = tmp.filePath("removed.wav");
+        WaveWriter writer;
+        QVERIFY(writer.open(path));
+        QVERIFY(writer.append(QByteArray(BytesPerSecond, 0)));
+        QVERIFY(writer.finish());
+        compressRecording(this, path, [] { QFAIL("Deleted recording was published"); });
+        QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
+        QVERIFY(QFile::remove(path));
+        QCoreApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(QDir(tmp.path()).entryList(QDir::Files).isEmpty());
+    }
     void kolbooWaveFormats() {
         QTemporaryDir tmp;
         const auto input=tmp.filePath("source.wav");

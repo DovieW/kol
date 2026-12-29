@@ -1,4 +1,5 @@
 #include "workbench.h"
+#include "providers/mods.h"
 #include "ipc/channel.h"
 #include "runtime.h"
 #include <QCoreApplication>
@@ -194,14 +195,17 @@ Workbench::~Workbench() {
 void Workbench::launch() {
     auto env = QProcessEnvironment::systemEnvironment();
     env.insert("KOL_NATIVE_EXE", QCoreApplication::applicationFilePath());
+    env.insert("KOL_ALLOW_MODS", modsEnabled() ? "1" : "0");
     process_.setProcessEnvironment(env);
-    process_.start(sibling("transcribe"), {"--native-bridge"});
+    process_.start(workbenchPath(), {"--native-bridge"});
     if (!queued_.isEmpty() && process_.state() != QProcess::NotRunning) {
         process_.write(queued_);
         queued_.clear();
     }
 }
 void Workbench::request(QString action, const QJsonObject& args, Reply reply) {
+    if (workbenchPath().isEmpty())
+        return reply(problem("The optional file workbench is not installed."));
     const bool sharedList = action == "library" && args["action"] == "list";
     if (sharedList || action == "libraryFiles") {
         if (process_.state() == QProcess::NotRunning && !busy()) {

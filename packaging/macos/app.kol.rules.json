@@ -1,0 +1,9 @@
+{
+  "name": "app.kol.rules",
+  "description": "Kol site rules",
+  "type": "stdio",
+  "path": "/Applications/Kol.app/Contents/MacOS/kol-cli",
+  "allowed_origins": [
+    "chrome-extension://bglocbmjdnabacenioijcnlpdfgdnfpk/"
+  ]
+}

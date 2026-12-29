@@ -6,6 +6,10 @@
 
 namespace kol {
 // One invocation per operation. No local key lookup and no retry/fallback.
+// Applies to every bridge invocation in the resident process, including
+// live dictation, screenshot preflight and reusable workbench workers.
+void setModsEnabled(bool enabled);
+bool modsEnabled();
 bool modsInstalled();
 struct ModsResult {
     QJsonObject data;

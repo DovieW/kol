@@ -266,6 +266,7 @@ QString preferences(const QJsonObject& old, const QJsonObject& current, const QJ
         }
         if (merged != previous) {
             next["shortcutBindings"] = merged;
+            next["shortcutHoldMs"] = boundHoldTimes(next);
             const auto first = [&](const QString& action) {
                 const auto list = merged[action].toArray();
                 return list.isEmpty() ? QString("") : list.first().toString();

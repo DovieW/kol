@@ -9,6 +9,8 @@ class FakeShortcuts final : public ShortcutBackend {
     int calls = 0;
     bool escape = false;
     bool modifiers = false;
+    bool held = true;
+    bool stillHeld(const QKeySequence&) const override { return held; }
     bool modifiersDown() const override { return modifiers; }
     QString name() const override { return "Fake"; }
     void bind(const Bindings& keys) override {
@@ -40,6 +42,85 @@ class ShortcutTest final : public QObject {
         QCOMPARE(released.count(), 1);
         QCOMPARE(platform->calls, 1);
     }
+    void openWithSharedFunctionKey() {
+        auto* backend = new FakeShortcuts;
+        Shortcuts keys{std::unique_ptr<ShortcutBackend>(backend)};
+        auto prefs = defaults();
+        prefs["shortcutBindings"] = QJsonObject{{"start", QJsonArray{"F4", "F3"}},
+                                                {"send", QJsonArray{"F4"}},
+                                                {"ruleStop", QJsonArray{"F3"}},
+                                                {"open", QJsonArray{"Ctrl+F3"}}};
+        QVERIFY(keys.update(prefs).isEmpty());
+        QCOMPARE(backend->requested["open"], QKeySequence("Ctrl+F3"));
+        QCOMPARE(backend->requested["start-ruleStop"], QKeySequence("F3"));
+        QSignalSpy pressed(&keys, &Shortcuts::pressed);
+        for (const bool recording : {false, true, false}) {
+            keys.recording(recording);
+            emit backend->key("open", true);
+            emit backend->key("open", false);
+            QCOMPARE(pressed.count(), 1);
+            const auto args = pressed.takeFirst();
+            QCOMPARE(args.at(0).toString(), "open");
+            QCOMPARE(args.at(1).toString(), "Ctrl+F3");
+        }
+    }
+    void escapeModeChangesWithoutRebinding() {
+        auto* backend = new FakeShortcuts;
+        Shortcuts keys{std::unique_ptr<ShortcutBackend>(backend)};
+        QSignalSpy pressed(&keys, &Shortcuts::pressed);
+        auto prefs = defaults();
+        auto actions = shortcutActions(prefs);
+        for (const bool tap : {false, true, false}) {
+            actions["cancel"] = tap ? QJsonArray{"Esc"} : QJsonArray{};
+            prefs["shortcutBindings"] = actions;
+            QVERIFY(keys.update(prefs).isEmpty());
+            QCOMPARE(backend->calls, 1);
+            QVERIFY(!backend->escape);
+            keys.recording(true);
+            QCOMPARE(backend->escape, tap);
+            emit backend->key("escape", true);
+            emit backend->key("escape", false);
+            QCOMPARE(pressed.count(), tap ? 1 : 0);
+            if (tap)
+                QCOMPARE(pressed.takeFirst().first().toString(), "cancel");
+            keys.recording(false);
+        }
+    }
+    void reverseRuleShortcut() {
+        auto* backend = new FakeShortcuts;
+        Shortcuts shortcuts{std::unique_ptr<ShortcutBackend>(backend)};
+        auto prefs = defaults();
+        prefs["shortcutBindings"] = QJsonObject{{"start", QJsonArray{"F19"}},
+                                                {"reverseRule", QJsonArray{"F19", "F24"}}};
+        QVERIFY(shortcuts.update(prefs).isEmpty());
+        QSignalSpy pressed(&shortcuts, &Shortcuts::pressed);
+        const auto paired = backend->requested.key(QKeySequence("F19"));
+        emit backend->key(paired, true);
+        emit backend->key(paired, false);
+        QCOMPARE(pressed.takeFirst()[0].toString(), "ruleStart");
+        shortcuts.recording(true);
+        emit backend->key(paired, true);
+        emit backend->key(paired, false);
+        QCOMPARE(pressed.takeFirst()[0].toString(), "reverseRule");
+        emit backend->key(backend->requested.key(QKeySequence("F24")), true);
+        QCOMPARE(pressed.takeFirst()[0].toString(), "reverseRule");
+    }
+#ifdef Q_OS_WIN
+    void sideKeys() {
+        auto prefs = defaults();
+        prefs["shortcutBindings"] = QJsonObject{{"hold", QJsonArray{"Left Alt","Right Alt","Right Ctrl","Right Shift","Right Win","Num+7","F24"}}};
+        QVERIFY(validateShortcuts(prefs).isEmpty());
+        const auto keys = shortcutsFor(prefs);
+        QCOMPARE(keys.size(), 7);
+        for (const auto& key : keys)
+            QVERIFY(platformShortcutSupported(key));
+        QCOMPARE(modifierSide(keys["hold"]), "Left Alt");
+        auto* backend = new FakeShortcuts;
+        Shortcuts shortcuts{std::unique_ptr<ShortcutBackend>(backend)};
+        QVERIFY(shortcuts.update(prefs).isEmpty());
+        QVERIFY(shortcuts.status()["requested"].toObject().toVariantMap().values().contains(QStringLiteral("Right Alt")));
+    }
+#endif
     void ruleShortcut() {
         auto* backend = new FakeShortcuts;
         Shortcuts shortcuts{std::unique_ptr<ShortcutBackend>(backend)};
@@ -200,7 +281,9 @@ class ShortcutTest final : public QObject {
         auto* platform = new FakeShortcuts;
         Shortcuts keys{std::unique_ptr<ShortcutBackend>(platform)};
         auto prefs = defaults();
-        prefs["toggle"] = "F3";
+        auto actions = shortcutActions(prefs);
+        actions["cancel"] = QJsonArray{"Esc"};
+        prefs["shortcutBindings"] = actions;
         QVERIFY(keys.update(prefs).isEmpty());
         QSignalSpy pressed(&keys, &Shortcuts::pressed);
         keys.recording(true);
@@ -227,19 +310,158 @@ class ShortcutTest final : public QObject {
         QCOMPARE(platform->requested.size(), 1);
         QCOMPARE(platform->requested["discard"], QKeySequence("Ctrl+Esc"));
         keys.recording(true);
-        emit platform->key("cancel", true);
+        emit platform->key("escape", true);
         emit platform->key("discard", true);
         QCOMPARE(pressed.count(), 2);
         QCOMPARE(pressed.last().first().toString(), "cancel");
+        keys.recording(false);
+        prefs["shortcutBindings"] = QJsonObject{{"stop", QJsonArray{"Esc"}}};
+        QVERIFY(keys.update(prefs).isEmpty());
+        keys.recording(true);
+        emit platform->key("escape", true);
+        QCOMPARE(pressed.last().first().toString(), "stop");
+        QCOMPARE(pressed.last()[1].toString(), "Esc");
         prefs["shortcutBindings"] = QJsonObject{{"open", QJsonArray{"Esc"}}};
         QVERIFY(!validateShortcuts(prefs).isEmpty());
+    }
+    void escapeDisabledByDefault() {
+        auto* backend = new FakeShortcuts;
+        Shortcuts keys{std::unique_ptr<ShortcutBackend>(backend)};
+        QSignalSpy pressed(&keys, &Shortcuts::pressed);
+        QVERIFY(keys.update(defaults()).isEmpty());
+        keys.recording(true);
+        QVERIFY(!backend->escape);
+        emit backend->key("escape", true);
+        QTest::qWait(650);
+        emit backend->key("escape", false);
+        QVERIFY(pressed.isEmpty());
+    }
+    void holdTimesValidate() {
+        auto prefs = defaults();
+        for (const QJsonValue& value : QJsonArray{-1, 0.5, 60001, "100", true, QJsonValue::Null}) {
+            prefs["shortcutHoldMs"] = QJsonObject{{"F3", value}};
+            QVERIFY(!validateShortcuts(prefs).isEmpty());
+        }
+        prefs["shortcutHoldMs"] = QJsonObject{{"Esc", 50}};
+        QVERIFY(!validateShortcuts(prefs).isEmpty());
+        prefs["shortcutHoldMs"] = QJsonObject{{"F3", 0}, {"F4", 60000}};
+        QVERIFY(validateShortcuts(prefs).isEmpty());
+    }
+    void perKeyHold() {
+        auto* backend = new FakeShortcuts;
+        Shortcuts keys{std::unique_ptr<ShortcutBackend>(backend)};
+        auto prefs = defaults();
+        prefs["shortcutBindings"] = QJsonObject{{"start", QJsonArray{"F3", "F4"}},
+                                                {"stop", QJsonArray{"F3"}}, {"open", QJsonArray{"Ctrl+F3"}}};
+        prefs["shortcutHoldMs"] = QJsonObject{{"F3", 55}, {"Ctrl+F3", 80}};
+        QVERIFY(keys.update(prefs).isEmpty());
+        QSignalSpy pressed(&keys, &Shortcuts::pressed), released(&keys, &Shortcuts::released);
+        emit backend->key("toggle", true);
+        emit backend->key("toggle", false);
+        QTest::qWait(90);
+        QVERIFY(pressed.isEmpty() && released.isEmpty());
+        emit backend->key("open", true);
+        emit backend->key("start", true);
+        emit backend->key("start", false);
+        QCOMPARE(pressed.count(), 1);
+        QCOMPARE(pressed.takeFirst().at(1).toString(), "F4");
+        QTRY_COMPARE_WITH_TIMEOUT(pressed.size(), 1, 400);
+        QCOMPARE(pressed.takeFirst().at(0).toString(), "open");
+        emit backend->key("open", false);
+        for (const bool recording : {false, true}) {
+            keys.recording(recording);
+            emit backend->key("toggle", true);
+            emit backend->key("toggle", true);
+            QVERIFY(pressed.isEmpty());
+            QTRY_COMPARE_WITH_TIMEOUT(pressed.size(), 1, 400);
+            emit backend->key("toggle", true);
+            emit backend->key("toggle", false);
+            QCOMPARE(pressed.count(), 1);
+            QCOMPARE(pressed.takeFirst().at(0).toString(), recording ? "stop" : "start");
+        }
+        prefs["shortcutHoldMs"] = QJsonObject{};
+        QVERIFY(keys.update(prefs).isEmpty());
+        QCOMPARE(backend->calls, 1);
+        emit backend->key("toggle", true);
+        QCOMPARE(pressed.count(), 1);
+    }
+    void pendingHoldCannotFireAfterActionChanges() {
+        auto* backend = new FakeShortcuts;
+        Shortcuts keys{std::unique_ptr<ShortcutBackend>(backend)};
+        auto prefs = defaults();
+        prefs["shortcutBindings"] = QJsonObject{{"open", QJsonArray{"Ctrl+F3"}}};
+        prefs["shortcutHoldMs"] = QJsonObject{{"Ctrl+F3", 35}};
+        QVERIFY(keys.update(prefs).isEmpty());
+        QSignalSpy pressed(&keys, &Shortcuts::pressed);
+        // Keep the chord physically down past its deadline in each case.
+        auto canceled = [&] {
+            QTest::qWait(70);
+            emit backend->key("open", false);
+            return pressed.isEmpty();
+        };
+        emit backend->key("open", true);
+        keys.recording(true);
+        QVERIFY(canceled());
+        keys.recording(false);
+        emit backend->key("open", true);
+        keys.setEditing(true);
+        keys.setEditing(false);
+        QVERIFY(canceled());
+        emit backend->key("open", true);
+        prefs["shortcutHoldMs"] = QJsonObject{};
+        QVERIFY(keys.update(prefs).isEmpty());
+        QVERIFY(canceled());
+        emit backend->key("open", true);
+        QCOMPARE(pressed.size(), 1);
+    }
+    void pendingHoldsCancelSafely() {
+        auto* backend = new FakeShortcuts;
+        Shortcuts keys{std::unique_ptr<ShortcutBackend>(backend)};
+        auto prefs = defaults();
+        prefs["hold"] = "Ctrl+G";
+        prefs["pasteLast"] = "Ctrl+J";
+        prefs["shortcutHoldMs"] = QJsonObject{{"Ctrl+G", 40}, {"Ctrl+J", 40}};
+        QVERIFY(keys.update(prefs).isEmpty());
+        QSignalSpy pressed(&keys, &Shortcuts::pressed), released(&keys, &Shortcuts::released),
+            interrupted(&keys, &Shortcuts::interrupted);
+        emit backend->key("hold", true);
+        emit backend->lost();
+        emit backend->key("hold", true);
+        keys.setEditing(true);
+        keys.setEditing(false);
+        emit backend->key("hold", false);
+        emit backend->key("hold", true);
+        keys.recording(true);
+        keys.recording(false);
+        emit backend->key("hold", false);
+        emit backend->key("pasteLast", true);
+        emit backend->key("pasteLast", false);
+        backend->held = false;
+        emit backend->key("hold", true);
+        QTest::qWait(100);
+        emit backend->key("hold", false);
+        QVERIFY(pressed.isEmpty() && released.isEmpty() && interrupted.isEmpty());
+        backend->held = true;
+        emit backend->key("hold", true);
+        QTRY_COMPARE_WITH_TIMEOUT(pressed.size(), 1, 400);
+        keys.recording(true);
+        emit backend->key("hold", false);
+        QCOMPARE(released.last().first().toString(), "hold");
+        keys.recording(false);
+        emit backend->key("pasteLast", true);
+        QTest::qWait(100);
+        QCOMPARE(pressed.count(), 1);
+        emit backend->key("pasteLast", false);
+        QTRY_COMPARE_WITH_TIMEOUT(pressed.size(), 2, 400);
+        QCOMPARE(pressed.last().first().toString(), "pasteLast");
     }
     void holdAndEscape() {
         auto* platform = new FakeShortcuts;
         Shortcuts s{std::unique_ptr<ShortcutBackend>(platform)};
         auto prefs = defaults();
-        prefs["hold"] = "Ctrl+G";
-        s.update(prefs);
+        prefs["shortcutBindings"] = QJsonObject{{"hold", QJsonArray{"Ctrl+G"}}, {"cancel", QJsonArray{"Esc"}}};
+        prefs["shortcutHoldMs"] = QJsonObject{{"Esc", 65}};
+        QVERIFY(s.update(prefs).isEmpty());
         QSignalSpy interrupted(&s, &Shortcuts::interrupted);
         QSignalSpy released(&s, &Shortcuts::released);
         QSignalSpy pressed(&s, &Shortcuts::pressed);
@@ -250,10 +472,10 @@ class ShortcutTest final : public QObject {
         QVERIFY(released.isEmpty());
         s.recording(true);
         QVERIFY(platform->escape);
-        emit platform->key("cancel", true);
-        emit platform->key("cancel", false);
+        emit platform->key("escape", true);
+        emit platform->key("escape", false);
         QCOMPARE(pressed.size(), 1);
-        emit platform->key("cancel", true);
+        emit platform->key("escape", true);
         QTRY_COMPARE_WITH_TIMEOUT(pressed.size(), 2, 1500);
         QCOMPARE(pressed.last().first().toString(), "cancel");
         s.recording(false);

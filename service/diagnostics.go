@@ -19,7 +19,7 @@ var buildRevision = regexp.MustCompile(`^(local|unknown|[a-f0-9]{7,40})$`)
 var pasteReasons = strings.Fields("Unknown NoFailure KolFocused AccessRevoked InvalidRequest DestinationChanged ClipboardBusy ClipboardProtected ClipboardUnsupported ClipboardTooLarge ClipboardRead ClipboardWrite ClipboardChanged ModifiersHeld InputBlocked EnterUnconfirmed ClipboardRestore ClipboardUnread")
 var providerReasons = strings.Fields("None NoSpeech ConnectionFailed RateLimited AccessDenied Rejected Unavailable Unconfirmed Live Other PreflightFailed BridgeInterrupted ConnectionLost ServerError InvalidResponse BudgetExceeded BudgetIdentity MissingKey WalletError")
 
-var deliveryContext = regexp.MustCompile(`^((Ctrl[+]|Alt[+]|Shift[+]|Meta[+]){0,4}(F[1-9]|F[12][0-9]|F3[0-5]|[A-Z0-9]|Right|Left|Up|Down|Space|Return|Enter|Tab|Insert|Delete|End|Home|Backspace)|custom|overlay|app)/(send|ruleStop|stop|hold|toggle|pasteLast|other)/(paste|send|ruleSend|copy)/(focusOn|focusOff)/(first|retry)/(prepare|clipboard|dispatch|enter|entered)/(none|window|noField|lookup|compare|field|passwordFlag|password|context)$`)
+var deliveryContext = regexp.MustCompile(`^((Ctrl[+]|Alt[+]|Shift[+]|Meta[+]){0,4}(F[1-9]|F[12][0-9]|F3[0-5]|[A-Z0-9]|Right|Left|Up|Down|Space|Return|Enter|Tab|Insert|Delete|End|Home|Backspace)|custom|overlay|app)/(send|ruleStop|reverseRule|stop|hold|toggle|pasteLast|other)/(paste|send|ruleSend|copy)/(focusOn|focusOff)/(first|retry)/(prepare|clipboard|dispatch|enter|entered)/(none|window|noField|lookup|compare|field|passwordFlag|password|context)$`)
 
 type diagnostic struct {
 	Version   string `json:"version,omitempty"`

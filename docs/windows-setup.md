@@ -1,9 +1,23 @@
 # Set up Kol on Windows
 
 Run the command once in **Windows PowerShell 5.1 or PowerShell 7** as the
-person who will use Kol. It installs for that user on Windows x64 without
-requiring administrator privileges. Each person runs the same command on
-their own PC. Rerun it to update, restart and check startup settings.
+person who will use Kol. Rerun it to update, restart and check startup settings.
+For an IT rollout use the [managed deployment guide](managed-deployment.md).
+The deployment agent can run the native installer directly.
+
+| Option | Result |
+|---|---|
+| `-InstallScope Auto` | Default. A fresh installation uses Program Files. An existing per-user copy keeps its scope unless a machine copy also exists. |
+| `-InstallScope Machine` | Use Program Files. The installer must be signed and requires elevation. Configuration stays in the signed-in user's account. |
+| `-InstallScope User` | Use a per-user folder without elevation. Endpoint controls may block execution. |
+| `-PublisherThumbprint` | Require the approved signing certificate. An HKLM policy pin takes precedence. The signed release script includes the expected signer for fresh installations. |
+| `-Cli On` or `-Cli Off` | Set general command line access when permitted. It starts off. |
+
+Use the manual installer to choose scope interactively. An existing installation
+may retain its previous scope. Verify the source and signer before executing a
+downloaded script. The download-and-run examples below execute code from the
+release site without independently authenticating the script. For managed
+installations, distribute the approved, signed package through IT.
 
 ## Use a shared configuration service
 
@@ -40,15 +54,16 @@ Other eligible imports and the normal Kolboo shutdown still run. A supplied
 key stays in a separate credential store entry until enrollment completes.
 Canceling removes the pending key and preserves the active one. If you ask
 for cleanup before a model is available, Kol waits for that model too.
-**AI providers** shows the pending
-request and lets you retry or cancel. You can also rerun the command,
-for example to supply a missing key. Direct CLI setup remains strict
-unless you pass `--optional-config`.
+**AI providers** shows the pending request and lets you retry.
+A user can cancel an optional request. A device-required connection stays active.
+You can rerun the command to supply a missing key. Direct CLI setup remains
+strict unless you pass `--optional-config`.
 
-After enrollment, Kol checks at startup and every 15 minutes when idle, keeping the last
-working configuration offline. In **Settings → AI providers** you can
-check now, pause updates or restore suggested models. Choosing a different
-model in Dictation or Cleanup keeps your preference across updates.
+After enrollment, Kol checks at startup and every 15 minutes when idle. It keeps
+the last working configuration offline. In **Settings → AI providers** you can
+check now or restore suggested models. Feature policy requires continuous
+sync. Choosing a different model in Dictation or Cleanup keeps your preference
+across updates.
 
 ## Force a manual restart
 
@@ -64,6 +79,10 @@ account ID, stage, time and version. They exclude exception text, command lines,
 audio, transcripts and keys. Use `-Diagnostics Off` with `-ConfigUrl` to opt out.
 
 ## Automatic updates on Windows
+
+Program Files installations delegate updates to the deployment system.
+See [machine updates](managed-deployment.md#machine-updates). The following
+schedule applies to per-user installations with built-in updates enabled.
 
 If you have Kol 4.1.0 or earlier, run the [update command](#update-an-existing-installation)
 once. Since 4.2.0, **Settings → Appearance → Startup and updates** is on by
@@ -85,8 +104,8 @@ the ongoing channel. `-Preview` chooses a download for this invocation.
 See [release management](release-management.md) to stage updates, inspect
 the installed build, restore a verified previous version or resume updates.
 
-If your organization manages updates or blocks PowerShell, turn off
-automatic updates and use the manual command below.
+When IT manages updates or blocks PowerShell, use the signed installer
+through the organization's software deployment system.
 
 ## Choose how Windows launches Kol
 
@@ -209,8 +228,9 @@ need. Never distribute your gateway's management key.
 
 By default, setup downloads the latest stable Windows installer. It verifies
 the installer against the release's `SHA256SUMS` before stopping Kol and
-refuses a downgrade. The Windows installer is unsigned. Downloads receive
-no gateway key.
+refuses a downgrade. Machine installs verify Authenticode. For an existing
+signed install the helper also checks the matching publisher. Pin the first
+install to the certificate approved by Security. Downloads receive no gateway key.
 
 Use `-ReleaseUrl 'https://downloads.example.org/kol/releases'` for a trusted
 stable mirror. The bootstrap script URL and `-ConfigUrl` remain independent.
@@ -241,11 +261,13 @@ For development builds, `-Preview` picks the latest successful push to
 workflow. It retrieves the public Windows archive through
 [nightly.link](https://nightly.link/), verifies it against the SHA-256
 [digest from GitHub](https://docs.github.com/en/rest/actions/artifacts),
-then checks the installed build revision.
+then checks the installed build revision. Use `-InstallScope User` on an
+isolated development machine for unsigned CI packages. A configured policy
+pin still applies. Machine setup requires an approved, signed release.
 
 ## What changes
 
-1. Setup finds the current user's installation, checks for an update and
+1. Setup finds the installation for the selected scope, checks for an update and
    installs only if needed. Finish any active work in Kol before updating.
 2. Kol checks for Kolboo under `%APPDATA%\com.kolboo.app`.
    Setup immediately force-stops Kolboo for the current user in this Windows
@@ -348,7 +370,8 @@ changes. `--restart` asks an idle instance to quit and verifies the replacement.
 Successful HTTPS setup with `-ConfigUrl` enables automatic error reporting
 to the organization's configuration service. The default `-Diagnostics Auto`
 preserves an earlier opt-out. Add `-Diagnostics Off` (or `-NoDiagnostics`) to
-disable automatic sharing or `-Diagnostics On` to explicitly re-enable it.
+disable error reports or `-Diagnostics On` to explicitly re-enable them.
+The separate `-Sharing Off` switch disables health and aggregate usage reports.
 Settings → Data & privacy offers a switch and a one-time send action.
 Both types of report include the current organization account ID by default
 (Windows username or custom LiteLLM ID). `-NoIdentity` omits it. Unavailable

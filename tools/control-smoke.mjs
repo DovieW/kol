@@ -34,13 +34,18 @@ export async function checkControl(executable,base=process.env) {
   }
   let app
   try{
-    writeFileSync(join(work,"settings.json"),JSON.stringify({onboarded:true,autoCatalog:false,featureShared:true,
+    writeFileSync(join(work,"settings.json"),JSON.stringify({featureCli:true,onboarded:true,autoCatalog:false,featureShared:true,
       featureFiles:true,featureYouTube:true,featureMeetings:true,featureRules:true,paste:false,
       cleanupPrompt:"private fixture prompt",provider:"openai",model:"gpt-transcribe"}),{mode:0o600})
     const coverage=auditAgent(executable,env)
     const inspect=()=>cli(["settings","get","timerDelaySeconds"])
     assert.equal(inspect().live,false)
     assert.equal(cli(["doctor"]).running,false)
+    const shortcuts=()=>cli(["settings","get","shortcutHoldMs","keepTranscriptOnClipboard"]).values
+    assert.deepEqual(shortcuts(),{shortcutHoldMs:{},keepTranscriptOnClipboard:true})
+    const timing={shortcutHoldMs:{F3:450},keepTranscriptOnClipboard:false}
+    cli(["settings","patch","--apply"],timing)
+    assert.deepEqual(shortcuts(),timing)
     assert.equal(cli(["settings","patch","--apply"],{timerDelaySeconds:12}).applied,true)
     assert.equal(inspect().values.timerDelaySeconds,12)
     assert.ok(!existsSync(join(work,"dictations.sqlite3")))
@@ -56,6 +61,11 @@ export async function checkControl(executable,base=process.env) {
     cli([...patch,"--apply"],{timerDelaySeconds:17},false)
     assert.equal(inspect().values.timerDelaySeconds,31)
     assert.equal(cli(["doctor"]).running,true)
+    assert.deepEqual(shortcuts(),timing)
+    cli(["settings","patch","--apply"],{shortcutHoldMs:{F3:-10}},false)
+    assert.deepEqual(shortcuts(),timing)
+    cli(["settings","reset","shortcutHoldMs","keepTranscriptOnClipboard","--apply"])
+    assert.deepEqual(shortcuts(),{shortcutHoldMs:{},keepTranscriptOnClipboard:true})
     assert.ok(Array.isArray(cli(["settings","explain","device"]).resolution.microphoneOrder))
     assert.ok(Array.isArray(cli(["queue","status"]).recent))
     for(const cmd of ["doctor","queue status","recording trace","diagnostics recent","settings get",

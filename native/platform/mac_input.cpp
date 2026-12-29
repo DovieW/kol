@@ -172,6 +172,8 @@ class MacInput final : public DesktopInput {
         }
 
         NSPasteboard* board = NSPasteboard.generalPasteboard;
+        if ([board.types containsObject:@"org.nspasteboard.ConcealedType"])
+            return false; // Prefer direct insertion without replacing protected content.
         const NSInteger before = board.changeCount;
         NSMutableArray<NSPasteboardItem*>* saved = [NSMutableArray array];
         NSUInteger bytes = 0;
@@ -204,7 +206,7 @@ class MacInput final : public DesktopInput {
                     [board writeObjects:saved];
             }
         };
-        const bool dispatch = written && app.active;
+        const bool dispatch = written && app.active && !(kolFocused && kolFocused());
         if (dispatch) {
             CGEventSetFlags(down, kCGEventFlagMaskCommand);
             CGEventSetFlags(up, kCGEventFlagMaskCommand);
@@ -218,18 +220,30 @@ class MacInput final : public DesktopInput {
             return false;
         }
         const auto generation = ++generation_;
+        emit milestone("clipboard");
         emit milestone("dispatch");
-        QTimer::singleShot(300, this, [this, generation, restore] {
-            restore();
+        QTimer::singleShot(300, this, [this, generation, restore, keep = keepTranscriptOnClipboard] {
+            if (!keep)
+                restore();
             if (generation_ == generation)
                 emit pasted(true, {});
         });
         return true;
     }
     void paste(const QString& text, bool verify) override {
-        if (!sameTarget()) {
+        if (!sameTarget() || (kolFocused && kolFocused())) {
             emit pasted(false, "Focus changed. Nothing was pasted.");
             return;
+        }
+        // AX insertion and Unicode events bypass Command-V altogether.
+        // Publish once before dispatch so a subsequent user copy wins.
+        if (keepTranscriptOnClipboard) {
+            NSPasteboard* board = NSPasteboard.generalPasteboard;
+            if (![board.types containsObject:@"org.nspasteboard.ConcealedType"]) {
+                [board clearContents];
+                if ([board setString:text.toNSString() forType:NSPasteboardTypeString])
+                    emit milestone("clipboard");
+            }
         }
         const auto start = range(target_);
         Boolean writable = false;

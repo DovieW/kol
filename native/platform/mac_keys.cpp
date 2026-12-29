@@ -67,6 +67,11 @@ class MacKeys final : public ShortcutBackend {
     bool modifiersDown() const override {
         return QGuiApplication::queryKeyboardModifiers() != Qt::NoModifier;
     }
+    bool stillHeld(const QKeySequence& sequence) const override {
+        // Carbon releases the action key. A required modifier may go up first.
+        const auto required = sequence[0].keyboardModifiers();
+        return (QGuiApplication::queryKeyboardModifiers() & required) == required;
+    }
     bool supports(const QKeySequence& sequence) const override {
         return platformShortcutSupported(sequence);
     }
@@ -85,7 +90,7 @@ class MacKeys final : public ShortcutBackend {
     }
     void armEscape(bool active) override {
         if (active)
-            grab(1, "cancel", QKeyCombination(Qt::Key_Escape));
+            grab(1, "escape", QKeyCombination(Qt::Key_Escape));
         else if (hotkeys_.contains(1))
             UnregisterEventHotKey(hotkeys_.take(1).second);
     }

@@ -27,6 +27,18 @@ QString sibling(const QString& name) {
 #endif
     return path;
 }
+QString workbenchPath() {
+    // Never search PATH or the working directory for an optional executable.
+#ifdef Q_OS_MACOS
+    const QString path = "/Library/Application Support/Kol/Workbench/transcribe";
+#elif defined(Q_OS_WIN)
+    const auto path = sibling("workbench/transcribe");
+#else
+    const auto path = sibling("transcribe");
+#endif
+    const QFileInfo file(path);
+    return file.isFile() && file.isExecutable() && !file.isSymLink() ? path : QString{};
+}
 QString gitBashPath() {
 #ifdef Q_OS_WIN
     QStringList roots;
@@ -266,7 +278,7 @@ void Events::endSession() {
 static QString safeContext(const QString& context) {
     static const QRegularExpression format(QStringLiteral(
         "^(?:(?:(?:Ctrl|Alt|Shift|Meta)[+]){0,4}(?:F[1-9]|F[12][0-9]|F3[0-5]|[A-Z0-9]|Right|Left|Up|Down|Space|Return|Enter|Tab|Insert|Delete|End|Home|Backspace)|custom|overlay|app)"
-        "/(?:send|ruleStop|stop|hold|toggle|pasteLast|other)/(?:paste|send|ruleSend|copy)"
+        "/(?:send|ruleStop|reverseRule|stop|hold|toggle|pasteLast|other)/(?:paste|send|ruleSend|copy)"
         "/(?:focusOn|focusOff)/(?:first|retry)/(?:prepare|clipboard|dispatch|enter|entered)"
         "/(?:none|window|noField|lookup|compare|field|passwordFlag|password|context)$"));
     if (context.isEmpty()) return {};

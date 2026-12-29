@@ -1,22 +1,31 @@
 # Kol
 
 The resident Qt application owns interactive dictation and meeting capture.
-The Bun workbench is a sibling executable for files, playlists, subtitles and
-comparisons. Opening a second window must never duplicate a paid request or
-open a second microphone.
+The native distribution includes the desktop, window and CLI. File, playlist,
+subtitle and comparison jobs require a separately installed workbench.
+Opening a second window must never duplicate a paid request or open a second
+microphone. See the [cybersecurity assessment](cybersecurity-assessment.md)
+for the component inventory, data flows and trust boundaries.
 
 ## Processes and capture
 
-- `kol` launches the terminal workbench. `transcribe` is its original entry
-  point and uses the same config, state, credentials and library.
-  `kol desktop` starts or reveals the tray app. Recording works with the
-  settings window closed and the file engine asleep.
+- `kol desktop` starts or reveals the tray app. General CLI commands default
+  to disabled. Setup, version and limited startup checks remain available.
+  When the relevant features are enabled, the client can launch a separately
+  installed `transcribe` workbench. Dictation works with the settings window
+  closed and requires no workbench process.
+- A managed device reads the organization URL and update ownership from
+  administrator-controlled settings. The resident applies feature policy
+  on load, local edits and service refresh. A trusted proxy identifies the
+  account for optional per-user exceptions. The billing ID does not grant
+  access. The [deployment guide](managed-deployment.md) lists the controls.
 - The resident owns a per-user session, shortcuts, overlay and capture
   state. Only the capture thread owns the input device and WAV writer.
   Generation numbers reject stale events. The first saved buffer signals
   readiness. Fallback advances through enabled devices in the same file.
   Warm capture is opt-in and drains idle samples. A separate opt-in retains
-  at most half a second of pre-roll in memory.
+  at most half a second of pre-roll in memory. A supported lock event
+  releases the input and ends active tests and recording sessions.
 - `resolveDestination` starts with global preferences, inherited profiles,
   app profiles and app overrides. It applies restricted browser overrides
   and then matching desktop site rules from broad to narrow. The browser
@@ -56,12 +65,17 @@ open a second microphone.
   and previews. Details, playback and waveform data load independently.
   The native libraries use SQLite and private local audio. Dictations keep
   text and audio by default with independent expiry limits.
+- Retained PCM audio is encoded in the background to 24 kbit/s mono Ogg
+  Opus after dictation finishes or a meeting take closes. The resident
+  verifies the encoded file before publishing it and removing the original.
+  Failed encoding preserves the WAV. Existing WAV recordings remain readable.
+  Retry and waveform reads decode bounded ranges back to mono PCM.
 - Kolboo migration checks a selection before applying it. The origin index
   lets later imports add missing data to the same row. For moves, a journal
   tracks the original recording apart from playback audio. The transfer
   verifies the saved file before removing the source. Return checks the
   target before dropping Kol's copy. Existing conflicting files are kept.
-- A meeting uses one append-only WAV per take. The microphone is the clock.
+- An active meeting uses one append-only WAV per take. The microphone is the clock.
   Optional loopback audio enters a bounded buffer and is mixed at 16 kHz
   mono. Silence advances time. Each checkpoint records the byte position
   and any pending speech spans. Live transcription commits one range at a

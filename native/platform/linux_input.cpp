@@ -45,7 +45,14 @@ class LinuxInput final : public DesktopInput {
                     return;
                 }
                 emit milestone("clipboard");
-                if (!sameTarget() || !wayland_->shortcut(terminal_)) {
+                if (!sameTarget()) {
+                    done(false, blocked);
+                    return;
+                }
+                const bool dispatched = wayland_->shortcut(terminal_);
+                if (keepTranscriptOnClipboard)
+                    wayland_->keep();
+                if (!dispatched) {
                     done(false, blocked);
                     return;
                 }
@@ -256,21 +263,25 @@ class LinuxInput final : public DesktopInput {
         if (wayland_) {
             if (wayland_->ready())
                 wayland_->offer(text);
-            else if (focus_->direct(text))
-                verifyLater();
-            else
-                done(false, blocked);
+            else {
+                // Without a portal grant, direct insertion can still work.
+                // An unfocused Wayland client has best-effort clipboard access.
+                if (keepTranscriptOnClipboard) {
+                    QGuiApplication::clipboard()->setText(text);
+                    emit milestone("clipboard");
+                }
+                if (focus_->direct(text))
+                    verifyLater();
+                else
+                    done(false, blocked);
+            }
         } else if (display_) {
             if (!saveClipboard()) {
                 done(false, protectedClipboard);
                 return;
             }
             emit milestone("clipboard");
-            if (!sameTarget() || !xPaste()) {
-                done(false, blocked);
-                return;
-            }
-            verifyLater();
+            pasteWhenReleased(epoch_, 0);
         } else
             done(false, blocked);
     }
@@ -279,7 +290,8 @@ class LinuxInput final : public DesktopInput {
         ++epoch_;
         text_.clear();
         if (wayland_) {
-            emit milestone("restore");
+            if (wayland_->needsRestore())
+                emit milestone("restore");
             if (wayland_->restore())
                 emit milestone("restoreSent");
         }
@@ -313,7 +325,7 @@ class LinuxInput final : public DesktopInput {
         }
         if (wayland_)
             return wayland_->enter();
-        if (!display_ || !noModifiers())
+        if (!display_ || keyboardBusy())
             return false;
         const bool sent = fake(XK_Return, true) && fake(XK_Return, false);
         XFlush(display_);
@@ -416,8 +428,52 @@ class LinuxInput final : public DesktopInput {
         const auto code = XKeysymToKeycode(display_, symbol);
         return code && XTestFakeKeyEvent(display_, code, pressed, CurrentTime);
     }
+    bool keyboardBusy() const {
+        return (keyboardGrabbed && keyboardGrabbed()) || !noModifiers();
+    }
+    void pasteWhenReleased(quint64 epoch, int checks) {
+        if (epoch != epoch_ || !pending_)
+            return;
+        // X11 routes all keyboard events to a passive grab until key-up.
+        // A fast transcription can finish while the stop shortcut is held.
+        if (keyboardBusy() && checks < 100) {
+            QTimer::singleShot(15, this, [this, epoch, checks] { pasteWhenReleased(epoch, checks + 1); });
+            return;
+        }
+        if (!checks)
+            return dispatchPaste(false);
+        // Let the accessibility bus report the end of the grab. Some editors
+        // briefly lose focus even though the field and window stay the same.
+        QTimer::singleShot(45, this, [this, epoch] {
+            if (epoch == epoch_ && pending_)
+                dispatchPaste(true);
+        });
+    }
+    void dispatchPaste(bool waited) {
+        if (waited && focus_ && !focus_->unchanged() && focus_->sameEditor() &&
+            !target_.isEmpty() && target_ == window()) {
+            focus_->mark();
+            if (verify_)
+                focus_->prepare();
+        }
+        auto* clip = QGuiApplication::clipboard();
+        if ((kolFocused && kolFocused()) || !sameTarget() || focus_->password() ||
+            !offer_ || !clip->ownsClipboard() || clip->mimeData() != offer_) {
+            done(false, blocked);
+            return;
+        }
+        if (keepTranscriptOnClipboard) {
+            old_.reset();
+            offer_.clear(); // QClipboard owns the published data.
+        }
+        if (!xPaste()) {
+            done(false, blocked);
+            return;
+        }
+        verifyLater();
+    }
     bool xPaste() {
-        if (!noModifiers() || !fake(XK_Control_L, true))
+        if (keyboardBusy() || !fake(XK_Control_L, true))
             return false;
         bool ok = !terminal_ || fake(XK_Shift_L, true);
         if (ok)

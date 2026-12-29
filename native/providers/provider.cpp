@@ -311,6 +311,10 @@ void Provider::start(quint64 token, Submission job) {
         return;
     }
     if (job.source() == "mods") {
+        if (settings_ && !settings_->effective()["featureMods"].toBool()) {
+            finish(token, failure("Desktop Mods is disabled."));
+            return;
+        }
         QJsonObject data = job.cleanup
                                ? QJsonObject{{"instructions", job.instructions()}, {"input", job.input}}
                                : QJsonObject{{"format", "wav"},

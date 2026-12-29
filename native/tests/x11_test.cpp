@@ -148,13 +148,110 @@ class X11Test final : public QObject {
         editor.terminate();
         QVERIFY(editor.waitForFinished(2000));
     }
+    void transcriptReadyBeforeStopKeyRelease() {
+        Shortcuts keys;
+        auto prefs = defaults();
+        prefs["shortcutBindings"] = QJsonObject{{"stop", QJsonArray{"F3", "Esc"}}};
+        prefs["shortcutHoldMs"] = QJsonObject{{"F3", 40}, {"Esc", 40}};
+        QVERIFY(keys.update(prefs).isEmpty());
+        Insertion input;
+        input.enable(true);
+        input.setShortcutGrabCheck([&] { return keys.keyboardGrabbed(); });
+        QSignalSpy result(&input, &Insertion::finished);
+        QProcess editor;
+        QByteArray events;
+        connect(&editor, &QProcess::readyReadStandardOutput, &editor,
+                [&] { events += editor.readAllStandardOutput(); });
+        editor.start(QCoreApplication::applicationFilePath(), {"--editor"});
+        QTRY_VERIFY_WITH_TIMEOUT(events.contains("READY"), 4000);
+        QTest::qWait(500);
+        auto* x = XOpenDisplay(nullptr);
+        QVERIFY(x);
+        auto* clipboard = QGuiApplication::clipboard();
+        connect(&keys, &Shortcuts::pressed, this, [&](const QString& action) {
+            QCOMPARE(action, "stop");
+            keys.recording(false);
+            input.mark();
+            input.paste(1, "fast", true);
+        });
+        enum Scenario { Release, ReleaseEscape, NewCopy, Timeout, ChangedWindow };
+        for (const auto scenario : {Release, ReleaseEscape, NewCopy, Timeout, ChangedWindow}) {
+            const auto sym = scenario == ReleaseEscape ? XK_Escape : XK_F3;
+            events.clear();
+            clipboard->setText("initial");
+            keys.recording(true);
+            const auto code = XKeysymToKeycode(x, sym);
+            QVERIFY(XTestFakeKeyEvent(x, code, true, CurrentTime));
+            XSync(x, False);
+            QTRY_COMPARE(clipboard->text(), "fast");
+            QVERIFY(keys.keyboardGrabbed());
+            if (scenario == NewCopy)
+                clipboard->setText("newer");
+            if (scenario == ChangedWindow) {
+                XSetInputFocus(x, DefaultRootWindow(x), RevertToParent, CurrentTime);
+                XSync(x, False);
+            }
+            QTest::qWait(320);
+            QVERIFY(events.isEmpty());
+            QVERIFY(result.isEmpty());
+            if (scenario == Timeout)
+                QTRY_COMPARE_WITH_TIMEOUT(result.count(), 1, 4000);
+            QVERIFY(XTestFakeKeyEvent(x, code, false, CurrentTime));
+            XSync(x, False);
+            QTRY_COMPARE(result.count(), 1);
+            const bool pasted = scenario == Release || scenario == ReleaseEscape;
+            QCOMPARE(result.takeFirst()[1].toString().isEmpty(), pasted);
+            QCOMPARE(clipboard->text(), scenario == NewCopy ? "newer" :
+                     scenario == ChangedWindow ? "initial" : "fast");
+            QTRY_VERIFY(!keys.keyboardGrabbed());
+            if (pasted)
+                QTRY_COMPARE(events, QByteArray("EDIT\nSENT\n"));
+            else
+                QVERIFY(events.isEmpty());
+        }
+        XCloseDisplay(x);
+        editor.terminate();
+        QVERIFY(editor.waitForFinished(2000));
+    }
+    void releaseModifierBeforeDeadline() {
+        Shortcuts keys;
+        auto prefs = defaults();
+        prefs["open"] = "Ctrl+F3";
+        prefs["shortcutHoldMs"] = QJsonObject{{"Ctrl+F3", 90}};
+        QVERIFY(keys.update(prefs).isEmpty());
+        QSignalSpy received(&keys, &Shortcuts::pressed);
+        auto* x = XOpenDisplay(nullptr);
+        QVERIFY(x);
+        auto key = [&](KeySym symbol, bool down) {
+            QVERIFY(XTestFakeKeyEvent(x, XKeysymToKeycode(x, symbol), down, CurrentTime));
+            XSync(x, False);
+        };
+        key(XK_Control_L, true);
+        key(XK_F3, true);
+        key(XK_Control_L, false);
+        QTest::qWait(155);
+        key(XK_F3, false);
+        QVERIFY(received.isEmpty());
+        key(XK_Control_L, true);
+        key(XK_F3, true);
+        QTRY_COMPARE_WITH_TIMEOUT(received.count(), 1, 1000);
+        key(XK_F3, false);
+        key(XK_Control_L, false);
+        QCOMPARE(received.last()[0].toString(), "open");
+        XCloseDisplay(x);
+    }
     void cancelAfterToggle() {
         QLineEdit editor;
         editor.show();
         editor.activateWindow();
         QVERIFY(QTest::qWaitForWindowActive(&editor));
         Shortcuts keys;
-        keys.update(defaults());
+        auto prefs = defaults();
+        auto actions = shortcutActions(prefs);
+        actions["cancel"] = QJsonArray{"Esc"};
+        prefs["shortcutBindings"] = actions;
+        prefs["shortcutHoldMs"] = QJsonObject{{"Esc", 80}};
+        QVERIFY(keys.update(prefs).isEmpty());
         connect(&keys, &Shortcuts::pressed, &keys, [&](const QString& action) {
             if (action == "start")
                 keys.recording(true);
@@ -169,6 +266,10 @@ class X11Test final : public QObject {
         press(XK_F3, true);
         press(XK_F3, false);
         QTRY_COMPARE_WITH_TIMEOUT(received.count(), 1, 1000);
+        press(XK_Escape, true);
+        press(XK_Escape, false);
+        QTest::qWait(150);
+        QCOMPARE(received.count(), 1);
         press(XK_Escape, true);
         QTRY_COMPARE_WITH_TIMEOUT(received.count(), 2, 1500);
         QCOMPARE(received.last()[0].toString(), "cancel");
@@ -198,7 +299,7 @@ class X11Test final : public QObject {
         input.paste(1, "Test טקסט", true);
         QTRY_COMPARE(inserted.count(), 1);
         QTRY_VERIFY_WITH_TIMEOUT(events.contains("PASTED"), 2000);
-        QCOMPARE(clipboard->text(), "retain");
+        QCOMPARE(clipboard->text(), "Test טקסט");
         overlay.state(Dictation::State::Idle);
         QVERIFY(inserted.first()[1].toString().isEmpty());
         QTRY_VERIFY_WITH_TIMEOUT(events.contains("SENT"), 2000);
@@ -215,6 +316,12 @@ class X11Test final : public QObject {
         input.paste(3, "next", false);
         clipboard->setText("new");
         QTRY_COMPARE(inserted.count(), 3);
+        QCOMPARE(clipboard->text(), "new");
+        input.mode("standard", false, true, false);
+        input.mark();
+        input.paste(4, "temporary", false);
+        QCOMPARE(clipboard->text(), "temporary");
+        QTRY_COMPARE(inserted.count(), 4);
         QCOMPARE(clipboard->text(), "new");
         editor.terminate();
         QVERIFY(editor.waitForFinished(2000));

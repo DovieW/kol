@@ -9,6 +9,6 @@ void prepareMacLibrary();
 void presentMacLibrary(QWindow* window);
 #endif
 class Capture;
-// Release a warm microphone when the desktop locks or goes to sleep.
+// Release microphone capture when the desktop locks or goes to sleep.
 void watchSession(Capture* audio);
 } // namespace kol

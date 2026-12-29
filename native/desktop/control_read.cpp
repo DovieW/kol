@@ -1,4 +1,5 @@
 #include "control.h"
+#include "core/deployment.h"
 #include "control_settings.h"
 #include "core/history.h"
 #include "core/import.h"
@@ -144,6 +145,8 @@ QJsonObject localControl(const QString& name, const QJsonObject& options, const 
         return ok(reporting(root, prefs));
     if (name == "update.source") {
 #ifdef Q_OS_WIN
+        if (Deployment::current().externalUpdates)
+            return problem("Your software manager controls the update source.");
         const auto e = saveReleaseSource(root, args["url"].toString(), args["reset"].toBool());
         return e.isEmpty() ? ok(releaseSource(root, options["content"].toBool())) : problem(e);
 #else
