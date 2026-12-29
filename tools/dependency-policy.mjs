@@ -20,7 +20,7 @@ export function action(ref, now) {
 }
 export function verifyNative(platform, now) {
   assert(["Windows","macOS","Linux","all"].includes(platform))
-  const ci = read(".github/workflows/platform.yml")
+  const ci = read(".github/workflows/platform.yml").replaceAll("\r\n", "\n")
   const linux = read("tools/package-linux.mjs")
   const docker = read("service/Dockerfile")
   for (const file of readdirSync(".github/workflows").filter(f => /\.ya?ml$/.test(f))) {
