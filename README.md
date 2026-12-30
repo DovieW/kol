@@ -603,7 +603,9 @@ not distinguish panes in one terminal. Clipboard history can retain text.
 
 Kol selects the platform integration. On Plasma Wayland, an available ydotool
 user socket and Klipper can handle paste (Ctrl+Shift+V in terminals, Ctrl+V
-elsewhere); otherwise Kol uses desktop permissions. Old saved delivery modes
+elsewhere). If Klipper disappears, Kol uses `wl-copy` and `wl-paste` from
+`wl-clipboard` to write and verify the text before sending the shortcut.
+Install `wl-clipboard` for this fallback. Old saved delivery modes
 are respected. A sent keystroke does not prove a particular app accepted it.
 Use F3 instead of F4 when you want to review before submitting.
 

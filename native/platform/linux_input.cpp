@@ -4,10 +4,7 @@
 #include "plasma_focus.h"
 #include "wayland_paste.h"
 #include <QClipboard>
-#include <QDBusConnection>
-#include <QDBusMessage>
-#include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
+#include "plasma_clipboard.h"
 #include <QProcess>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -183,67 +180,61 @@ class LinuxInput final : public DesktopInput {
         delivery_ = copyOnly ? "copy requested" : attempt ? "writing clipboard" :
                     target_ != window() ? "window changed" :
                     plasma_ && plasma_->generation != plasmaMark_ ? "activation changed" : "focus changed";
-        auto request = [](const QString& method) {
-            return QDBusMessage::createMethodCall("org.kde.klipper", "/klipper",
-                                                  "org.kde.klipper.klipper", method);
-        };
-        auto set = request("setClipboardContents");
-        set << text;
-        auto* put = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(set, 1000), this);
-        connect(put, &QDBusPendingCallWatcher::finished, this,
-                [this, epoch, text, attempt, protectFocus, request](QDBusPendingCallWatcher* w) {
-            w->deleteLater();
-            if (epoch != epoch_ || !pending_) return;
-            if (w->isError()) return done(false, "Could not copy the dictation. Check Klipper.");
-            emit milestone("clipboard");
-            if (!attempt)
-                return done(false, delivery_ == "copy requested" ? QString{}
-                                                                 : "Dictation copied to the clipboard.");
-            QTimer::singleShot(70, this, [this, epoch, text, protectFocus, request] {
+        clipboardJob_ = new PlasmaClipboard(this, text, attempt,
+            [this, epoch, attempt, protectFocus](PlasmaClipboard::Result result) {
                 if (epoch != epoch_ || !pending_) return;
-                auto* get = new QDBusPendingCallWatcher(
-                    QDBusConnection::sessionBus().asyncCall(request("getClipboardContents"), 1000), this);
-                connect(get, &QDBusPendingCallWatcher::finished, this,
-                        [this, epoch, text, protectFocus](QDBusPendingCallWatcher* w) {
-                    w->deleteLater();
-                    if (epoch != epoch_ || !pending_) return;
-                    const QDBusPendingReply<QString> reply = *w;
-                    delivery_ = reply.isError() ? "clipboard read failed" : "clipboard changed";
-                    if (reply.isError() || reply.value() != text)
-                        return done(false, "Clipboard changed. Paste skipped.");
-                    delivery_ = "target unavailable";
-                    if (focus_->password() || (protectFocus && !sameTarget()) || !QFileInfo::exists("/usr/bin/ydotool"))
-                        return done(false, "Dictation copied. Paste manually.");
-                    QStringList keys{"key", "29:1"};
-                    const bool terminal = terminalWindow() || (application().isEmpty() && focus_->terminal());
-                    if (terminal) keys << "42:1";
-                    keys << "47:1" << "47:0";
-                    if (terminal) keys << "42:0";
-                    keys << "29:0";
-                    auto* proc = new QProcess(this);
-                    delivery_ = "starting keyboard helper";
-                    auto finish = [this, epoch, proc](bool ok) {
-                        proc->deleteLater();
-                        if (epoch == epoch_ && pending_) {
-                            delivery_ = ok ? "shortcut sent" : "keyboard helper failed";
-                            if (!ok)
-                                return done(false, "Dictation copied. Paste manually.");
-                            emit milestone("dispatch");
-                            // Give the terminal time to process bracketed paste.
-                            QTimer::singleShot(220, this, [this, epoch] { finishShortcut(epoch, true); });
-                        }
-                    };
-                    connect(proc, &QProcess::finished, this, [finish](int code, QProcess::ExitStatus status) {
-                        finish(!code && status == QProcess::NormalExit);
-                    });
-                    connect(proc, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError error) {
-                        if (error == QProcess::FailedToStart) finish(false);
-                    });
-                    proc->start("/usr/bin/ydotool", keys);
-                });
+                clipboardJob_ = nullptr;
+                if (result == PlasmaClipboard::WriteFailed) {
+                    delivery_ = "ClipboardWrite";
+                    return done(false, "Could not copy dictation. Check Klipper or install wl-clipboard.");
+                }
+                if (result == PlasmaClipboard::Changed) {
+                    delivery_ = "ClipboardChanged";
+                    return done(false, "Clipboard changed. Paste skipped.");
+                }
+                if (result == PlasmaClipboard::ReadFailed) {
+                    delivery_ = "ClipboardRead";
+                    return done(false, "Could not verify clipboard contents. Paste skipped.");
+                }
+                if (!attempt)
+                    return done(false, delivery_ == "copy requested" ? QString{}
+                                                                     : "Dictation copied to the clipboard.");
+                dispatchShortcut(epoch, protectFocus);
             });
-        });
+        clipboardJob_->onWritten = [this] { emit milestone("clipboard"); };
+        clipboardJob_->start();
         return true;
+    }
+    void dispatchShortcut(quint64 epoch, bool protectFocus) {
+        delivery_ = "target unavailable";
+        if (focus_->password() || (protectFocus && !sameTarget()) || !QFileInfo::exists("/usr/bin/ydotool"))
+            return done(false, "Dictation copied. Paste manually.");
+        QStringList keys{"key", "29:1"};
+        const bool terminal = terminalWindow() || (application().isEmpty() && focus_->terminal());
+        if (terminal) keys << "42:1";
+        keys << "47:1" << "47:0";
+        if (terminal) keys << "42:0";
+        keys << "29:0";
+        auto* proc = new QProcess(this);
+        delivery_ = "starting keyboard helper";
+        auto finish = [this, epoch, proc](bool ok) {
+            proc->deleteLater();
+            if (epoch == epoch_ && pending_) {
+                delivery_ = ok ? "shortcut sent" : "keyboard helper failed";
+                if (!ok)
+                    return done(false, "Dictation copied. Paste manually.");
+                emit milestone("dispatch");
+                // Give the terminal time to process bracketed paste.
+                QTimer::singleShot(220, this, [this, epoch] { finishShortcut(epoch, true); });
+            }
+        };
+        connect(proc, &QProcess::finished, this, [finish](int code, QProcess::ExitStatus status) {
+            finish(!code && status == QProcess::NormalExit);
+        });
+        connect(proc, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart) finish(false);
+        });
+        proc->start("/usr/bin/ydotool", keys);
     }
     void paste(const QString& text, bool verify) override {
         if (!sameTarget() || focus_->password()) {
@@ -286,6 +277,8 @@ class LinuxInput final : public DesktopInput {
             done(false, blocked);
     }
     void cancel() override {
+        if (clipboardJob_) clipboardJob_->cancel();
+        clipboardJob_ = nullptr;
         pending_ = false;
         ++epoch_;
         text_.clear();
@@ -516,6 +509,7 @@ class LinuxInput final : public DesktopInput {
     std::unique_ptr<PlasmaFocus> plasma_;
     quint64 plasmaMark_ = 0;
     QByteArray target_;
+    QPointer<PlasmaClipboard> clipboardJob_;
     QString text_, delivery_;
     quint64 epoch_ = 0, marked_ = 0, focusEpoch_ = 0;
     Display* display_ = nullptr;
