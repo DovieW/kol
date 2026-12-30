@@ -665,7 +665,11 @@ class SettingsWindowTest : public QObject {
             const qreal start = page->property("originY").toReal();
             const qreal max = start + page->property("contentHeight").toReal() - page->height();
             QVERIFY(max >= start + 384);
-            const QPoint point = center(page);
+            // Windows can clamp the client area below the requested size at
+            // high DPI. Aim at the visible part of the scrolling pane.
+            const auto viewport = page->mapRectToScene(page->boundingRect()).intersected(root->boundingRect());
+            QVERIFY2(!viewport.isEmpty(), "Scroll pane is outside the client area");
+            const QPoint point = viewport.center().toPoint();
 #ifdef Q_OS_WIN
             const auto hwnd = reinterpret_cast<HWND>(window->winId());
             const bool native = qEnvironmentVariableIsSet("KOL_TEST_WINDOWS_DESKTOP");
