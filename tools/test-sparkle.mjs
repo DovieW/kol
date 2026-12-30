@@ -60,7 +60,7 @@ export async function checkUpdate(source, publicKey, sign) {
     sign(image,origin)
     mkdirSync(root,{recursive:true,mode:0o700})
     writeFileSync(join(root,"settings.json"),JSON.stringify({onboarded:false,paste:false,
-      autoCatalog:false,featureRules:false,autoUpdate:false}),{flag:"wx",mode:0o600})
+      autoCatalog:false,featureRules:false,featureCli:true,autoUpdate:false}),{flag:"wx",mode:0o600})
     assert.equal(cli("recording","status").state,"Offline")
     app=spawn(join(bin,"Kol"),["desktop","--tray"],{stdio:["ignore","ignore","pipe"]})
     app.stderr.setEncoding("utf8").on("data",s=>output=(output+s).slice(-5000))
