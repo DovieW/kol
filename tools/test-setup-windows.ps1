@@ -11,7 +11,8 @@ $asset = (Resolve-Path "dist\$filename").Path
 $hash = (Get-FileHash -LiteralPath $asset).Hash
 $bootstrap = [scriptblock]::Create((Get-Content -Raw install.ps1))
 $installPath = Join-Path $env:LOCALAPPDATA 'Programs\Kol'
-$cli = Join-Path $installPath 'kol.exe'
+# The dot-sourced installer binds its -Cli preference in the caller's scope.
+$testKolExe = Join-Path $installPath 'kol.exe'
 $old = Join-Path $env:APPDATA 'com.kolboo.app'
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $env:KOL_HOME = Join-Path $env:RUNNER_TEMP ('Managed Kol ' + [guid]::NewGuid().ToString('N'))
@@ -63,11 +64,11 @@ function Invoke-WebRequest {
     $downloaded.Add($Uri)
     Copy-Item -LiteralPath $asset -Destination $OutFile
     if ($script:openDuringDownload) {
-        & $cli desktop | Out-Null
+        & $testKolExe desktop | Out-Null
         $limit = [DateTime]::UtcNow.AddSeconds(15)
         do {
             Start-Sleep -Milliseconds 200
-            $opened = (& $cli recording status --json | ConvertFrom-Json).data.windowOpen
+            $opened = (& $testKolExe recording status --json | ConvertFrom-Json).data.windowOpen
         } until ($opened -or [DateTime]::UtcNow -gt $limit)
         if (!$opened) { throw 'Failed to simulate a window opening during download' }
     }
@@ -169,11 +170,11 @@ try {
         !$again.setup.restarted -or $again.setup.pid -eq $first -or (Get-ItemProperty $run).Kolboo) { throw 'Repeat changed settings or failed to restart' }
     if ((Get-Content -Raw -LiteralPath $settings) -cne $config) { throw 'Repeat overwrote preferences' }
     $null = Get-Process -Id $again.setup.pid
-    $updateState = & $cli update status --json | ConvertFrom-Json
+    $updateState = & $testKolExe update status --json | ConvertFrom-Json
     if (!$updateState.ok -or $updateState.data.source.host -ne 'mirror.invalid' -or
         $updateState.data.source.stable) { throw 'The default status must show only the stable mirror hostname' }
-    $reset = & $cli update source --reset --apply --confirm --json | ConvertFrom-Json
-    $mirror = & $cli update source --url "$stableBase/" --apply --confirm --content --json | ConvertFrom-Json
+    $reset = & $testKolExe update source --reset --apply --confirm --json | ConvertFrom-Json
+    $mirror = & $testKolExe update source --url "$stableBase/" --apply --confirm --content --json | ConvertFrom-Json
     if (!$reset.ok -or $reset.data.host -ne 'github.com' -or $mirror.data.stable -cne $stableBase) {
         throw 'The CLI and the bundled updater must share the same Windows release source'
     }
@@ -224,7 +225,7 @@ try {
         }
         if ($script:openDuringDownload) {
             if ($downloaded.Count -ne ($startCount + 1) -or !(Get-Process -Id $trayId) -or
-                !(& $cli recording status --json | ConvertFrom-Json).data.windowOpen) {
+                !(& $testKolExe recording status --json | ConvertFrom-Json).data.windowOpen) {
                 throw 'A window opened during download should defer the update without stopping Kol'
             }
             return
@@ -235,7 +236,7 @@ try {
         $limit = [DateTime]::UtcNow.AddSeconds(15)
         do {
             Start-Sleep -Milliseconds 200
-            $state = (& $cli recording status --json | ConvertFrom-Json).data
+            $state = (& $testKolExe recording status --json | ConvertFrom-Json).data
         } until ($state.state -ne 'Offline' -or [DateTime]::UtcNow -gt $limit)
         if ($state.state -ne 'Idle' -or $state.windowOpen -or
             (Get-Content -Raw -LiteralPath $settings) -cne $config) {
@@ -255,8 +256,8 @@ try {
     if (!$upgrade.installed -or !$upgrade.setup.keySaved -or !$upgrade.setup.restarted -or $upgrade.setup.pid -eq $currentTray) {
         throw 'Pinned upgrade did not restart or rotate its key'
     }
-    if (!(& $cli recording status --json | ConvertFrom-Json).data.windowOpen) { throw 'Update lost the open window' }
-    $rows = & $cli history list --json | ConvertFrom-Json
+    if (!(& $testKolExe recording status --json | ConvertFrom-Json).data.windowOpen) { throw 'Update lost the open window' }
+    $rows = & $testKolExe history list --json | ConvertFrom-Json
     if ($rows.data.Count -ne 1) { throw 'Repeated migration duplicated entries' }
     Set-ItemProperty -Path $run -Name Kolboo -Value $login
     Write-Host 'Checking explicit opt-out and forced shutdown during a Kolboo recording'
@@ -288,7 +289,7 @@ try {
         $link = $shell.CreateShortcut($path)
         $link.TargetPath = $bash
         $link.WorkingDirectory = if ($path -eq $elsewhere) { $env:RUNNER_TEMP } else { $installPath }
-        $link.Arguments = if ($path -eq $manual) { '-lc "' + $cli + ' desktop --tray"' }
+        $link.Arguments = if ($path -eq $manual) { '-lc "' + $testKolExe + ' desktop --tray"' }
                           elseif ($path -eq $unrelated) { '-lc "./kol-desktop.exe desktop --tray && pwd"' }
                           else { '-lc "exec ./kol-desktop.exe desktop --tray"' }
         $link.Save()
@@ -315,12 +316,12 @@ try {
     if ($repeat.setup.startupMethod -ne 'gitbash' -or (Get-ItemProperty $run).Kol -ne $gitEntry) {
         throw 'Rerun lost Git Bash'
     }
-    & $cli setup --stop --json | Out-Null
+    & $testKolExe setup --stop --json | Out-Null
     Start-Process -FilePath $launcher -ArgumentList $gitArgs
     $limit = [DateTime]::UtcNow.AddSeconds(18)
     do {
         Start-Sleep -Milliseconds 250
-        $state = (& $cli recording status --json | ConvertFrom-Json).data
+        $state = (& $testKolExe recording status --json | ConvertFrom-Json).data
     } until ($state.state -ne 'Offline' -or [DateTime]::UtcNow -gt $limit)
     if ($state.state -ne 'Idle' -or $state.windowOpen -or @(Get-Process -Name kol-desktop).Count -ne 1) {
         throw 'Git Bash login did not produce a single tray'
@@ -332,12 +333,12 @@ try {
     if ((Get-ItemProperty $run).Kol) { throw 'Tray update turned startup back on' }
     $native = & $bootstrap -Startup On -StartupMethod Native -Import None -KeepKolboo -Json | ConvertFrom-Json
     if ($native.setup.startupMethod -ne 'native' -or (Get-ItemProperty $run).Kol -ne $startup.Kol) { throw 'Native switch failed' }
-    & $cli setup --stop --json | Out-Null
+    & $testKolExe setup --stop --json | Out-Null
     if ($LASTEXITCODE) { throw 'Could not stop Kol for same-version startup test' }
     $visible = & $bootstrap -ShowWindow Always -UpdateOnStartup Off -CloseToTray Off -Import None -KeepKolboo -Json | ConvertFrom-Json
     if ($visible.installed -or !$visible.setup.restarted -or $visible.setup.updateOnStartup -or !$visible.setup.showAtLogin -or $visible.setup.closeToTray -or
         (Get-ItemProperty $run).Kol -ne ($startup.Kol -replace ' --tray$', '') -or
-        !(& $cli recording status --json | ConvertFrom-Json).data.windowOpen) { throw 'Visible startup failed' }
+        !(& $testKolExe recording status --json | ConvertFrom-Json).data.windowOpen) { throw 'Visible startup failed' }
     Write-Host 'Checking work provider enrollment, isolated keys and a gateway move'
     $configRoot = Join-Path $env:KOL_HOME 'organization'
     $null = New-Item -ItemType Directory "$configRoot\v1" -Force
@@ -405,7 +406,7 @@ try {
     $config | ConvertTo-Json -Compress | Set-Content -Encoding Ascii $configFile
     $repeat = & $bootstrap @workOptions | ConvertFrom-Json
     $prefs = Get-Content -Raw $settings | ConvertFrom-Json
-    $workStatus = & $cli organization status --json | ConvertFrom-Json
+    $workStatus = & $testKolExe organization status --json | ConvertFrom-Json
     if (!$repeat.setup.restarted -or !$workStatus.data.enabled -or $prefs.model -ne 'next' -or
         $prefs.provider -ne $workId -or ($prefs.customProviders | Where-Object id -eq $workId).base -ne $config.gateway) {
         throw 'Gateway move lost the managed provider or key'
@@ -429,7 +430,7 @@ try {
     }
     $config['gatewayKey'] = $testKey + 'rotated'
     $config | ConvertTo-Json -Compress | Set-Content -Encoding Ascii $configFile
-    $sync = & $cli organization refresh --json | ConvertFrom-Json
+    $sync = & $testKolExe organization refresh --json | ConvertFrom-Json
     if (!$sync.ok -or !$sync.data.managedKey -or (Get-Content -Raw $settings).Contains($testKey)) {
         throw 'Managed key refresh failed'
     }
@@ -448,8 +449,8 @@ try {
         $null = $resident.CloseMainWindow()
         $null = $resident.WaitForExit(3000)
     }
-    if (Test-Path -LiteralPath $cli) {
-        & $cli setup --stop --json | Out-Null
+    if (Test-Path -LiteralPath $testKolExe) {
+        & $testKolExe setup --stop --json | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Could not stop test Kol' }
     }
     if ($providerId -match '^custom-[0-9a-f]{32}$') {

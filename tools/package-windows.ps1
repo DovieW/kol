@@ -39,6 +39,10 @@ try {
   if ([version](Get-Item "$stage\Qt6Core.dll").VersionInfo.ProductVersion -ne [version]"$expectedQt.0") {
     throw "Package with the reviewed Qt $expectedQt SDK."
   }
+  # Qt can copy the SDK shader compiler. Use the supported Windows
+  # system copy, consistent with the installer cleanup on upgrades.
+  $compiler = Join-Path $stage 'D3Dcompiler_47.dll'
+  if (Test-Path -LiteralPath $compiler) { Remove-Item -LiteralPath $compiler }
   # Do not deploy optional database clients. Kol only opens SQLite.
   Get-ChildItem "$stage\sqldrivers" -File -Filter "qsql*.dll" |
     Where-Object Name -ne "qsqlite.dll" | Remove-Item -Force
