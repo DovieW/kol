@@ -7,6 +7,9 @@ if ($env:RUNNER_ENVIRONMENT -ne "github-hosted" -or !$env:RUNNER_TEMP) {
 $version = (Get-Content "package.json" -Raw | ConvertFrom-Json).version
 $installer = (Resolve-Path "dist\kol-$version-windows-x64.exe").Path
 $dir = Join-Path $env:RUNNER_TEMP ("Kol Install " + [guid]::NewGuid().ToString("N"))
+$machine = Join-Path $env:ProgramFiles 'Kol'
+$registration = 'HKLM:\Software\Kol'
+if ((Test-Path $machine) -or (Test-Path $registration)) { throw 'Expected a clean runner.' }
 $options = "/CURRENTUSER /SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
 $p = Start-Process -FilePath $installer -ArgumentList ($options + ' /DIR="' + $dir + '"') -Wait -PassThru
 if ($p.ExitCode -ne 0) { throw "Kol installer exited with $($p.ExitCode)" }
@@ -52,9 +55,8 @@ try {
 
 # Exercise the unattended IT path on this disposable host. No user setup,
 # wallet interaction or process launch is necessary for this scope.
-$machine = Join-Path $env:ProgramFiles 'Kol'
-$registration = 'HKLM:\Software\Kol'
-if ((Test-Path $machine) -or (Test-Path $registration)) { throw 'Expected a clean runner.' }
+if (Test-Path $machine) { throw 'User install left a Program Files directory.' }
+if (Test-Path $registration) { throw 'User install left an HKLM registration.' }
 $allUsers = '/ALLUSERS /SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS'
 $service = 'https://fixture.invalid'
 try {

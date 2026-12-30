@@ -12,6 +12,9 @@
 
 ## Security and deployment
 
+- For a fresh Windows install with the public PowerShell script, add `-InstallScope User`. Machine-wide PowerShell installation requires a publisher-signed package from IT.
+- General command-line access starts off. Enable it in Settings → Features or pass `-Cli On` during Windows setup for integrations that need it.
+
 - Retained speech uses Ogg Opus compression. Kol releases active microphones on session lock.
 - Managed installations support feature policies, authenticated per-user exceptions and externally managed updates. Deploy the matching configuration service for these controls.
 - Desktop packages exclude the Bun runtime. Build checks cover dependency age and integrity, static analysis and component inventories.

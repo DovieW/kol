@@ -5,17 +5,36 @@
 #include <QJsonArray>
 #include <QSettings>
 #include <QUrl>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 namespace kol {
 Deployment Deployment::current() {
 #ifdef Q_OS_WIN
-    QSettings policy("HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Kol", QSettings::Registry64Format);
-    QSettings install("HKEY_LOCAL_MACHINE\\SOFTWARE\\Kol", QSettings::Registry64Format);
+    // Opening a missing QSettings registry path can create it when elevated.
+    // A user install must never create machine enrollment or policy keys.
+    constexpr auto policy = L"SOFTWARE\\Policies\\Kol";
+    constexpr auto install = L"SOFTWARE\\Kol";
+    auto readString = [](const wchar_t* path, const wchar_t* name) -> QString {
+        const DWORD flags = RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY;
+        DWORD bytes = 0;
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, path, name, flags, nullptr, nullptr, &bytes) != ERROR_SUCCESS)
+            return {};
+        QString value(bytes / sizeof(wchar_t), Qt::Uninitialized);
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, path, name, flags, nullptr, value.data(), &bytes) != ERROR_SUCCESS)
+            return {};
+        return value.left(qMax(0, int(bytes / sizeof(wchar_t)) - 1));
+    };
     const auto app = QDir::cleanPath(QCoreApplication::applicationDirPath());
-    const auto machine = QDir::fromNativeSeparators(install.value("InstallDir").toString());
+    const auto machine = QDir::fromNativeSeparators(readString(install, L"InstallDir"));
     const bool allUsers = !machine.isEmpty() && app.compare(QDir::cleanPath(machine), Qt::CaseInsensitive) == 0;
-    return {policy.value("ConfigUrl", install.value("ConfigUrl")).toString(),
-            allUsers || policy.value("ExternalUpdates").toBool()};
+    auto url = readString(policy, L"ConfigUrl");
+    if (url.isNull()) url = readString(install, L"ConfigUrl");
+    DWORD external = 0, size = sizeof(external);
+    const auto result = RegGetValueW(HKEY_LOCAL_MACHINE, policy, L"ExternalUpdates",
+                                     RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY, nullptr, &external, &size);
+    return {url, allUsers || (result == ERROR_SUCCESS && external != 0)};
 #elif defined(Q_OS_MACOS)
     QSettings policy("/Library/Managed Preferences/app.kol.dictation.plist", QSettings::NativeFormat);
     policy.setFallbacksEnabled(false);
