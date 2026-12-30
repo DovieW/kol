@@ -42,7 +42,7 @@ struct OverlayScene {
     qint64 ms = 0, duration = 0;
     IndicatorFrame audio;
     bool controls = false, imageAction = false, attached = false;
-    bool enter = false;
+    bool enter = false, enterAvailable = false;
     int hover = 0, pressed = 0;
     qreal opacity = 1;
 };

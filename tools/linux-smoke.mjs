@@ -76,7 +76,7 @@ try {
       style:env.KOL_PILL || "studio", scale:Number(env.KOL_SIZE || 100) }),
     // This fixture exercises the explicit retry and copy prompt. The default
     // silently retains the result in history while Kol has focus.
-    ...(queue && { pauseOnKolFocus:true, sourceChosen:true, openaiSource:"mods", groqSource:"mods", cleanup:true,
+    ...(queue && { allowCrossAppEnter:false, pauseOnKolFocus:true, sourceChosen:true, openaiSource:"mods", groqSource:"mods", cleanup:true,
       shortcutBindings:{start:["F3","F5"],stop:["F3"],ruleStop:["F5"],send:["F4"],cancel:["Esc"]},
       microphones:[1,2].map(i=>({id:Buffer.from("kol_virtual_input"+i).toString("base64url"),
         name:"Studio "+i,enabled:i===2})),

@@ -517,6 +517,8 @@ void Desktop::updatePill() {
     }
     if (quietJobs_.contains(job->id()))
         return overlay_.state(State::Idle);
+    if (!job->capturing())
+        overlay_.setEnter(job->sendsEnter(), job->canAdjustEnter() && input_.pasteMode != "copy");
     overlay_.queue(visible, dictation_.state(), screen_.selectionId());
 }
 QString Desktop::deliveryTrace() const {
@@ -987,7 +989,21 @@ void Desktop::wire() {
     });
     enterClock_.start();
     connect(&overlay_, &Overlay::toggleEnter, this, [this] {
-        if (!canEnter_ || !dictation_.capturing())
+        // Loading edits belong only to the displayed clip, even when other clips queue up.
+        if (!dictation_.capturing()) {
+            auto* job = dictation_.current();
+            if (!job || job->id() != overlayJob_ || !job->canAdjustEnter() || input_.pasteMode == "copy")
+                return;
+            const auto& prefs = job->preferences();
+            const bool guard = !prefs["allowCrossAppEnter"].toBool() || prefs["protectPasteFocus"].toBool();
+            job->ruleEnter(!job->sendsEnter(), guard);
+            routes_[job->id()]["enter"] = job->sendsEnter();
+            if (lastRoute_["id"] == job->id())
+                lastRoute_["enter"] = job->sendsEnter();
+            overlay_.setEnter(job->sendsEnter(), true);
+            return;
+        }
+        if (!canEnter_)
             return;
         enterClicked_ = true;
         enterRules_.toggle(enterClock_.elapsed());
@@ -1500,10 +1516,8 @@ QString Desktop::action(const QString& command, Dictation::Mode testMode, const 
     dictation_.current()->ruleEnter(autoEnter, guard);
     // Bind delivery to the same tab that supplied the rule. A second request
     // here can capture a different tab while the first frame is starting.
-    const auto actions = shortcutActions(prefs);
-    const bool mayUseRuleStop = canEnter_ && guard &&
-        ((enterRules_.enabled() && !actions["ruleStop"].toArray().isEmpty()) ||
-         !actions["reverseRule"].toArray().isEmpty());
+    // A loading-time toggle can request guarded Enter even without a rule shortcut.
+    const bool mayUseRuleStop = canEnter_ && guard;
     if (prefs["paste"].toBool() && !dictation_.current()->copyOnly() &&
         (prefs["protectPasteFocus"].toBool() || mayUseRuleStop))
         rememberTarget(dictation_.id(), target.app(), target.context);

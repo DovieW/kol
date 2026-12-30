@@ -247,6 +247,9 @@ class DictationTest final : public QObject {
         f.audio();
         QCOMPARE(f.d.state(), Dictation::State::Transcribing);
         QVERIFY(f.api.sent.isEmpty());
+        QVERIFY(f.d.canAdjustEnter());
+        f.d.ruleEnter(true, true);
+        QVERIFY(f.d.automaticEnter());
         emit live->finished("live text", {}, false);
         QCOMPARE(f.api.sent.size(), 1);
         const auto job = f.api.sent.first();
@@ -257,8 +260,13 @@ class DictationTest final : public QObject {
         QVERIFY(job.request["hint"].toString().isEmpty());
         QVERIFY(job.request["cleanupPrompt"].toString().contains("Sequoia"));
         QVERIFY(job.request["cleanupPrompt"].toString().startsWith("Use the new style."));
+        f.d.ruleEnter(false, true);
+        QVERIFY(!f.d.sendsEnter());
+        f.d.ruleEnter(true, false);
         f.api.done("clean");
         QCOMPARE(f.insert.size(), 1);
+        QVERIFY(f.insert.first()[2].toBool());
+        QVERIFY(!f.d.canAdjustEnter());
     }
     void destinationLiveModelCannotStartAfterStop() {
         Fixture f;

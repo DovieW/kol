@@ -44,5 +44,5 @@ struct IndicatorCache {
 void drawIndicator(QPainter&, const QString&, QRectF, qint64, const IndicatorFrame*,
                    const QString& palette, int sensitivity = 100, bool useLoop = false,
                    IndicatorCache* cache = nullptr);
-void drawControls(QPainter&, bool recording, int hover, int pressed, bool enter, bool imageAction);
+void drawControls(QPainter&, bool recording, int hover, int pressed, bool enter, bool imageAction, bool enterAvailable);
 } // namespace kol

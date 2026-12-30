@@ -29,7 +29,7 @@ constexpr int exitMs = 135, transitionMs = 120;
 const QColor ink("#f8f8fc");
 constexpr int enterButton = 9;
 QPointF controlCenter(int id, bool recording, bool image) {
-    if (!recording) return {121, 30};
+    if (!recording) return {image ? 101. : 121., 30};
     const int index = id == 2 ? -1 : id == 1 ? 0 : 1;
     return {image ? 101. + 52 * index : 121. + 60 * index, 30};
 }
@@ -97,7 +97,7 @@ void Overlay::endTransition() {
     transition_.invalidate();
     previousFrame_ = {};
 }
-void drawControls(QPainter& p, bool recording, int hover, int pressed, bool enter, bool imageAction) {
+void drawControls(QPainter& p, bool recording, int hover, int pressed, bool enter, bool imageAction, bool enterAvailable) {
     const auto button = [&](int id, QPointF center, QColor color) {
         p.save();
         p.translate(center);
@@ -128,8 +128,9 @@ void drawControls(QPainter& p, bool recording, int hover, int pressed, bool ente
         p.restore();
     };
     button(2, controlCenter(2, recording, imageAction), QColor("#ff737b"));
-    if (recording) {
+    if (recording)
         button(1, controlCenter(1, true, imageAction), QColor("#55df98"));
+    if (enterAvailable) {
         button(enterButton, controlCenter(enterButton, true, imageAction),
                enter ? QColor("#55aaff") : QColor("#a0aab4"));
     }
@@ -736,7 +737,7 @@ int Overlay::button(QPointF point) const {
         return 8;
     if (!hoverControls_ || status_ == Dictation::State::Selecting)
         return 0;
-    if (recording() && enterAvailable_ && QLineF(point, controlCenter(enterButton, true, imageAction_)).length() <= 22)
+    if (enterAvailable_ && QLineF(point, controlCenter(enterButton, true, imageAction_)).length() <= 22)
         return enterButton;
     if (recording() && QLineF(point, controlCenter(1, true, imageAction_)).length() <= 22)
         return 1;
@@ -952,6 +953,7 @@ void Overlay::paint(QPainter& p) const {
     scene.imageAction = imageAction_;
     scene.attached = attached_;
     scene.enter = enterEnabled_;
+    scene.enterAvailable = enterAvailable_;
     scene.hover = hover_;
     scene.pressed = pressed_;
     drawOverlay(p, design_, scene, &backdrop_);

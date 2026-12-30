@@ -82,9 +82,15 @@ class Dictation final : public QObject {
     QString resolve(const QString& action);
     bool wantsImage() const { return imageRequested_; }
     bool hasImage() const { return !image_.isEmpty(); }
+    bool sendsEnter() const { return send_; }
+    bool canAdjustEnter() const {
+        return mode_ == Mode::Toggle && paste_ && !copyOnly_ &&
+               (capturing() || state_ == State::Stopping || state_ == State::Transcribing ||
+                state_ == State::Cleaning || (state_ == State::Waiting && notice_.isEmpty()));
+    }
     bool automaticEnter() const { return automaticEnter_; }
     void ruleEnter(bool enabled, bool guardDestination) {
-        if (capturing() && mode_ == Mode::Toggle) {
+        if (canAdjustEnter()) {
             send_ = enabled && paste_ && !copyOnly_;
             automaticEnter_ = send_ && guardDestination;
         }

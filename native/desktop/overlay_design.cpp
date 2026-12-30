@@ -466,7 +466,7 @@ void drawContents(QPainter& p, const OverlayDesign& design, const OverlayScene& 
     if (scene.controls) {
         p.translate(design.controls().topLeft());
         if (v["hoverControls"].toBool(true) && scene.stage != "Selecting")
-            drawControls(p, playing || scene.stage == "Starting", scene.hover, scene.pressed, scene.enter, scene.imageAction);
+            drawControls(p, playing || scene.stage == "Starting", scene.hover, scene.pressed, scene.enter, scene.imageAction, scene.enterAvailable);
         else
             p.drawText(QRectF(16, 5, 164, 50), Qt::AlignCenter, "Skip screenshot");
         return;

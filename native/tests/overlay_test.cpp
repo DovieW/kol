@@ -344,6 +344,11 @@ class OverlayTest final : public QObject {
         QTest::mouseMove(&pill, QPoint(242, 45));
         QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(242, 45));
         QCOMPARE(stop.size(), 1);
+        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(271, 45));
+        QCOMPARE(enter.size(), 2);
+        pill.setEnter(true, false);
+        QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(271, 45));
+        QCOMPARE(enter.size(), 2);
         QTest::mouseClick(&pill, Qt::LeftButton, {}, QPoint(181, 46));
         QCOMPARE(cancel.size(), 2);
         pill.state(Dictation::State::Idle);

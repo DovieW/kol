@@ -74,13 +74,22 @@ class ImportTest final : public QObject {
         const auto result =
             importKolboo(to.path(), defaults(), {{"folder", from.path()}, {"shortcuts", true}});
         QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
-        QCOMPARE(result.summary["unsupported"], 2);
-        QCOMPARE(result.summary["reasons"].toArray().size(), 2);
+#ifdef Q_OS_WIN
+        const int unsupported = 1; // Windows supports standalone letter keys.
+#else
+        const int unsupported = 2;
+#endif
+        QCOMPARE(result.summary["unsupported"], unsupported);
+        QCOMPARE(result.summary["reasons"].toArray().size(), unsupported);
         const auto actions = shortcutActions(result.patch);
         QCOMPARE(actions["start"].toArray(), (QJsonArray{"F5", "F6"}));
         QCOMPARE(actions["send"].toArray(), QJsonArray{"F5"});
         QCOMPARE(actions["stop"].toArray(), QJsonArray{"F6"});
+#ifdef Q_OS_WIN
+        QCOMPARE(actions["hold"].toArray(), (QJsonArray{"Shift+Return", "A"}));
+#else
         QCOMPARE(actions["hold"].toArray(), QJsonArray{"Shift+Return"});
+#endif
         const auto open = actions["open"].toArray();
         QCOMPARE(open.size(), 2);
         QCOMPARE(open[1].toString(), "Alt+Right");
