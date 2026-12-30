@@ -636,7 +636,7 @@ void Desktop::wire() {
                                      : cancel ? Capture::AfterStop::ResumeWarm : Capture::AfterStop::Release);
         if (save) {
             if (canEnter_)
-                enterRules_.remember(enterClock_.elapsed());
+                enterRules_.stopped(dictation_.id(), enterClock_.elapsed());
             finishCapture(dictation_.current());
         } else {
             recordingTarget_ = {};
@@ -924,6 +924,7 @@ void Desktop::wire() {
                     while (recentJobs_.size() > 24)
                         recentJobs_.removeLast();
                 }
+                enterRules_.ended(id);
                 targets_.remove(id);
                 stopTriggers_.remove(id);
                 routes_.remove(id);
@@ -989,7 +990,6 @@ void Desktop::wire() {
     });
     enterClock_.start();
     connect(&overlay_, &Overlay::toggleEnter, this, [this] {
-        // Loading edits belong only to the displayed clip, even when other clips queue up.
         if (!dictation_.capturing()) {
             auto* job = dictation_.current();
             if (!job || job->id() != overlayJob_ || !job->canAdjustEnter() || input_.pasteMode == "copy")
@@ -997,6 +997,7 @@ void Desktop::wire() {
             const auto& prefs = job->preferences();
             const bool guard = !prefs["allowCrossAppEnter"].toBool() || prefs["protectPasteFocus"].toBool();
             job->ruleEnter(!job->sendsEnter(), guard);
+            enterRules_.loadingClick(job->id(), job->sendsEnter(), enterClock_.elapsed());
             routes_[job->id()]["enter"] = job->sendsEnter();
             if (lastRoute_["id"] == job->id())
                 lastRoute_["enter"] = job->sendsEnter();

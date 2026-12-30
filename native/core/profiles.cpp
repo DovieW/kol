@@ -290,7 +290,7 @@ Resolution resolveDestination(const QJsonObject& base, const Destination& target
 }
 void EnterRules::begin(const Destination& target, const Resolution& route, bool usingRules, qint64 now) {
     overrides_.removeIf([now](auto it) { return it.value().until <= now; });
-    scope_ = target.apps.value(0).toCaseFolded();
+    current_.scope = target.apps.value(0).toCaseFolded();
     if (target.browser) {
         // The extension shares matched rules and a tab token, never a URL.
         // Without a match, do not leak an override to another tab.
@@ -300,23 +300,27 @@ void EnterRules::begin(const Destination& target, const Resolution& route, bool 
                 site = entry.toString();
         const auto token = target.context["token"].toString();
         if (token.isEmpty())
-            scope_.clear();
+            current_.scope.clear();
         else
-            scope_ += site.isEmpty() ? "/tab/" + token : "/site/" + site;
+            current_.scope += site.isEmpty() ? "/tab/" + token : "/site/" + site;
     }
-    seconds_ = route.values["enterOverrideSeconds"].toInt(300);
+    current_.seconds = route.values["enterOverrideSeconds"].toInt(300);
     rules_ = usingRules;
-    baseline_ = route.enter;
-    const auto previous = overrides_.constFind(scope_);
-    enabled_ = seconds_ && previous != overrides_.cend() ? previous->enabled : baseline_;
+    current_.baseline = route.enter;
+    const auto previous = overrides_.constFind(current_.scope);
+    enabled_ = current_.seconds && previous != overrides_.cend() ? previous->enabled : current_.baseline;
 }
 void EnterRules::remember(qint64 now) {
-    if (!rules_ || scope_.isEmpty())
+    if (rules_)
+        remember(current_, enabled_, now);
+}
+void EnterRules::remember(const Context& context, bool enabled, qint64 now) {
+    if (context.scope.isEmpty())
         return;
-    if (!seconds_ || enabled_ == baseline_)
-        overrides_.remove(scope_);
+    if (!context.seconds || enabled == context.baseline)
+        overrides_.remove(context.scope);
     else
-        overrides_.insert(scope_, Override{enabled_, now + seconds_ * 1000LL});
+        overrides_.insert(context.scope, Override{enabled, now + context.seconds * 1000LL});
 }
 bool needsPasteAccess(const QJsonObject& effective) {
     if ((effective["paste"].toBool() && effective["plasmaPaste"] != "copy") ||

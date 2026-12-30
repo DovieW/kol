@@ -90,6 +90,34 @@ class ProfileTest final : public QObject {
         QVERIFY(!resolveDestination(prefs, first).enter);
         QVERIFY(resolveDestination(prefs, second).enter);
     }
+    void loadingClicksUseRecordingRules() {
+        Destination first, second;
+        first.apps = QStringList{"editor.exe"};
+        second.apps = QStringList{"chat.exe"};
+        auto route = resolveDestination(defaults(), first);
+        route.values["enterOverrideSeconds"] = 30;
+        for (bool baseline : {false, true}) {
+            route.enter = baseline;
+            EnterRules rules;
+            rules.begin(first, route, true, 0);
+            rules.stopped("a", 10);
+            rules.begin(second, route, true, 20);
+            rules.loadingClick("a", !baseline, 100);
+            QCOMPARE(rules.enabled(), baseline);
+            rules.begin(second, route, true, 101);
+            QCOMPARE(rules.enabled(), baseline);
+            rules.begin(first, route, true, 30099);
+            QCOMPARE(rules.enabled(), !baseline);
+            rules.begin(first, route, true, 30100);
+            QCOMPARE(rules.enabled(), baseline);
+            rules.loadingClick("a", !baseline, 30101);
+            rules.loadingClick("a", baseline, 30102);
+            rules.ended("a");
+            rules.loadingClick("a", !baseline, 30103);
+            rules.begin(first, route, true, 30104);
+            QCOMPARE(rules.enabled(), baseline);
+        }
+    }
     void enterClickResetsTimerImmediately() {
         Destination app;
         app.apps = QStringList{"editor.exe"};

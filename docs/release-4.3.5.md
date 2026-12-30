@@ -2,7 +2,7 @@
 
 ## Dictation
 
-- Hover over the overlay during transcription or cleanup to change auto-send for that dictation until paste begins.
+- Hover over the overlay during transcription or cleanup to change auto-send for that dictation until paste begins. The same app or site timer applies during recording and loading.
 
 - New profiles allow Enter after switching apps when a rule or the overlay requests it. Automatic Enter remains opt-in. Focus protection takes priority.
 - Windows adds a space between dictations in the same field within one minute by default. Existing saved preferences are preserved.

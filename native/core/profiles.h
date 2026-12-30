@@ -24,8 +24,7 @@ struct Destination {
     QString app() const { return apps.isEmpty() ? QString{} : apps.last(); }
     bool operator==(const Destination&) const = default;
 };
-// Only the active recording has an editable Enter decision. A queued job
-// receives its own snapshot at Stop. Deadlines use the resident monotonic clock.
+// Queued clips retain their original rule scope even after another capture begins.
 class EnterRules {
   public:
     void begin(const Destination& target, const Resolution& route, bool usingRules, qint64 now);
@@ -45,13 +44,27 @@ class EnterRules {
         rules_ = false;
     }
     void remember(qint64 now);
-    void clear() { overrides_.clear(); scope_.clear(); }
+    void stopped(const QString& id, qint64 now) {
+        remember(now);
+        pending_.insert(id, current_);
+    }
+    void loadingClick(const QString& id, bool enabled, qint64 now) {
+        remember(pending_.value(id), enabled, now);
+    }
+    void ended(const QString& id) { pending_.remove(id); }
+    void clear() { overrides_.clear(); pending_.clear(); current_ = {}; }
   private:
     struct Override { bool enabled; qint64 until; };
     QHash<QString, Override> overrides_;
-    QString scope_;
-    int seconds_ = 0;
-    bool rules_ = false, enabled_ = false, baseline_ = false;
+    struct Context {
+        QString scope;
+        int seconds = 0;
+        bool baseline = false;
+    };
+    void remember(const Context& context, bool enabled, qint64 now);
+    Context current_;
+    QHash<QString, Context> pending_;
+    bool rules_ = false, enabled_ = false;
 };
 QStringList cleanupKeys();
 QStringList overlayKeys();
