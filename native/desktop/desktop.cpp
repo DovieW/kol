@@ -432,7 +432,7 @@ void Desktop::configureInput() {
     auto mode = p["plasmaPaste"].toString();
     if (keyboard && mode == "copy")
         mode = defaultPasteMode();
-    input_.mode(mode, p["protectPasteFocus"].toBool(), p["requireClipboardRead"].toBool(true),
+    input_.mode(mode, p["protectPasteFocus"].toBool(), p["requireClipboardRead"].toBool(false),
                 p["keepTranscriptOnClipboard"].toBool(true));
     if (!renewingAccess_)
         input_.enable(keyboard || p["paste"].toBool(), p["pasteRevoked"].toBool());

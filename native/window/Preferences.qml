@@ -256,9 +256,9 @@ Item {
                         Setting {
                             visible: Qt.platform.os === "windows" && !root.cfg.protectPasteFocus
                             label: "Wait for paste before pressing Enter"
-                            help: "Kol waits up to 1.5 seconds for the app to read the clipboard. If Kol can’t confirm the read, it skips Enter. Turn this off if your app pastes correctly but Enter keeps getting skipped."
+                            help: "When enabled, Kol waits up to 1.5 seconds for the app to read the clipboard. Some apps paste successfully without a detectable read, so Kol may skip Enter."
                             active: !root.host.status.busy
-                            Toggle { checked: root.cfg.requireClipboardRead !== false; onClicked: root.host.save({requireClipboardRead:checked}) }
+                            Toggle { checked: root.cfg.requireClipboardRead === true; onClicked: root.host.save({requireClipboardRead:checked}) }
                         }
                     }
                     Panel {

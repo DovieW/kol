@@ -72,7 +72,7 @@ class Insertion final : public QObject {
     bool busy() const { return token_ != 0; }
     bool retryEnter();
     std::function<bool()> contextValid;
-    void mode(const QString& value, bool protectFocus = false, bool requireClipboardRead = true,
+    void mode(const QString& value, bool protectFocus = false, bool requireClipboardRead = false,
               bool keepTranscriptOnClipboard = true) {
         input_->keepTranscriptOnClipboard = keepTranscriptOnClipboard;
         requireClipboardRead_ = requireClipboardRead;
@@ -115,7 +115,7 @@ class Insertion final : public QObject {
     bool tryPasteOnly(quint64 token, const QString& text);
     bool send_ = false;
     bool protectFocus_ = false;
-    bool requireClipboardRead_ = true;
+    bool requireClipboardRead_ = false;
     bool checkTarget_ = true;
     bool revoked_ = false;
 };

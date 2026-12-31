@@ -143,11 +143,12 @@ the resident process and a private virtual microphone.
   Only the restoration option should set `clipboardRestorePending`.
   Queue another paste, cancel it, then dictate again. Verify the latest
   transcript stays on the clipboard and a newer user copy always wins.
-- With **Wait for paste before pressing Enter** on (the default), verify a
+- With **Wait for paste before pressing Enter** on, verify a
   slow target receives one Ctrl+V and then Enter after reading the clipboard.
   An unknown reader or no read within 1.5 seconds should skip Enter without
   pausing the queue. A clipboard read cannot prove the editor inserted text.
-  Switch the setting off to test the previous timing with the same focus checks.
+  With the setting off (the default), verify Enter follows Ctrl+V after
+  about 220 ms even without a detectable read. Destination checks still apply.
 - In an installed build, use a local test provider and Windows Terminal
   with a text prompt that never executes input. Test tray only, Settings
   behind the terminal and Kol in front. Ordinary dictation should insert

@@ -620,11 +620,12 @@ cannot verify a send destination before Ctrl+V, Kol tries ordinary paste
 at the current cursor and skips Enter. Once Ctrl+V is dispatched, Kol
 never sends it a second time automatically.
 
-Windows auto-send waits up to 1.5 seconds for the destination app to read
-the clipboard before pressing Enter. A read cannot guarantee insertion.
-If the app pastes correctly but Enter is repeatedly skipped, turn off
-**Settings → Shortcuts → Wait for paste before pressing Enter**. This keeps
-the destination check. **Check focus before pasting** uses stricter text
+By default, Windows auto-send waits 220 ms after Ctrl+V before attempting
+Enter. Kol still checks the destination, but a slow app may receive Enter
+before it finishes pasting. To require a clipboard read, turn on
+**Settings → Shortcuts → Wait for paste before pressing Enter**. Kol then
+skips Enter if it cannot confirm a read within 1.5 seconds. Some apps paste
+without a detectable read. **Check focus before pasting** uses stricter text
 verification instead when enabled.
 
 When the overlay opens under your pointer, move off the pill and back

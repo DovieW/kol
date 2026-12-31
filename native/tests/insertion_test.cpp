@@ -50,11 +50,21 @@ class TestInput final : public DesktopInput {
 class InsertionTest final : public QObject {
     Q_OBJECT
   private slots:
+    void autoSendDefaultsToTimedPaste() {
+        auto* editor = new TestInput;
+        Insertion input{std::unique_ptr<DesktopInput>(editor)};
+        input.mode("standard");
+        input.paste(1, "hello", true);
+        QVERIFY(!editor->waitForClipboardRead);
+        QVERIFY(editor->keepTranscriptOnClipboard);
+        emit editor->pasted(true, {});
+        QCOMPARE(editor->enters, 1);
+    }
     void autoSendReadPolicy() {
         auto* editor = new TestInput;
         Insertion input{std::unique_ptr<DesktopInput>(editor)};
         QSignalSpy done(&input, &Insertion::finished);
-        input.mode("standard");
+        input.mode("standard", false, true);
         input.paste(1, "hello", true);
         QVERIFY(editor->keepTranscriptOnClipboard);
         QVERIFY(editor->waitForClipboardRead);

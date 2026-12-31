@@ -50,7 +50,7 @@ class LibraryTest final : public QObject {
         QVERIFY(!fresh.values()["screenEnabled"].toBool());
         QVERIFY(!fresh.values()["showDictate"].toBool());
         QCOMPARE(fresh.values()["protectPasteFocus"], QJsonValue(false));
-        QCOMPARE(fresh.values()["requireClipboardRead"], QJsonValue(true));
+        QCOMPARE(fresh.values()["requireClipboardRead"], QJsonValue(false));
         QCOMPARE(fresh.values()["keepTranscriptOnClipboard"], QJsonValue(true));
         QCOMPARE(fresh.values()["shortcutHoldMs"].toObject(), QJsonObject{});
         for (const auto* key : {"featureFiles", "featureYouTube", "featureMeetings"})
