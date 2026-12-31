@@ -24,6 +24,7 @@
 
 namespace kol {
 namespace {
+constexpr int hintHeight = 44, hintDuration = 1300;
 constexpr int baseWidth = 242, baseHeight = 62;
 constexpr int exitMs = 135, transitionMs = 120;
 const QColor ink("#f8f8fc");
@@ -97,6 +98,11 @@ void Overlay::endTransition() {
     transition_.invalidate();
     previousFrame_ = {};
 }
+static void drawEnterArrow(QPainter& p, QColor color) {
+    p.setPen(QPen(color, 2.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawPolyline(QPolygonF{{8,-7}, {8,2}, {-8,2}});
+    p.drawPolyline(QPolygonF{{-2,-4}, {-8,2}, {-2,8}});
+}
 void drawControls(QPainter& p, bool recording, int hover, int pressed, bool enter, bool imageAction, bool enterAvailable) {
     const auto button = [&](int id, QPointF center, QColor color) {
         p.save();
@@ -107,9 +113,7 @@ void drawControls(QPainter& p, bool recording, int hover, int pressed, bool ente
         p.setBrush(tint);
         p.drawEllipse(QPointF(), 19, 19);
         if (id == enterButton) {
-            p.setPen(QPen(color, 2.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            p.drawPolyline(QPolygonF{{8,-7}, {8,2}, {-8,2}});
-            p.drawPolyline(QPolygonF{{-2,-4}, {-8,2}, {-2,8}});
+            drawEnterArrow(p, color);
             p.restore();
             return;
         }
@@ -156,6 +160,12 @@ Overlay::Overlay() {
     connect(&problemTimeout_, &QTimer::timeout, this, [this] { state(Dictation::State::Idle); });
     capacityTimeout_.setSingleShot(true);
     connect(&capacityTimeout_, &QTimer::timeout, this, [this] { update(); });
+    enterReset_.setSingleShot(true);
+    enterReset_.setTimerType(Qt::PreciseTimer);
+    connect(&enterReset_, &QTimer::timeout, this, [this] {
+        layoutQueue();
+        animation();
+    });
     tick_.setTimerType(Qt::PreciseTimer);
     dismiss_.setSingleShot(true);
     connect(&dismiss_, &QTimer::timeout, this, &Overlay::finishExit);
@@ -283,7 +293,7 @@ void Overlay::animation() {
         tick_.stop();
         return;
     }
-    if (transition_.isValid()) {
+    if (transition_.isValid() || enterReset_.isActive()) {
         tick_.start(16);
     } else if (inside_ && status_ != Dictation::State::Cancelling) {
         tick_.stop();
@@ -365,8 +375,18 @@ QJsonObject Overlay::displayMetrics() const {
 int Overlay::stackHeight() const {
     return stacked_.size() * 22 + (issue_.isEmpty() ? 0 : 46);
 }
+void Overlay::showEnterReset() {
+    if (!recording() || !enterAvailable_ || !isVisible() || design_.values["overlayOpacity"].toInt(100) == 0)
+        return;
+    enterReset_.start(hintDuration);
+    layoutQueue();
+    animation();
+}
+int Overlay::hintOffset() const {
+    return enterReset_.isActive() && !design_.position.startsWith("top") ? hintHeight : 0;
+}
 QPointF Overlay::bodyOffset() const {
-    return {(width() / design_.scale - design_.contentSize(!text_.isEmpty()).width()) / 2., double(stackHeight())};
+    return {(width() / design_.scale - design_.contentSize(!text_.isEmpty()).width()) / 2., double(stackHeight() + hintOffset())};
 }
 QSize Overlay::desiredSize() const {
     if (!problem_.isEmpty()) {
@@ -376,7 +396,10 @@ QSize Overlay::desiredSize() const {
     const auto content=design_.contentSize(!text_.isEmpty());
     const auto w=qMax(content.width(),issue_.isEmpty() ? 0. : 368.);
     const auto h=stackHeight() + (issue_.isEmpty() || activeId_!=blockedId_ ? content.height() : 2.);
-    return {qRound(w * design_.scale), qRound(h * design_.scale)};
+    // Expand away from the anchored edge so the waveform and hit targets stay put.
+    const bool centered = !design_.position.startsWith("top") && !design_.position.startsWith("bottom");
+    const int extra = enterReset_.isActive() ? hintHeight * (centered ? 2 : 1) : 0;
+    return {qRound(w * design_.scale), qRound((h + extra) * design_.scale)};
 }
 void Overlay::layoutQueue() {
     const auto target = desiredSize();
@@ -568,6 +591,7 @@ bool Overlay::problem(const QString& message, const QString& id) {
     if (exit_.isValid())
         finishExit();
     tick_.stop();
+    enterReset_.stop();
     startupDelay_.stop();
     endTransition();
     status_ = Dictation::State::Idle;
@@ -620,6 +644,10 @@ void Overlay::suppress(bool hidden, QScreen* display) {
     }
 }
 void Overlay::state(Dictation::State next) {
+    if (enterReset_.isActive() && next != Dictation::State::Recording) {
+        enterReset_.stop();
+        layoutQueue();
+    }
     if (next != Dictation::State::Starting || demo_ || design_.position == "off")
         startupDelay_.stop();
     if (exit_.isValid()) {
@@ -936,6 +964,23 @@ void Overlay::paint(QPainter& p) const {
         static const auto close = iconImage("x", ink, 48);
         p.drawImage(QRectF(-8, -8, 16, 16), close);
         return;
+    }
+    if (enterReset_.isActive()) {
+        p.save();
+        const int left = enterReset_.remainingTime();
+        if (!design_.reduced)
+            p.setOpacity(std::clamp(std::min((hintDuration - left) / 160., left / 300.), 0., 1.));
+        const double y = hintOffset() ? stackHeight() + hintHeight / 2.
+                                      : height() / design_.scale - hintHeight / 2.;
+        p.translate(width() / design_.scale / 2., y);
+        const QColor ink(enterEnabled_ ? "#55aaff" : "#b5bec9");
+        p.setPen(QPen(ink, 1.2));
+        p.setBrush(QColor("#17212c"));
+        p.drawEllipse(QPointF(), 18, 18);
+        drawEnterArrow(p, ink);
+        if (!enterEnabled_)
+            p.drawLine(QPointF(-9, -10), QPointF(9, 10));
+        p.restore();
     }
     paintQueue(p);
     if (!issue_.isEmpty() && activeId_ == blockedId_)

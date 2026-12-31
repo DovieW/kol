@@ -28,6 +28,7 @@ struct Destination {
 class EnterRules {
   public:
     void begin(const Destination& target, const Resolution& route, bool usingRules, qint64 now);
+    bool takeExpiryNotice();
     bool enabled() const { return enabled_; }
     bool usingRules() const { return rules_; }
     void toggle(qint64 now) {
@@ -64,7 +65,7 @@ class EnterRules {
     void remember(const Context& context, bool enabled, qint64 now);
     Context current_;
     QHash<QString, Context> pending_;
-    bool rules_ = false, enabled_ = false;
+    bool rules_ = false, enabled_ = false, expired_ = false;
 };
 QStringList cleanupKeys();
 QStringList overlayKeys();

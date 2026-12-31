@@ -316,6 +316,24 @@ class OverlayTest final : public QObject {
                 QVERIFY(a != render(.5, "#ff0000"));
         }
     }
+    void enterResetHint() {
+        Overlay pill;
+        auto prefs = defaults();
+        prefs["reduceMotion"] = true;
+        pill.configure(prefs);
+        pill.setEnter(false, true);
+        pill.state(Dictation::State::Recording);
+        const auto normal = pill.size();
+        pill.showEnterReset();
+        QVERIFY(pill.height() > normal.height());
+        QTRY_COMPARE(pill.size(), normal);
+        pill.setEnter(true, true);
+        pill.showEnterReset();
+        QVERIFY(pill.height() > normal.height());
+        pill.state(Dictation::State::Transcribing);
+        QCOMPARE(pill.size(), normal);
+        pill.state(Dictation::State::Idle);
+    }
     void controls() {
         Overlay pill;
         QVERIFY(pill.flags() & Qt::WindowDoesNotAcceptFocus);

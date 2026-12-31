@@ -14,6 +14,7 @@ class Overlay final : public QRasterWindow {
     Q_OBJECT
   public:
     Overlay();
+    void showEnterReset();
     void configure(const QJsonObject& preferences);
     void setEnter(bool enabled, bool available) {
         enterEnabled_ = enabled;
@@ -93,6 +94,8 @@ class Overlay final : public QRasterWindow {
     bool waitForPointerExit_ = false;
     bool overPill(QPointF point) const;
     bool hoverControls_ = true, inside_ = false;
+    QTimer enterReset_;
+    int hintOffset() const;
     QTimer pointerFallback_, startupDelay_;
     QImage frame_, previousFrame_;
     QElapsedTimer transition_;

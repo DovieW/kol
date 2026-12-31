@@ -289,7 +289,10 @@ Resolution resolveDestination(const QJsonObject& base, const Destination& target
     return out;
 }
 void EnterRules::begin(const Destination& target, const Resolution& route, bool usingRules, qint64 now) {
-    overrides_.removeIf([now](auto it) { return it.value().until <= now; });
+    // Keep expired choices until the same destination is visible again.
+    // Bound stale browser tab tokens without dropping active timers.
+    if (overrides_.size() > 128)
+        overrides_.removeIf([now](auto it) { return it.value().until <= now; });
     current_.scope = target.apps.value(0).toCaseFolded();
     if (target.browser) {
         // The extension shares matched rules and a tab token, never a URL.
@@ -308,7 +311,20 @@ void EnterRules::begin(const Destination& target, const Resolution& route, bool 
     rules_ = usingRules;
     current_.baseline = route.enter;
     const auto previous = overrides_.constFind(current_.scope);
-    enabled_ = current_.seconds && previous != overrides_.cend() ? previous->enabled : current_.baseline;
+    expired_ = previous != overrides_.cend() && previous->until <= now;
+    enabled_ = current_.seconds && previous != overrides_.cend() && !expired_
+                   ? previous->enabled : current_.baseline;
+}
+bool EnterRules::takeExpiryNotice() {
+    if (!expired_ || !rules_ || !current_.seconds || enabled_ != current_.baseline)
+        return false;
+    const auto previous = overrides_.find(current_.scope);
+    if (previous == overrides_.end())
+        return false;
+    expired_ = false;
+    const bool changed = previous->enabled != enabled_;
+    overrides_.erase(previous);
+    return changed;
 }
 void EnterRules::remember(qint64 now) {
     if (rules_)

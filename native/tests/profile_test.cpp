@@ -90,6 +90,36 @@ class ProfileTest final : public QObject {
         QVERIFY(!resolveDestination(prefs, first).enter);
         QVERIFY(resolveDestination(prefs, second).enter);
     }
+    void enterExpiryNotice() {
+        Destination editor, chat;
+        editor.apps = QStringList{"editor.exe"};
+        chat.apps = QStringList{"chat.exe"};
+        Resolution route;
+        route.values["enterOverrideSeconds"] = 30;
+        for (bool baseline : {false, true}) {
+            route.enter = baseline;
+            EnterRules rules;
+            rules.begin(editor, route, true, 0);
+            QVERIFY(!rules.takeExpiryNotice());
+            rules.toggle(1);
+            rules.begin(editor, route, true, 30000);
+            QVERIFY(!rules.takeExpiryNotice());
+            rules.begin(chat, route, true, 30001);
+            QVERIFY(!rules.takeExpiryNotice());
+            rules.begin(editor, route, false, 30002);
+            QVERIFY(!rules.takeExpiryNotice());
+            rules.begin(editor, route, true, 30003);
+            QCOMPARE(rules.enabled(), baseline);
+            QVERIFY(rules.takeExpiryNotice());
+            QVERIFY(!rules.takeExpiryNotice());
+            rules.begin(editor, route, true, 30004);
+            QVERIFY(!rules.takeExpiryNotice());
+            rules.toggle(30005);
+            rules.toggle(30006);
+            rules.begin(editor, route, true, 70000);
+            QVERIFY(!rules.takeExpiryNotice());
+        }
+    }
     void loadingClicksUseRecordingRules() {
         Destination first, second;
         first.apps = QStringList{"editor.exe"};

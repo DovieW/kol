@@ -520,6 +520,9 @@ void Desktop::updatePill() {
     if (!job->capturing())
         overlay_.setEnter(job->sendsEnter(), job->canAdjustEnter() && input_.pasteMode != "copy");
     overlay_.queue(visible, dictation_.state(), screen_.selectionId());
+    if (canEnter_ && job->state() == Dictation::State::Recording && overlay_.isVisible() &&
+        enterRules_.takeExpiryNotice())
+        overlay_.showEnterReset();
 }
 QString Desktop::deliveryTrace() const {
     auto check = input_.status()["targetCheck"].toString("none");
