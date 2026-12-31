@@ -350,6 +350,27 @@ Destination Desktop::destination(bool rules) const {
         target.context = siteContext(root_);
     return target;
 }
+void Desktop::toggleEnter() {
+    if (!dictation_.capturing()) {
+        auto* job = dictation_.current();
+        if (!job || job->id() != overlayJob_ || !job->canAdjustEnter() || input_.pasteMode == "copy")
+            return;
+        const auto& prefs = job->preferences();
+        const bool guard = !prefs["allowCrossAppEnter"].toBool() || prefs["protectPasteFocus"].toBool();
+        job->ruleEnter(!job->sendsEnter(), guard);
+        enterRules_.loadingClick(job->id(), job->sendsEnter(), enterClock_.elapsed());
+        routes_[job->id()]["enter"] = job->sendsEnter();
+        if (lastRoute_["id"] == job->id())
+            lastRoute_["enter"] = job->sendsEnter();
+        overlay_.setEnter(job->sendsEnter(), true);
+        return;
+    }
+    if (!canEnter_)
+        return;
+    enterClicked_ = true;
+    enterRules_.toggle(enterClock_.elapsed());
+    applyEnterDecision();
+}
 void Desktop::applyEnterDecision() {
     const bool enabled = enterRules_.enabled();
     const bool guard = !recordingRules_["allowCrossAppEnter"].toBool() ||
@@ -501,6 +522,8 @@ void Desktop::updatePill() {
     auto* job = dictation_.current();
     if (!job)
         return;
+    const bool adjustable = !job->capturing() && job->canAdjustEnter() && input_.pasteMode != "copy";
+    keys_.loadingEnter(adjustable && !quietJobs_.contains(job->id()) ? job->id() : QString{});
     if (overlayJob_ != job->id()) {
         overlayJob_ = job->id();
         livePreset_ = job->preferences()["overlayPreset"].toString();
@@ -518,7 +541,7 @@ void Desktop::updatePill() {
     if (quietJobs_.contains(job->id()))
         return overlay_.state(State::Idle);
     if (!job->capturing())
-        overlay_.setEnter(job->sendsEnter(), job->canAdjustEnter() && input_.pasteMode != "copy");
+        overlay_.setEnter(job->sendsEnter(), adjustable);
     overlay_.queue(visible, dictation_.state(), screen_.selectionId());
     if (canEnter_ && job->state() == Dictation::State::Recording && overlay_.isVisible() &&
         enterRules_.takeExpiryNotice())
@@ -907,6 +930,8 @@ void Desktop::wire() {
         // ended decides whether to dismiss the pill or keep the failure visible.
         if (state != State::Idle)
             updatePill();
+        else
+            keys_.loadingEnter({});
         if (state == State::NeedsAttention)
             server_.notify("history");
         publish();
@@ -992,33 +1017,15 @@ void Desktop::wire() {
             notify(e);
     });
     enterClock_.start();
-    connect(&overlay_, &Overlay::toggleEnter, this, [this] {
-        if (!dictation_.capturing()) {
-            auto* job = dictation_.current();
-            if (!job || job->id() != overlayJob_ || !job->canAdjustEnter() || input_.pasteMode == "copy")
-                return;
-            const auto& prefs = job->preferences();
-            const bool guard = !prefs["allowCrossAppEnter"].toBool() || prefs["protectPasteFocus"].toBool();
-            job->ruleEnter(!job->sendsEnter(), guard);
-            enterRules_.loadingClick(job->id(), job->sendsEnter(), enterClock_.elapsed());
-            routes_[job->id()]["enter"] = job->sendsEnter();
-            if (lastRoute_["id"] == job->id())
-                lastRoute_["enter"] = job->sendsEnter();
-            overlay_.setEnter(job->sendsEnter(), true);
-            return;
-        }
-        if (!canEnter_)
-            return;
-        enterClicked_ = true;
-        enterRules_.toggle(enterClock_.elapsed());
-        applyEnterDecision();
-    });
+    connect(&overlay_, &Overlay::toggleEnter, this, &Desktop::toggleEnter);
     connect(&overlay_, &Overlay::stop, this, [this] {
         if (dictation_.capturing()) stopTriggers_[dictation_.id()] = "overlay/stop";
         dictation_.stop();
     });
     connect(&overlay_, &Overlay::cancel, this, [this] { dictation_.cancel(); });
     connect(&keys_, &Shortcuts::pressed, this, [this](const QString& id, const QString& binding) {
+        if (id == "toggleEnter")
+            return toggleEnter();
         if (dictation_.capturing() && (id == "send" || id == "ruleStop" || id == "reverseRule" || id == "stop" || id == "toggle"))
             stopTriggers_[dictation_.id()] = binding + "/" + id;
         const auto error = action(id, Dictation::Mode::Test, binding);

@@ -43,6 +43,7 @@ class Shortcuts final : public QObject {
     explicit Shortcuts(std::unique_ptr<ShortcutBackend> platform = platformShortcuts());
     QString update(const QJsonObject& preferences);
     QString check(const QJsonObject& preferences) const;
+    void loadingEnter(const QString& job);
     void recording(bool active, bool allowEscape = true);
     void setEditing(bool enabled);
     bool keyboardGrabbed() const { return platform_->keyboardGrabbed(); }
@@ -69,6 +70,7 @@ class Shortcuts final : public QObject {
     QMap<QString, QTimer*> pending_;
     QString escapeAction_;
     bool allowEscape_ = true;
+    QString loadingJob_;
     bool bound_ = false, recording_ = false, editing_ = false, escapeArmed_ = false;
     QMap<QString, QString> down_;
     QSet<QString> suppressed_;

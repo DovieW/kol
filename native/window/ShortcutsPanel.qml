@@ -12,7 +12,7 @@ Panel {
     readonly property var labels: ({
         "":"No action",start:"Start dictation",quick:"Quick transcribe",hold:"Hold to dictate",
         pasteLast:host.copyOnly?"Copy last text":"Paste last text",stop:"Stop dictation",
-        send:"Stop and send",ruleStop:"Stop using rules",reverseRule:"Stop and reverse rule",cancel:"Cancel dictation",open:"Open Kol"
+        send:"Stop and send",ruleStop:"Stop using rules",reverseRule:"Stop and reverse rule",toggleEnter:"Reverse rule",cancel:"Cancel dictation",open:"Open Kol"
     })
     readonly property var bindings: Guide.bindings(host.config)
     readonly property var shortcuts: Guide.rows(bindings,host.config.shortcutOrder || [])
@@ -102,15 +102,19 @@ Panel {
         glyph:listening?"keyboard":combo?"":"plus"
         kind:listening?"active":"normal"
         readonly property string keyName:actual || label
-        TextMetrics {
-            id:metrics
-            font.pixelSize:14
-            font.weight:Font.DemiBold
-            elide:Text.ElideMiddle
-            elideWidth:Math.max(40,capture.width-16)
-            text:capture.keyName
+        text:listening?"Press keys…":combo?"":"Add shortcut"
+        implicitHeight:Math.max(38,chord.implicitHeight+10)
+        Type {
+            id:chord
+            anchors.centerIn:parent
+            width:Math.max(1,parent.width-12)
+            text:capture.combo && !capture.listening ? capture.keyName.replace(/\+/g,"+\u200b") : ""
+            strong:true
+            color:capture.fg
+            horizontalAlignment:Text.AlignHCenter
+            wrapMode:Text.Wrap
+            elide:Text.ElideNone
         }
-        text:listening?"Press keys…":combo?metrics.elidedText:"Add shortcut"
         tip:listening?"Click to cancel":!combo?"Record a key combination":
             actual && actual!==label?"Requested "+label+" · System uses "+actual:"Change "+label
         Accessible.name:combo && !listening ? "Change shortcut "+keyName : text
@@ -166,7 +170,8 @@ Panel {
     }
     Info {
         Layout.fillWidth:true
-        text:panel.preset[2]==="reverseRule" ? "Flip Enter for this dictation only. If the rule would send, Kol just pastes. Otherwise it pastes and sends. Copy and history modes skip Enter." :
+        text:panel.preset[2]==="toggleEnter" ? "Toggle auto-send while recording or processing, just like the overlay Enter button. Recording continues." :
+             panel.preset[2]==="reverseRule" ? "Flip Enter for this dictation only. If the rule would send, Kol just pastes. Otherwise it pastes and sends. Copy and history modes skip Enter." :
              panel.preset[2]==="ruleStop" ? "Use the Auto-enter default in Dictation, with exceptions in Rules. The blue Enter button means this recording will send." :
              panel.preset[2]==="send" || panel.bindings.send?.length ?
              "Stop and send presses Enter after pasting. Copy and history modes skip Enter." :
@@ -292,7 +297,7 @@ Panel {
     }
     Tap { visible: panel.portal && !panel.setup; objectName:text; text: "System shortcuts"; onClicked: panel.host.call("shortcuts.configure") }
     Setting {
-        label: "After dictation"
+        label: "Default after dictation"
         help: (panel.host.config.paste && !panel.host.copyOnly || !panel.useKeyboard ? "" :
               "Pinned paste rules still apply. ") + (!panel.host.config.paste ? "Keep the result in Kol. Requires Save text in Data & privacy." : panel.host.copyOnly ?
               "Paste manually. For queued dictations, paste each result before choosing Copy next." : "Paste at the cursor in the active app.")

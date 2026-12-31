@@ -3,7 +3,7 @@
 namespace kol {
 namespace {
 const QStringList idleActions{"start", "quick", "hold", "pasteLast"};
-const QStringList recordingActions{"stop", "send", "ruleStop", "reverseRule", "cancel"};
+const QStringList recordingActions{"stop", "send", "ruleStop", "reverseRule", "toggleEnter", "cancel"};
 // The portal persists IDs. Keep the original IDs for a 3.x toggle, send, hold,
 // open or paste-last shortcut, and register a shared chord only once.
 QStringList route(const QString& id) {
@@ -47,6 +47,7 @@ QString shortcutLabel(const QString& id) {
     static const QMap<QString, QString> labels{
         {"start", "Start dictation"},  {"stop", "Stop dictation"},      {"send", "Stop, paste and send"},
         {"ruleStop", "Stop using rules"}, {"reverseRule", "Stop and reverse rule"},
+        {"toggleEnter", "Reverse rule"},
          {"quick", "Quick transcribe"}, {"cancel", "Cancel recording"},  {"hold", "Hold to dictate"},
         {"open", "Show Kol"},          {"pasteLast", "Paste last text"}};
     const auto actions = route(id);
@@ -257,7 +258,8 @@ Shortcuts::Shortcuts(std::unique_ptr<ShortcutBackend> platform) : platform_(std:
             // Store the action as of key-down. A hold can start recording
             // synchronously and its release still belongs to the same action.
             const auto actions = route(escape ? escapeAction_ : action);
-            auto command = actions.at(recording_ ? 1 : 0);
+            const bool loadingToggle = !loadingJob_.isEmpty() && actions.last() == "toggleEnter";
+            auto command = actions.at(recording_ || loadingToggle ? 1 : 0);
             if (command == "start" && (actions.last() == "ruleStop" || actions.last() == "reverseRule"))
                 command = "ruleStart";
             const int delay = holdMs_.value(combo).toInt();
@@ -380,6 +382,14 @@ QString Shortcuts::update(const QJsonObject& preferences) {
     }
     applyTiming();
     return {};
+}
+void Shortcuts::loadingEnter(const QString& job) {
+    if (loadingJob_ == job)
+        return;
+    for (const auto& action : pending_.keys())
+        if (route(action).last() == "toggleEnter")
+            cancelPending(action);
+    loadingJob_ = job;
 }
 void Shortcuts::recording(bool active, bool allowEscape) {
     // A screenshot picker temporarily owns Escape. F3 and any other shared

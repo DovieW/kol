@@ -91,7 +91,7 @@ export function checkMacPaste(app) {
 // The desktop stores action lists to preserve the order of alternate keys.
 // The editor groups them by key, with one action per state.
 export const idle = ["start","quick","hold","pasteLast"]
-export const recording = ["stop","send","ruleStop","reverseRule","cancel"]
+export const recording = ["stop","send","ruleStop","reverseRule","toggleEnter","cancel"]
 export function rows(map, order=[]) {
     const result=new Map()
     for (const key of [...idle,...recording,"open"]) {

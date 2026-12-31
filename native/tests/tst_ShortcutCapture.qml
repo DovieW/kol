@@ -179,6 +179,15 @@ Item {
             compare(fixture.config.shortcutBindings.cancel,["Ctrl+Esc"])
             compare(fixture.config.shortcutHoldMs,{})
         }
+        function test_toggleEnter() {
+            listen("toggleEnter")
+            fixture.shortcutCaptured("Ctrl+Shift+F10")
+            compare(section.item.bindings.toggleEnter,["Ctrl+Shift+F10"])
+            compare(section.item.bindings.start,["F3"])
+            const button=findChild(section,"capture-Ctrl+Shift+F10")
+            verify(!!button)
+            verify(button.Accessible.name.includes("Ctrl+Shift+F10"))
+        }
         function test_reverseRule() {
             listen("reverseRule")
             fixture.shortcutCaptured("F24")

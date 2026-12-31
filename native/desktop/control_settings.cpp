@@ -203,7 +203,7 @@ QJsonObject buildSchema() {
         {"loadingOverrides", QJsonArray::fromStringList(loadingKeys())}};
     QJsonObject shortcuts;
     for (const auto* action :
-         {"start", "quick", "hold", "pasteLast", "open", "stop", "send", "ruleStop", "reverseRule", "cancel"})
+         {"start", "quick", "hold", "pasteLast", "open", "stop", "send", "ruleStop", "reverseRule", "toggleEnter", "cancel"})
         shortcuts[action] = "0..8 portable key sequences or Windows side keys such as Right Alt";
     const auto base = defaults();
     QJsonObject keys;

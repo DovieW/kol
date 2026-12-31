@@ -86,6 +86,34 @@ class ShortcutTest final : public QObject {
             keys.recording(false);
         }
     }
+    void toggleEnterWithoutStopping() {
+        auto* backend = new FakeShortcuts;
+        Shortcuts shortcuts{std::unique_ptr<ShortcutBackend>(backend)};
+        auto prefs = defaults();
+        prefs["shortcutBindings"] = QJsonObject{{"start", QJsonArray{"F19"}},
+                                                {"toggleEnter", QJsonArray{"F19", "F24"}}};
+        QVERIFY(shortcuts.update(prefs).isEmpty());
+        QSignalSpy pressed(&shortcuts, &Shortcuts::pressed);
+        const auto tap = [&](const QString& key) {
+            const auto id = backend->requested.key(QKeySequence(key));
+            emit backend->key(id, true);
+            emit backend->key(id, false);
+        };
+        tap("F24");
+        QVERIFY(pressed.isEmpty());
+        shortcuts.recording(true);
+        tap("F24");
+        tap("F24");
+        shortcuts.recording(false);
+        shortcuts.loadingEnter("job");
+        tap("F19");
+        QCOMPARE(pressed.size(), 3);
+        for (const auto& args : pressed)
+            QCOMPARE(args.first().toString(), "toggleEnter");
+        shortcuts.loadingEnter({});
+        tap("F19");
+        QCOMPARE(pressed.last().first().toString(), "start");
+    }
     void reverseRuleShortcut() {
         auto* backend = new FakeShortcuts;
         Shortcuts shortcuts{std::unique_ptr<ShortcutBackend>(backend)};

@@ -109,6 +109,7 @@ class Desktop final : public QObject {
     EnterRules enterRules_;
     QElapsedTimer enterClock_;
     bool canEnter_ = false, enterClicked_ = false;
+    void toggleEnter();
     void applyEnterDecision();
     Destination recordingTarget_;
     QJsonObject recordingRules_;

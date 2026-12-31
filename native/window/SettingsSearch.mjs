@@ -73,7 +73,7 @@ export function results(text,cfg,mods,platform,portal) {
     add(7,"Model catalog","update refresh import json")
     add(7,"Check on launch","models metadata auto catalog")
     for(const [label,key] of [["Start dictation","start"],["Quick transcribe","quick"],["Hold to dictate","hold"],
-        ["Paste last text","pasteLast"],["Stop dictation","stop"],["Stop and send","send"],["Stop using rules","ruleStop"],["Stop and reverse rule","reverseRule"],
+        ["Paste last text","pasteLast"],["Stop dictation","stop"],["Stop and send","send"],["Stop using rules","ruleStop"],["Stop and reverse rule","reverseRule"],["Reverse rule","toggleEnter"],
         ["Cancel dictation","cancel"],["Open Kol","open"]])
         add(3,label,"key binding hotkey keyboard "+(key==="pasteLast"?"copy":"")+(key==="send"?" enter":""),"shortcut-"+key)
     add(3,"Shortcut hold time","hold ms milliseconds delay long press escape","hold-times|Shortcuts")
@@ -83,12 +83,12 @@ export function results(text,cfg,mods,platform,portal) {
     add(0,"Send by default","auto-enter allow block list rules","Auto-enter")
     add(0,"Remember Enter changes","auto-enter timeout override","Auto-enter")
     add(0,"Add a space between dictations","prepend space spacing continue timeout","Dictation spacing")
-    add(3,"After dictation","paste clipboard copy history")
-    add(3,"Keep transcript on clipboard","paste copy restore manual history","Keep transcript on clipboard|After dictation")
-    add(3,"Check focus before pasting","cursor window verify","Check focus before pasting|After dictation")
-    if(platform==="windows" && !cfg.protectPasteFocus) add(3,"Wait for paste before pressing Enter","auto send clipboard read","Wait for paste before pressing Enter|After dictation")
-    if(platform==="linux") add(3,"Keyboard & clipboard","permissions paste","Keyboard & clipboard|After dictation")
-    if(platform==="osx") add(3,"Accessibility","permissions paste","Accessibility|After dictation")
+    add(3,"Default after dictation","paste clipboard copy history")
+    add(3,"Keep transcript on clipboard","paste copy restore manual history","Keep transcript on clipboard|Default after dictation")
+    add(3,"Check focus before pasting","cursor window verify","Check focus before pasting|Default after dictation")
+    if(platform==="windows" && !cfg.protectPasteFocus) add(3,"Wait for paste before pressing Enter","auto send clipboard read","Wait for paste before pressing Enter|Default after dictation")
+    if(platform==="linux") add(3,"Keyboard & clipboard","permissions paste","Keyboard & clipboard|Default after dictation")
+    if(platform==="osx") add(3,"Accessibility","permissions paste","Accessibility|Default after dictation")
     for(const [name,keywords] of [["Command line","cli terminal automation"],["Files","file transcription video"],["YouTube","links videos playlists captions"],
         ["Meetings","live captions computer audio draft"],["Shared transcripts","external transcripts"],["Cleanup","enable rewrite"],["Rules","enable websites"]])
         if (cfg.managedFeatures?.["feature"+({"Command line":"Cli","Shared transcripts":"Shared"}[name] || name)]===undefined &&
