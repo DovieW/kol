@@ -214,6 +214,37 @@ Overlay::Overlay() {
     };
     connect(this, &QWindow::screenChanged, this, observeScreen);
     observeScreen(screen());
+#ifdef Q_OS_WIN
+    if (QGuiApplication::platformName() == "windows") {
+        // Windows can report WS_EX_TOPMOST even with a normal foreground
+        // window above the pill. Check only while visible, including pauses.
+        auto* stacking = new QTimer(this);
+        stacking->setInterval(500);
+        connect(this, &QWindow::visibleChanged, stacking, [stacking](bool visible) {
+            if (visible)
+                stacking->start();
+            else
+                stacking->stop();
+        });
+        connect(stacking, &QTimer::timeout, this, [this] {
+            if (!isVisible() || !handle() || suppressed_ || exit_.isValid())
+                return;
+            const auto pill = reinterpret_cast<HWND>(winId());
+            const auto foreground = GetForegroundWindow();
+            const auto topmost = [](HWND w) { return GetWindowLongPtrW(w, GWL_EXSTYLE) & WS_EX_TOPMOST; };
+            if (topmost(pill)) {
+                if (!foreground || foreground == pill || topmost(foreground))
+                    return;
+                auto above = GetWindow(pill, GW_HWNDPREV);
+                for (int i = 0; above && above != foreground && i < 128; ++i)
+                    above = GetWindow(above, GW_HWNDPREV);
+                if (above != foreground)
+                    return;
+            }
+            SetWindowPos(pill, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+        });
+    }
+#endif
 }
 void Overlay::configure(const QJsonObject& preferences) {
     if (exit_.isValid())

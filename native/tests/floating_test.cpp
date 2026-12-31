@@ -89,6 +89,16 @@ int main(int argc, char** argv) {
     overlay.suppress(false);
     if (!verify(overlay))
         qFatal("Remapping the recording overlay changed its native flags");
+#ifdef Q_OS_WIN
+    const auto pill = reinterpret_cast<HWND>(overlay.winId());
+    if (!SetWindowPos(pill, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE))
+        qFatal("Could not simulate the overlay losing topmost status");
+    QEventLoop recovery;
+    QTimer::singleShot(1200, &recovery, &QEventLoop::quit);
+    recovery.exec();
+    if (!(GetWindowLongPtrW(pill, GWL_EXSTYLE) & WS_EX_TOPMOST) || !verify(overlay))
+        qFatal("Overlay did not recover topmost status without activation");
+#endif
 #ifdef Q_OS_MACOS
     NSView* pillView = (__bridge NSView*)reinterpret_cast<void*>(overlay.winId());
     [pillView.window orderOut:nil];
