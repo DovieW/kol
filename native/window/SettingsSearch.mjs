@@ -86,6 +86,7 @@ export function results(text,cfg,mods,platform,portal) {
     add(3,"Default after dictation","paste clipboard copy history")
     add(3,"Keep transcript on clipboard","paste copy restore manual history","Keep transcript on clipboard|Default after dictation")
     add(3,"Check focus before pasting","cursor window verify","Check focus before pasting|Default after dictation")
+    if(platform==="windows") add(3,"Check clipboard availability before pasting","busy retry lock ctrl v","Check clipboard availability before pasting|Default after dictation")
     if(platform==="windows" && !cfg.protectPasteFocus) add(3,"Wait for paste before pressing Enter","auto send clipboard read","Wait for paste before pressing Enter|Default after dictation")
     if(platform==="linux") add(3,"Keyboard & clipboard","permissions paste","Keyboard & clipboard|Default after dictation")
     if(platform==="osx") add(3,"Accessibility","permissions paste","Accessibility|Default after dictation")

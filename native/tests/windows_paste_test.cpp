@@ -436,16 +436,25 @@ class WindowsPaste : public QObject {
         QTRY_VERIFY_WITH_TIMEOUT(!insertion.status()["clipboardOfferPending"].toBool(), 2400);
         QCOMPARE(clipboard->text(), QString("ignored"));
     }
+    void listenerLocksAfterOffer_data() {
+        QTest::addColumn<bool>("send");
+        QTest::addColumn<bool>("guard");
+        QTest::newRow("paste") << false << false;
+        QTest::newRow("timed-send") << true << false;
+        QTest::newRow("guarded-send") << true << true;
+    }
     void listenerLocksAfterOffer() {
+        QFETCH(bool, send);
+        QFETCH(bool, guard);
         target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
         QVERIFY(target.waitForStarted());
         QTRY_VERIFY_WITH_TIMEOUT((window = focusedTarget(target.processId())) != nullptr, 4000);
         auto* clipboard = QGuiApplication::clipboard();
         clipboard->setText("original");
         kol::Insertion insertion;
-        insertion.mode("standard", false);
+        insertion.mode("standard", false, guard);
         QSignalSpy finished(&insertion, &kol::Insertion::finished);
-        insertion.deliver(1, "once", false, false, [] { return false; }, {});
+        insertion.deliver(1, "once", send, false, [] { return false; }, {});
         {
             // A listener without a window holds the clipboard during the
             // first dispatch attempt. No key should reach the terminal yet.
@@ -464,12 +473,12 @@ class WindowsPaste : public QObject {
             const auto unlock = qScopeGuard([&] { release.release(); });
             QVERIFY(ready.tryAcquire(1, 1000));
             QVERIFY(locked);
-            QTRY_VERIFY_WITH_TIMEOUT(insertion.status()["clipboardBusyRetries"].toInt() > 0, 350);
+            QTRY_VERIFY_WITH_TIMEOUT(insertion.status()["clipboardBusyRetries"].toInt() >= 2, 350);
             QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(0));
         }
         QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 3000);
         QCOMPARE(received(window), QString("once"));
-        QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(1));
+        QTRY_COMPARE_WITH_TIMEOUT(SendMessageW(window, stats, 0, 0), LRESULT(send ? 101 : 1), 1000);
         QCOMPARE(clipboard->text(), QString("once"));
     }
     void replacedBeforeSend() {
@@ -507,17 +516,20 @@ class WindowsPaste : public QObject {
         QTest::addColumn<bool>("anonymous");
         QTest::addColumn<bool>("replace");
         QTest::addColumn<bool>("guard");
-        QTest::newRow("slow-target") << 600 << false << false << true;
-        QTest::newRow("no-reader") << -1 << false << false << true;
-        QTest::newRow("unknown-reader") << 0 << true << false << true;
-        QTest::newRow("new-copy") << -1 << false << true << true;
-        QTest::newRow("opt-out") << -1 << false << false << false;
+        QTest::addColumn<bool>("probe");
+        QTest::newRow("guard-without-probe") << -1 << false << false << true << false;
+        QTest::newRow("slow-target") << 600 << false << false << true << true;
+        QTest::newRow("no-reader") << -1 << false << false << true << true;
+        QTest::newRow("unknown-reader") << 0 << true << false << true << true;
+        QTest::newRow("new-copy") << -1 << false << true << true << true;
+        QTest::newRow("opt-out") << -1 << false << false << false << true;
     }
     void autoSendRead() {
         QFETCH(int, delay);
         QFETCH(bool, anonymous);
         QFETCH(bool, replace);
         QFETCH(bool, guard);
+        QFETCH(bool, probe);
         target.start(QCoreApplication::applicationFilePath(), {"--terminal"});
         QVERIFY(target.waitForStarted());
         QTRY_VERIFY_WITH_TIMEOUT((window = focusedTarget(target.processId())) != nullptr, 4000);
@@ -525,7 +537,7 @@ class WindowsPaste : public QObject {
         auto* clipboard = QGuiApplication::clipboard();
         clipboard->setText("prior");
         kol::Insertion insertion;
-        insertion.mode("standard", false, guard);
+        insertion.mode("standard", false, guard, true, probe);
         QSignalSpy finished(&insertion, &kol::Insertion::finished);
         insertion.deliver(1, "sample", true, false, [] { return false; }, {});
         if (replace) {
@@ -571,6 +583,7 @@ class WindowsPaste : public QObject {
             insertion.paste(1, "must not arrive", false);
             QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 2000);
             QCOMPARE(insertion.failure(), kol::DesktopInput::Failure::ClipboardBusy);
+            QVERIFY(insertion.status()["clipboardBusyRetries"].toInt() >= 2);
         }
         QCOMPARE(SendMessageW(window, stats, 0, 0), LRESULT(0));
         QCOMPARE(clipboard->text(), QString("original"));

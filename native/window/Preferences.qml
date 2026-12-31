@@ -254,6 +254,13 @@ Item {
                             Toggle { checked:!!root.cfg.protectPasteFocus; onClicked:root.host.save({protectPasteFocus:checked}) }
                         }
                         Setting {
+                            visible: Qt.platform.os === "windows"
+                            label: "Check clipboard availability before pasting"
+                            help: "If another app is using the clipboard, Kol retries the check for about half a second before pasting. It sends Ctrl+V only once."
+                            active: !root.host.status.busy
+                            Toggle { checked: root.cfg.checkClipboardAvailability !== false; onClicked: root.host.save({checkClipboardAvailability:checked}) }
+                        }
+                        Setting {
                             visible: Qt.platform.os === "windows" && !root.cfg.protectPasteFocus
                             label: "Wait for paste before pressing Enter"
                             help: "When enabled, Kol waits up to 1.5 seconds for the app to read the clipboard. Some apps paste successfully without a detectable read, so Kol may skip Enter."

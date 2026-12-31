@@ -65,7 +65,8 @@ requires a platform that can register it during recording only.
 
 `keepTranscriptOnClipboard` defaults to `true`. Set it to `false` to request
 restoration after automatic paste. Copy and history-only delivery retain
-their existing behavior. `requireClipboardRead` defaults to `false` and controls the
+their existing behavior. On Windows, `checkClipboardAvailability` defaults
+to `true` and controls the access check before Ctrl+V. `requireClipboardRead` defaults to `false` and controls the
 Windows safeguard before sending Enter.
 
 ## Find a transcript and export an excerpt

@@ -246,6 +246,7 @@ QJsonObject defaults() {
             {"reduceMotion", false},
             {"paste", true},
             {"protectPasteFocus", false},
+            {"checkClipboardAvailability", true},
             {"requireClipboardRead", false},
             {"keepTranscriptOnClipboard", true},
             {"pauseOnKolFocus", false},

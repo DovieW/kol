@@ -54,6 +54,7 @@ class InsertionTest final : public QObject {
         auto* editor = new TestInput;
         Insertion input{std::unique_ptr<DesktopInput>(editor)};
         input.mode("standard");
+        QVERIFY(editor->checkClipboardAvailability);
         input.paste(1, "hello", true);
         QVERIFY(!editor->waitForClipboardRead);
         QVERIFY(editor->keepTranscriptOnClipboard);
@@ -64,7 +65,8 @@ class InsertionTest final : public QObject {
         auto* editor = new TestInput;
         Insertion input{std::unique_ptr<DesktopInput>(editor)};
         QSignalSpy done(&input, &Insertion::finished);
-        input.mode("standard", false, true);
+        input.mode("standard", false, true, true, false);
+        QVERIFY(!editor->checkClipboardAvailability);
         input.paste(1, "hello", true);
         QVERIFY(editor->keepTranscriptOnClipboard);
         QVERIFY(editor->waitForClipboardRead);

@@ -81,7 +81,8 @@ class Events {
         UnexpectedExit,
         WindowCrashed,
         WindowShortcut,
-        WindowForegroundAtFrame
+        WindowForegroundAtFrame,
+        ClipboardBusyRetries
     };
     Q_ENUM(Code)
     void beginSession(const QString& provider);

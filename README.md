@@ -620,6 +620,12 @@ cannot verify a send destination before Ctrl+V, Kol tries ordinary paste
 at the current cursor and skips Enter. Once Ctrl+V is dispatched, Kol
 never sends it a second time automatically.
 
+On Windows, **Settings → Shortcuts → Check clipboard availability before
+pasting** is on by default. After writing the transcript, Kol checks whether
+the clipboard can be opened. If it stays busy, Kol retries at least twice
+over a window of about half a second. If it remains locked, Kol skips both
+Ctrl+V and Enter. Kol never repeats Ctrl+V automatically.
+
 By default, Windows auto-send waits 220 ms after Ctrl+V before attempting
 Enter. Kol still checks the destination, but a slow app may receive Enter
 before it finishes pasting. To require a clipboard read, turn on

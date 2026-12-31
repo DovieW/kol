@@ -327,6 +327,13 @@ Panel {
         Toggle { checked: panel.host.config.protectPasteFocus; onClicked: panel.host.save({protectPasteFocus:checked}) }
     }
     Setting {
+        visible: panel.useKeyboard && Qt.platform.os === "windows"
+        label: "Check clipboard availability before pasting"
+        help: "If another app is using the clipboard, Kol retries the check for about half a second before pasting. It sends Ctrl+V only once."
+        active: !panel.host.status.busy
+        Toggle { checked: panel.host.config.checkClipboardAvailability !== false; onClicked: panel.host.save({checkClipboardAvailability:checked}) }
+    }
+    Setting {
         visible: panel.useKeyboard && Qt.platform.os === "windows" && !panel.host.config.protectPasteFocus
         label: "Wait for paste before pressing Enter"
         help: "When enabled, Kol waits up to 1.5 seconds for the app to read the clipboard. Some apps paste successfully without a detectable read, so Kol may skip Enter."

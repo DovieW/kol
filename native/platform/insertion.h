@@ -21,6 +21,7 @@ class DesktopInput : public QObject {
     };
     Q_ENUM(Failure)
     QString deliveryId;
+    bool checkClipboardAvailability = true;
     bool waitForClipboardRead = false;
     bool keepTranscriptOnClipboard = true;
     // Recheck after waiting for shortcut release or clipboard access. The
@@ -73,7 +74,8 @@ class Insertion final : public QObject {
     bool retryEnter();
     std::function<bool()> contextValid;
     void mode(const QString& value, bool protectFocus = false, bool requireClipboardRead = false,
-              bool keepTranscriptOnClipboard = true) {
+              bool keepTranscriptOnClipboard = true, bool checkClipboardAvailability = true) {
+        input_->checkClipboardAvailability = checkClipboardAvailability;
         input_->keepTranscriptOnClipboard = keepTranscriptOnClipboard;
         requireClipboardRead_ = requireClipboardRead;
         protectFocus_ = protectFocus;

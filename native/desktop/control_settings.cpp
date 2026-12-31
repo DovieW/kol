@@ -29,7 +29,7 @@ const QMap<QString, QStringList> groups{
       "cleanupProvider", "serviceTier", "effort", "cleanupPrompt", "replacements", "vocabulary"}},
     {"shortcuts", {"toggle", "send", "hold", "open", "pasteLast", "shortcutBindings", "shortcutOrder", "shortcutHoldMs"}},
     {"insertion",
-     {"paste", "protectPasteFocus", "requireClipboardRead", "keepTranscriptOnClipboard", "ruleEnterDefault", "enterOverrideSeconds", "autoSpace",
+     {"paste", "protectPasteFocus", "checkClipboardAvailability", "requireClipboardRead", "keepTranscriptOnClipboard", "ruleEnterDefault", "enterOverrideSeconds", "autoSpace",
       "pauseOnKolFocus", "showClipboardWarnings", "autoSpaceSeconds", "allowCrossAppEnter", "plasmaPaste"}},
     {"features",
      {"featureFiles", "featureYouTube", "featureMeetings", "featureShared", "featureCleanup",
@@ -91,7 +91,7 @@ const QStringList confirmEdits{
     "networkProxy",  "customProviders", "diagnosticsProvider", "screenEnabled",
     "screenMode",    "raceSpeech",      "raceCleanup",         "startAtLogin",
     "startupMethod", "autoUpdate",      "allowCrossAppEnter",  "appRules",
-    "requireClipboardRead", "siteRules", "profiles",        "ruleEnterDefault",    "cleanupProfiles"};
+    "checkClipboardAvailability", "requireClipboardRead", "siteRules", "profiles",        "ruleEnterDefault",    "cleanupProfiles"};
 const QStringList legacyKeys{"toggle", "send", "hold", "open", "pasteLast"};
 QString typeOf(const QJsonValue& v) {
     if (v.isArray())

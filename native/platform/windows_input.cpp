@@ -225,6 +225,7 @@ class WindowsInput final : public DesktopInput {
         failure_ = Failure::NoFailure;
         read_.clear();
         busyRetries_ = 0;
+        probeRetries_ = 0;
         elapsed_ = 0;
         wait_.start();
         prepare(text, verify, requireTarget);
@@ -242,7 +243,11 @@ class WindowsInput final : public DesktopInput {
             : Failure::ModifiersHeld;
         // Wait for key-up or a temporary clipboard lock *before* changing the
         // clipboard. Once any keystroke is sent, never replay the shortcut.
-        if ((reason == Failure::ModifiersHeld || reason == Failure::ClipboardBusy) && wait_.elapsed() < 500) {
+        const bool busy = reason == Failure::ClipboardBusy;
+        if ((reason == Failure::ModifiersHeld && wait_.elapsed() < 500) ||
+            (busy && (busyRetries_ < 2 || wait_.elapsed() < 500))) {
+            if (busy)
+                ++busyRetries_;
             QTimer::singleShot(20, this, [this, generation, text, verify, requireTarget] {
                 if (generation == generation_)
                     prepare(text, verify, requireTarget);
@@ -255,16 +260,22 @@ class WindowsInput final : public DesktopInput {
             return;
         swap_ = std::move(offer);
         emit milestone("clipboard");
-        if (!requireTarget || waitForClipboardRead) {
-            // Publishing wakes clipboard listeners. Some terminals only try
-            // OpenClipboard once on Ctrl+V. Give listeners a turn and check
-            // for contention before committing the one permitted shortcut.
-            wait_.restart();
-            QTimer::singleShot(35, this, [this, generation, requireTarget] { sendWhenAvailable(generation, requireTarget); });
-            return;
-        }
-        if (!sendShortcut(true))
-            return;
+        const auto dispatch = [this, generation, requireTarget, text, before, verify] {
+            if (!sendShortcut(requireTarget))
+                return;
+            if (!requireTarget || waitForClipboardRead)
+                return awaitReader(generation, requireTarget);
+            awaitTimedPaste(generation, text, before, verify);
+        };
+        if (!checkClipboardAvailability)
+            return dispatch();
+        // Publishing wakes clipboard listeners. Give them a turn before
+        // checking access, independently of post-paste read confirmation.
+        wait_.restart();
+        QTimer::singleShot(35, this, [this, generation, dispatch] { sendWhenAvailable(generation, dispatch); });
+    }
+    void awaitTimedPaste(quint64 generation, const QString& text, const ComPtr<IUIAutomationTextRange>& before,
+                         bool verify) {
         QTimer::singleShot(220, this, [this, generation, text, before, verify] {
             if (generation != generation_)
                 return;
@@ -292,7 +303,7 @@ class WindowsInput final : public DesktopInput {
             finish(confirmed, 0);
         });
     }
-    void sendWhenAvailable(quint64 generation, bool requireTarget) {
+    void sendWhenAvailable(quint64 generation, const std::function<void()>& dispatch) {
         if (generation != generation_ || !swap_)
             return;
         if (!swap_->current())
@@ -300,9 +311,11 @@ class WindowsInput final : public DesktopInput {
         // GetOpenClipboardWindow cannot detect OpenClipboard(nullptr).
         // Probe without reading or replacing the delayed text.
         if (!swap_->available()) {
-            ++busyRetries_;
-            if (wait_.elapsed() < 500) {
-                QTimer::singleShot(15, this, [this, generation, requireTarget] { sendWhenAvailable(generation, requireTarget); });
+            // Even if a slow event loop consumed the time budget, retry twice.
+            if (probeRetries_ < 2 || wait_.elapsed() < 500) {
+                ++probeRetries_;
+                ++busyRetries_;
+                QTimer::singleShot(15, this, [this, generation, dispatch] { sendWhenAvailable(generation, dispatch); });
                 return;
             }
             // Wait until the other process releases the clipboard before
@@ -316,8 +329,9 @@ class WindowsInput final : public DesktopInput {
             restoreTimer_.start(20);
             return refuse(Failure::ClipboardBusy);
         }
-        if (!sendShortcut(requireTarget))
-            return;
+        dispatch();
+    }
+    void awaitReader(quint64 generation, bool requireTarget) {
         wait_.restart();
         // Only auto-send waits for a reader before completing delivery.
         QTimer::singleShot(220, this, [this, generation, requireTarget] {
@@ -483,7 +497,7 @@ class WindowsInput final : public DesktopInput {
     QString deferredId_;
     bool deferredDispatched_ = false;
     qint64 elapsed_ = 0;
-    int busyRetries_ = 0;
+    int busyRetries_ = 0, probeRetries_ = 0;
     QString read_;
     std::unique_ptr<ClipboardSwap> swap_;
     std::unique_ptr<ClipboardSwap> deferred_;

@@ -143,6 +143,11 @@ the resident process and a private virtual microphone.
   Only the restoration option should set `clipboardRestorePending`.
   Queue another paste, cancel it, then dictate again. Verify the latest
   transcript stays on the clipboard and a newer user copy always wins.
+- With **Check clipboard availability before pasting** on (the default), hold
+  the clipboard after publication for 150 ms. Test paste and auto-send.
+  Verify at least two retries before one Ctrl+V. Keep it locked for a full
+  second and verify neither Ctrl+V nor Enter is sent. Disable the check and
+  verify the separate clipboard read setting still works.
 - With **Wait for paste before pressing Enter** on, verify a
   slow target receives one Ctrl+V and then Enter after reading the clipboard.
   An unknown reader or no read within 1.5 seconds should skip Enter without

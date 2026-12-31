@@ -433,7 +433,7 @@ void Desktop::configureInput() {
     if (keyboard && mode == "copy")
         mode = defaultPasteMode();
     input_.mode(mode, p["protectPasteFocus"].toBool(), p["requireClipboardRead"].toBool(false),
-                p["keepTranscriptOnClipboard"].toBool(true));
+                p["keepTranscriptOnClipboard"].toBool(true), p["checkClipboardAvailability"].toBool(true));
     if (!renewingAccess_)
         input_.enable(keyboard || p["paste"].toBool(), p["pasteRevoked"].toBool());
 }
@@ -789,6 +789,11 @@ void Desktop::wire() {
     connect(&input_, &Insertion::milestone, this, [this](quint64, const QString& name) {
         if (name == "clipboard" || name == "dispatch" || name == "enter" || name == "entered")
             deliveryStage_ = name;
+        if (name == "dispatch") {
+            const auto retries = input_.status()["clipboardBusyRetries"].toInt();
+            if (retries > 0)
+                events_.append(Code::ClipboardBusyRetries, retries);
+        }
         if ((name == "clipboardKept" || name == "clipboardReplaced") &&
             !settings_.effective()["showClipboardWarnings"].toBool(true))
             return;
@@ -1549,7 +1554,7 @@ QString Desktop::configure(const QJsonObject& patch) {
     // The audio/provider job has its own snapshot. Only shared resources
     // such as an in-flight clipboard transaction need a save barrier.
     if (dictation_.busy()) {
-        for (const auto* key : {"paste", "plasmaPaste", "protectPasteFocus", "requireClipboardRead",
+        for (const auto* key : {"paste", "plasmaPaste", "protectPasteFocus", "checkClipboardAvailability", "requireClipboardRead",
                                 "keepTranscriptOnClipboard", "keepAudio", "keepText",
                                 "keepCanceledAudio",
                                 "audioDays", "textDays", "shortcutBindings", "shortcutHoldMs", "toggle", "send", "hold", "open", "pasteLast"}) {
@@ -1665,6 +1670,7 @@ QString Desktop::configure(const QJsonObject& patch) {
     const bool inputChanged = onboarding || before["paste"] != prefs["paste"] ||
                               before["plasmaPaste"] != prefs["plasmaPaste"] ||
                               before["keepTranscriptOnClipboard"] != prefs["keepTranscriptOnClipboard"] ||
+                              before["checkClipboardAvailability"] != prefs["checkClipboardAvailability"] ||
                               before["requireClipboardRead"] != prefs["requireClipboardRead"] ||
                               before["protectPasteFocus"] != prefs["protectPasteFocus"] ||
                               before["pasteRevoked"] != prefs["pasteRevoked"] ||
