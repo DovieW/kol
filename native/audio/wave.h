@@ -42,16 +42,19 @@ qint64 audioBytes(const QString& path);
 
 class WaveWriter {
   public:
-    bool open(const QString& path);
+    bool open(const QString& path, bool buffer = false);
+    bool commitBuffer();
     bool append(QByteArrayView pcm);
     bool flush();
-    bool finish();
+    bool finish(bool discardBuffer = false);
     qint64 size() const { return size_; }
     bool digitalSilence() const { return size_ > 0 && !hasSignal_; }
     qint64 flushed() const { return flushed_; }
 
   private:
     QFile file_;
+    QByteArray pending_;
+    bool buffering_ = false;
     qint64 size_ = 0;
     qint64 flushed_ = 0;
     bool hasSignal_ = false;

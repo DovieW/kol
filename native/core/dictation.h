@@ -45,6 +45,7 @@ class Dictation final : public QObject {
     Mode mode() const { return mode_; }
     QString id() const { return id_; }
     bool busy() const { return state_ != State::Idle; }
+    bool discardingShort() const { return discardShort_; }
     bool capturing() const { return state_ == State::Starting || state_ == State::Recording; }
     QString start(const QJsonObject& preferences, Mode mode = Mode::Toggle, bool autoEnter = false,
                   const QString& matchedApp = {});
@@ -145,7 +146,8 @@ class Dictation final : public QObject {
     QJsonObject peerCall_;
     State state_ = State::Idle;
     Mode mode_ = Mode::Toggle;
-    QElapsedTimer clock_;
+    QElapsedTimer clock_, recordingClock_;
+    bool discardShort_ = false, pendingLive_ = false;
     QJsonObject timing_, call_;
     QJsonObject outcome_;
     QString original_;

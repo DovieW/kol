@@ -641,6 +641,7 @@ class WindowsPaste : public QObject {
         prefs["plasmaPaste"] = "standard";
         prefs["paste"] = true;
         prefs["cleanup"] = false;
+        prefs["minimumDictationMs"] = 0;
         QVERIFY(queue.start(prefs).isEmpty());
         QCOMPARE(capture.count(), 1);
         QVERIFY(queue.stop().isEmpty());

@@ -60,7 +60,7 @@ class CaptureWorker final : public QObject {
         prefs_ = preferences;
         waveformEnabled_ = !prefs_["skipWaveform"].toBool();
         failed_.clear();
-        if (!writer_.open(path)) {
+        if (!writer_.open(path, !mix_ && prefs_["minimumDictationMs"].toInt() > 0)) {
             releaseInput();
             emit owner_.finished(generation, 0, "Cannot prepare the recording. Check free disk space.");
             return;
@@ -245,6 +245,10 @@ class CaptureWorker final : public QObject {
         clock_.start();
         deadline_->start(4000);
     }
+    void commitBuffer(quint64 generation) {
+        if (generation == generation_ && source_ && !warm_ && !writer_.commitBuffer())
+            stop(generation, "Cannot save audio. Check free disk space.");
+    }
     void stop(quint64 generation, QString reason = {}, Capture::AfterStop policy = Capture::AfterStop::Release) {
         if (probe_ && generation == generation_)
             return finishProbe("Comparison stopped.");
@@ -256,7 +260,7 @@ class CaptureWorker final : public QObject {
             reason = "The recording ended with incomplete audio.";
         if (mix_ && writer_.size() > 0 && writer_.flush())
             emit owner_.checkpoint(generation_, writer_.size(), mix_->hasSpeech());
-        if (!writer_.finish() && reason.isEmpty())
+        if (!writer_.finish(policy == Capture::AfterStop::Discard) && reason.isEmpty())
             reason = writer_.size() ? "Could not finish saving audio." : "No audio received.";
         const bool resume = policy == Capture::AfterStop::ResumeWarm;
         if (!mix_ && !resume && reason.isEmpty() && writer_.digitalSilence())
@@ -552,10 +556,13 @@ void Capture::start(quint64 generation, const QJsonObject& preferences, const QS
         trigger.start();
     QJsonObject prefs;
     for (const auto* key : {"device", "micFallback", "microphones", "warmSeconds", "preRoll",
-                            "nativeInput", "skipWaveform"})
+                            "nativeInput", "skipWaveform", "minimumDictationMs"})
         prefs[key] = preferences[key];
     QMetaObject::invokeMethod(
         worker_, [=, worker = worker_] { worker->start(generation, prefs, path, trigger, mix); });
+}
+void Capture::commitBuffer(quint64 generation) {
+    QMetaObject::invokeMethod(worker_, [=, worker = worker_] { worker->commitBuffer(generation); });
 }
 void Capture::cool() {
     QMetaObject::invokeMethod(worker_, &CaptureWorker::cool);

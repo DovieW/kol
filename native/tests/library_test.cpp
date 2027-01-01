@@ -15,6 +15,10 @@ class LibraryTest final : public QObject {
         QTemporaryDir dir;
         Settings settings(dir.path());
         QCOMPARE(settings.values()["warmSeconds"].toInt(),0);
+        for (int ms : {0, 750, 5000})
+            QVERIFY(settings.update({{"minimumDictationMs", ms}}).isEmpty());
+        for (double ms : {-1.0, 0.5, 5001.0})
+            QVERIFY(!settings.update({{"minimumDictationMs", ms}}).isEmpty());
         QVERIFY(!settings.values()["readySound"].toBool());
         QVERIFY(!settings.update({{"preRoll",true}}).isEmpty());
         for (int seconds : {300, 600, 1800})

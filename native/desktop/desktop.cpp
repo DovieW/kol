@@ -607,6 +607,7 @@ void Desktop::wire() {
                 job->useTriggerClock(clock_);
                 auto prefs = job->preferences();
                 if (Dictation::testing(job->mode())) {
+                    prefs["minimumDictationMs"] = 0;
                     if (job->mode() == Dictation::Mode::StartupBenchmark) {
                         QJsonObject options;
                         for (const auto* key : {"warmSeconds", "preRoll", "nativeInput", "readySound"})
@@ -625,8 +626,15 @@ void Desktop::wire() {
                     comparisonToken_ = token;
                     quietJobs_.insert(comparisonId_);
                     audio_.compareFormats(token, prefs);
-                } else
+                } else {
                     audio_.start(token, prefs, path, clock_);
+                    const int minimum = prefs["minimumDictationMs"].toInt();
+                    if (minimum > 0)
+                        QTimer::singleShot(minimum, Qt::PreciseTimer, job, [this, job, token] {
+                            if (job->capturing())
+                                audio_.commitBuffer(token);
+                        });
+                }
                 updatePill();
                 keys_.recording(true, !screen_.selecting());
                 publish();
@@ -658,7 +666,9 @@ void Desktop::wire() {
         // in either service must not extend the saved microphone recording.
         const bool save = dictation_.state() == State::Stopping && !dictation_.testing();
         const bool cancel = dictation_.state() == State::Cancelling && !dictation_.testing();
-        audio_.stop(generation, save ? Capture::AfterStop::StartWarm
+        const bool discard = cancel && dictation_.current()->discardingShort();
+        audio_.stop(generation, discard ? Capture::AfterStop::Discard
+                                     : save ? Capture::AfterStop::StartWarm
                                      : cancel ? Capture::AfterStop::ResumeWarm : Capture::AfterStop::Release);
         if (save) {
             if (canEnter_)

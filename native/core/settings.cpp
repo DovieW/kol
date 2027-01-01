@@ -162,6 +162,7 @@ QJsonObject defaults() {
             {"raceSpeech", false},
             {"raceCleanup", false},
             {"micFallback", true},
+            {"minimumDictationMs", 750},
             {"warmSeconds", 0},
             {"preRoll", false},
             {"readySound", false},
@@ -556,6 +557,9 @@ QString SettingsValidation::check(const QJsonObject& p) {
     if (!timeouts.contains(p["autoSpaceSeconds"].toInt(-1)) ||
         (p["enterOverrideSeconds"] != 0 && !timeouts.contains(p["enterOverrideSeconds"].toInt(-1))))
         return "Choose an available spacing or Enter timeout.";
+    const int minimum = p["minimumDictationMs"].toInt(-1);
+    if (minimum < 0 || minimum > 5000)
+        return "Minimum dictation length must be between 0 and 5000 milliseconds.";
     if (!QList<int>{0, 15, 30, 60, 120, 300, 600, 1800}.contains(p["warmSeconds"].toInt(-1)) ||
         (p["preRoll"].toBool() && p["warmSeconds"] == 0))
         return "Choose a warm-up interval before enabling microphone pre-roll.";

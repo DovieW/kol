@@ -30,6 +30,7 @@ export function results(text,cfg,mods,platform,portal) {
     add(0,"Dictation provider","speech to text api","Provider")
     add(0,"Dictation model","transcribe speech","Model")
     add(0,"Microphone","input device default test mic")
+    add(0,"Minimum dictation length","microphone discard short recordings duration milliseconds threshold")
     add(0,"Automatic fallback","microphone switch disconnect")
     add(0,"Microphone priority","rename names order inputs enable disable","Names & priority|Microphone","mic")
     add(0,"Keep microphone warm","startup delay latency pre roll",undefined,"startup")

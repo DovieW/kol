@@ -139,6 +139,25 @@ Panel {
         help:"If a mic disconnects or stops sending audio, continue the same recording on the next enabled mic."
         Toggle { checked:!!form.host.config.micFallback; onClicked:form.host.save({micFallback:checked}) }
     }
+    Setting {
+        label: "Minimum dictation length"
+        help: "Silently discard shorter recordings. Set to 0 to keep all lengths."
+        RowLayout {
+            Field {
+                objectName: "minimumDictationMs"
+                implicitWidth: 84
+                readonly property int saved: form.host.config.minimumDictationMs ?? 750
+                text: String(saved)
+                validator: IntValidator { bottom: 0; top: 5000 }
+                onEditingFinished: {
+                    if (acceptableInput && Number(text) !== saved)
+                        form.host.save({minimumDictationMs: Number(text)})
+                    text = Qt.binding(() => String(saved))
+                }
+            }
+            Type { text: "ms" }
+        }
+    }
     Tap {
         id: startup; objectName:text
         visible: !!form.host.config.onboarded

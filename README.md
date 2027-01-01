@@ -257,6 +257,12 @@ takes longer than 250 ms to start, Kol shows a spinner until it is ready.
 On macOS, Kol uses the microphone’s native format when its sample rate
 differs from 16 kHz and converts the audio locally.
 
+**Settings → Dictation → Microphone → Minimum dictation length** silently
+discards dictations stopped before 750 ms by default. Choose 0–5000 ms
+(0 disables the cutoff). Kol buffers the opening audio in memory and
+delays live transcription until the cutoff. Pre-roll does not count toward
+the minimum. Meetings, microphone tests and imported audio are unaffected.
+
 Expand **Microphone startup** for slow devices.
 
 - Choose **Run benchmark** under **Microphone startup benchmark**. Kol compares

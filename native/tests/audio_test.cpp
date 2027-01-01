@@ -11,6 +11,27 @@ using namespace kol;
 class AudioTest final : public QObject {
     Q_OBJECT
   private slots:
+    void bufferedCapture() {
+        QTemporaryDir tmp;
+        WaveWriter writer;
+        const QByteArray pcm(BytesPerSecond, 'x');
+        for (int mode : {0, 1, 2}) {
+            const auto path = tmp.filePath(QString::number(mode) + ".wav");
+            QVERIFY(writer.open(path, true));
+            QVERIFY(writer.append(pcm));
+            QCOMPARE(writer.size(), pcm.size());
+            QCOMPARE(QFileInfo(path).size(), WaveHeaderSize);
+            if (mode == 2) {
+                QVERIFY(writer.commitBuffer());
+                QCOMPARE(writer.flushed(), pcm.size());
+                QVERIFY(writer.append(pcm));
+            }
+            QVERIFY(writer.finish(mode == 0));
+            QCOMPARE(QFileInfo(path).size(), WaveHeaderSize + mode * pcm.size());
+            if (mode)
+                QCOMPARE(audioBytes(path), mode * pcm.size());
+        }
+    }
     void compressedAudio() {
         QTemporaryDir tmp;
         for (int frames : {1, 160, 216, 320, 15896, 16000, 34000, 160000}) {

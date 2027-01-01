@@ -107,6 +107,7 @@ try {
   }
   for (const [index, mode, gesture] of cases) {
     writeFileSync(join(profile, "settings.json"), JSON.stringify({
+      minimumDictationMs: 0,
       onboarded: true, sourceChosen: true, openaiSource: "mods", paste: false, cleanup: true,
       screenEnabled: true, screenMode: mode, toggle: "", hold: "", send: "", open: "", pasteLast: "",
     }))

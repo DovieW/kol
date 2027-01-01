@@ -24,7 +24,7 @@ Item {
     function save(patch,done) {
         writes.push(()=>{
             config=Object.assign({},config,patch)
-            done()
+            if (done) done()
         })
     }
     AudioSetup { id:panel; host:fixture; width:fixture.width }
@@ -54,6 +54,19 @@ Item {
                 if (result) return result
             }
             return null
+        }
+        function test_minimumDictationLength() {
+            const field = findChild(panel,"minimumDictationMs")
+            compare(field.text,"750")
+            field.text = "5001"
+            field.editingFinished()
+            compare(fixture.writes.length,0)
+            compare(field.text,"750")
+            field.text = "0"
+            field.editingFinished()
+            fixture.writes.shift()()
+            compare(fixture.config.minimumDictationMs,0)
+            compare(field.text,"0")
         }
         function test_benchmarkAndFormatTestAreDistinct() {
             panel.reveal("startup")

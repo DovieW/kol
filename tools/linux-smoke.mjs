@@ -63,6 +63,7 @@ try {
   // Exercise an already configured profile with discard-on-cancel enabled.
   writeFileSync(join(profile, "microphones.ini"), "[General]\nsetupShown=true\n")
   writeFileSync(join(profile, "settings.json"), JSON.stringify({
+    minimumDictationMs: 0,
     featureCli:true, featureMeetings:true, featureFiles:true, featureYouTube:true,
     shortcutBindings:{start:["F3"],stop:["F3"],send:["F4"],cancel:["Esc"]}, shortcutHoldMs:{Esc:600},
     onboarded: true, keepCanceledAudio: false, device: Buffer.from("kol_virtual_input0").toString("base64url"),

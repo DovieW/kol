@@ -182,6 +182,8 @@ QString Dictation::start(const QJsonObject& prefs, Mode mode, bool autoEnter, co
     }
     if (!test && snapshot["keepText"].toBool())
         clock_ = startClock;
+    recordingClock_ = startClock;
+    discardShort_ = false;
     mode_ = mode;
     request_ = snapshot;
     preferences_ = prefs;
@@ -201,13 +203,17 @@ QString Dictation::start(const QJsonObject& prefs, Mode mode, bool autoEnter, co
                 stop();
         });
     }
+    // Live reads from the beginning of the WAV. Delay the first upload until
+    // the recording qualifies, without losing the first syllable.
+    pendingLive_ = !test &&
+        modelInfo(request_["provider"].toString(), request_["model"].toString())["live"].toBool();
     emit beginCapture(token_, prefs["device"].toString(), comparing(mode) ? QString{} : history_.audioPath(id_));
-    if (!test &&
-        modelInfo(request_["provider"].toString(), request_["model"].toString())["live"].toBool())
+    if (pendingLive_ && capturing() && !prefs["minimumDictationMs"].toInt())
         startLive();
     return {};
 }
 void Dictation::startLive() {
+    pendingLive_ = false;
     live_ = new Live(this);
     markTiming("liveStart");
     connect(live_, &Live::milestone, this, [this, tag = token_](const QString& name) {
@@ -248,6 +254,14 @@ QString Dictation::stop(bool send) {
         return "No active recording.";
     if (send && mode_ != Mode::Toggle)
         return "Stop and Send requires a toggled recording.";
+    // Measure at stop, before microphone shutdown. Pre-roll and a slow
+    // device drain must never turn a tap into a dictation.
+    if (!testing(mode_) && recordingClock_.elapsed() < preferences_["minimumDictationMs"].toInt()) {
+        discardShort_ = true;
+        return cancel();
+    }
+    if (pendingLive_)
+        startLive();
     if (send) {
         automaticEnter_ = false;
         send_ = paste_ && !copyOnly_;
@@ -346,6 +360,8 @@ void Dictation::received(quint64 token, const Levels& sample) {
     if (state_ == State::Starting)
         set(State::Recording);
     emit levels(sample);
+    if (pendingLive_ && recordingClock_.elapsed() >= preferences_["minimumDictationMs"].toInt())
+        startLive();
     if (live_)
         live_->pump();
     if (mode_ == Mode::Test && sample.milliseconds() >= 10000)
@@ -356,7 +372,7 @@ void Dictation::captured(quint64 token, qint64 bytes, const QString& error) {
         return;
     markTiming("captured");
     bytes_ = bytes;
-    if (state_ == State::Cancelling && !testing(mode_) && preferences_["keepAudio"].toBool() &&
+    if (state_ == State::Cancelling && !discardShort_ && !testing(mode_) && preferences_["keepAudio"].toBool() &&
         preferences_["keepCanceledAudio"].toBool(true) && bytes > 0 &&
         bytes == audioBytes(history_.audioPath(id_))) {
         reset(history_.finishAudioOnly(id_, bytes) ? QString{} : storage);

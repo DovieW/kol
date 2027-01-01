@@ -43,7 +43,8 @@ class Capture final : public QObject {
                QElapsedTimer trigger = {}, std::shared_ptr<MeetingMix> mix = {});
     void compareFormats(quint64 generation, const QJsonObject& preferences);
     void devicesChanged();
-    enum class AfterStop { Release, StartWarm, ResumeWarm };
+    enum class AfterStop { Release, StartWarm, ResumeWarm, Discard };
+    void commitBuffer(quint64 generation);
     void stop(quint64 generation, AfterStop policy = AfterStop::Release);
     void cool();
     void sessionAway() {

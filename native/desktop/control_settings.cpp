@@ -22,7 +22,7 @@ const QMap<QString, QStringList> groups{
      {"provider", "model", "language", "openaiSource", "groqSource", "customProviders", "autoCatalog",
       "networkProxy"}},
     {"capture",
-     {"device", "microphones", "micFallback", "nativeInput", "warmSeconds", "preRoll", "readySound"}},
+     {"device", "microphones", "micFallback", "minimumDictationMs", "nativeInput", "warmSeconds", "preRoll", "readySound"}},
     {"queue", {"allowQueue", "retryUnconfirmed", "raceSpeech", "raceCleanup"}},
     {"cleanup",
      {"cleanup", "cleanupProfile", "cleanupProfiles", "screenEnabled", "screenMode", "cleanupModel",
@@ -147,6 +147,7 @@ QJsonObject buildSchema() {
         {"overlay", QJsonArray::fromStringList(overlayPositions)},
         {"meetingPosition", QJsonArray::fromStringList(meeting)}};
     const QMap<QString, QPair<int, int>> bounds{
+        {"minimumDictationMs", {0, 5000}},
         {"scale", {75, 200}},        {"overlayHeight", {75, 200}},     {"timerDelaySeconds", {0, 3600}},
         {"overlaySpeed", {25, 500}}, {"overlayOpacity", {0, 100}},     {"borderOpacity", {0, 100}},
         {"borderWidth", {0, 4}},     {"visualSensitivity", {50, 250}}, {"visualSmoothness", {0, 100}},
@@ -388,6 +389,7 @@ QJsonObject explain(QJsonObject base, const QStringList& keys, const QJsonObject
                     {"resolution", QJsonObject{{"organization", organization},
                                                {"device", prefs["device"]},
                                                {"micFallback", prefs["micFallback"]},
+                                               {"minimumDictationMs", prefs["minimumDictationMs"]},
                                                {"appRule", !route.app.isEmpty()},
                                                {"siteRule", route.site},
                                                {"matches", target.context["matches"].toArray().size()},

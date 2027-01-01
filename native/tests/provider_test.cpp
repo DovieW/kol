@@ -191,6 +191,7 @@ class ProviderTest final : public QObject {
         auto prefs = defaults();
         prefs["openaiSource"] = "mods";
         prefs["raceSpeech"] = prefs["raceCleanup"] = prefs["cleanup"] = true;
+        prefs["minimumDictationMs"] = 0;
         QVERIFY(queue.start(prefs).isEmpty());
         QCOMPARE(capture.size(), 1);
         QVERIFY(queue.stop().isEmpty());

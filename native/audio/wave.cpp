@@ -132,11 +132,13 @@ QVector<float> waveform(QByteArrayView pcm, int bars) {
     return peaks;
 }
 
-bool WaveWriter::open(const QString& path) {
+bool WaveWriter::open(const QString& path, bool buffer) {
     if (file_.isOpen())
         return false;
     file_.setFileName(path);
     size_ = flushed_ = 0;
+    pending_.clear();
+    buffering_ = buffer;
     hasSignal_ = false;
     if (!file_.open(QIODevice::ReadWrite | QIODevice::NewOnly, QFile::ReadOwner | QFile::WriteOwner))
         return false;
@@ -149,26 +151,44 @@ bool WaveWriter::open(const QString& path) {
 bool WaveWriter::append(QByteArrayView pcm) {
     if (!file_.isOpen() || !validBytes(size_ + pcm.size()))
         return false;
-    if (file_.write(pcm.data(), pcm.size()) != pcm.size())
+    if (buffering_)
+        pending_.append(pcm);
+    else if (file_.write(pcm.data(), pcm.size()) != pcm.size())
         return false;
     // Signed PCM silence is all zero bytes. Stop checking at the first nonzero sample.
     if (!hasSignal_)
         hasSignal_ = std::any_of(pcm.begin(), pcm.end(), [](char byte) { return byte != 0; });
     size_ += pcm.size();
-    return size_ - flushed_ < BytesPerSecond / 5 || flush();
+    return buffering_ || size_ - flushed_ < BytesPerSecond / 5 || flush();
+}
+
+bool WaveWriter::commitBuffer() {
+    if (!buffering_)
+        return true;
+    if (file_.write(pending_) != pending_.size())
+        return false;
+    pending_.clear();
+    buffering_ = false;
+    return flush();
 }
 
 bool WaveWriter::flush() {
-    if (!file_.isOpen() || !file_.flush())
+    if (buffering_ || !file_.isOpen() || !file_.flush())
         return false;
     flushed_ = size_;
     return true;
 }
 
-bool WaveWriter::finish() {
+bool WaveWriter::finish(bool discardBuffer) {
     if (!file_.isOpen())
         return false;
-    const bool ok = finalize(file_, size_) && size_ > 0;
+    if (discardBuffer && buffering_) {
+        pending_.clear();
+        size_ = 0;
+        file_.close();
+        return true;
+    }
+    const bool ok = commitBuffer() && finalize(file_, size_) && size_ > 0;
     file_.close();
     return ok;
 }

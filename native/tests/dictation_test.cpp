@@ -8,6 +8,12 @@
 #include <QtTest>
 
 using namespace kol;
+// Synthetic captures finish synchronously, regardless of the fixture WAV duration.
+static QJsonObject instantPrefs() {
+    auto prefs = defaults();
+    prefs["minimumDictationMs"] = 0;
+    return prefs;
+}
 class FakeProvider final : public Provider {
   public:
     QList<Submission> sent;
@@ -51,7 +57,7 @@ struct QueueFixture {
                      }};
     QSignalSpy capture{&q, &DictationQueue::beginCapture};
     QSignalSpy insert{&q, &DictationQueue::insert};
-    void record(QJsonObject prefs = defaults(), bool send = false, int size = 8192) {
+    void record(QJsonObject prefs = instantPrefs(), bool send = false, int size = 8192) {
         QVERIFY(q.start(prefs).isEmpty());
         QVERIFY(!q.canStart(true));
         const auto tag = capture.last()[0].toULongLong();
@@ -82,11 +88,47 @@ struct QueueFixture {
 class DictationTest final : public QObject {
     Q_OBJECT
   private slots:
+    void discardShortRecording() {
+        Fixture f;
+        QVERIFY(f.history.open());
+        auto prefs = defaults();
+        QCOMPARE(prefs["minimumDictationMs"].toInt(), 750);
+        prefs["keepAudio"] = prefs["keepCanceledAudio"] = true;
+        for (bool send : {false, true}) {
+            QVERIFY(f.d.start(prefs).isEmpty());
+            const auto path = f.capture.last()[2].toString();
+            QVERIFY(f.d.stop(send).isEmpty());
+            if (send)
+                f.d.captured(f.tag(), 0, "No audio received.");
+            else
+                f.audio(BytesPerSecond);
+            QVERIFY(!f.d.busy());
+            QVERIFY(!QFile::exists(path));
+            QVERIFY(f.history.page().isEmpty());
+            QVERIFY(f.ended.last()[1].toString().isEmpty());
+            QVERIFY(f.ended.last()[2].toBool());
+            QVERIFY(f.api.sent.isEmpty());
+        }
+        auto live = prefs;
+        live["model"] = "gpt-live-transcribe";
+        QVERIFY(f.d.start(live, Dictation::Mode::Hold).isEmpty());
+        f.d.received(f.tag(), Levels{{}, BytesPerSecond});
+        QVERIFY(f.d.stop().isEmpty());
+        f.audio();
+        QVERIFY(!f.d.findChild<Live*>());
+        QVERIFY(f.history.page().isEmpty());
+        prefs["minimumDictationMs"] = 25;
+        QVERIFY(f.d.start(prefs).isEmpty());
+        QTest::qWait(30);
+        QVERIFY(f.d.stop().isEmpty());
+        f.audio();
+        QCOMPARE(f.api.sent.size(), 1);
+    }
     void weakSignalNeedsConfirmation() {
         for (const auto action : {QString("skip"), QString("retry")}) {
             QueueFixture f;
             QVERIFY(f.history.open());
-            QVERIFY(f.q.start(defaults()).isEmpty());
+            QVERIFY(f.q.start(instantPrefs()).isEmpty());
             const auto tag = f.capture.last()[0].toULongLong();
             QVERIFY(f.q.stop().isEmpty());
             WaveWriter writer;
@@ -109,7 +151,7 @@ class DictationTest final : public QObject {
     void outcomePrivacyAndSnapshots() {
         QueueFixture f;
         QVERIFY(f.history.open());
-        auto prefs = defaults();
+        auto prefs = instantPrefs();
         prefs["keepText"] = prefs["keepAudio"] = false;
         f.record(prefs);
         const auto id = f.q.id();
@@ -179,7 +221,7 @@ class DictationTest final : public QObject {
     void destinationOnlyChangesPendingWork() {
         Fixture f;
         QVERIFY(f.history.open());
-        auto prefs = defaults();
+        auto prefs = instantPrefs();
         prefs["device"] = "desk";
         prefs["plasmaPaste"] = "standard";
         prefs["cleanup"] = prefs["screenEnabled"] = true;
@@ -229,7 +271,7 @@ class DictationTest final : public QObject {
         qputenv("OPENAI_API_KEY", "offline\n");
         Fixture f;
         QVERIFY(f.history.open());
-        auto start = defaults();
+        auto start = instantPrefs();
         start["model"] = "gpt-live-transcribe";
         start["language"] = "fr";
         QVERIFY(f.d.start(start).isEmpty());
@@ -237,7 +279,7 @@ class DictationTest final : public QObject {
         QVERIFY(live);
         live->cancel();
         QVERIFY(f.d.stop().isEmpty());
-        auto target = resolveSettings(defaults());
+        auto target = resolveSettings(instantPrefs());
         target.values["provider"] = "groq";
         target.values["model"] = "whisper-large-v3";
         target.values["cleanup"] = true;
@@ -271,12 +313,12 @@ class DictationTest final : public QObject {
     void destinationLiveModelCannotStartAfterStop() {
         Fixture f;
         QVERIFY(f.history.open());
-        auto start = defaults();
+        auto start = instantPrefs();
         start["keepText"] = false;
         start["cleanup"] = true;
         QVERIFY(f.d.start(start).isEmpty());
         QVERIFY(f.d.stop().isEmpty());
-        auto target = resolveSettings(defaults());
+        auto target = resolveSettings(instantPrefs());
         target.app = "Editor";
         target.values["model"] = "gpt-live-transcribe";
         f.d.retarget(target);
@@ -293,7 +335,7 @@ class DictationTest final : public QObject {
         for (const QString mode : {"replace", "failed", "masterOff", "skipped", "disabled", "unknown"}) {
             Fixture f;
             QVERIFY(f.history.open());
-            auto start = defaults();
+            auto start = instantPrefs();
             start["cleanup"] = true;
             start["screenEnabled"] = mode != "masterOff";
             start["screenMode"] = "window";
@@ -330,7 +372,7 @@ class DictationTest final : public QObject {
     void queueOwnership() {
         QueueFixture f;
         QVERIFY(f.history.open());
-        auto invalid = defaults();
+        auto invalid = instantPrefs();
         invalid["provider"] = "no-such-provider";
         QVERIFY(!f.q.start(invalid).isEmpty());
         QVERIFY(!f.q.busy());
@@ -341,7 +383,7 @@ class DictationTest final : public QObject {
         QSignalSpy preview(&f.q, &DictationQueue::preview);
         emit first->preview("first");
         QCOMPARE(preview.size(), 1);
-        QVERIFY(f.q.start(defaults()).isEmpty());
+        QVERIFY(f.q.start(instantPrefs()).isEmpty());
         const auto active = f.q.id();
         emit first->preview("stale");
         emit f.providers.last()->preview("next");
@@ -356,12 +398,12 @@ class DictationTest final : public QObject {
         const auto id = f.q.id();
         first->done({}, "Offline");
         QVERIFY(f.q.resolve(id, "skip").isEmpty());
-        QVERIFY(f.q.retryCurrent(id, defaults()).isEmpty());
+        QVERIFY(f.q.retryCurrent(id, instantPrefs()).isEmpty());
         QVERIFY(!f.q.canStart(true));
         f.providers.last()->done("recovered");
         QVERIFY(!f.q.busy());
         QVERIFY(f.insert.isEmpty());
-        QVERIFY(f.q.retranscribe(id, defaults()).isEmpty());
+        QVERIFY(f.q.retranscribe(id, instantPrefs()).isEmpty());
         QVERIFY(!f.q.canStart(true));
         QTRY_COMPARE(f.q.state(), Dictation::State::Transcribing);
         f.providers.last()->done("new version");
@@ -386,10 +428,10 @@ class DictationTest final : public QObject {
         QueueFixture f;
         QVERIFY(f.history.open());
         for (int i = 0; i < 5; ++i) {
-            f.record(defaults(), i == 2);
+            f.record(instantPrefs(), i == 2);
             QVERIFY(!f.q.canStart(false));
         }
-        QVERIFY(!f.q.start(defaults()).isEmpty());
+        QVERIFY(!f.q.start(instantPrefs()).isEmpty());
         QCOMPARE(f.q.status().size(), 5);
         for (int i = 4; i > 0; --i)
             f.providers[i]->done(QString::number(i));
@@ -409,7 +451,7 @@ class DictationTest final : public QObject {
     void missingKeyCanSwitchBeforeFirstChunk() {
         QueueFixture f;
         QVERIFY(f.history.open());
-        auto prefs = defaults();
+        auto prefs = instantPrefs();
         prefs["provider"] = "groq";
         prefs["model"] = "whisper-large-v3-turbo";
         f.record(prefs);
@@ -419,7 +461,7 @@ class DictationTest final : public QObject {
         QCOMPARE(row["failure"].toString(), "MissingKey");
         QCOMPARE(row["missingProvider"].toString(), "groq");
         QVERIFY(row["canChangeSpeech"].toBool());
-        auto next = defaults();
+        auto next = instantPrefs();
         next["provider"] = "openai";
         next["model"] = "gpt-transcribe";
         next["openaiSource"] = "mods";
@@ -436,7 +478,7 @@ class DictationTest final : public QObject {
     void raceBothStages() {
         QueueFixture f;
         QVERIFY(f.history.open());
-        auto prefs = defaults();
+        auto prefs = instantPrefs();
         QVERIFY(!prefs["raceSpeech"].toBool() && !prefs["raceCleanup"].toBool());
         prefs["raceSpeech"] = prefs["raceCleanup"] = prefs["cleanup"] = true;
         f.record(prefs, true);
@@ -468,7 +510,7 @@ class DictationTest final : public QObject {
     void raceCleanupOnly() {
         QueueFixture f;
         QVERIFY(f.history.open());
-        auto prefs = defaults();
+        auto prefs = instantPrefs();
         prefs["cleanup"] = prefs["raceCleanup"] = true;
         f.record(prefs);
         auto* a = f.providers[0];
@@ -484,7 +526,7 @@ class DictationTest final : public QObject {
     void raceSpeechOnly() {
         QueueFixture f;
         QVERIFY(f.history.open());
-        auto prefs = defaults();
+        auto prefs = instantPrefs();
         prefs["raceSpeech"] = prefs["cleanup"] = true;
         f.record(prefs);
         f.providers[1]->done("  ");
@@ -497,7 +539,7 @@ class DictationTest final : public QObject {
     void raceFailureAndCancel() {
         QueueFixture f;
         QVERIFY(f.history.open());
-        auto prefs = defaults();
+        auto prefs = instantPrefs();
         prefs["raceSpeech"] = true;
         f.record(prefs);
         f.providers[0]->fail(ProviderFailure::Unconfirmed);
@@ -517,10 +559,10 @@ class DictationTest final : public QObject {
     void automaticRetryKeepsItsPlaceAndRequest() {
         QueueFixture f;
         QVERIFY(f.history.open());
-        QVERIFY(defaults()["retryUnconfirmed"].toBool());
+        QVERIFY(instantPrefs()["retryUnconfirmed"].toBool());
         QSignalSpy failed(&f.q, &DictationQueue::transcriptionFailed);
         QSignalSpy retried(&f.q, &DictationQueue::transcriptionRetried);
-        f.record(defaults(), false, 60 * BytesPerSecond);
+        f.record(instantPrefs(), false, 60 * BytesPerSecond);
         auto* first = f.providers.first();
         QCOMPARE(first->sent.size(), 1);
         first->fail(ProviderFailure::Unconfirmed);
@@ -551,7 +593,7 @@ class DictationTest final : public QObject {
     void oneAutomaticAttemptThenManual() {
         QueueFixture f;
         QVERIFY(f.history.open());
-        auto prefs = defaults();
+        auto prefs = instantPrefs();
         prefs["retryUnconfirmed"] = false;
         QSignalSpy retried(&f.q, &DictationQueue::transcriptionRetried);
         f.record(prefs);
@@ -581,12 +623,12 @@ class DictationTest final : public QObject {
         }
         QueueFixture f;
         QVERIFY(f.history.open());
-        auto prefs = defaults();
+        auto prefs = instantPrefs();
         prefs["retryUnconfirmed"] = false;
         f.record(prefs);
         f.providers.last()->fail(ProviderFailure::Unconfirmed);
         QCOMPARE(f.q.current()->issue(), Dictation::Issue::Transcription);
-        f.record(defaults(), false, 60 * BytesPerSecond + 2);
+        f.record(instantPrefs(), false, 60 * BytesPerSecond + 2);
         f.providers.last()->fail(ProviderFailure::ServerError);
         QCOMPARE(f.q.status().last().toObject()["issue"], "Transcription");
         f.record();
@@ -623,7 +665,7 @@ class DictationTest final : public QObject {
     void retryOnlyFailedStage() {
         QueueFixture f;
         QVERIFY(f.history.open());
-        auto prefs = defaults();
+        auto prefs = instantPrefs();
         prefs["cleanup"] = true;
         f.record(prefs, true);
         auto* first = f.q.front();
@@ -667,7 +709,7 @@ class DictationTest final : public QObject {
     void screenGateAndCancellation() {
         QueueFixture f;
         QVERIFY(f.history.open());
-        auto prefs = defaults();
+        auto prefs = instantPrefs();
         prefs["cleanup"] = true;
         prefs["screenEnabled"] = true;
         prefs["screenMode"] = "areaAfter";
@@ -707,7 +749,7 @@ class DictationTest final : public QObject {
     void lateAutomaticCaptureWaitsForChoice() {
         QueueFixture f;
         QVERIFY(f.history.open());
-        auto prefs = defaults();
+        auto prefs = instantPrefs();
         prefs["cleanup"] = prefs["screenEnabled"] = true;
         prefs["screenMode"] = "display";
         f.record(prefs);
@@ -736,7 +778,7 @@ class DictationTest final : public QObject {
     void disableCleanupWhileQueued() {
         QueueFixture f;
         QVERIFY(f.history.open());
-        auto prefs = defaults();
+        auto prefs = instantPrefs();
         prefs["cleanup"] = true;
         prefs["screenEnabled"] = true;
         prefs["screenMode"] = "display";
@@ -773,7 +815,7 @@ class DictationTest final : public QObject {
     void revokeImageDuringCleanup() {
         QueueFixture f;
         QVERIFY(f.history.open());
-        auto prefs = defaults();
+        auto prefs = instantPrefs();
         prefs["cleanup"] = prefs["screenEnabled"] = true;
         prefs["screenMode"] = "window";
         f.record(prefs);
@@ -794,7 +836,7 @@ class DictationTest final : public QObject {
     void localReplacementsKeepOriginal() {
         Fixture f;
         QVERIFY(f.history.open());
-        auto prefs=defaults();
+        auto prefs=instantPrefs();
         prefs["replacements"]=QJsonArray{QJsonObject{{"from","coal"},{"to","Kol"}}};
         QVERIFY(f.d.start(prefs).isEmpty());
         const auto id=f.d.id();
@@ -809,7 +851,7 @@ class DictationTest final : public QObject {
     void stopAndSendWithoutPaste() {
         Fixture f;
         QVERIFY(f.history.open());
-        auto prefs = defaults();
+        auto prefs = instantPrefs();
         prefs["paste"] = false;
         QVERIFY(f.d.start(prefs).isEmpty());
         QVERIFY(f.d.stop(true).isEmpty());
@@ -830,7 +872,7 @@ class DictationTest final : public QObject {
     void skipFocusedDelivery() {
         QueueFixture f;
         QVERIFY(f.history.open());
-        auto prefs = defaults();
+        auto prefs = instantPrefs();
         QVERIFY(!prefs["pauseOnKolFocus"].toBool());
         prefs["plasmaPaste"] = "copy";
         f.record(prefs);
@@ -855,7 +897,7 @@ class DictationTest final : public QObject {
     void clipboardQueue() {
         QueueFixture f;
         QVERIFY(f.history.open());
-        auto prefs = defaults();
+        auto prefs = instantPrefs();
         prefs["plasmaPaste"] = "copy";
         prefs["keepAudio"] = prefs["keepText"] = false;
         f.record(prefs, true);
@@ -882,7 +924,7 @@ class DictationTest final : public QObject {
     void copyAfterBlockedPaste() {
         QueueFixture f;
         QVERIFY(f.history.open());
-        auto prefs = defaults();
+        auto prefs = instantPrefs();
         prefs["keepAudio"] = prefs["keepText"] = false;
         f.record(prefs, true);
         f.providers[0]->done("recover me");
@@ -901,7 +943,7 @@ class DictationTest final : public QObject {
     void reuseCompletedSpeech() {
         Fixture f;
         QVERIFY(f.history.open());
-        auto prefs = defaults();
+        auto prefs = instantPrefs();
         prefs["cleanup"] = true;
         QVERIFY(f.d.start(prefs).isEmpty());
         const auto id = f.d.id();
@@ -931,7 +973,7 @@ class DictationTest final : public QObject {
         for (auto mode : {Dictation::Mode::Toggle, Dictation::Mode::Hold}) {
             Fixture f;
             QVERIFY(f.history.open());
-            QVERIFY(f.d.start(defaults(), mode, true).isEmpty());
+            QVERIFY(f.d.start(instantPrefs(), mode, true).isEmpty());
             QVERIFY(f.d.stop().isEmpty());
             QCOMPARE(f.d.automaticEnter(), mode == Dictation::Mode::Toggle);
             f.audio();
@@ -941,15 +983,15 @@ class DictationTest final : public QObject {
         }
         Fixture explicitSend;
         QVERIFY(explicitSend.history.open());
-        QVERIFY(explicitSend.d.start(defaults(), Dictation::Mode::Toggle, true).isEmpty());
+        QVERIFY(explicitSend.d.start(instantPrefs(), Dictation::Mode::Toggle, true).isEmpty());
         QVERIFY(explicitSend.d.stop(true).isEmpty());
         QVERIFY(!explicitSend.d.automaticEnter());
     }
     void toggle() {
         Fixture f;
         QVERIFY(f.history.open());
-        QVERIFY(f.d.start(defaults()).isEmpty());
-        QVERIFY(!f.d.start(defaults()).isEmpty());
+        QVERIFY(f.d.start(instantPrefs()).isEmpty());
+        QVERIFY(!f.d.start(instantPrefs()).isEmpty());
         QCOMPARE(f.capture.size(), 1);
         f.d.received(f.tag() + 1, {{1}, 42});
         QCOMPARE(f.d.state(), Dictation::State::Starting);
@@ -975,7 +1017,7 @@ class DictationTest final : public QObject {
     void microphoneComparisons() {
         QueueFixture f;
         QVERIFY(f.history.open());
-        auto prefs = defaults();
+        auto prefs = instantPrefs();
         prefs["paste"] = false;
         prefs["keepText"] = false;
         prefs["warmSeconds"] = 15;
@@ -1009,7 +1051,7 @@ class DictationTest final : public QObject {
         for (int mode = 0; mode < 4; ++mode) {
             Fixture f;
             QVERIFY(f.history.open());
-            auto prefs = defaults();
+            auto prefs = instantPrefs();
             QVERIFY(prefs["keepCanceledAudio"].toBool());
             if (mode == 1) prefs["keepCanceledAudio"] = false;
             if (mode == 2) prefs["keepAudio"] = false;
@@ -1032,7 +1074,7 @@ class DictationTest final : public QObject {
             QCOMPARE(item["bytes"].toInteger(), 8192);
             QVERIFY(item["text"].toString().isEmpty());
             QVERIFY(item["request"].toObject().isEmpty());
-            auto current = defaults();
+            auto current = instantPrefs();
             if (mode == 3) current["keepAudio"] = false;
             QVERIFY(f.d.retranscribe(id, current).isEmpty());
             QCOMPARE(f.d.id(), id);
@@ -1048,7 +1090,7 @@ class DictationTest final : public QObject {
     void microphoneTestEndsWithoutAnUpload() {
         Fixture f;
         QVERIFY(f.history.open());
-        QVERIFY(f.d.start(defaults(), Dictation::Mode::Test).isEmpty());
+        QVERIFY(f.d.start(instantPrefs(), Dictation::Mode::Test).isEmpty());
         f.d.received(f.tag(), {{1}, 9 * BytesPerSecond});
         QCOMPARE(f.stop.size(), 0);
         f.d.received(f.tag(), {{1}, 10 * BytesPerSecond});
@@ -1057,33 +1099,33 @@ class DictationTest final : public QObject {
         f.audio();
         QVERIFY(f.api.sent.isEmpty());
         QVERIFY(f.history.page().isEmpty());
-        QVERIFY(f.d.start(defaults()).isEmpty());
+        QVERIFY(f.d.start(instantPrefs()).isEmpty());
         f.d.received(f.tag(), {{1}, 12 * BytesPerSecond});
         QCOMPARE(f.d.state(), Dictation::State::Recording);
     }
     void testAndCancel() {
         Fixture f;
         QVERIFY(f.history.open());
-        QVERIFY(f.d.start(defaults(), Dictation::Mode::Test).isEmpty());
+        QVERIFY(f.d.start(instantPrefs(), Dictation::Mode::Test).isEmpty());
         QVERIFY(!f.d.stop(true).isEmpty());
         QVERIFY(f.d.stop().isEmpty());
         f.audio();
         QVERIFY(f.api.sent.isEmpty());
         QVERIFY(f.history.page().isEmpty());
-        QVERIFY(f.d.start(defaults(), Dictation::Mode::Hold).isEmpty());
+        QVERIFY(f.d.start(instantPrefs(), Dictation::Mode::Hold).isEmpty());
         QVERIFY(!f.d.stop(true).isEmpty());
         const auto held = f.d.id();
         QVERIFY(f.d.cancel().isEmpty());
         f.audio();
         QVERIFY(f.history.get(held)["hasAudio"].toBool());
         QVERIFY(f.api.sent.isEmpty());
-        QVERIFY(f.d.start(defaults()).isEmpty());
+        QVERIFY(f.d.start(instantPrefs()).isEmpty());
         QVERIFY(f.d.stop().isEmpty());
         f.audio();
         QVERIFY(f.d.cancel().isEmpty());
         QVERIFY(f.api.stopped);
         const auto old = f.api.tokens.first();
-        QVERIFY(f.d.start(defaults()).isEmpty());
+        QVERIFY(f.d.start(instantPrefs()).isEmpty());
         QVERIFY(f.d.stop().isEmpty());
         f.audio();
         emit f.api.completed(old, {"old", {}});
@@ -1105,7 +1147,7 @@ class DictationTest final : public QObject {
     void cleanupFailureDoesNotSend() {
         Fixture f;
         QVERIFY(f.history.open());
-        auto p = defaults();
+        auto p = instantPrefs();
         p["cleanup"] = true;
         QVERIFY(f.d.start(p).isEmpty());
         const auto id = f.d.id();
@@ -1125,12 +1167,12 @@ class DictationTest final : public QObject {
     void captureInterrupted() {
         Fixture f;
         QVERIFY(f.history.open());
-        QVERIFY(f.d.start(defaults()).isEmpty());
+        QVERIFY(f.d.start(instantPrefs()).isEmpty());
         f.d.captured(f.tag(), 0, "Microphone disconnected.");
         QCOMPARE(f.ended.first()[1].toString(), "Microphone disconnected.");
         QVERIFY(f.api.sent.isEmpty());
         QVERIFY(!f.d.busy());
-        QVERIFY(f.d.start(defaults()).isEmpty());
+        QVERIFY(f.d.start(instantPrefs()).isEmpty());
         QVERIFY(f.d.stop().isEmpty());
         f.d.captured(f.tag(), 4, {});
         QVERIFY(f.api.sent.isEmpty());
@@ -1139,7 +1181,7 @@ class DictationTest final : public QObject {
     void retryAfterSwitch() {
         Fixture f;
         QVERIFY(f.history.open());
-        auto prefs = defaults();
+        auto prefs = instantPrefs();
         prefs["provider"] = "groq";
         prefs["model"] = "whisper-large-v3-turbo";
         QVERIFY(f.d.start(prefs).isEmpty());
@@ -1150,7 +1192,7 @@ class DictationTest final : public QObject {
         QVERIFY(f.d.retryCurrent(id, prefs).isEmpty());
         QCOMPARE(f.d.id(), id);
         f.api.done({}, "Rate limit");
-        QVERIFY(f.d.retryCurrent(id, defaults()).isEmpty());
+        QVERIFY(f.d.retryCurrent(id, instantPrefs()).isEmpty());
         QVERIFY(f.d.id() != id);
         QTRY_COMPARE(f.api.sent.size(), 3);
         QCOMPARE(f.api.sent.last().request["provider"].toString(), "openai");
@@ -1166,7 +1208,7 @@ class DictationTest final : public QObject {
     void checkpointAndVersions() {
         Fixture f;
         QVERIFY(f.history.open());
-        auto prefs = defaults();
+        auto prefs = instantPrefs();
         prefs["language"] = "he";
         QVERIFY(f.d.start(prefs).isEmpty());
         const auto id = f.d.id();
@@ -1187,7 +1229,7 @@ class DictationTest final : public QObject {
         QVERIFY(f.insert.isEmpty());
         QCOMPARE(f.history.lastText(), "chunk1\nchunk2");
         QVERIFY(f.history.edit(id, "my edit"));
-        QVERIFY(f.d.retranscribe(id, defaults()).isEmpty());
+        QVERIFY(f.d.retranscribe(id, instantPrefs()).isEmpty());
         const auto copy = f.d.id();
         QVERIFY(copy != id);
         QTRY_COMPARE(f.api.sent.size(), 4);
