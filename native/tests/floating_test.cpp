@@ -86,7 +86,19 @@ int main(int argc, char** argv) {
         qFatal("Delayed startup indicator took focus or failed to appear");
     overlay.state(kol::Dictation::State::Recording);
     overlay.suppress(true);
+#ifdef Q_OS_WIN
+    const auto hiddenPill = reinterpret_cast<HWND>(overlay.winId());
+    if (!SetWindowPos(hiddenPill, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE))
+        qFatal("Could not demote the hidden recording overlay");
+    const auto foreground = GetForegroundWindow();
+#endif
     overlay.suppress(false);
+#ifdef Q_OS_WIN
+    // Check synchronously, before verify() processes any timer events.
+    if (!(GetWindowLongPtrW(reinterpret_cast<HWND>(overlay.winId()), GWL_EXSTYLE) & WS_EX_TOPMOST) ||
+        GetForegroundWindow() != foreground)
+        qFatal("Overlay did not immediately return to the top without taking focus");
+#endif
     if (!verify(overlay))
         qFatal("Remapping the recording overlay changed its native flags");
 #ifdef Q_OS_WIN

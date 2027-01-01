@@ -73,6 +73,20 @@ QString providerProblem(const QString& failure, bool cleanup) {
                                                 {"InvalidResponse", "Invalid reply"}};
     return titles.value(failure, "Transcription failed");
 }
+#ifdef Q_OS_WIN
+void raisePill(HWND pill) {
+    SetWindowPos(pill, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+}
+#endif
+void showPill(QWindow* window) {
+    showFloatingWindow(window);
+#ifdef Q_OS_WIN
+    // Reassert stacking after Qt has mapped the native window. The timer
+    // handles other applications covering it later.
+    if (window->isVisible() && QGuiApplication::platformName() == "windows")
+        raisePill(reinterpret_cast<HWND>(window->winId()));
+#endif
+}
 } // namespace
 void blendOverlayFrames(QImage& current, const QImage& previous, qreal progress) {
     if (progress >= 1. || current.format() != QImage::Format_ARGB32_Premultiplied ||
@@ -241,7 +255,7 @@ Overlay::Overlay() {
                 if (above != foreground)
                     return;
             }
-            SetWindowPos(pill, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+            raisePill(pill);
         });
     }
 #endif
@@ -633,7 +647,7 @@ bool Overlay::problem(const QString& message, const QString& id) {
     setFlag(Qt::WindowTransparentForInput, false);
     resize(desiredSize());
     position();
-    showFloatingWindow(this);
+    showPill(this);
     update();
     problemTimeout_.start(3200);
     return true;
@@ -761,7 +775,7 @@ void Overlay::state(Dictation::State next) {
         }
         position();
         waitForPointerExit_ = overPill(mapFromGlobal(QCursor::pos()));
-        showFloatingWindow(this);
+        showPill(this);
     }
     animation();
     update();
