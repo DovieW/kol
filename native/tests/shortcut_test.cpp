@@ -10,7 +10,11 @@ class FakeShortcuts final : public ShortcutBackend {
     bool escape = false;
     bool modifiers = false;
     bool held = true;
-    bool stillHeld(const QKeySequence&) const override { return held; }
+    mutable int holdChecks = 0;
+    bool stillHeld(const QKeySequence&) const override {
+        ++holdChecks;
+        return held;
+    }
     bool modifiersDown() const override { return modifiers; }
     QString name() const override { return "Fake"; }
     void bind(const Bindings& keys) override {
@@ -476,8 +480,10 @@ class ShortcutTest final : public QObject {
         emit backend->key("hold", false);
         QCOMPARE(released.last().first().toString(), "hold");
         keys.recording(false);
+        const int beforePaste = backend->holdChecks;
         emit backend->key("pasteLast", true);
-        QTest::qWait(100);
+        // Wait for the hold timer to run before simulating release on a busy runner.
+        QTRY_VERIFY(backend->holdChecks > beforePaste);
         QCOMPARE(pressed.count(), 1);
         emit backend->key("pasteLast", false);
         QTRY_COMPARE_WITH_TIMEOUT(pressed.size(), 2, 400);
